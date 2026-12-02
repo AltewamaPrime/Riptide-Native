@@ -835,3 +835,27 @@ real temp file and checks AddRef/Release.
 **Mounts.** The launcher's `finally` cleaned G:/T: after the run; `subst` is empty.
 Tests: 46, clippy clean. Run 11 requested; not launched. No `D:\LocalDumps` directory,
 no `+0xc` write.
+
+## 2026-12-02 - Run 11: OpenFile works; device is the new blocker
+
+**Storage broke through.** `DStorage OpenFile` succeeded and the title opened
+`G:\appdata0.rpf`, `common.rpf`, `movies.rpf`, `shaders.rpf`, `anim.rpf`, `data.rpf`,
+`levels.rpf`, `navmeshes.rpf`, `packs.rpf`, `textures.rpf`, `audio.rpf` and `script.rpf`
+through `CreateFileW`. No `MISSING-DSTORAGE` method was named; queues/reads wait for a
+run that asks.
+
+**New blocker.** `MISSING-CALL d3d12_xs!D3D12XboxCreateDevice` from `+0x24785bc`,
+then a new assert at `+0x19f4f58`. This is the device fork.
+
+**ADR 0012 + implementation.** The device is now a labelled boot instrument: a 160-slot
+table, real `IUnknown`, `NodeCount` 1, the `+0x18` out-of-line byte non-zero, and named
+`MISSING-D3D12` failures for queue/allocator/list/pipeline/descriptor/resource/fence/
+query methods. No renderer, resource or capability is faked; N3 owns the real device.
+
+**QAPI.** Three new pairs, including the translator's storage provider
+`f4faf4d4…/41a4e10c…` (pair 8). All tolerated; the title used `CreateFileW`. The full
+table is in the run-11 evidence.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, first missing
+`chad.dll!XDspActivate`; 21 traps. Tests: 48. Run 12 requested; not launched. No
+`D:\LocalDumps` directory, no `+0xc` write; `subst` empty.

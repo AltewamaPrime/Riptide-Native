@@ -492,3 +492,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 `File.GetFileInfo`/`CreateQueue`; the next `MISSING-DSTORAGE` method and its caller, or a
 new assert. Baseline: `30 HLE / 463 host / 72 title / 22 missing`, 22 traps, 46 loader
 tests. No `D:\LocalDumps` creation, no `+0xc`.
+
+## 2026-12-02 - Live N0 run 12 (first device method)
+
+**What.** Run the title once more now that `D3D12XboxCreateDevice` returns the ADR 0012
+boot device.
+
+**Why.** Run 11 opened `G:\appdata0.rpf` and the rest of the RPF set through the real
+`OpenFile`, then named `D3D12XboxCreateDevice` from `+0x24785bc` and asserted at the new
+`+0x19f4f58` (`2026-12-02-loader-live-11.md`). The boot device has a 160-slot table,
+real IUnknown, `NodeCount` 1 and named failures for the known device methods. Run 12
+names the first one the title actually uses.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the device interface list and the
+N3 renderer entry. Do not create `D:\LocalDumps`, write `+0xc`, or fake a queue/resource/
+renderer.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-12'
+```
+
+**What it will teach.** The first `MISSING-D3D12` device method and its caller, or a new
+assert. A `CreateCommandQueue`/`CreateCommandAllocator`/`CheckFeatureSupport` result
+moves work into N3; no renderer is claimed here. Baseline: `31 HLE / 463 host / 72 title
+/ 21 missing`, 21 traps, 48 loader tests.

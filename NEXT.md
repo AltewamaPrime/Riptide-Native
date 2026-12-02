@@ -18,14 +18,14 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Run 11 is requested in `docs/REQUESTS.md`; do not launch it on your own.** Run 10
-proved the root is `G:\appdata0.rpf` and the blocker is `DStorage OpenFile`; OpenFile
-now opens a real host file and returns a real file object. Run 11 should name the next
-file/queue method (`File.GetFileInfo`, `CreateQueue`, …) or move the assert.
+**Run 12 is requested in `docs/REQUESTS.md`; do not launch it on your own.** Run 11
+opened the RPFs through the real `OpenFile` and named `D3D12XboxCreateDevice`; the ADR
+0012 boot device is implemented (160 slots, real IUnknown, NodeCount 1, named method
+failures). Run 12 should name the first device method (`CreateCommandQueue`,
+`CreateCommandAllocator`, `CheckFeatureSupport`, …) or move the assert.
 
-If refused: continue offline with the DStorage queue/file interfaces and BCPack
-decompression. Do not create `D:\LocalDumps`, do not write `+0xc`, and do not fake a
-queue, read or completion.
+If refused: continue offline with the device interface list and the real renderer entry
+(N3). Do not create `D:\LocalDumps`, write `+0xc`, or fake a queue/resource/renderer.
 
 ## Acceptance
 
@@ -39,9 +39,9 @@ queue, read or completion.
 
 | result | number | evidence |
 |---|---|---|
-| Live run 10 + OpenFile | `G:\appdata0.rpf` resolves; OpenFile was the blocker; OpenFile now returns a real file object | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; ADR 0010 |
-| Path-API logging + mount cleanup | `TITLE-PATH` wrappers; 30 HLE / 463 host / 72 title / 22 missing; `subst` empty after tests | `src/hle/files.rs`; `src/mounts.rs`; ADR 0011 |
-| Live run 9 + path recovery | `appdata0.rpf` under `D:\LocalDumps` was the crash fallback; mounts do not populate that cache | `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md` |
+| Live run 11 + device boot instrument | OpenFile opened all RPFs; device named; new assert `+0x19f4f58`; 31 HLE / 21 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; ADR 0012 |
+| Live run 10 + OpenFile | `G:\appdata0.rpf` resolves; OpenFile was the blocker; now real | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; ADR 0010 |
+| Path-API logging + mount cleanup | `TITLE-PATH` wrappers; mounts clean via guard+launcher | `src/hle/files.rs`; `src/mounts.rs`; ADR 0011 |
 
 ## Rules for this session
 

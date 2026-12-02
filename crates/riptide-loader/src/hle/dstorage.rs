@@ -297,7 +297,14 @@ extern "system" fn open_file(
     if handle == INVALID_HANDLE_VALUE {
         let error = std::io::Error::last_os_error();
         note_missing("OpenFile");
-        tracing::warn!(path = %name, %error, "DStorage OpenFile failed");
+        tracing::warn!(
+            path = %name,
+            access = GENERIC_READ,
+            share = FILE_SHARE_READ,
+            disposition = OPEN_EXISTING,
+            %error,
+            "DStorage OpenFile failed"
+        );
         return from_win32(&error);
     }
     let object = Box::leak(Box::new(FileObject {
@@ -307,6 +314,10 @@ extern "system" fn open_file(
     }));
     tracing::info!(
         path = %name,
+        access = GENERIC_READ,
+        share = FILE_SHARE_READ,
+        disposition = OPEN_EXISTING,
+        flags = 0u32,
         iid = ?unsafe { iid.as_ref() }.map(|iid| iid.to_string()),
         "DStorage OpenFile"
     );

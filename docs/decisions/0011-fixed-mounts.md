@@ -91,6 +91,14 @@ fallback: after the assert the title writes a minidump to `T:\...dmp`, and the
 `.rdata`. It is not written by the loader and not a game-data root. No directory was
 created.
 
+## Third rejected hypothesis: the root was never wrong
+
+After QAPI areas and mounts, the third candidate was a bad path root. It is rejected:
+`G:\appdata0.rpf` exists and `GetFileAttributesW` succeeds; the failure is the next call,
+`DStorage OpenFile`. `D:\LocalDumps` is the title's crash-reporting fallback, proven by
+the `T:\...dmp` write after the assert. There is nothing to fix in the mount or root
+layer; the storage file/queue path is the real work.
+
 ## Evidence
 
 - `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and

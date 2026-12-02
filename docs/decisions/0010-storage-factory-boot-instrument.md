@@ -138,6 +138,15 @@ returns a real file object: `IUnknown` is real, `Release` closes the handle, and
 remaining file methods are named failures. No queue, read or decompression is
 implemented or faked. `CreateQueue`/`File.GetFileInfo` are the next named surfaces.
 
+## Run 11: OpenFile works; no queue yet
+
+Live run 11 (`docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`) opened
+`G:\appdata0.rpf` and the rest of the RPF set through the real file object, then moved to
+device creation. No `MISSING-DSTORAGE` method was named. The storage area QAPI pair
+`f4faf4d4…/41a4e10c…` (the translator's storage provider) appeared and was tolerated;
+the title used `CreateFileW` instead. Storage remains queued/decompression-deferred until
+a run names a queue/read method; nothing is fabricated.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

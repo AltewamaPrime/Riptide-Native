@@ -144,6 +144,12 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "HRESULT D3D12ConfigureVirtualMemoryX(D3D12_VIRTUAL_MEMORY_CONFIG*); victory-gpu device.rs:197-230; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "D3D12XboxCreateDevice",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "HRESULT D3D12XboxCreateDevice(const void* adapter, const uint32_t* parameters, const IID* iid, void** out); victory-gpu device.rs:125-180; ADR 0012; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
         function: "LoadLibraryExW",
         arity: 3,
         convention: Convention::System,
