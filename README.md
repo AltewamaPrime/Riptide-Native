@@ -1,19 +1,114 @@
 # Riptide Native
 
 A native PC renderer for **an Xbox Series title (build 1.0.2.1)**, built by executing the
-title's GPU command stream through a renderer we control, with shaders and pipeline
-state compiled ahead of time, instead of translating every D3D12 call per frame.
+title's GPU command stream through a renderer we control, with shaders and pipeline state
+compiled ahead of time, instead of translating every D3D12 call per frame.
+
+[![CI](https://github.com/Nixitov/Riptide-Native/actions/workflows/ci.yml/badge.svg)](https://github.com/Nixitov/Riptide-Native/actions/workflows/ci.yml)
+[![Issues](https://img.shields.io/github/issues/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/issues)
+[![Pull requests](https://img.shields.io/github/issues-pr/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/pulls)
+[![Contributors](https://img.shields.io/github/contributors/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/graphs/contributors)
+[![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
+[![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
+
+> **Status: N0 complete; nothing renders yet.** The title boots with our loader and
+> creates its own host `ID3D12Device`, real queues, fences, allocators, command lists,
+> descriptor heaps and resources, and it creates **48 real host compute PSOs**. It has
+> **0 draws, 0 binds, 0 presents**. The current wall is the shader emitter.
 
 This is **not** a fork of the Riptide translator. It is the successor project the
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
 
-**Status: N0 complete.** The title boots with our loader and creates its own host
-`ID3D12Device`, a real direct queue, fences, allocators and command lists, and a
-174 MiB GPU-local resource keyed by its own address with **zero copies**. Nothing
-renders a frame yet: no draw, no dispatch, no swapchain.
+**Live:** [issues](https://github.com/Nixitov/Riptide-Native/issues) ·
+[pull requests](https://github.com/Nixitov/Riptide-Native/pulls) ·
+[work board #12](https://github.com/Nixitov/Riptide-Native/issues/12) ·
+[good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
-Read [NEXT.md](NEXT.md) first; it is the one file that answers "what do I do next".
+## The pipeline
+
+```mermaid
+flowchart LR
+  A[Boot / loader] --> B[Device, queues, fences]
+  B --> C[Descriptors & resources]
+  C --> D[Shaders & PSOs]
+  D --> E[Command lists & submit]
+  E --> F[First draw]
+  F --> G[Swapchain & present]
+
+  classDef done fill:#1f883d,color:#fff,stroke:#1f883d;
+  classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
+  classDef todo fill:#57606a,color:#fff,stroke:#57606a;
+  class A,B done;
+  class C,D,E active;
+  class F,G todo;
+```
+
+## Shader chain (current frontier)
+
+```mermaid
+flowchart LR
+  S[Console DXBC / XDAT] --> R[LLVM 3.7 reader]
+  R --> T[Typed module]
+  T --> W[DXIL 3.7 writer #91]
+  W --> P[Host-valid 49th PSO]
+
+  classDef done fill:#1f883d,color:#fff,stroke:#1f883d;
+  classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
+  classDef blocked fill:#cf222e,color:#fff,stroke:#cf222e;
+  class S,R done;
+  class T active;
+  class W,P blocked;
+```
+
+| wall | issue | state |
+|---|---|---|
+| LLVM 3.7 bitstream reader | #77 | **done** — the real 24,804-byte module parses end to end |
+| typed module (types, constants, functions, `!dx.*`) | #77 | **active** |
+| generic DXIL 3.7 writer | #91 | **open for a contributor** |
+| record / indirect / census modules | #100, #97, #99 | **merged**, ready to wire |
+| first `ExecuteCommandLists` | #56 | **blocked** on the writer |
+| first draw | — | after the submit |
+
+## Progress by milestone
+
+| phase | state | proof |
+|---|---|---|
+| **N0** boot with our loader | **done** | real host `ID3D12Device` + direct queue; 581 command lists created/closed |
+| **N1** native page allocator / XMem | **active** | 36,025/36,025 page-directory entries; 13 XMem exports; pool cursor + trace replay |
+| **N2** ring heap placement | **un-parked** | 0x283 pool sub-block cursor, 1,024 callbacks; replay harness; ring placement not complete |
+| **N3** renderer entry + AOT pack | **active** | 48 real host PSOs; 10 MiB descriptor shadow; byte-equal descriptors; pack + cache + PSO builder |
+| **N4** offline zero-error replay | **prep** | detiling, indirect decode/execute, barrier tracker modules with tests |
+| **N5** live swapchain | **prep** | `riptide-render` host swapchain; ignored GPU test is leak-free; not wired |
+| **N6** polish | **not started** | 1440p internal, RT on, 30-40 fps, 8 GB target |
+
+## Proof, not promises
+
+Snapshot **2026-12-02**:
+
+| number | value |
+|---|---|
+| real host compute PSOs created | **48** |
+| draws / binds / presents | **0 / 0 / 0** |
+| tests | **135 loader + 6 reader** |
+| PRs merged that day | **35** |
+| open PRs | **0** |
+| crash dumps retained | **0** |
+
+The live scoreboard is [`docs/STATUS.md`](docs/STATUS.md); the badges above are the
+current issue/PR counts.
+
+## How to help
+
+- Read the pinned **[work board #12](https://github.com/Nixitov/Riptide-Native/issues/12)**.
+- Every slice is **claimed first**: a `[claim]` issue with the `claim` label, owner, scope,
+  files, acceptance and a stop condition. Check the claims before starting.
+- Good offline first tasks: the parser, cache and barrier modules; the writer port (#91)
+  is the big one.
+- No game files, no derived binaries, no assets; no DRM circumvention.
+
+Contributors so far: [@Quat3rnion](https://github.com/Quat3rnion),
+[@AltewamaPrime](https://github.com/AltewamaPrime).
 
 ## What this is not
 
@@ -47,7 +142,9 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 | `docs/journal.md` | append-only record of what was tried, measured, rejected |
 | `docs/decisions/` | architecture decision records (ADRs) |
 | `docs/evidence/` | logs and screenshots by date, each with the command that made it |
+| `docs/plans/` | slice plans, including the shader writer/converter split |
 | `CONTRIBUTING.md` | how to build, how to pick a task, the evidence rule |
+| `PROCESS.md` | the claim protocol, the run rule, the no-blocking-dialog rule |
 
 ## Reading order
 
