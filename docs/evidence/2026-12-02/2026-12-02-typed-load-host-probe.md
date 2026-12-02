@@ -629,3 +629,44 @@ decision point: either the interface (as specified by the registers) is the wall
 or the DXC reference should carry the console?s DXIL bind numbers (0/0/1/0) with
 the same resource shapes and 1024 threads. No register was changed in the run
 above.
+
+
+## The contract: root signature dump + 0-based reference accepted
+
+### Root signature at call #48
+
+The loader now records the host-serialized root signature blob at
+`CreateRootSignature` and, with `RIPTIDE_ROOT_SIG_DUMP=1`, prints the
+`D3D12_ROOT_SIGNATURE_DESC` for the 49th hash. At call #48:
+
+```text
+ROOT-SIG-DUMP object=0x20326f68830 params=4 samplers=0 flags=0x0
+ROOT-SIG-DUMP param0 constants visibility=ALL reg=0 space=0 count=19
+ROOT-SIG-DUMP param1 UAV       visibility=ALL reg=0 space=0
+ROOT-SIG-DUMP param2 UAV       visibility=ALL reg=1 space=0
+ROOT-SIG-DUMP param3 SRV       visibility=ALL reg=0 space=0
+```
+
+The contract is the console?s 0-based numbering, **not** `t12/u11/u12/b76`:
+root constants b0 (19 dwords), root UAVs u0 and u1, root SRV t0, space 0,
+visibility ALL, no static samplers, flags 0.
+
+### The 0-based reference is accepted
+
+The DXC reference was recompiled with the console numbering (SRV t0/stride 48,
+UAVs u0/u1, CBV b0, numthreads [1024,1,1], same operation):
+
+```text
+stride48-bind0-cs_6_5.dxbc  3940 B
+SHADER-PROBE lowered=3940 original=38248
+D3D12-PSO compute object=0x203f961ea40 root=0x20326f68830 ... -> accepted
+PSO_CREATED=49   (48 real PSOs + 1 stand-in)
+```
+
+So the interface is cleared **with the console bind numbers**, and the earlier
+`E_INVALIDARG` was the source-register numbering (t12/u11/u12/b76) not matching
+the root signature. Our emission already carries the 0-based binds.
+
+The remaining difference is module **encoding only**: entry-point attributes and
+the declaration set. The container invariant still holds (part header version
+must match the module).

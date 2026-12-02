@@ -286,3 +286,13 @@ references (no resources / t0+u0, 1 thread) pass. The console module records the
 resources at 0-based DXIL binds (0/0/1/0, space 0); DXC maps the registers to binds
 12/11/12/76. Decision point: the interface as specified is the wall, or the reference
 must use the console's DXIL binds. No register was changed in the failed run.
+
+
+### Root signature contract + 0-based reference accepted (2026-12-02)
+
+Dumped #48's root signature with D3D12's deserializer: 4 params, flags 0 - root constants
+b0 (19 dwords), root UAV u0, root UAV u1, root SRV t0, all space 0, visibility ALL. The
+DXC reference recompiled with the console numbering (t0/u0/u1/b0, 1024 threads) is
+accepted at call #48 (48 real + 1 stand-in). The earlier t12/u11/u12/b76 reference was
+rejected because it did not match the root signature. The interface is cleared; the
+remaining wall is module encoding (entry-point attributes and declaration set).

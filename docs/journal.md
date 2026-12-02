@@ -2148,3 +2148,15 @@ interface is the wall. Noted the nuance: the console module records the same res
 12/11/12/76; the passing narrow reference used binds 0/0. No register was changed in the
 failed run; the next decision is whether the interface wall stands or the reference
 should carry the console's DXIL binds.
+
+
+## 2026-12-02 - #77: the root signature contract and the 0-based reference
+
+Dumped the root signature at call #48 with D3D12's deserializer: 4 params, flags 0, no
+static samplers - root constants b0 with 19 dwords, root UAV u0, root UAV u1, root SRV t0,
+all space 0, visibility ALL. The DXC reference rebuilt with the console numbering (SRV
+t0/48, UAVs u0/u1, CBV b0, numthreads 1024) is accepted at call #48 (48 real PSOs + 1
+stand-in). The earlier t12/u11/u12/b76 reference was rejected because it did not match the
+signature. So the interface is cleared with the console's 0-based binds, which our
+emission already carries; the remaining wall is module encoding only (entry-point
+attributes and declaration set). Added RIPTIDE_ROOT_SIG_DUMP to the loader.

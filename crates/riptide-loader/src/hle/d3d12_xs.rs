@@ -19,7 +19,7 @@
 //! Behavioural reference: `victory-gpu/src/device.rs`, `queue.rs:491-580` and
 //! `resource.rs:3859-3889` in the translator checkout.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -1411,8 +1411,237 @@ extern "system" fn create_root_signature(
         // SAFETY: a successful call wrote the out pointer.
         let handle = unsafe { *object } as usize;
         eprintln!("D3D12-ROOT-SIG object={handle:#x} node_mask={node_mask} bytes={blob_size}");
+        if std::env::var_os("RIPTIDE_ROOT_SIG_DUMP").is_some()
+            && blob_size > 0
+            && blob_size <= (1 << 20)
+        {
+            // SAFETY: the title's blob is live for the call and capped above.
+            let bytes = unsafe { std::slice::from_raw_parts(blob.cast::<u8>(), blob_size) };
+            root_signature_blobs()
+                .lock()
+                .expect("root signature blobs")
+                .insert(handle, bytes.to_vec());
+        }
     }
     hr
+}
+
+fn root_signature_blobs() -> &'static Mutex<HashMap<usize, Vec<u8>>> {
+    static BLOBS: OnceLock<Mutex<HashMap<usize, Vec<u8>>>> = OnceLock::new();
+    BLOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const IID_ID3D12_ROOT_SIGNATURE_DESERIALIZER: Guid = Guid {
+    data1: 0x34ab_647b,
+    data2: 0x3cc8,
+    data3: 0x46ac,
+    data4: [0x84, 0x1b, 0xc0, 0x96, 0x56, 0x45, 0xc0, 0x46],
+};
+const IID_ID3D12_VERSIONED_ROOT_SIGNATURE_DESERIALIZER: Guid = Guid {
+    data1: 0x7f91_ce67,
+    data2: 0x090c,
+    data3: 0x4bb7,
+    data4: [0xb7, 0x8e, 0xed, 0x8f, 0xf2, 0xe3, 0x1d, 0xa0],
+};
+
+#[repr(C)]
+struct HostRootSignatureDesc {
+    num_parameters: u32,
+    _pad0: u32,
+    parameters: *const HostRootParameter,
+    num_static_samplers: u32,
+    _pad1: u32,
+    static_samplers: *const c_void,
+    flags: u32,
+    _pad2: u32,
+}
+
+#[repr(C)]
+struct HostRootParameter {
+    kind: u32,
+    _pad: u32,
+    union: [u64; 2],
+    visibility: u32,
+    _pad2: u32,
+}
+
+fn dump_root_signature(handle: usize) {
+    let Some(blob) = root_signature_blobs()
+        .lock()
+        .expect("root signature blobs")
+        .get(&handle)
+        .cloned()
+    else {
+        eprintln!("ROOT-SIG-DUMP object={handle:#x} no recorded blob");
+        return;
+    };
+    let name: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated wide module name.
+    let module = unsafe { LoadLibraryW(name.as_ptr()) };
+    if module.is_null() {
+        eprintln!("ROOT-SIG-DUMP d3d12.dll missing");
+        return;
+    }
+    // SAFETY: a NUL-terminated export name.
+    let classic = unsafe {
+        GetProcAddress(
+            module,
+            c"D3D12CreateRootSignatureDeserializer".as_ptr().cast(),
+        )
+    };
+    // SAFETY: a NUL-terminated export name.
+    let versioned = unsafe {
+        GetProcAddress(
+            module,
+            c"D3D12CreateVersionedRootSignatureDeserializer"
+                .as_ptr()
+                .cast(),
+        )
+    };
+    if let Some(classic) = classic {
+        // SAFETY: the export has the documented deserializer signature.
+        let create: unsafe extern "system" fn(
+            *const c_void,
+            usize,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> i32 = unsafe { std::mem::transmute(classic) };
+        let mut deserializer: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            create(
+                blob.as_ptr().cast(),
+                blob.len(),
+                &IID_ID3D12_ROOT_SIGNATURE_DESERIALIZER,
+                &mut deserializer,
+            )
+        };
+        if hr >= 0 && !deserializer.is_null() {
+            // SAFETY: slot 3 is GetRootSignatureDesc.
+            let get = unsafe {
+                host_method::<unsafe extern "system" fn(*mut c_void) -> *const HostRootSignatureDesc>(
+                    deserializer,
+                    3,
+                )
+            };
+            let desc = unsafe { get(deserializer) };
+            if !desc.is_null() {
+                // SAFETY: the deserializer owns a live description.
+                print_root_signature_desc(handle, unsafe { &*desc });
+            }
+            unsafe { host_release(deserializer) };
+            return;
+        }
+        eprintln!("ROOT-SIG-DUMP classic deserializer hr={hr:#x}");
+    }
+    if let Some(versioned) = versioned {
+        // SAFETY: the export has the documented deserializer signature.
+        let create: unsafe extern "system" fn(
+            *const c_void,
+            usize,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> i32 = unsafe { std::mem::transmute(versioned) };
+        let mut deserializer: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            create(
+                blob.as_ptr().cast(),
+                blob.len(),
+                &IID_ID3D12_VERSIONED_ROOT_SIGNATURE_DESERIALIZER,
+                &mut deserializer,
+            )
+        };
+        if hr < 0 || deserializer.is_null() {
+            eprintln!("ROOT-SIG-DUMP versioned deserializer hr={hr:#x}");
+            return;
+        }
+        // SAFETY: slot 4 is GetUnconvertedRootSignatureDesc.
+        let get = unsafe {
+            host_method::<unsafe extern "system" fn(*mut c_void) -> *const u8>(deserializer, 4)
+        };
+        let desc = unsafe { get(deserializer) };
+        if !desc.is_null() {
+            // SAFETY: Version (u32) + padding, then D3D12_ROOT_SIGNATURE_DESC(1)
+            // at offset 8 for the 1.0/1.1 versioned layout.
+            let version = unsafe { *(desc as *const u32) };
+            let desc = unsafe { &*((desc as *const u8).add(8) as *const HostRootSignatureDesc) };
+            eprintln!("ROOT-SIG-DUMP object={handle:#x} version={version}");
+            print_root_signature_desc(handle, desc);
+        }
+        unsafe { host_release(deserializer) };
+    }
+}
+
+fn print_root_signature_desc(handle: usize, desc: &HostRootSignatureDesc) {
+    eprintln!(
+        "ROOT-SIG-DUMP object={handle:#x} params={} samplers={} flags={:#x}",
+        desc.num_parameters, desc.num_static_samplers, desc.flags
+    );
+    for index in 0..desc.num_parameters {
+        // SAFETY: the deserializer's parameter array has num_parameters entries.
+        let parameter = unsafe { &*desc.parameters.add(index as usize) };
+        let visibility = match parameter.visibility {
+            0 => "ALL",
+            1 => "VERTEX",
+            2 => "HULL",
+            3 => "DOMAIN",
+            4 => "GEOMETRY",
+            5 => "PIXEL",
+            6 => "AMPLIFICATION",
+            7 => "MESH",
+            _ => "?",
+        };
+        match parameter.kind {
+            0 => {
+                let range = parameter.union.as_ptr().cast::<u32>();
+                // SAFETY: DescriptorTable is { NumDescriptorRanges, pRanges }.
+                let count = unsafe { *range };
+                let pointer = unsafe {
+                    *((parameter.union.as_ptr() as *const u8).add(8) as *const *const u32)
+                };
+                eprintln!(
+                    "ROOT-SIG-DUMP param{index} table visibility={visibility} ranges={count}"
+                );
+                for range_index in 0..count {
+                    // SAFETY: the table points at `count` 20-byte ranges.
+                    let entry = unsafe { &*pointer.add(range_index as usize * 5) };
+                    let entry = unsafe { std::slice::from_raw_parts(entry, 5) };
+                    let kind = match entry[0] {
+                        0 => "SRV",
+                        1 => "UAV",
+                        2 => "CBV",
+                        3 => "SAMPLER",
+                        _ => "?",
+                    };
+                    eprintln!(
+                        "ROOT-SIG-DUMP   range{range_index} {kind} num={} reg={} space={} offset={}",
+                        entry[1], entry[2], entry[3], entry[4]
+                    );
+                }
+            }
+            1 => {
+                let words = parameter.union.as_ptr().cast::<u32>();
+                // SAFETY: Constants is { Register, Space, Num32BitValues }.
+                let (register, space, count) = unsafe { (*words, *words.add(1), *words.add(2)) };
+                eprintln!(
+                    "ROOT-SIG-DUMP param{index} constants visibility={visibility} reg={register} space={space} count={count}"
+                );
+            }
+            2..=4 => {
+                let kind = match parameter.kind {
+                    2 => "CBV",
+                    3 => "SRV",
+                    _ => "UAV",
+                };
+                let words = parameter.union.as_ptr().cast::<u32>();
+                // SAFETY: Descriptor is { Register, Space }.
+                let (register, space) = unsafe { (*words, *words.add(1)) };
+                eprintln!(
+                    "ROOT-SIG-DUMP param{index} {kind} visibility={visibility} reg={register} space={space}"
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The console `D3D12_COMPUTE_PIPELINE_STATE_DESC` prefix the title uses. The
@@ -1608,6 +1837,11 @@ extern "system" fn create_compute_pipeline_state_x(
             head.node_mask,
             head.flags
         );
+    }
+    if std::env::var_os("RIPTIDE_ROOT_SIG_DUMP").is_some()
+        && hash.to_hex().starts_with("5e68767498c57eb6")
+    {
+        dump_root_signature(head.root_signature);
     }
     // Optional diagnostic: keep every submitted shader container, keyed by hash.
     if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") {
