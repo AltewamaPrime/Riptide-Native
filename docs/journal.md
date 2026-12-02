@@ -1043,3 +1043,33 @@ optional probe, recorded in the N3 entry's probed-interface table; a later diffe
 is a new fact.
 
 Tests: 65, clippy clean. No run 18 until `GetDescriptorHandleIncrementSize` exists.
+
+## 2026-12-02 - Run 18: increment size, first GPU resource, resource policy
+
+**Increment size and descriptor heap.** `GetDescriptorHandleIncrementSize` (slot 15)
+forwards the heap type to the host and returns the host's own number: run 18 saw
+`kind=0 (CBV_SRV_UAV) -> host size=32`, and the title accepted it. `CreateDescriptorHeap`
+(slot 14) is a real host `ID3D12DescriptorHeap` with the console description kept and the
+shader-visible bit preserved; the host CPU/GPU handles are returned as-is, no descriptor
+copy. The title did not call `CreateDescriptorHeap` in this run, so that path is tested
+but has no live call yet.
+
+**First GPU resource.** The title then called `CreatePlacedResourceX` (device slot 133)
+at one of its own VAs, state `0xffffffff` (UNDEFINED), before any descriptor heap. It is
+the first GPU-memory call. Per the standing rule it was not wrapped: the resource policy
+was written first (`docs/plans/N3-resource-policy.md`, ADR 0015).
+
+**Policy.** Every resource is a real host `ID3D12Resource`; title placement comes first,
+using `riptide-mem`'s pages and aliases, not a copy. Descriptor heaps are real host heaps
+and the title writes through the host CPU handle; our descriptor copy count is zero.
+When placement is unavailable, the call returns a named `RESOURCE-PLACEMENT` failure and
+counts it; no silent committed copy. A debug stand-in is opt-in
+(`RIPTIDE_DEBUG_RESOURCE_COPY=1`), labelled `DEBUG-COPY`, counted, and never used for
+evidence. A `Copy*` the title records is the title's own copy, counted separately.
+
+**Stream counts.** Still the 581-list loading phase: lists=581, calls=591, draws=0,
+dispatches=0, copies=0. They did not change with the increment query or the resource
+call. The first recording call is still ahead, after the resource path.
+
+Tests: 68, clippy clean. No run 19 until the first-resource slice exists under the
+policy.

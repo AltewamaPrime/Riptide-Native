@@ -37,22 +37,32 @@ recording call has arrived.
 
 Run 17 (`docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`) accepted frame pacing
 (ADR 0014): a 33,333 us interval, origin and flip scheduled at offset 0. The title did
-not wait; the next call is `GetDescriptorHandleIncrementSize` (slot 15, heap type 0),
-which returned `E_NOTIMPL` and was used as a size. The assert is `+0x19f4f58`. The counts
-are unchanged.
+not wait; the next call is `GetDescriptorHandleIncrementSize` (slot 15, heap type 0).
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 65.
+Run 18 (`docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`) accepted the host
+increment size (32 for CBV/SRV/UAV), then named the first GPU-memory resource:
+`CreatePlacedResourceX` (device slot 133) at a title VA, state UNDEFINED, before any
+descriptor heap. The resource policy is written before wrapping it:
+`docs/plans/N3-resource-policy.md` and ADR 0015. No GPU-memory resource exists yet.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 68.
 
 ## One next action
 
-**Implement `GetDescriptorHandleIncrementSize` (slot 15), then request run 18.** Forward
-the heap type to the host device (host slot 15), return the real increment size, and log
-the heap type and size. A zero or `E_NOTIMPL` answer is not a size.
+**Implement the first resource (`CreatePlacedResourceX`, slot 133) under the policy,
+then request run 19.** In order:
 
-After it, `CreateDescriptorHeap` (slot 14), then the first recording call. The first
-texture, buffer or swapchain still gets the N3 resource policy written before it is
-wrapped. Do not launch run 18 until the query is testable; then request it with cache
-`riptide-live-18` (and `-RealDevice`).
+1. Decode the console 56-byte resource description from the title's call.
+2. Map the title VA through `riptide-mem`; create a real **placed** host resource over
+   the title's pages. Descriptor heaps stay real host heaps; copy nothing.
+3. If placement is unavailable, return the named `RESOURCE-PLACEMENT` failure and count
+   it. No silent committed copy. A debug stand-in is opt-in
+   (`RIPTIDE_DEBUG_RESOURCE_COPY=1`), labelled `DEBUG-COPY`, counted, never evidence.
+4. The next call after the resource is expected to be descriptor heap creation or
+   `SetDescriptorHeaps`; read the stream counters before forwarding a recording call.
+
+Do not launch run 19 until the resource slice is testable; then request it with cache
+`riptide-live-19` (and `-RealDevice`).
 
 ## Acceptance
 
@@ -66,9 +76,9 @@ wrapped. Do not launch run 18 until the query is testable; then request it with 
 
 | result | number | evidence |
 |---|---|---|
-| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next `GetDescriptorHandleIncrementSize` (slot 15, heap type 0); assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md` |
+| Live run 18 + first resource | increment size 32 accepted; `CreatePlacedResourceX` (slot 133, VA, UNDEFINED) named; resource policy written; no resource created | `docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`; `docs/plans/N3-resource-policy.md`; ADR 0015 |
+| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next descriptor increment size (slot 15) | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; ADR 0014 |
 | Live run 16 + command lists | 581 lists created/closed; first list SyncBottom/SyncTop/Close; 591 calls, 0 draws/dispatches/copies | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md` |
-| Frame pacing (ADR 0014) | host clock interval, per-kind ticks, origin tokens, zero stats | `crates/riptide-loader/src/hle/d3d12_xs.rs`; `docs/decisions/0014-frame-pacing-host-clock.md` |
 
 ## Rules for this session
 

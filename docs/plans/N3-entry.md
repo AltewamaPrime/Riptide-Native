@@ -1,9 +1,9 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; fence, console queue, allocator, command-list and
-  frame-pacing slices implemented, run 17 complete, descriptor increment size next
+- Status: entry design, 2026-12-02; pacing, increment-size and descriptor-heap slices
+  implemented, run 18 complete, first resource policy written
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
-- Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014
+- Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014, ADR 0015
 
 ## What the title has asked for, in order
 
@@ -278,6 +278,44 @@ An interface the title probes once and moves on from is not a requirement. A lat
 probe with a different IID is a new fact and gets its own row.
 
 No run 18 is requested until the increment-size query exists.
+
+## Implemented: increment size and descriptor heaps
+
+- `GetDescriptorHandleIncrementSize` (slot 15) forwards the heap type to the host device
+  and returns the host's own size; the console kind and host size are logged once. Run
+  18 saw `kind=0 (CBV_SRV_UAV) -> host size=32`.
+- `CreateDescriptorHeap` (slot 14) creates a real host `ID3D12DescriptorHeap` with the
+  console description kept (kind, count, flags, nodes) and the shader-visible bit
+  preserved. The wrapper keeps the CPU start at `+0x20`; the methods return the host CPU
+  and GPU handles (not assumed equal). No descriptor copy or restride: the title writes
+  through the host CPU handle, and our copy count is zero. Descriptor heaps, CPU/GPU
+  handle calls and the heap count are logged.
+
+## Run 18 result: the first GPU-memory resource
+
+Run 18 (`docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`) accepted the increment
+size (host 32) and then called `CreatePlacedResourceX` (device slot 133) at a title VA,
+state `0xffffffff` (UNDEFINED), before any descriptor heap:
+
+```text
+call [r10+0x428]   ; return +0x1e86853 -> slot 133, CreatePlacedResourceX
+MISSING-D3D12 Device.CreatePlacedResourceX ... -> E_NOTIMPL
+```
+
+This is the first GPU-memory resource. Per the standing rule, it was not wrapped. The
+N3 resource policy is written first:
+
+- `docs/plans/N3-resource-policy.md`
+- ADR 0015
+
+The next requirement is **`CreatePlacedResourceX` (slot 133)** under that policy: decode
+the console 56-byte description, map the title VA through `riptide-mem`, and create a
+real placed host resource over the title's pages. If placement is unavailable, return the
+named `RESOURCE-PLACEMENT` failure and count it; no silent committed copy. A debug
+stand-in is opt-in (`RIPTIDE_DEBUG_RESOURCE_COPY=1`), labelled and counted, never used
+for evidence.
+
+No run 19 is requested until the first-resource slice exists.
 
 ## Design inputs
 

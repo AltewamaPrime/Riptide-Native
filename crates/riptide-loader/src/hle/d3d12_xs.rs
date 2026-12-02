@@ -132,6 +132,12 @@ const IID_ID3D12_GRAPHICS_COMMAND_LIST: Guid = Guid {
     data3: 0x4185,
     data4: [0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55],
 };
+const IID_ID3D12_DESCRIPTOR_HEAP: Guid = Guid {
+    data1: 0x8efb_471d,
+    data2: 0x616c,
+    data3: 0x4f49,
+    data4: [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51],
+};
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
@@ -311,10 +317,10 @@ macro_rules! missing_device {
 
 missing_device!(create_command_list, "Device.CreateCommandList");
 missing_device!(check_feature_support, "Device.CheckFeatureSupport");
-missing_device!(create_descriptor_heap, "Device.CreateDescriptorHeap");
 missing_device!(create_root_signature, "Device.CreateRootSignature");
 missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
+missing_device!(create_placed_resource_x, "Device.CreatePlacedResourceX");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
 
 extern "system" fn device_missing_unknown(
@@ -1903,6 +1909,330 @@ extern "system" fn create_command_list_x(
     S_OK
 }
 
+// ---- descriptor heaps -----------------------------------------------------
+
+/// The console/host `D3D12_DESCRIPTOR_HEAP_DESC` layout: heap type, descriptor
+/// count, flags and node mask. The shader-visible bit is the one host
+/// consequence; the console description is kept whole on the object.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DescriptorHeapDesc {
+    kind: u32,
+    count: u32,
+    flags: u32,
+    nodes: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<DescriptorHeapDesc>() == 16);
+
+const DESCRIPTOR_HEAP_SHADER_VISIBLE: u32 = 0x1;
+
+/// The console heap object: header, the console description at `+0x10`, and
+/// the first descriptor at `+0x20` (the CPU handle the host returned). The
+/// CPU and GPU starts are read from the host heap by the methods; they are not
+/// assumed equal.
+#[repr(C)]
+struct DescriptorHeapObject {
+    vtable: *const usize,
+    bits: u32,
+    refs: AtomicU32,
+    desc: DescriptorHeapDesc,
+    start: u64,
+    host: *mut c_void,
+    device: *mut DeviceObject,
+}
+
+const _: () = assert!(std::mem::offset_of!(DescriptorHeapObject, desc) == 0x10);
+const _: () = assert!(std::mem::offset_of!(DescriptorHeapObject, start) == 0x20);
+
+struct DescriptorHeapVTable([usize; 24]);
+// SAFETY: function addresses only.
+unsafe impl Sync for DescriptorHeapVTable {}
+
+static DESCRIPTOR_HEAP_VTABLE: OnceLock<DescriptorHeapVTable> = OnceLock::new();
+static DESCRIPTOR_HEAPS: AtomicU64 = AtomicU64::new(0);
+static DESCRIPTOR_CPU_HANDLES: AtomicU64 = AtomicU64::new(0);
+static DESCRIPTOR_GPU_HANDLES: AtomicU64 = AtomicU64::new(0);
+static DESCRIPTOR_INCREMENT_LOGGED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+
+type HostCreateDescriptorHeap = unsafe extern "system" fn(
+    *mut c_void,
+    *const DescriptorHeapDesc,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+type HostDescriptorIncrement = unsafe extern "system" fn(*mut c_void, u32) -> u32;
+type HostHeapHandle = unsafe extern "system" fn(*mut c_void) -> u64;
+
+fn descriptor_kind_name(kind: u32) -> &'static str {
+    match kind {
+        0 => "CBV_SRV_UAV",
+        1 => "SAMPLER",
+        2 => "RTV",
+        3 => "DSV",
+        _ => "UNKNOWN",
+    }
+}
+
+extern "system" fn heap_query(
+    _this: *mut DescriptorHeapObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        note_missing("DescriptorHeap.QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn heap_add_ref(this: *mut DescriptorHeapObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
+}
+
+extern "system" fn heap_release(this: *mut DescriptorHeapObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    let left = previous - 1;
+    if left == 0 {
+        // SAFETY: the last reference releases the host heap and the wrapper.
+        let host = unsafe { (*this).host };
+        if !host.is_null() {
+            unsafe { host_release(host) };
+        }
+        unsafe { drop(Box::from_raw(this)) };
+    }
+    left
+}
+
+extern "system" fn heap_parent_device(this: *mut DescriptorHeapObject) -> *mut c_void {
+    if this.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    device_add_ref(device);
+    device as *mut c_void
+}
+
+extern "system" fn heap_desc(this: *mut DescriptorHeapObject, out: *mut DescriptorHeapDesc) {
+    if this.is_null() || out.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the console description is copied out.
+    unsafe { out.write((*this).desc) };
+}
+
+extern "system" fn heap_cpu_start(this: *mut DescriptorHeapObject) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("DescriptorHeap.GetCPUDescriptorHandleForHeapStart");
+        return 0;
+    }
+    let get = unsafe { host_method::<HostHeapHandle>(host, 9) };
+    // SAFETY: a host descriptor heap.
+    let handle = unsafe { get(host) };
+    let n = DESCRIPTOR_CPU_HANDLES.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= 5 {
+        // SAFETY: checked non-null.
+        let desc = unsafe { (*this).desc };
+        eprintln!(
+            "D3D12-DESC cpu_handle n={n} kind={} ({}) count={} handle={handle:#x} (host handle; no copy)",
+            desc.kind,
+            descriptor_kind_name(desc.kind),
+            desc.count
+        );
+    }
+    handle
+}
+
+extern "system" fn heap_gpu_start(this: *mut DescriptorHeapObject) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("DescriptorHeap.GetGPUDescriptorHandleForHeapStart");
+        return 0;
+    }
+    let get = unsafe { host_method::<HostHeapHandle>(host, 10) };
+    // SAFETY: a host descriptor heap.
+    let handle = unsafe { get(host) };
+    let n = DESCRIPTOR_GPU_HANDLES.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= 5 {
+        // SAFETY: checked non-null.
+        let desc = unsafe { (*this).desc };
+        eprintln!(
+            "D3D12-DESC gpu_handle n={n} kind={} ({}) count={} handle={handle:#x} (host GPU handle; the CPU handle may differ)",
+            desc.kind,
+            descriptor_kind_name(desc.kind),
+            desc.count
+        );
+    }
+    handle
+}
+
+extern "system" fn heap_missing_unknown(
+    _this: *mut DescriptorHeapObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    note_missing("DescriptorHeap.Unknown");
+    E_NOTIMPL as u32 as u64
+}
+
+fn heap_vtable() -> &'static DescriptorHeapVTable {
+    DESCRIPTOR_HEAP_VTABLE.get_or_init(|| {
+        let mut table = [heap_missing_unknown as *const () as usize; 24];
+        table[0] = heap_query as *const () as usize;
+        table[1] = heap_add_ref as *const () as usize;
+        table[2] = heap_release as *const () as usize;
+        table[7] = heap_parent_device as *const () as usize;
+        table[8] = heap_desc as *const () as usize;
+        table[9] = heap_cpu_start as *const () as usize;
+        table[10] = heap_gpu_start as *const () as usize;
+        DescriptorHeapVTable(table)
+    })
+}
+
+/// Device method `GetDescriptorHandleIncrementSize`: a query, answered with the
+/// host's own number. The title multiplies it into its descriptor layout, so a
+/// console number substituted here would show up later as a wrong stride.
+extern "system" fn get_descriptor_handle_increment_size(this: *mut DeviceObject, kind: u32) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.GetDescriptorHandleIncrementSize");
+        return 0;
+    }
+    let get = unsafe { host_method::<HostDescriptorIncrement>(device.host, 15) };
+    // SAFETY: a host device and a host heap type.
+    let size = unsafe { get(device.host, kind) };
+    let first = DESCRIPTOR_INCREMENT_LOGGED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(kind);
+    if first {
+        eprintln!(
+            "D3D12-DESC increment console kind={kind} ({}) -> host size={size}",
+            descriptor_kind_name(kind)
+        );
+    }
+    size
+}
+
+/// Device method `CreateDescriptorHeap`: a real host heap. The title populates
+/// it through the host CPU handle; we copy nothing and rebuild nothing. The
+/// console description (kind, count, flags, nodes) is kept on the object, and
+/// the shader-visible bit is preserved for the host.
+extern "system" fn create_descriptor_heap(
+    this: *mut DeviceObject,
+    desc: *const DescriptorHeapDesc,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    let host_flags = requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE;
+    let dropped_flags = requested.flags & !DESCRIPTOR_HEAP_SHADER_VISIBLE;
+    eprintln!(
+        "D3D12-DESC heap request kind={} ({}) count={} flags={:#x} nodes={} shader_visible={} dropped_flags={dropped_flags:#x}",
+        requested.kind,
+        descriptor_kind_name(requested.kind),
+        requested.count,
+        requested.flags,
+        requested.nodes,
+        host_flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0
+    );
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateDescriptorHeap");
+        return E_NOTIMPL;
+    }
+    let host_desc = DescriptorHeapDesc {
+        kind: requested.kind,
+        count: requested.count,
+        flags: host_flags,
+        nodes: requested.nodes,
+    };
+    let create = unsafe { host_method::<HostCreateDescriptorHeap>(device.host, 14) };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device and its own descriptor-heap interface.
+    let hr = unsafe {
+        create(
+            device.host,
+            &host_desc,
+            &IID_ID3D12_DESCRIPTOR_HEAP,
+            &mut host,
+        )
+    };
+    if hr < 0 || host.is_null() {
+        eprintln!(
+            "D3D12-DESC heap create failed kind={} count={} hr={:#x}",
+            requested.kind, requested.count, hr as u32
+        );
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let get_cpu = unsafe { host_method::<HostHeapHandle>(host, 9) };
+    // SAFETY: a host descriptor heap.
+    let start = unsafe { get_cpu(host) };
+    let heap = Box::new(DescriptorHeapObject {
+        vtable: heap_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        desc: requested,
+        start,
+        host,
+        device: this,
+    });
+    let pointer = Box::into_raw(heap);
+    let total = DESCRIPTOR_HEAPS.fetch_add(1, Ordering::Relaxed) + 1;
+    // SAFETY: checked non-null.
+    unsafe { out.write(pointer as *mut c_void) };
+    eprintln!(
+        "D3D12-DESC heap created host={host:p} kind={} ({}) count={} flags={:#x} nodes={} shader_visible={} start={start:#x} heaps_total={total} copies=0",
+        requested.kind,
+        descriptor_kind_name(requested.kind),
+        requested.count,
+        requested.flags,
+        requested.nodes,
+        requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0
+    );
+    S_OK
+}
+
 // ---- console frame pacing -------------------------------------------------
 
 const FRAME_ORIGIN: u32 = 0;
@@ -2160,6 +2490,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[12] = create_command_list as *const () as usize;
         table[13] = check_feature_support as *const () as usize;
         table[14] = create_descriptor_heap as *const () as usize;
+        table[15] = get_descriptor_handle_increment_size as *const () as usize;
         table[16] = create_root_signature as *const () as usize;
         table[26] = get_custom_heap_properties as *const () as usize;
         table[27] = create_committed_resource as *const () as usize;
@@ -2172,6 +2503,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[79] = schedule_frame_event as *const () as usize;
         table[80] = wait_frame_event as *const () as usize;
         table[81] = get_frame_statistics as *const () as usize;
+        table[133] = create_placed_resource_x as *const () as usize;
         DeviceVTable(table)
     })
 }
@@ -2323,6 +2655,8 @@ mod tests {
         assert_eq!(std::mem::offset_of!(ListObject, put), 0x18);
         assert_eq!(std::mem::offset_of!(ListObject, desc), 0x960);
         assert_eq!(std::mem::offset_of!(ListObject, calls), 0x990);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapObject, desc), 0x10);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapObject, start), 0x20);
         assert_eq!(std::mem::size_of::<CustomHeapProperties>(), 20);
         assert_eq!(std::mem::size_of::<CommandQueueDesc>(), 16);
         assert_eq!(std::mem::size_of::<CommandQueueDescX>(), 16);
@@ -2515,6 +2849,41 @@ mod tests {
         );
         assert_eq!(FRAME_OFFSET_US[7].load(Ordering::Relaxed), 1234);
         FRAME_OFFSET_US[7].store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_console_heap_description_is_the_host_layout() {
+        assert_eq!(std::mem::size_of::<DescriptorHeapDesc>(), 16);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapDesc, kind), 0);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapDesc, count), 4);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapDesc, flags), 8);
+        assert_eq!(std::mem::offset_of!(DescriptorHeapDesc, nodes), 12);
+        assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
+        assert_eq!(descriptor_kind_name(1), "SAMPLER");
+        assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_instrument_increment_size_is_zero_not_a_stride() {
+        let device = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(get_descriptor_handle_increment_size(device, 0), 0);
+    }
+
+    #[test]
+    fn the_instrument_heap_creation_fails_by_name() {
+        let desc = DescriptorHeapDesc {
+            kind: 0,
+            count: 64,
+            flags: DESCRIPTOR_HEAP_SHADER_VISIBLE,
+            nodes: 1,
+        };
+        let mut heap: *mut c_void = std::ptr::null_mut();
+        let device = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(
+            create_descriptor_heap(device, &desc, std::ptr::null(), &mut heap),
+            E_NOTIMPL
+        );
+        assert!(heap.is_null());
     }
 
     #[test]
