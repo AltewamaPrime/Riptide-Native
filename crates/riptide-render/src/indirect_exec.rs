@@ -4,7 +4,7 @@
 //! host list reads the count/arguments from the buffers. A fake list captures the exact
 //! call for tests. Nothing here submits, records or touches a device.
 
-use crate::indirect::{IndirectError, Signature, decode};
+use crate::indirect::{IndirectError, IndirectRecord, Signature, decode};
 
 /// A byte range inside a host buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct IndirectCall<'a> {
     /// The D3D12 `MaxCommandCount`.
     pub max_count: u32,
     pub arguments: Buffer<'a>,
-    /// The count read from `count_buffer`, if present.
+    /// The count after the normal-path clamp, if a count buffer is present.
     pub count: Option<u32>,
     pub count_buffer: Option<Buffer<'a>>,
 }
@@ -48,6 +48,8 @@ pub enum ExecuteError<E: std::error::Error> {
     CountTruncated { offset: u64, have: usize },
     #[error("count {count} exceeds MaxCommandCount {max}")]
     CountAboveMax { count: u32, max: u32 },
+    #[error("CPU count {contents} does not match the count buffer value {buffer}")]
+    CountValueMismatch { buffer: u32, contents: u32 },
     #[error("host ExecuteIndirect failed: {0}")]
     Host(#[source] E),
 }
@@ -55,8 +57,8 @@ pub enum ExecuteError<E: std::error::Error> {
 /// Validate the signature, offsets, buffers and count, then call `host` once.
 ///
 /// A missing count buffer uses `max_count` as the command count. A count buffer is read
-/// little-endian and must not exceed `max_count`. The argument records are decoded to
-/// prove the required span fits; any failure makes no host call.
+/// little-endian and clamped to `max_count`, matching D3D12. The argument records are
+/// decoded to prove the required span fits; any failure makes no host call.
 pub fn execute_indirect<H: HostList>(
     host: &mut H,
     signature: Signature,
@@ -76,31 +78,9 @@ pub fn execute_indirect<H: HostList>(
 
     let (count, count_buffer) = match count_buffer {
         Some(buffer) => {
-            if !buffer.offset.is_multiple_of(4) {
-                return Err(ExecuteError::CountMisaligned {
-                    offset: buffer.offset,
-                });
-            }
-            let end = buffer
-                .offset
-                .checked_add(4)
-                .filter(|&end| end <= buffer.bytes.len() as u64)
-                .ok_or(ExecuteError::CountTruncated {
-                    offset: buffer.offset,
-                    have: buffer.bytes.len(),
-                })?;
-            let count = u32::from_le_bytes(
-                buffer.bytes[buffer.offset as usize..end as usize]
-                    .try_into()
-                    .expect("the four-byte count range was checked"),
-            );
-            if count > max_count {
-                return Err(ExecuteError::CountAboveMax {
-                    count,
-                    max: max_count,
-                });
-            }
-            (Some(count), Some(buffer))
+            let count = read_count::<H::Error>(buffer)?;
+            // D3D12 clamps the count to MaxCommandCount; keep that on the normal path.
+            (Some(count.min(max_count)), Some(buffer))
         }
         None => (None, None),
     };
@@ -124,4 +104,87 @@ pub fn execute_indirect<H: HostList>(
         count_buffer,
     })
     .map_err(ExecuteError::Host)
+}
+
+/// Strict opt-in path for callers that hold the CPU contents.
+///
+/// `args_bytes` is decoded at `call.arguments.offset`; the returned records are the
+/// commands the count selects. `count_value` defaults to `max_count`; a value above
+/// `max_count` is a named error and makes no host call. On success the same host call
+/// as [`execute_indirect`] is made with the count carried in the call. The normal path
+/// still clamps, matching D3D12.
+pub fn execute_indirect_with_contents<H: HostList>(
+    host: &mut H,
+    call: IndirectCall<'_>,
+    args_bytes: &[u8],
+    count_value: Option<u32>,
+) -> Result<Vec<IndirectRecord>, ExecuteError<H::Error>> {
+    if call.max_count == 0 {
+        return Err(ExecuteError::MaxCountZero);
+    }
+    if call.arguments.offset > call.arguments.bytes.len() as u64 {
+        return Err(ExecuteError::ArgumentOffsetPastEnd {
+            offset: call.arguments.offset,
+            have: call.arguments.bytes.len(),
+        });
+    }
+    if call.arguments.offset > args_bytes.len() as u64 {
+        return Err(ExecuteError::ArgumentOffsetPastEnd {
+            offset: call.arguments.offset,
+            have: args_bytes.len(),
+        });
+    }
+    let buffer_count = call
+        .count_buffer
+        .map(|buffer| read_count::<H::Error>(buffer))
+        .transpose()?;
+    let count = match (count_value, buffer_count) {
+        (Some(contents), Some(buffer)) if contents != buffer => {
+            return Err(ExecuteError::CountValueMismatch { buffer, contents });
+        }
+        (Some(contents), _) => contents,
+        (None, Some(buffer)) => buffer,
+        (None, None) => call.max_count,
+    };
+    if count > call.max_count {
+        return Err(ExecuteError::CountAboveMax {
+            count,
+            max: call.max_count,
+        });
+    }
+    let records = decode(
+        call.signature,
+        args_bytes,
+        call.arguments.offset,
+        call.max_count,
+        Some(count),
+        call.count_buffer.map(|buffer| buffer.offset),
+    )?;
+    let call = IndirectCall {
+        count: Some(count),
+        ..call
+    };
+    host.execute_indirect(&call).map_err(ExecuteError::Host)?;
+    Ok(records)
+}
+
+fn read_count<E: std::error::Error>(buffer: Buffer<'_>) -> Result<u32, ExecuteError<E>> {
+    if !buffer.offset.is_multiple_of(4) {
+        return Err(ExecuteError::CountMisaligned {
+            offset: buffer.offset,
+        });
+    }
+    let end = buffer
+        .offset
+        .checked_add(4)
+        .filter(|&end| end <= buffer.bytes.len() as u64)
+        .ok_or(ExecuteError::CountTruncated {
+            offset: buffer.offset,
+            have: buffer.bytes.len(),
+        })?;
+    Ok(u32::from_le_bytes(
+        buffer.bytes[buffer.offset as usize..end as usize]
+            .try_into()
+            .expect("the four-byte count range was checked"),
+    ))
 }

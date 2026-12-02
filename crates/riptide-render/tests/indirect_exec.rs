@@ -2,7 +2,7 @@ use std::convert::Infallible;
 
 use riptide_render::indirect::{ArgumentKind, IndirectError, Signature};
 use riptide_render::indirect_exec::{
-    Buffer, ExecuteError, HostList, IndirectCall, execute_indirect,
+    Buffer, ExecuteError, HostList, IndirectCall, execute_indirect, execute_indirect_with_contents,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -223,26 +223,6 @@ fn validation_errors_make_no_host_call() {
         ExecuteError::Indirect(IndirectError::Misaligned { .. })
     ));
 
-    let count_bytes = 5u32.to_le_bytes();
-    let err = execute_indirect(
-        &mut host,
-        sig,
-        2,
-        Buffer {
-            bytes: &args,
-            offset: 0,
-        },
-        Some(Buffer {
-            bytes: &count_bytes,
-            offset: 0,
-        }),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        err,
-        ExecuteError::CountAboveMax { count: 5, max: 2 }
-    ));
-
     let err = execute_indirect(
         &mut host,
         sig,
@@ -295,6 +275,185 @@ fn validation_errors_make_no_host_call() {
         ExecuteError::Indirect(IndirectError::StrideTooSmall { .. })
     ));
 
+    assert!(host.calls.is_empty());
+}
+
+#[test]
+fn normal_path_clamps_count_above_max() {
+    let args = vec![0u8; 32];
+    let count_bytes = 5u32.to_le_bytes();
+    let mut host = FakeList::default();
+    execute_indirect(
+        &mut host,
+        signature(ArgumentKind::Draw, 16),
+        2,
+        Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        Some(Buffer {
+            bytes: &count_bytes,
+            offset: 0,
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(host.calls.len(), 1);
+    assert_eq!(host.calls[0].count, Some(2));
+}
+
+#[test]
+fn strict_contents_return_the_decoded_records() {
+    let count_bytes = 1u32.to_le_bytes();
+    let mut host = FakeList::default();
+
+    let mut draw = vec![0u8; 16];
+    for (index, value) in [1u32, 2, 3, 4].into_iter().enumerate() {
+        draw[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::Draw, 16),
+        max_count: 1,
+        arguments: Buffer {
+            bytes: &draw,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: Some(Buffer {
+            bytes: &count_bytes,
+            offset: 0,
+        }),
+    };
+    let records = execute_indirect_with_contents(&mut host, call, &draw, Some(1)).unwrap();
+    assert_eq!(
+        records,
+        [riptide_render::indirect::IndirectRecord::Draw {
+            vertex_count_per_instance: 1,
+            instance_count: 2,
+            start_vertex_location: 3,
+            start_instance_location: 4,
+        }]
+    );
+
+    let mut indexed = vec![0u8; 20];
+    for (index, value) in [5u32, 6, 7].into_iter().enumerate() {
+        indexed[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    indexed[12..16].copy_from_slice(&(-2i32).to_le_bytes());
+    indexed[16..20].copy_from_slice(&8u32.to_le_bytes());
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::DrawIndexed, 20),
+        max_count: 1,
+        arguments: Buffer {
+            bytes: &indexed,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: Some(Buffer {
+            bytes: &count_bytes,
+            offset: 0,
+        }),
+    };
+    let records = execute_indirect_with_contents(&mut host, call, &indexed, Some(1)).unwrap();
+    assert_eq!(
+        records,
+        [riptide_render::indirect::IndirectRecord::DrawIndexed {
+            index_count_per_instance: 5,
+            instance_count: 6,
+            start_index_location: 7,
+            base_vertex_location: -2,
+            start_instance_location: 8,
+        }]
+    );
+
+    for kind in [ArgumentKind::Dispatch, ArgumentKind::DispatchMesh] {
+        let mut bytes = vec![0u8; 12];
+        for (index, value) in [9u32, 10, 11].into_iter().enumerate() {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let call = IndirectCall {
+            signature: signature(kind, 12),
+            max_count: 1,
+            arguments: Buffer {
+                bytes: &bytes,
+                offset: 0,
+            },
+            count: None,
+            count_buffer: Some(Buffer {
+                bytes: &count_bytes,
+                offset: 0,
+            }),
+        };
+        let records = execute_indirect_with_contents(&mut host, call, &bytes, Some(1)).unwrap();
+        assert_eq!(records.len(), 1);
+        match records[0] {
+            riptide_render::indirect::IndirectRecord::Dispatch {
+                thread_group_count_x: 9,
+                thread_group_count_y: 10,
+                thread_group_count_z: 11,
+            }
+            | riptide_render::indirect::IndirectRecord::DispatchMesh {
+                thread_group_count_x: 9,
+                thread_group_count_y: 10,
+                thread_group_count_z: 11,
+            } => {}
+            other => panic!("unexpected record: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn strict_contents_reject_count_above_max_without_a_host_call() {
+    let args = vec![0u8; 16];
+    let count_bytes = 5u32.to_le_bytes();
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::Draw, 16),
+        max_count: 2,
+        arguments: Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: Some(Buffer {
+            bytes: &count_bytes,
+            offset: 0,
+        }),
+    };
+    let mut host = FakeList::default();
+    let err = execute_indirect_with_contents(&mut host, call, &args, Some(5)).unwrap_err();
+    assert!(matches!(
+        err,
+        ExecuteError::CountAboveMax { count: 5, max: 2 }
+    ));
+    assert!(host.calls.is_empty());
+}
+
+#[test]
+fn strict_contents_reject_a_cpu_count_that_disagrees_with_the_buffer() {
+    let args = vec![0u8; 16];
+    let count_bytes = 2u32.to_le_bytes();
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::Draw, 16),
+        max_count: 4,
+        arguments: Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: Some(Buffer {
+            bytes: &count_bytes,
+            offset: 0,
+        }),
+    };
+    let mut host = FakeList::default();
+    let err = execute_indirect_with_contents(&mut host, call, &args, Some(3)).unwrap_err();
+    assert!(matches!(
+        err,
+        ExecuteError::CountValueMismatch {
+            buffer: 2,
+            contents: 3
+        }
+    ));
     assert!(host.calls.is_empty());
 }
 
