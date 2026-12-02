@@ -59,6 +59,13 @@ arguments `1, 2, 3`, then returns the result of `[rax+0x40]`. The assert tests t
 routine's low byte. This is a device/heap initialisation path, not a descriptor byte or
 format comparison.
 
+The one-shot probes identify the callee: the vtable is **our `device_vtable()`**. Slot
+26 is our `get_custom_heap_properties` (console ABI `out, this, nodes, kind`; kinds 1/2/3
+return the out pointer), and slot 8 is our `create_command_queue`, which returns
+`S_OK=0`. The caller's `test al, al` sees 0; the function's `jns` treats that as success
+and tail-jumps to `0x24787d1`, whose continuation returns 0. The false is in our device
+behaviour/continuation, not in a host-object or descriptor-format check.
+
 ## Decision
 
 1. **The shadow holds host-format descriptors.** A view creation that needs the runtime
@@ -88,10 +95,11 @@ format comparison.
   initialiser (device/heap construction) and its direct calls bypass the HLE. Revisit the
   shadow contract only if that routine is shown to read descriptor bytes or format fields;
   the assert site itself does not.
-- The creation-time host call is **not stable enough to call settled**: runs 49 and 50 hit
-  a first-chance write AV in `D3D12Core+0x22e00` at the placed-SRV host call; run 51
-  completed it. This is a separate risk to the creation path, not evidence for console
-  format.
+- The creation-time host call is **not named**: runs 49/50 hit a first-chance write AV in
+  `D3D12Core+0x22e00` at the placed-SRV call, but **0 of 40** current runs hit it. Both
+  prior dumps target the same fixed `run.exe+0xa6303`, not the shadow or host handle; the
+  prime shadow-handle hypothesis is unsupported. The instrumentation may mask the fault.
+  The bind copy stays gated until the creation path is deterministic and named.
 - A bind that reads a zeroed `DESC-NULL-WRITTEN` slot and complains is the named revisit
   point for the null encoding.
 

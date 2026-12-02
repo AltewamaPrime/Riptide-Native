@@ -1360,3 +1360,27 @@ console format.
 
 Tests: 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018.
+
+
+## 2026-12-02 - Creation determinism: 0/40 AV, and the initialiser calls our device
+
+Forty bounded real-device runs with the current instrumentation produced **0 AVs** and
+40 asserts. The earlier runs 49/50 AVs are not reproducing. Both prior dumps resolve the
+first-chance destination to the **same fixed `run.exe+0xa6303`**, not the shadow start or
+the host heap start, so the prime "shadow handle reached the host" hypothesis is not
+supported. The ten placed calls recorded distinct host handles and live
+`ResourceObject`s. The AV is not named, and the instrumentation may be masking it; no
+fix is claimed.
+
+One-shot probes at `sub_2478440`'s return addresses (opt-in,
+`RIPTIDE_TRACE_PROBES=1`) name the assert's callee: the vtable is **our
+`device_vtable()`**, not a host object. Slot 26 is `get_custom_heap_properties`
+(`out, this, nodes, kind`; kinds 1/2/3 return the out pointer), and slot 8 is
+`create_command_queue`, which returns `S_OK=0`. The initialiser's `jns` treats 0 as
+success and tail-jumps to `0x24787d1`; that continuation returns 0 and the caller's
+`test al,al` asserts. The false is in our device behaviour/continuation, not the shadow
+content.
+
+The bind copy remains blocked: 0 draws, 0 executed binds, 0 descriptors copied at bind.
+Tests 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.

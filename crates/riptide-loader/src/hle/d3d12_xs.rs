@@ -255,6 +255,48 @@ struct LastView {
 static LAST_VIEW: Mutex<Option<LastView>> = Mutex::new(None);
 static NULL_DESCRIPTORS: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Copy)]
+struct LastPlaced {
+    label: &'static str,
+    address: u64,
+    resource: u64,
+    resource_host: u64,
+    handle: u64,
+    host_handle: u64,
+    record: HeapRecord,
+    resource_words: [u32; 14],
+    view_words: [u32; 16],
+}
+
+static LAST_PLACED: Mutex<Option<LastPlaced>> = Mutex::new(None);
+
+#[allow(clippy::too_many_arguments)]
+fn note_placed(
+    label: &'static str,
+    address: u64,
+    resource: u64,
+    resource_host: u64,
+    handle: u64,
+    host_handle: u64,
+    record: HeapRecord,
+    resource_words: [u32; 14],
+    view_words: [u32; 16],
+) {
+    *LAST_PLACED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(LastPlaced {
+        label,
+        address,
+        resource,
+        resource_host,
+        handle,
+        host_handle,
+        record,
+        resource_words,
+        view_words,
+    });
+}
+
 fn note_view(label: &'static str, handle: u64, host_handle: u64, record: HeapRecord) {
     *LAST_VIEW.lock().unwrap_or_else(|error| error.into_inner()) = Some(LastView {
         label,
@@ -284,6 +326,16 @@ pub fn dump_behavior() {
         "BEHAVIOR null_descriptors={}",
         NULL_DESCRIPTORS.load(Ordering::Relaxed)
     );
+    eprintln!(
+        "BEHAVIOR vtable device={:p} heap={:p} resource={:p} list={:p} queue={:p} fence={:p} allocator={:p}",
+        device_vtable().0.as_ptr(),
+        heap_vtable().0.as_ptr(),
+        resource_vtable().0.as_ptr(),
+        list_vtable().0.as_ptr(),
+        queue_vtable().0.as_ptr(),
+        fence_vtable().0.as_ptr(),
+        allocator_vtable().0.as_ptr()
+    );
     if let Ok(view) = LAST_VIEW.try_lock() {
         if let Some(view) = *view {
             let record = view.record;
@@ -310,6 +362,49 @@ pub fn dump_behavior() {
             }
         } else {
             eprintln!("BEHAVIOR last_view none");
+        }
+    }
+    if let Ok(placed) = LAST_PLACED.try_lock() {
+        if let Some(placed) = *placed {
+            let record = placed.record;
+            eprintln!(
+                "BEHAVIOR last_placed label={} address={:#x} resource={:#x} resource_host={:#x} handle={:#x} host_handle={:#x} shadow_start={:#x} host_start={:#x} shadow_slots={} host_slots={} stride={} view0={:#x} view1={:#x} view2={:#x} view10={:#x} view11={:#x} res0={:#x} res4={:#x} res5={:#x} res12={:#x}",
+                placed.label,
+                placed.address,
+                placed.resource,
+                placed.resource_host,
+                placed.handle,
+                placed.host_handle,
+                record.start,
+                record.host_start,
+                record.shadow_count,
+                record.host_count,
+                record.stride,
+                placed.view_words[0],
+                placed.view_words[1],
+                placed.view_words[2],
+                placed.view_words[10],
+                placed.view_words[11],
+                placed.resource_words[0],
+                placed.resource_words[4],
+                placed.resource_words[5],
+                placed.resource_words[12],
+            );
+            if placed.resource != 0 {
+                let resource = placed.resource as *const ResourceObject;
+                // SAFETY: the registry-owned resource was live when the view was recorded.
+                let object = unsafe { &*resource };
+                eprintln!(
+                    "BEHAVIOR last_placed object title_address={:#x} host={:#x} dimension={} width={} flags={:#x}",
+                    object.title_address,
+                    object.host as usize,
+                    object.desc.dimension,
+                    object.desc.width,
+                    object.desc.flags,
+                );
+            }
+        } else {
+            eprintln!("BEHAVIOR last_placed none");
         }
     }
     if let Ok(registry) = HEAP_REGISTRY
@@ -977,6 +1072,31 @@ fn create_placed_view_impl(
         return E_INVALIDARG as u32 as u64;
     };
     note_view(label, handle, host_handle, record);
+    note_placed(
+        label,
+        address,
+        resource as usize as u64,
+        object.host as usize as u64,
+        handle,
+        host_handle,
+        record,
+        resource_words,
+        view_words,
+    );
+    if std::env::var_os("RIPTIDE_VIEW_LOG").is_none_or(|value| value != "0") {
+        eprintln!(
+            "D3D12-VIEW {label} call address={address:#x} handle={handle:#x} host_handle={host_handle:#x} host_start={:#x} shadow_start={:#x} host_slots={} resource={resource:p} resource_host={:#x}",
+            record.host_start, record.start, record.host_count, object.host as usize
+        );
+    }
+    record_call(
+        label,
+        i64::MAX,
+        format!(
+            "start address={address:#x} handle={handle:#x} host_handle={host_handle:#x} resource={:#x} resource_host={:#x}",
+            resource as usize, object.host as usize
+        ),
+    );
     let host_desc = view_words.as_ptr() as *const c_void;
     if unordered {
         let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
