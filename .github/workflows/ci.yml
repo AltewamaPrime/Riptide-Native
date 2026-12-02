@@ -70,7 +70,7 @@ jobs:
         run: python3 tools/progress.test.py
 
       - name: Check README progress
-        run: python3 tools/progress.py --check --snapshot-date "$(git log -1 --format=%cs -- docs/STATUS.md)"
+        run: python3 tools/progress.py --check --snapshot-date "$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)"
 
       - name: Check the visual-regression list
         run: python3 tools/visual-regressions.py

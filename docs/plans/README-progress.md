@@ -83,7 +83,7 @@ N6 = "not-started"
 
 The block is part of the status update, not the README. The snapshot date is not in the
 block; the workflow passes the date of the last commit touching `docs/STATUS.md`
-(`git log -1 --format=%cs -- docs/STATUS.md`), and a local run without it falls back to
+(`git log -1 --format=%ct -- docs/STATUS.md`, converted with `date -u` to `YYYY-MM-DD`), and a local run without it falls back to
 today. This keeps `--check` deterministic. The generator validates every
 milestone is present, every state is one of the three, the evidence link exists, and
 the counters are integers or explicitly `"not measured"`. Missing or unparsable data

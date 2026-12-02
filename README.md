@@ -19,7 +19,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 53; draws: 0; presents: 0; tests: not measured. Snapshot: 2026-12-03.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 53; draws: 0; presents: 0; tests: not measured. Snapshot: 2026-12-02.
 <!-- progress:end -->
 
 This is **not** a fork of the Riptide translator. It is the successor project the

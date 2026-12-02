@@ -25,7 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 tools/dashboard.py --readme README.md
-          SNAPSHOT_DATE=$(git log -1 --format=%cs -- docs/STATUS.md)
+          SNAPSHOT_DATE=$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)
           python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
 
       - name: Commit if changed
