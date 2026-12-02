@@ -35,6 +35,10 @@ struct Watch {
     len: AtomicU64,
     original: AtomicU32,
     kind: AtomicU8,
+    stride: AtomicU64,
+    max_write: AtomicU64,
+    first_write: AtomicU64,
+    first_rip: AtomicU64,
     active: AtomicBool,
     read_pages: AtomicU64,
     write_pages: AtomicU64,
@@ -48,6 +52,10 @@ impl Watch {
             len: AtomicU64::new(0),
             original: AtomicU32::new(0),
             kind: AtomicU8::new(0),
+            stride: AtomicU64::new(0),
+            max_write: AtomicU64::new(0),
+            first_write: AtomicU64::new(u64::MAX),
+            first_rip: AtomicU64::new(0),
             active: AtomicBool::new(false),
             read_pages: AtomicU64::new(0),
             write_pages: AtomicU64::new(0),
@@ -61,6 +69,13 @@ static SETUP: Mutex<()> = Mutex::new(());
 static PENDING: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 static INSTALL: Once = Once::new();
 static REPORTER: Once = Once::new();
+
+/// The descriptor heap's logical range on the title side. Only the part that
+/// starts at the placement and belongs to its allocation is backed; an access
+/// violation in the rest is the title crossing that boundary, not a resource.
+static DESC_LOGICAL_BASE: AtomicU64 = AtomicU64::new(0);
+static DESC_LOGICAL_END: AtomicU64 = AtomicU64::new(0);
+static DESC_AV_LOGGED: AtomicBool = AtomicBool::new(false);
 
 static UPLOADS: AtomicU64 = AtomicU64::new(0);
 static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -95,17 +110,27 @@ fn protect(address: u64, len: u64, protection: u32) -> bool {
 /// a resource. Returns false when no page could be guarded; the resource is
 /// still real and the caller logs the unavailable watch.
 pub fn watch(address: u64, len: u64) -> bool {
-    watch_kind(address, len, 0)
+    watch_kind(address, len, 0, 0)
+}
+
+/// Watch a descriptor shadow: the same first-touch pages, but record the
+/// highest byte written and print `DESC-INDEX-MAX` (kind 2). `logical_len` is
+/// the heap size the title asked for; `len` is only the part the placement
+/// actually owns. A write between the two is reported as `DESC-SHADOW-AV`.
+pub fn watch_descriptors(address: u64, len: u64, stride: u64, logical_len: u64) -> bool {
+    DESC_LOGICAL_BASE.store(address & !(PAGE - 1), Ordering::Release);
+    DESC_LOGICAL_END.store(address.saturating_add(logical_len), Ordering::Release);
+    watch_kind(address, len, 2, stride)
 }
 
 /// Observe a descriptor heap's tail (the slots past the host cap). It uses the
 /// same guard machinery; the line reports `tail_read_pages` / `tail_write_pages`
 /// separately from the resource watch.
 pub fn watch_tail(address: u64, len: u64) -> bool {
-    watch_kind(address, len, 1)
+    watch_kind(address, len, 1, 0)
 }
 
-fn watch_kind(address: u64, len: u64, kind: u8) -> bool {
+fn watch_kind(address: u64, len: u64, kind: u8, stride: u64) -> bool {
     if address == 0 || len == 0 {
         return false;
     }
@@ -139,6 +164,10 @@ fn watch_kind(address: u64, len: u64, kind: u8) -> bool {
     slot.len.store(end - base, Ordering::Release);
     slot.original.store(original, Ordering::Release);
     slot.kind.store(kind, Ordering::Release);
+    slot.stride.store(stride, Ordering::Release);
+    slot.max_write.store(0, Ordering::Relaxed);
+    slot.first_write.store(u64::MAX, Ordering::Relaxed);
+    slot.first_rip.store(0, Ordering::Relaxed);
     slot.read_pages.store(0, Ordering::Relaxed);
     slot.write_pages.store(0, Ordering::Relaxed);
     slot.failures.store(0, Ordering::Relaxed);
@@ -181,17 +210,28 @@ pub fn watch_or_pend(address: u64, len: u64) -> bool {
     false
 }
 
-/// Called after `MapViewOfFile3` replaced a placeholder. Retries every pending
-/// watch; the last mapping of a range makes the whole range guardable.
-pub fn on_mapped(_address: u64, _len: u64) {
-    let pending: Vec<(u64, u64)> = {
+/// Called after `MapViewOfFile3` replaced a placeholder. Retries only pending
+/// watches that overlap the range now backed; retrying an unrelated range
+/// would guard another allocation (the 174 MiB resource once sat inside the
+/// descriptor heap's logical tail).
+pub fn on_mapped(address: u64, len: u64) {
+    let end = address.saturating_add(len);
+    let retry: Vec<(u64, u64)> = {
         let mut pending = PENDING.lock().unwrap_or_else(|error| error.into_inner());
-        std::mem::take(&mut *pending)
+        let mut retry = Vec::new();
+        pending.retain(|&(at, pending_len)| {
+            let pending_end = at.saturating_add(pending_len);
+            let overlaps = at < end && address < pending_end;
+            if overlaps {
+                retry.push((at, pending_len));
+                false
+            } else {
+                true
+            }
+        });
+        retry
     };
-    if pending.is_empty() {
-        return;
-    }
-    for (address, len) in pending {
+    for (address, len) in retry {
         if !watch(address, len) {
             PENDING
                 .lock()
@@ -361,11 +401,12 @@ unsafe extern "system" fn guard_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     // SAFETY: the exception record is valid for the duration of the handler.
-    let (code, write, at) = unsafe {
+    let (code, write, at, rip) = unsafe {
         (
             (*record).ExceptionCode,
             (*record).ExceptionInformation[0] == 1,
             (*record).ExceptionInformation[1] as u64,
+            (*record).ExceptionAddress as u64,
         )
     };
     if code == STATUS_GUARD_PAGE_VIOLATION {
@@ -381,6 +422,16 @@ unsafe extern "system" fn guard_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             let page = at & !(PAGE - 1);
             let protection = if write {
                 slot.write_pages.fetch_add(1, Ordering::Relaxed);
+                slot.max_write.fetch_max(at, Ordering::Relaxed);
+                let _ = slot.first_write.compare_exchange(
+                    u64::MAX,
+                    at,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+                let _ =
+                    slot.first_rip
+                        .compare_exchange(0, rip, Ordering::Relaxed, Ordering::Relaxed);
                 PAGE_READWRITE
             } else {
                 slot.read_pages.fetch_add(1, Ordering::Relaxed);
@@ -417,6 +468,45 @@ unsafe extern "system" fn guard_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             }
             slot.failures.fetch_add(1, Ordering::Relaxed);
             return EXCEPTION_CONTINUE_SEARCH;
+        }
+    }
+    // A write in the heap's logical range but past the backed part is the
+    // title crossing the placement boundary. The violation is real and stays
+    // real; the line names the index so the slot model can be sized from it.
+    if code == STATUS_ACCESS_VIOLATION && write {
+        let logical_base = DESC_LOGICAL_BASE.load(Ordering::Acquire);
+        let logical_end = DESC_LOGICAL_END.load(Ordering::Acquire);
+        if logical_base != 0 && at >= logical_base && at < logical_end {
+            let backed_end = WATCHES
+                .iter()
+                .filter(|slot| {
+                    slot.active.load(Ordering::Acquire)
+                        && slot.kind.load(Ordering::Acquire) == 2
+                        && slot.base.load(Ordering::Acquire) == logical_base
+                })
+                .map(|slot| {
+                    slot.base
+                        .load(Ordering::Acquire)
+                        .saturating_add(slot.len.load(Ordering::Acquire))
+                })
+                .max()
+                .unwrap_or(logical_base);
+            if at >= backed_end && !DESC_AV_LOGGED.swap(true, Ordering::Relaxed) {
+                let stride = WATCHES
+                    .iter()
+                    .find(|slot| {
+                        slot.active.load(Ordering::Acquire)
+                            && slot.kind.load(Ordering::Acquire) == 2
+                            && slot.base.load(Ordering::Acquire) == logical_base
+                    })
+                    .map(|slot| slot.stride.load(Ordering::Acquire))
+                    .unwrap_or(32)
+                    .max(1);
+                eprintln!(
+                    "DESC-SHADOW-AV address={at:#x} index={} base={logical_base:#x} backed_end={backed_end:#x} logical_end={logical_end:#x} rip={rip:#x}",
+                    (at - logical_base) / stride
+                );
+            }
         }
     }
     EXCEPTION_CONTINUE_SEARCH
@@ -493,6 +583,70 @@ pub fn log_line(context: &str) {
     let copyback_bytes = COPYBACK_BYTES.load(Ordering::Relaxed);
     let maps = MAPS.load(Ordering::Relaxed);
     let gpu_writes = GPU_WRITES.load(Ordering::Relaxed);
+    for slot in &WATCHES {
+        if slot.active.load(Ordering::Acquire) && slot.kind.load(Ordering::Acquire) == 2 {
+            let base = slot.base.load(Ordering::Acquire);
+            let len = slot.len.load(Ordering::Acquire);
+            let stride = slot.stride.load(Ordering::Acquire).max(1);
+            let first_write = slot.first_write.load(Ordering::Relaxed);
+            let first_rip = slot.first_rip.load(Ordering::Relaxed);
+            let max = slot.max_write.load(Ordering::Relaxed);
+            // The page guard reports the first touch of each page, not the
+            // highest descriptor in it. Scan the whole backed shadow once per
+            // report: descriptors are non-zero, empty slots are zero.
+            let mut nonzero = 0u64;
+            let mut first_index = None;
+            let mut last_index = None;
+            let mut first_samples: Vec<(u64, String)> = Vec::new();
+            let mut last_samples: Vec<(u64, String)> = Vec::new();
+            let sample = |off: u64| -> String {
+                let mut text = String::with_capacity(stride as usize * 2);
+                for k in 0..stride {
+                    // SAFETY: `off` is inside the committed shadow.
+                    let byte = unsafe { ((base + off + k) as *const u8).read_volatile() };
+                    text.push_str(&format!("{byte:02x}"));
+                }
+                text
+            };
+            let mut off = 0u64;
+            while off + stride <= len {
+                let mut any = false;
+                let mut k = 0u64;
+                while k < stride {
+                    // SAFETY: as above; volatile so a concurrent title write is
+                    // not optimized away.
+                    let word = unsafe { ((base + off + k) as *const u64).read_volatile() };
+                    if word != 0 {
+                        any = true;
+                        break;
+                    }
+                    k += 8;
+                }
+                if any {
+                    let index = off / stride;
+                    nonzero += 1;
+                    first_index.get_or_insert(index);
+                    last_index = Some(index);
+                    if first_samples.len() < 2 {
+                        first_samples.push((index, sample(off)));
+                    }
+                    last_samples.push((index, sample(off)));
+                    if last_samples.len() > 2 {
+                        last_samples.remove(0);
+                    }
+                }
+                off += stride;
+            }
+            eprintln!(
+                "DESC-INDEX-MAX index={} nonzero={nonzero} stride={stride} base={base:#x} backed_end={:#x} watched_bytes={len} first_write={first_write:#x} first_rip={first_rip:#x} max_address={max:#x}",
+                last_index.unwrap_or(0),
+                base.saturating_add(len)
+            );
+            for (index, bytes) in first_samples.into_iter().chain(last_samples) {
+                eprintln!("DESC-SAMPLE index={index} bytes={bytes}");
+            }
+        }
+    }
     let reason = if copybacks > 0 {
         "cpu-read-observed"
     } else if reads > 0 {

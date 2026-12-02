@@ -1200,3 +1200,41 @@ open question; the cheap next probe is 1 MiB/2 MiB placeholder views.
 
 Stream counts: `lists=581 calls=591 draws=0 dispatches=0 copies=0`. Tests: 75, clippy
 clean. `docs/REQUESTS.md` has the virtual-heap decision block.
+
+
+## 2026-12-02 - Run 34: the placement shadow is 10 MiB, the max descriptor index is 327,679
+
+**The logical size was not the reservation.** The heap asks for 1,245,184 slots
+(39,845,888 bytes), but the title's own `XMemVirtualAlloc` for the CPU placement is
+**10,485,760 bytes** (`DESC-HEAP-RESERVE ... record=Some(Reservation { size: 10485760,
+placeholder: false })`). The `placement.size` field is the logical shader-visible heap.
+Run 34's `commit_range` now walks the placement while `AllocationBase` stays equal to the
+placement and stops at the next allocation (`0x20eb0000`, `MEM_RESERVE`); the 174 MiB
+resource starts one MiB later at `0x20fb0000`. The earlier count had treated the foreign
+regions as committed and would have armed guards on the resource.
+
+**The title writes the whole shadow.** `DESC-INDEX-MAX index=327679 nonzero=327680
+stride=32 base=0x204b0000 backed_end=0x20eb0000 watched_bytes=10485760
+first_write=0x204b0000 first_rip=0x7ff8cf0fe3b1`. All 2,560 pages (10,485,760 bytes) were
+written; the first write is at `game_scarlett_master.exe+0x555e3b1`, the same routine run
+25 saw. The samples are a free list, not live descriptors: slot 0 = 1, slot 1 = 2, ...,
+slot 327,678 = 327,679, last slot = `0xFFFFFFFF`. The free list covers exactly the 327,680
+slots the 10 MiB shadow can hold.
+
+**No tail and no boundary crossing.** The logical tail at `0x22334800` is unbacked
+(`DESC-HEAP-TAIL unbacked`, `tail_write_pages=0`), and there is no `DESC-SHADOW-AV`; the
+title did not write at `0x20eb0000` in this run. The stream still has no
+`ExecuteCommandLists` (`lists=581 calls=591 draws=0 dispatches=0 copies=0`).
+
+**Decision.** `327,679 < 1,000,000`: identity slots + copy-on-bind. The host heap stays
+1,000,000 slots; a bind copies only the named range from the shadow to the host heap at
+the same index. The title can name at most its 327,680 shadow slots; indices above that
+are outside its allocation, not a virtual tail to build. ADR 0017 is accepted with run 34
+as its measurement.
+
+**The crash is not the backing.** Runs 29-32 (no backing) and runs 33-34 (backed) all end
+in the same title dump and the loader's breakpoint at `+0xcc2834`, before execution. The
+next wall is still the title's initialisation, not the descriptor writes.
+
+Tests: 76 (75 at run time; one commit_range test added after), clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`.

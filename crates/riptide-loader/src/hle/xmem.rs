@@ -47,7 +47,15 @@ static SPACE: OnceLock<Mutex<AddressSpace>> = OnceLock::new();
 static PHYSICAL: OnceLock<Mutex<Physical>> = OnceLock::new();
 /// Base -> size of every reservation this layer made, so `XMemFree*` can
 /// release the model without asking Windows first.
-static RESERVATIONS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
+/// A reservation this layer made, with the fact `VirtualQuery` does not report:
+/// whether the host range is a placeholder (`MEM_RESERVE_PLACEHOLDER`).
+#[derive(Clone, Copy, Debug)]
+struct Reservation {
+    size: usize,
+    placeholder: bool,
+}
+
+static RESERVATIONS: OnceLock<Mutex<HashMap<usize, Reservation>>> = OnceLock::new();
 
 struct Section {
     handle: HANDLE,
@@ -94,7 +102,7 @@ pub fn query_page(address: u64) -> riptide_mem::PageState {
     space().query(address)
 }
 
-fn reservations() -> std::sync::MutexGuard<'static, HashMap<usize, usize>> {
+fn reservations() -> std::sync::MutexGuard<'static, HashMap<usize, Reservation>> {
     RESERVATIONS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -110,7 +118,7 @@ pub fn set_main_base(base: usize) {
 /// Records a reservation. Overlap is not an error here: the title may call
 /// `XMemVirtualAlloc` again over a range it already reserved (a placeholder
 /// replacement), and the model keeps the first reservation.
-fn model_reserve(start: usize, size: usize) -> bool {
+fn model_reserve(start: usize, size: usize, placeholder: bool) -> bool {
     let end = start.saturating_add(size);
     if end > MAX_ADDRESS as usize || size == 0 {
         return false;
@@ -118,7 +126,7 @@ fn model_reserve(start: usize, size: usize) -> bool {
     let mut space = space();
     do_reserve(&mut space, start as u64..end as u64);
     drop(space);
-    reservations().insert(start, size);
+    reservations().insert(start, Reservation { size, placeholder });
     true
 }
 
@@ -223,6 +231,9 @@ extern "system" fn xmem_virtual_alloc(
     let placeholder = kind & PAGES_64K == PAGES_64K && kind & MEM_COMMIT == 0;
     if placeholder {
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
+            if !base.is_null() {
+                model_reserve(base as usize, size, false);
+            }
             return base;
         }
         protect = PAGE_NOACCESS;
@@ -261,7 +272,7 @@ extern "system" fn xmem_virtual_alloc(
     };
     if !at.is_null() {
         let start = at as usize;
-        if model_reserve(start, size) && kind & MEM_COMMIT != 0 && !placeholder {
+        if model_reserve(start, size, placeholder) && kind & MEM_COMMIT != 0 && !placeholder {
             model_commit(start, size);
         }
     }
@@ -288,9 +299,9 @@ extern "system" fn xmem_free_default(address: *mut c_void, attributes: u64) {
         return;
     }
     if attributes & (1 << 33) != 0 {
-        let size = reservations().remove(&(address as usize));
-        if let Some(size) = size {
-            model_release(address as usize, size);
+        let reserved = reservations().remove(&(address as usize));
+        if let Some(reserved) = reserved {
+            model_release(address as usize, reserved.size);
         }
         // SAFETY: a whole reservation from `xmem_virtual_alloc`.
         unsafe { VirtualFree(address, 0, MEM_RELEASE) };
@@ -470,11 +481,22 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
 /// backs a placed heap with graphics memory; on the host the reservation must
 /// be committed before the title's first descriptor write. Try a plain commit
 /// first, then a pagefile-backed section over a placeholder.
-pub fn commit_range(address: u64, size: u64) -> bool {
-    use windows_sys::Win32::System::Memory::{
-        CreateFileMappingW, MEM_REPLACE_PLACEHOLDER, MapViewOfFile3,
-    };
-    fn host_mbi(address: usize) -> Option<(usize, usize, u32, u32)> {
+/// What of a descriptor heap placement the title can actually write.
+///
+/// The console heap is larger than the title's backing arena: the placement
+/// starts at a real allocation, but the next allocation may begin before
+/// `logical` bytes (run 33: 10 MiB backed, the 174 MiB constant resource at
+/// +11 MiB). Only the contiguous part owned by the placement allocation is
+/// writable shadow; counting a foreign region as committed would arm guards on
+/// another resource.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlacementShadow {
+    pub backed: u64,
+    pub logical: u64,
+}
+
+pub fn commit_range(address: u64, size: u64) -> PlacementShadow {
+    fn host_mbi(address: usize) -> Option<MEMORY_BASIC_INFORMATION> {
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out structure and its size.
         let read = unsafe {
@@ -485,83 +507,134 @@ pub fn commit_range(address: u64, size: u64) -> bool {
                 std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
             )
         };
-        (read != 0).then_some((
-            info.BaseAddress as usize,
-            info.RegionSize,
-            info.State,
-            info.Protect,
-        ))
+        (read != 0).then_some(info)
     }
-    let start = address as usize;
-    let size = (size as usize).div_ceil(PAGE) * PAGE;
-    if start == 0 || size == 0 || start >= MAX_ADDRESS as usize {
-        return false;
-    }
-    // The placement is a run of console placeholders (the host reports them as
-    // MEM_RESERVE regions). A section view must replace each placeholder at its
-    // own size; a single view over the whole range is rejected.
-    let section = unsafe {
-        CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            std::ptr::null(),
-            PAGE_READWRITE,
-            (size >> 32) as u32,
-            size as u32,
-            std::ptr::null(),
-        )
+    let empty = PlacementShadow {
+        backed: 0,
+        logical: size,
     };
-    if section.is_null() {
-        eprintln!(
-            "D3D12-DESC placement section failed address={start:#x} size={size} error={:?}",
-            std::io::Error::last_os_error().raw_os_error()
-        );
-        return false;
+    let start = address as usize;
+    if start == 0 || size == 0 || start >= MAX_ADDRESS as usize {
+        return empty;
     }
+    let end = start.saturating_add(size as usize);
+    let record = reservations().get(&start).copied();
+    eprintln!("DESC-HEAP-RESERVE va={start:#x} logical={size} record={record:?}");
     let mut at = start;
-    let mut mapped = 0usize;
-    // The console placeholders are 64 KiB pages; each view must replace one
-    // placeholder at that size. A larger view is rejected with
-    // ERROR_INVALID_ADDRESS.
-    while at < start + size {
-        let Some((_base, _region, state, _protect)) = host_mbi(at) else {
+    let mut backed = 0usize;
+    while at < end {
+        let Some(info) = host_mbi(at) else {
             break;
         };
-        if state == 0x1000 {
-            mapped += PAGE;
-        } else if state == 0x2000 {
-            // SAFETY: the section and the title's 64 KiB placeholder.
-            let view = unsafe {
-                MapViewOfFile3(
-                    section,
-                    GetCurrentProcess(),
-                    at as *const c_void,
-                    (at - start) as u64,
-                    PAGE,
-                    MEM_REPLACE_PLACEHOLDER,
-                    PAGE_READWRITE,
-                    std::ptr::null_mut(),
-                    0,
-                )
+        let region_base = info.BaseAddress as usize;
+        let region_size = info.RegionSize;
+        let allocation = info.AllocationBase as usize;
+        let region_end = region_base.saturating_add(region_size);
+        let from = at.max(region_base);
+        let to = end.min(region_end);
+        if to <= from {
+            break;
+        }
+        // Only regions owned by the allocation that starts at the placement
+        // are its shadow. The placement's logical tail may overlap another
+        // live allocation; that allocation is not descriptor memory.
+        if allocation != start {
+            eprintln!(
+                "DESC-HEAP-SHADOW stop va={region_base:#x} allocation={allocation:#x} state={:#x} protect={:#x} (not the placement allocation)",
+                info.State, info.Protect
+            );
+            break;
+        }
+        if info.State == MEM_COMMIT {
+            backed += to - from;
+        } else if info.State == MEM_RESERVE {
+            let placeholder =
+                record.is_some_and(|record| record.placeholder && record.size == region_size);
+            let ok = if placeholder {
+                // The console split a placeholder; release this child and
+                // re-reserve its exact range as committed private memory.
+                // SAFETY: this child placeholder, which this process created.
+                let freed = unsafe { VirtualFree(region_base as *mut c_void, 0, MEM_RELEASE) };
+                if freed == 0 {
+                    eprintln!(
+                        "DESC-HEAP-BACKING placeholder release failed base={region_base:#x} size={region_size:#x} error={:?}",
+                        std::io::Error::last_os_error().raw_os_error()
+                    );
+                    false
+                } else {
+                    // SAFETY: the exact range, now free.
+                    let at2 = unsafe {
+                        VirtualAlloc2(
+                            GetCurrentProcess(),
+                            region_base as *const c_void,
+                            region_size,
+                            MEM_RESERVE | MEM_COMMIT,
+                            PAGE_READWRITE,
+                            std::ptr::null_mut(),
+                            0,
+                        )
+                    };
+                    if at2.is_null() || at2 as usize != region_base {
+                        eprintln!(
+                            "DESC-HEAP-BACKING placeholder reserve failed base={region_base:#x} size={region_size:#x} at={at2:p} error={:?}",
+                            std::io::Error::last_os_error().raw_os_error()
+                        );
+                        false
+                    } else {
+                        if let Some(record) = reservations().get_mut(&region_base) {
+                            record.placeholder = false;
+                        }
+                        model_commit(region_base, region_size);
+                        true
+                    }
+                }
+            } else {
+                // A plain reservation child: commit it in place.
+                // SAFETY: this reserved range.
+                let at2 = unsafe {
+                    VirtualAlloc2(
+                        GetCurrentProcess(),
+                        region_base as *const c_void,
+                        region_size,
+                        MEM_COMMIT,
+                        PAGE_READWRITE,
+                        std::ptr::null_mut(),
+                        0,
+                    )
+                };
+                if at2.is_null() || at2 as usize != region_base {
+                    eprintln!(
+                        "DESC-HEAP-BACKING plain commit failed base={region_base:#x} size={region_size:#x} at={at2:p} error={:?}",
+                        std::io::Error::last_os_error().raw_os_error()
+                    );
+                    false
+                } else {
+                    model_commit(region_base, region_size);
+                    true
+                }
             };
-            if view.Value.is_null() {
-                eprintln!(
-                    "D3D12-DESC placement view failed address={at:#x} size={PAGE:#x} offset={:#x} error={:?}",
-                    at - start,
-                    std::io::Error::last_os_error().raw_os_error()
-                );
+            if !ok {
                 break;
             }
-            mapped += PAGE;
+            backed += to - from;
+        } else {
+            break;
         }
-        at += PAGE;
+        if region_end <= at {
+            break;
+        }
+        at = region_end;
     }
-    unsafe { CloseHandle(section) };
-    if mapped < size {
-        eprintln!("D3D12-DESC placement incomplete address={start:#x} size={size} mapped={mapped}");
-        return false;
+    let backed = backed.min(size as usize) as u64;
+    eprintln!("DESC-HEAP-SHADOW va={start:#x} logical={size} backed={backed} record={record:?}");
+    if backed == 0 {
+        return empty;
     }
-    model_commit(start, size);
-    true
+    super::resource_watch::on_mapped(start as u64, backed);
+    PlacementShadow {
+        backed,
+        logical: size,
+    }
 }
 
 extern "system" fn xmem_map_physical_pages(
@@ -752,6 +825,27 @@ pub fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Memory::VirtualAlloc;
+
+    #[test]
+    fn a_committed_placement_is_fully_backed() {
+        let size = PAGE * 2;
+        // SAFETY: a fresh private allocation owned by this test.
+        let at = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                size,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!at.is_null(), "VirtualAlloc failed");
+        let shadow = commit_range(at as u64, size as u64);
+        assert_eq!(shadow.backed, size as u64);
+        assert_eq!(shadow.logical, size as u64);
+        // SAFETY: the allocation above, released once.
+        unsafe { VirtualFree(at, 0, MEM_RELEASE) };
+    }
 
     #[test]
     fn the_default_range_is_40_bits() {

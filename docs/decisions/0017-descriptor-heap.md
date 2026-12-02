@@ -1,6 +1,6 @@
 # 0017: The console descriptor heap is virtual; the title's placement is its CPU shadow
 
-- Status: proposed
+- Status: accepted (2026-12-02, after run 34)
 - Date: 2026-12-02
 - Deciders: maintainer, lead engineer
 - Related: ADR 0015 (resources), ADR 0016 (write-heavy backing),
@@ -27,49 +27,71 @@ Runs 24-29 established the heap's shape:
   violation (runs 25-27, 29). The descriptor heap's CPU memory is not backed.
 - The host 1,000,000-slot heap is accepted (runs 24-29). Its host GPU handle is valid.
   The cap itself is not the failure.
-- Backing the placement is not a plain commit: `VirtualAlloc2(MEM_COMMIT)` and
-  `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` at the whole size, at the 10 MiB host region,
-  and at 64 KiB each all return `ERROR_INVALID_ADDRESS` (`0x1e7`, 487). The console
-  reservation is not a committable private range or a replaceable placeholder of those
-  sizes.
+- Backing the placement is not a plain commit of the **logical** size: `VirtualAlloc2
+  (MEM_COMMIT)` and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` at 39,845,888 bytes, at the
+  10 MiB host region, and at 64 KiB each all return `ERROR_INVALID_ADDRESS` (`0x1e7`,
+  487). The logical size is not the reservation.
 - The xmem model reports the placement `Mapped` while the host reports `MEM_RESERVE`;
   the pages are soft, not host-backed.
 
+Run 34 resolved the reservation size:
+
+- The title's own `XMemVirtualAlloc` for the placement is **10,485,760 bytes**
+  (`DESC-HEAP-RESERVE ... record=Some(Reservation { size: 10485760, placeholder: false })`).
+  The `placement.size` field remains 39,845,888: it is the **logical** shader-visible
+  heap, not the CPU shadow allocation.
+- The first 10 MiB is the contiguous, allocation-owned shadow. The next region at
+  `placement + 10 MiB` has a different `AllocationBase` (`MEM_RESERVE`), and the 174 MiB
+  constant resource starts at `placement + 11 MiB` in both runs 33 and 34. Counting those
+  regions as "committed" made the earlier run-30/33 probe lie and armed guards on another
+  resource.
+- The title writes all 2,560 pages (10,485,760 bytes) and stops: 327,680 non-zero
+  32-byte slots, max index **327,679**, no write at or past `placement + 10 MiB`
+  (`DESC-INDEX-MAX`, no `DESC-SHADOW-AV`). The samples are the heap's free-list
+  initialisation (slot 0 = 1, slot 1 = 2, ..., last = `0xFFFFFFFF`), so the free list
+  covers exactly the 327,680 slots the shadow can hold.
+- No tail slot (index >= 1,000,000) was touched; the logical tail is not shadow and is
+  reported `DESC-HEAP-TAIL unbacked`.
+
 The translator's answer is a virtual heap (`descriptor.rs:2053-2103`): the title's CPU
 handle is its own memory (`Memory::zeroed` for an unplaced heap, the placement for a
-placed one), and the shader-visible host heap is fed separately. This port has the
-placement case.
+placed one), and the shader-visible host heap is fed separately.
 
-## Decision (proposed)
+## Decision
 
 1. **Treat the console descriptor heap as a virtual heap.** The title's CPU handle is its
    placement address; the host shader-visible heap is separate. The host heap is
-   1,000,000 slots for now; the tail reads a null slot until it is proven used.
-2. **Back the placement with committed CPU memory at that address.** The title writes
-   there directly, so the memory must exist. The candidate is to release/re-reserve the
-   console reservation and commit a private/shared section at the same address, or to
-   find the placeholder size that the host accepts (1 MiB and 2 MiB are untested).
-   This is the open backing question; the failed attempts are above.
+   1,000,000 slots; the logical console tail reads a null slot until it is proven used.
+2. **Back the placement with the title's own contiguous allocation, not the logical
+   size.** `commit_range` walks from the placement while `AllocationBase == placement`;
+   it commits each owned `MEM_RESERVE` child and stops at the first foreign allocation.
+   The result is `PlacementShadow { backed, logical }`; `backed` is what the title can
+   write. A zero `backed` is the named `DESC-HEAP-BACKING` failure. Run 34's backed size
+   is 10,485,760 bytes.
 3. **Copy descriptors only where a bind names them.** Descriptor creation writes the
    shadow; `SetDescriptorHeaps` and root descriptor tables copy the named ranges into the
-   host heap. This is the cost the translator pays; it must be counted per frame and
-   measured, not assumed.
-4. **Tail policy.** If the title never writes index >= 1,000,000, the 1M host heap plus a
-   null tail is enough and no virtual tail heap is built. If it does, the tail maps to a
-   second host heap or the null slot; the bind remap decides. The page watch on the
-   placement tail answers this once the placement is backed.
+   host heap at the same index (identity slots). The copy is counted per frame and
+   measured in bytes and microseconds; it is not assumed.
+4. **Tail policy is measured.** The logical tail is unbacked and is not watched. The
+   host heap is 1,000,000 slots; the title's shadow has 327,680 slots. Indices above
+   327,680 are outside the title's own allocation and are a bug to copy, not a reason to
+   build a virtual tail heap. `tail_write_pages=0` in run 34.
 
 ## Cost and risk
 
-- 39,845,888 bytes of CPU shadow + 32,000,000 bytes of host heap per large view heap.
-- Descriptor copies at bind: this is the per-draw table cost the native port was trying
-  to avoid. The milestone must measure copies/frame, bytes/frame and ms/frame.
-- Releasing/replacing the console reservation may affect other title aliases of the same
-  pages; the backing method must be proved on the title's own memory, not assumed.
+- **10,485,760 bytes** of CPU shadow (measured in run 34), not 39,845,888.
+- **32,000,000 bytes** of host heap per large view heap (the 1,000,000-slot cap).
+- Descriptor copies at bind: the per-draw table cost the native port was trying to avoid.
+  The milestone must measure copies/frame, bytes/frame and ms/frame.
+- A write past `placement + backed` is named `DESC-SHADOW-AV`; it is a real access
+  violation and must not be swallowed. The title's own initialisation crash (runs 29-34,
+  same dump and loader breakpoint at `+0xcc2834`) is separate and predates the backing.
 
 ## Evidence
 
-- `docs/evidence/2026-12-02/2026-12-02-loader-live-24.md` (handle assertion)
+- `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md` (10 MiB shadow, max index
+  327,679, free-list samples, no tail writes, no boundary AV)
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-29.md` (cap, placement, failed backing)
+- `docs/evidence/2026-12-02/2026-12-02-loader-live-24.md` (handle assertion)
 - `descriptor.rs:2053-2103`, `descriptor/host.rs:2162-2378`
-- `docs/REQUESTS.md` (the decision block)
+- `docs/REQUESTS.md` (the decision block; superseded by the measured shadow)

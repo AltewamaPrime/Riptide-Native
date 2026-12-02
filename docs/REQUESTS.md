@@ -611,37 +611,28 @@ corrupt descriptor names the index), switch to option 2.
 **Cost.** One bounded run (120 s, lock held) for 1. The virtual heap is a larger slice.
 
 **If no answer.** Option 1, labelled `DECISION-DEFAULT` and `DESC-HEAP-CAP`.
-## 2026-12-02 - Descriptor heap virtual backing (open, design in ADR 0017)
+## 2026-12-02 - Descriptor heap virtual backing (resolved by run 34; ADR 0017 accepted)
 
 **Question.** The console's first CBV/SRV/UAV heap is 1,245,184 descriptors
-(39,845,888 bytes). The title requires its CPU handle to be its 32-bit placement address
-(`0x37e70000` in run 29), but the host range is `MEM_RESERVE`; the first descriptor write
-faults. `VirtualAlloc2(MEM_COMMIT)` and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` fail
-with `ERROR_INVALID_ADDRESS` at the whole range, at 10 MiB and at 64 KiB. How is the
-placement backed?
+(39,845,888 logical bytes). The title requires its CPU handle to be its 32-bit placement
+address, but the host range was `MEM_RESERVE`; the first descriptor write faulted.
+`VirtualAlloc2(MEM_COMMIT)` and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` failed at the
+logical size because the logical size is not the reservation.
 
-**Options.**
+**Resolution.** Run 34 measured the title's own allocation for the CPU shadow:
+**10,485,760 bytes** (`Reservation { size: 10485760 }`), not 39,845,888. The first 10 MiB
+is contiguous and owned by the placement; the next region belongs to another allocation
+and the 174 MiB resource starts at `placement + 11 MiB`. The title writes all 2,560 pages
+/ 327,680 slots and stops, max index **327,679**, free-list samples, no tail write, no
+boundary AV. The 1 MiB/2 MiB placeholder probe is superseded and was not run.
 
-1. **Back the placement in place.** Release/re-reserve the console reservation and commit
-   private or section memory at the same address; keep the 1,000,000-slot host heap and
-   copy descriptors on bind. Exact for the title's CPU handle; the cost is the shadow
-   memory plus bind copies.
-2. **Find the placeholder shape.** Probe 1 MiB and 2 MiB `MapViewOfFile3` sizes; the
-   reservation may be a placeholder of one of those. If one replaces, the same host heap
-   and bind copies follow. Cheap next probe.
-3. **Loader-owned CPU shadow at another VA.** The run-24 assert shows the title compares
-   the CPU handle with its placement; a different VA fails before any descriptor write.
-   Reject.
-4. **Leave the heap failing.** No descriptor path.
+**Decision.** Identity slots + copy-on-bind. The title's CPU handle stays the placement;
+the 1,000,000-slot host heap stays the shader-visible side; a bind copies only the named
+32-byte ranges from the shadow to the host heap at the same index. No virtual tail heap.
 
-**Recommendation.** Option 2 as a one-run probe of 1 MiB and 2 MiB views; if one works,
-continue the virtual heap CPU shadow (shadow at the placement + 1M host heap + bind
-copies). If none works, option 1 needs a reviewed way to replace the console reservation.
+**Cost.** 10,485,760 bytes of shadow plus 32,000,000 bytes of host heap per large view
+heap. The bind copy must be counted per frame (descriptors, bytes, microseconds); it is
+not called a win until measured. The title still stops in initialisation before any bind,
+so the copy path is implemented and unit-tested first.
 
-**Cost.** One bounded run for the probe. The virtual heap is its own milestone: 39.8 MB
-shadow, 32 MB host heap, and descriptor copies at bind. The ADR must measure copies and
-ms per frame before it is called a win.
-
-**If no answer.** Take the 1 MiB/2 MiB probe (labelled `DESC-HEAP-BACKING`), because it
-is cheap and reversible; do not build the full virtual heap until the backing method is
-known.
+**Evidence.** `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017.

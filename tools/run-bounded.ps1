@@ -105,7 +105,7 @@ try {
 
     Write-Output '--- MISSING-* and BREAKPOINT in order ---'
     Select-String -Path (Join-Path $cacheFull 'stderr.log') `
-        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|RESOURCE-|D3D12-|BREAKPOINT|TITLE-PATH' `
+        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|RESOURCE-|DESC-|D3D12-|BREAKPOINT|TITLE-PATH' `
         -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Line }
 

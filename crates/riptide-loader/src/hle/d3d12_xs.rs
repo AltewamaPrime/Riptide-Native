@@ -2292,6 +2292,7 @@ extern "system" fn create_descriptor_heap(
         );
         return if hr < 0 { hr } else { E_FAIL };
     }
+    let mut shadow = crate::hle::xmem::PlacementShadow::default();
     if placed {
         // The console backs the placement with graphics memory; commit the
         // host reservation before the title writes its first descriptor.
@@ -2300,12 +2301,12 @@ extern "system" fn create_descriptor_heap(
             "D3D12-DESC placement page={page:?} address={:#x} size={size}",
             placement.address
         );
-        let committed = crate::hle::xmem::commit_range(placement.address, size);
+        shadow = crate::hle::xmem::commit_range(placement.address, size);
         eprintln!(
-            "D3D12-DESC placement commit address={:#x} size={size} committed={committed}",
-            placement.address
+            "D3D12-DESC placement commit address={:#x} logical={} backed={}",
+            placement.address, shadow.logical, shadow.backed
         );
-        if !committed {
+        if shadow.backed == 0 {
             // The title writes descriptors at this CPU address. Handing it an
             // unbacked placement produces an access violation; fail by name.
             // SAFETY: a host descriptor heap we still own.
@@ -2316,6 +2317,19 @@ extern "system" fn create_descriptor_heap(
             );
             return E_NOTIMPL;
         }
+        // Count the highest descriptor written into the title's shadow. The
+        // watch covers only the backed part; the logical tail is announced to
+        // the watch so a crossing write is named `DESC-SHADOW-AV`.
+        let watched = crate::hle::resource_watch::watch_descriptors(
+            placement.address,
+            shadow.backed,
+            u64::from(stride),
+            shadow.logical,
+        );
+        eprintln!(
+            "DESC-INDEX-MAX watch va={:#x} bytes={} logical={} stride={stride} watched={watched}",
+            placement.address, shadow.backed, shadow.logical
+        );
     }
     let get_cpu = unsafe { host_method::<HostHeapHandle>(host, 9) };
     // SAFETY: a host descriptor heap; the 8-byte handle comes back through the
@@ -2354,17 +2368,19 @@ extern "system" fn create_descriptor_heap(
         let start_info = query_mbi(start);
         let tail_info = query_mbi(tail);
         eprintln!(
-            "D3D12-DESC tail start={start:#x} host_count={host_count} stride={stride} tail={tail:#x} tail_bytes={tail_len} start_mbi={start_info:?} tail_mbi={tail_info:?}"
+            "D3D12-DESC tail start={start:#x} host_count={host_count} stride={stride} tail={tail:#x} tail_bytes={tail_len} backed={} start_mbi={start_info:?} tail_mbi={tail_info:?}",
+            shadow.backed
         );
-        let tail_committed = matches!(tail_info, Some((_, _, _, 0x1000, _)));
-        if tail_committed {
+        let tail_in_shadow = placed && tail < start.saturating_add(shadow.backed);
+        if tail_in_shadow {
             let watched = crate::hle::resource_watch::watch_tail(tail, tail_len);
             eprintln!(
                 "DESC-HEAP-TAIL watch va={tail:#x} bytes={tail_len} watched={watched} (write pages past the cap are counted)"
             );
         } else {
             eprintln!(
-                "DESC-HEAP-TAIL unguardable va={tail:#x} bytes={tail_len} (the tail is not committed; a write past the cap is counted only by the next probe)"
+                "DESC-HEAP-TAIL unbacked va={tail:#x} bytes={tail_len} backed={} (the logical tail is not shadow; a crossing write is named DESC-SHADOW-AV)",
+                shadow.backed
             );
         }
     }
