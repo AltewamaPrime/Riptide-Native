@@ -27,4 +27,4 @@ mod pages;
 
 pub use dump::{Dump, Error, Scan, ScanEntry};
 pub use header::{HeaderError, StructureHeader};
-pub use pages::{PageDirectory, PageEntry, ParseError, Resolved};
+pub use pages::{LineCounts, PageDirectory, PageEntry, ParseError, Resolved};
