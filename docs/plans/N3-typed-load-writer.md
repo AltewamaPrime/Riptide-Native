@@ -92,3 +92,11 @@ blob/record tree), the module triple/data-layout, and five synthetic tests. The 
 then stops at the console module's `BLOCKINFO` abbreviation table. The next increment is
 BLOCKINFO/abbreviation inheritance, then the typed module. The converter estimate is
 unchanged (~1,200-2,500 lines).
+
+
+### BLOCKINFO done (2026-12-02)
+
+The fixed-width abbreviation id, the BLOCKINFO `SETBID`/`DEFINE_ABBREV` inheritance,
+and the child block padding fix make the reader parse the real 24,804-byte module:
+`dxil-ms-xb2`, 24 module records, 9 child blocks (TYPE 85, CONSTANTS 23, METADATA
+62+18, FUNCTION 3219). Next: the typed module.

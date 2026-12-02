@@ -65,3 +65,39 @@ record stream has a console/dxc record the reader does not handle yet).
 The trace is env-gated (`RIPTIDE_DXIL_TRACE=1`). The blob and the LLVM 7.0.1 tools
 stay in `%TEMP%\opencode`; nothing title-derived is in the repository. The pre-pass
 and allow list are unchanged; the run is still 48 PSOs / 0 draws.
+
+
+## BLOCKINFO fixed (2026-12-02)
+
+Three fixes:
+
+- the abbreviation id is a **fixed `code`-bit field**, not a VBR;
+- the BLOCKINFO's `SETBID`/`DEFINE_ABBREV` are keyed by target block and merged
+  into the module's table when the block is entered;
+- a parent resumes at the child block's word-aligned end, not at the bit after
+  `END_BLOCK`.
+
+The real 24,804-byte blob now parses whole:
+
+```text
+triple="dxil-ms-xb2"
+data_layout="e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
+module_block=8 records=24 children=9
+  block id=0   records=3     (BLOCKINFO)
+  block id=10  records=4     (PARAMATTR_GROUP)
+  block id=9   records=4     (PARAMATTR)
+  block id=17  records=85    (TYPE)
+  block id=11  records=23    (CONSTANTS)
+  block id=15  records=62    (METADATA kinds)
+  block id=15  records=18    (METADATA values)
+  block id=14  records=21    (VALUE_SYMTAB)
+  block id=12  records=3219  (FUNCTION, 2 child blocks)
+```
+
+Six tests (added the BLOCKINFO inheritance test); the trace is still env-gated.
+
+## Next
+
+Typed module: types, constants, functions, instructions, `!dx.*` metadata from the
+record tree, then the mapping to the writer's `Module` (#91). The converter estimate
+is unchanged; the reader is no longer the blocker.

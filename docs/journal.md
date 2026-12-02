@@ -1918,3 +1918,15 @@ PARAMATTR_GROUP, PARAMATTR, TYPE...); the BLOCKINFO has 19 words of abbreviation
 that the current reader does not decode. Next increment: BLOCKINFO SETBID/DEFINE_ABBREV
 inheritance, then the typed types/constants/functions/metadata. The writer port (#91)
 proceeds in parallel; the pre-pass/allow list are unchanged; 48 PSOs; 0 draws.
+
+
+## 2026-12-02 - #77: the DXIL reader parses the real module through BLOCKINFO
+
+Fixed three reader bugs: the abbreviation id is a fixed code-bit field (not a VBR); the
+BLOCKINFO SETBID/DEFINE_ABBREV records are keyed by target block and merged into the
+module's table; and a parent resumes at the child block's word-aligned end. The real
+24,804-byte console blob now parses whole: dxil-ms-xb2, the expected data layout, 24
+module records and 9 child blocks (BLOCKINFO 3, PARAMATTR_GROUP 4, PARAMATTR 4, TYPE 85,
+CONSTANTS 23, METADATA 62+18, VALUE_SYMTAB 21, FUNCTION 3219 with 2 children). Six reader
+tests. Next: the typed module and the writer mapping. Writer port #91 parallel; pre-pass
+unchanged; 48 PSOs; 0 draws.

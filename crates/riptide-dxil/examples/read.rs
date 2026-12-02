@@ -30,6 +30,14 @@ fn main() -> ExitCode {
                 module.root.records.len(),
                 module.root.children.len()
             );
+            for child in &module.root.children {
+                println!(
+                    "  block id={} records={} children={}",
+                    child.id,
+                    child.records.len(),
+                    child.children.len()
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {

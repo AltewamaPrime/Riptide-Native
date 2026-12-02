@@ -152,9 +152,8 @@ Plan: `docs/plans/N3-typed-load-writer.md`.
 
 **Converter started (2026-12-02).** New `riptide-dxil` crate: the 3.7 bitstream reader
 (VBR/blocks/abbreviations/char6/blob/record tree) and the module triple/data-layout;
-5 synthetic tests. The real 24,804-byte blob parses the header, `MODULE_BLOCK`
-(6,198 words) and `VERSION`, then stops at the console **BLOCKINFO** abbreviation table.
-Next increment: BLOCKINFO/abbrev inheritance, then the typed module. Writer port #91
+5 synthetic tests. The real 24,804-byte blob now parses whole (`dxil-ms-xb2`, 24 module records, 9 child
+blocks: TYPE 85, CONSTANTS 23, METADATA 62+18, FUNCTION 3219). Next: the typed module. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

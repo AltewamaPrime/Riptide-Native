@@ -5,6 +5,11 @@
 //! [`Operand`]s and keeps the block tree, so a later converter can map it to
 //! the writer's typed module. It reads only.
 
+use std::collections::HashMap;
+
+const BLOCKINFO_BLOCK: u64 = 0;
+const BLOCKINFO_SETBID: u64 = 1;
+
 fn trace_enabled() -> bool {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TRACE.get_or_init(|| std::env::var_os("RIPTIDE_DXIL_TRACE").is_some())
@@ -138,10 +143,14 @@ pub fn parse(bytes: &[u8]) -> Result<Block, Error> {
     if reader.read(2)? != 1 {
         return Err(Error::NotBitcode);
     }
-    read_block(&mut reader)
+    let mut blockinfo: HashMap<u64, Vec<Abbrev>> = HashMap::new();
+    read_block(&mut reader, &mut blockinfo)
 }
 
-fn read_block(reader: &mut BitReader<'_>) -> Result<Block, Error> {
+fn read_block(
+    reader: &mut BitReader<'_>,
+    blockinfo: &mut HashMap<u64, Vec<Abbrev>>,
+) -> Result<Block, Error> {
     let id = reader.vbr(8)?;
     let code = reader.vbr(4)? as u32;
     if !(1..=32).contains(&code) {
@@ -156,15 +165,35 @@ fn read_block(reader: &mut BitReader<'_>) -> Result<Block, Error> {
         records: Vec::new(),
         children: Vec::new(),
     };
-    let mut abbrevs: Vec<Abbrev> = Vec::new();
+    let mut abbrevs: Vec<Abbrev> = blockinfo.get(&id).cloned().unwrap_or_default();
+    let mut target: Option<u64> = None;
     trace!("block id={id} code={code} len={len} start={start} end={end}");
     while reader.pos < end {
-        let aid = reader.vbr(code)?;
+        // The abbreviation id is a fixed `code`-bit field, not a VBR. Reading
+        // it as a VBR misaligns every block whose code width is 2.
+        let aid = reader.read(code)?;
         trace!("  aid={aid} pos={}", reader.pos);
         match aid {
             0 => break,
-            1 => block.children.push(read_block(reader)?),
-            2 => abbrevs.push(read_abbrev(reader)?),
+            1 => {
+                let child = read_block(reader, blockinfo)?;
+                if child.id == BLOCKINFO_BLOCK
+                    && let Some(defined) = blockinfo.get(&id)
+                {
+                    abbrevs.extend(defined.iter().cloned());
+                }
+                block.children.push(child);
+            }
+            2 => {
+                let abbrev = read_abbrev(reader)?;
+                if id == BLOCKINFO_BLOCK
+                    && let Some(target) = target
+                {
+                    blockinfo.entry(target).or_default().push(abbrev);
+                } else {
+                    abbrevs.push(abbrev);
+                }
+            }
             3 => {
                 let record_code = reader.vbr(6)?;
                 let count = reader.vbr(6)? as usize;
@@ -172,6 +201,12 @@ fn read_block(reader: &mut BitReader<'_>) -> Result<Block, Error> {
                 let mut operands = Vec::with_capacity(count);
                 for _ in 0..count {
                     operands.push(Operand::Value(reader.vbr(6)?));
+                }
+                if id == BLOCKINFO_BLOCK
+                    && record_code == BLOCKINFO_SETBID
+                    && let Some(Operand::Value(target_id)) = operands.first()
+                {
+                    target = Some(*target_id);
                 }
                 block.records.push(Record {
                     code: record_code,
@@ -185,6 +220,11 @@ fn read_block(reader: &mut BitReader<'_>) -> Result<Block, Error> {
                 block.records.push(read_record(reader, abbrev)?);
             }
         }
+    }
+    // An END_BLOCK is followed by padding to the block's word length; the
+    // parent resumes there, not at the bit after the END_BLOCK.
+    if reader.pos < end {
+        reader.pos = end;
     }
     Ok(block)
 }
@@ -335,7 +375,7 @@ mod tests {
         }
 
         fn enter(&mut self, id: u64, code: u32) {
-            self.emit(1, 2);
+            self.emit(1, self.width());
             self.vbr(id, 8);
             self.vbr(u64::from(code), 4);
             self.align();
@@ -403,7 +443,7 @@ mod tests {
         /// A record for `Fixed(1), Array, Char6`.
         fn abbrev_string(&mut self, id: u64, code: u64, text: &str) {
             let width = self.width();
-            self.vbr(id, width);
+            self.emit(id, width);
             self.emit(code, 1);
             self.vbr(text.len() as u64, 6);
             for byte in text.bytes() {
@@ -414,12 +454,20 @@ mod tests {
         /// A record for `Fixed(2), Array, Fixed(8)` (a byte string).
         fn abbrev_bytes(&mut self, id: u64, code: u64, text: &str) {
             let width = self.width();
-            self.vbr(id, width);
+            self.emit(id, width);
             self.emit(code, 2);
             self.vbr(text.len() as u64, 6);
             for byte in text.bytes() {
                 self.emit(u64::from(byte), 8);
             }
+        }
+
+        /// A record for `Fixed(2), VBR(6)`.
+        fn abbrev_typed(&mut self, id: u64, code: u64, value: u64) {
+            let width = self.width();
+            self.emit(id, width);
+            self.emit(code, 2);
+            self.vbr(value, 6);
         }
 
         fn finish(&mut self) -> Vec<u8> {
@@ -486,6 +534,31 @@ mod tests {
         let bytes = writer.finish();
         let module = Module::parse(&bytes).expect("module");
         assert_eq!(module.triple, "dxil-ms-xb2");
+    }
+
+    #[test]
+    fn inherits_blockinfo_abbreviations() {
+        let mut writer = TestWriter::default();
+        writer.enter(8, 3);
+        writer.record(1, &[1]);
+        writer.enter(0, 2);
+        writer.record(1, &[17]); // SETBID: TYPE
+        writer.define_abbrev(&[(1, 2), (2, 6)]); // Fixed(2) code, VBR(6) value
+        writer.exit();
+        writer.enter(17, 4);
+        writer.abbrev_typed(4, 2, 42);
+        writer.exit();
+        writer.exit();
+        let bytes = writer.finish();
+        let root = parse(&bytes).expect("parse");
+        let type_block = root
+            .children
+            .iter()
+            .find(|block| block.id == 17)
+            .expect("type block");
+        assert_eq!(type_block.records.len(), 1);
+        assert_eq!(type_block.records[0].code, 2);
+        assert_eq!(type_block.records[0].operands, vec![Operand::Value(42)]);
     }
 
     #[test]
