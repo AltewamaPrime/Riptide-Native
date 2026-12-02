@@ -10,6 +10,16 @@ use std::collections::HashMap;
 const BLOCKINFO_BLOCK: u64 = 0;
 const BLOCKINFO_SETBID: u64 = 1;
 
+/// LLVM's char6 alphabet: a six-bit code names one character.
+const CHAR6: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._";
+
+fn char6(code: u64) -> Result<u64, Error> {
+    CHAR6
+        .get(code as usize)
+        .map(|&byte| u64::from(byte))
+        .ok_or(Error::BadAbbrev)
+}
+
 fn trace_enabled() -> bool {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TRACE.get_or_init(|| std::env::var_os("RIPTIDE_DXIL_TRACE").is_some())
@@ -35,6 +45,8 @@ pub enum Error {
     BadRecord,
     #[error("no module block")]
     NoModule,
+    #[error("unknown instruction record code {0}")]
+    UnknownInstruction(u64),
 }
 
 /// One operand of a decoded record.
@@ -286,7 +298,7 @@ fn read_record(reader: &mut BitReader<'_>, abbrev: &Abbrev) -> Result<Record, Er
             Encoding::Literal(value) => values.push(Operand::Value(*value)),
             Encoding::Fixed(width) => values.push(Operand::Value(reader.read(*width)?)),
             Encoding::Vbr(width) => values.push(Operand::Value(reader.vbr(*width)?)),
-            Encoding::Char6 => values.push(Operand::Value(reader.read(6)?)),
+            Encoding::Char6 => values.push(Operand::Value(char6(reader.read(6)?)?)),
             Encoding::Array(element) => {
                 let count = reader.vbr(6)? as usize;
                 let mut array = Vec::with_capacity(count);
@@ -321,7 +333,7 @@ fn read_scalar(reader: &mut BitReader<'_>, encoding: &Encoding) -> Result<u64, E
         Encoding::Literal(value) => Ok(*value),
         Encoding::Fixed(width) => reader.read(*width),
         Encoding::Vbr(width) => reader.vbr(*width),
-        Encoding::Char6 => reader.read(6),
+        Encoding::Char6 => char6(reader.read(6)?),
         other => {
             trace!("  bad scalar encoding={other:?}");
             Err(Error::BadRecord)
@@ -481,9 +493,7 @@ mod tests {
     }
 
     fn char6_code(byte: u8) -> u8 {
-        const ALPHABET: &[u8; 64] =
-            b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._";
-        ALPHABET
+        CHAR6
             .iter()
             .position(|&candidate| candidate == byte)
             .expect("char6 alphabet") as u8
@@ -520,7 +530,11 @@ mod tests {
         assert_eq!(root.records[0].code, 1);
         assert_eq!(
             root.records[0].operands,
-            vec![Operand::Array(vec![0, 1, 2])]
+            vec![Operand::Array(vec![
+                u64::from(b'a'),
+                u64::from(b'b'),
+                u64::from(b'c')
+            ])]
         );
     }
 

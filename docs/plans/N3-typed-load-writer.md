@@ -100,3 +100,15 @@ The fixed-width abbreviation id, the BLOCKINFO `SETBID`/`DEFINE_ABBREV` inherita
 and the child block padding fix make the reader parse the real 24,804-byte module:
 `dxil-ms-xb2`, 24 module records, 9 child blocks (TYPE 85, CONSTANTS 23, METADATA
 62+18, FUNCTION 3219). Next: the typed module.
+
+
+### Typed module done (2026-12-02)
+
+The reader now decodes the real 24,804-byte module into module values (21 functions),
+module constants (17), the function-local constants (76) and the `main` body: 275
+blocks, 3,218 instructions, 556 calls, and the two `xbox.TypedLoad.i32` sites at
+instructions 56/98 (value IDs 168/207, four operands each). Value IDs are the
+relative/forward-reference scheme from LLVM's `PushValueAndType`, contiguous over
+non-void instructions, with local constants before the body (base 114). 18 reader
+tests, clippy clean. The writer (`riptide-dxil-writer`, #108) is available; next is
+`!dx.*` metadata and then the mapping to `Module::write(&Target)`.

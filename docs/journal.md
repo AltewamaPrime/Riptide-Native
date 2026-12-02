@@ -1930,3 +1930,18 @@ module records and 9 child blocks (BLOCKINFO 3, PARAMATTR_GROUP 4, PARAMATTR 4, 
 CONSTANTS 23, METADATA 62+18, VALUE_SYMTAB 21, FUNCTION 3219 with 2 children). Six reader
 tests. Next: the typed module and the writer mapping. Writer port #91 parallel; pre-pass
 unchanged; 48 PSOs; 0 draws.
+
+
+## 2026-12-02 - #77: the DXIL reader decodes the typed module and the real body
+
+Implemented the typed layer between the bitstream and the writer: the type table (73
+types, with the char6 alphabet mapped so names like dx.types.ResRet.i32 and
+dx.types.Handle are real), module values and names (21 functions), module constants
+(17) and function-local constants (76), and the function body decoder. The value-ID
+scheme is LLVM 3.7's: operands are relative to the instruction ID, a forward reference
+carries its type as the next operand, phis use signed VBRs, IDs are contiguous over
+non-void instructions, and a function's local constants precede its body. The real
+24,804-byte module now decodes main to 275 blocks, 3,218 instructions and 556 calls,
+with the two xbox.TypedLoad.i32 sites at instructions 56 and 98 (value IDs 168 and
+207). 18 reader tests, clippy clean. Next: the !dx.* metadata and the mapping to
+riptide-dxil-writer. Pre-pass unchanged; 48 PSOs; 0 draws.
