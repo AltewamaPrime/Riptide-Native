@@ -33,6 +33,7 @@ const FUNC_ALLOCA: u64 = 19;
 const FUNC_LOAD: u64 = 20;
 const FUNC_STORE_OLD: u64 = 24;
 const FUNC_EXTRACTVAL: u64 = 26;
+const FUNC_INSERTVAL: u64 = 27;
 const FUNC_CMP2: u64 = 28;
 const FUNC_VSELECT: u64 = 29;
 const FUNC_CALL: u64 = 34;
@@ -121,6 +122,11 @@ pub enum Op {
     },
     Extract {
         aggregate: ValueRef,
+        indices: Vec<u32>,
+    },
+    Insert {
+        aggregate: ValueRef,
+        value: ValueRef,
         indices: Vec<u32>,
     },
     /// The record was a terminator; see the block's `Term`.
@@ -447,6 +453,19 @@ fn decode(
             }
             Op::Extract { aggregate, indices }
         }
+        FUNC_INSERTVAL => {
+            let aggregate = cursor.value()?;
+            let value = cursor.value()?;
+            let mut indices = Vec::new();
+            while cursor.remaining() > 0 {
+                indices.push(cursor.next()? as u32);
+            }
+            Op::Insert {
+                aggregate,
+                value,
+                indices,
+            }
+        }
         FUNC_EXTRACTELT => {
             let _vector_ty = cursor.next()? as u32;
             let vector = cursor.value()?;
@@ -543,6 +562,9 @@ fn result_type(
         Op::Load { ty, .. } => *ty,
         Op::Store { .. } | Op::Terminator => return Ok(None),
         Op::Alloca { ty, .. } => types.intern(TypeDef::Pointer(*ty, 0)),
+        Op::Insert { aggregate, .. } => {
+            value_type(aggregate, body, module_values, inst_types, module_count)?
+        }
         Op::Extract { aggregate, indices } => {
             let mut current = value_type(aggregate, body, module_values, inst_types, module_count)?;
             for &index in indices {
