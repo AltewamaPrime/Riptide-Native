@@ -43,6 +43,11 @@ pub enum MemError {
     PageNumberZero,
     PageNumberNotAligned(u64),
     PageNumberOutOfRange(u64),
+    /// The request cannot fit in the 21-bit physical page-number space.
+    PhysicalPageLimit {
+        requested: u64,
+        available: u64,
+    },
     LengthMismatch,
     Unmapped(u64),
 }
@@ -113,6 +118,13 @@ impl fmt::Display for MemError {
             MemError::PageNumberOutOfRange(value) => {
                 write!(f, "page number {value} exceeds 21 bits after >> 4")
             }
+            MemError::PhysicalPageLimit {
+                requested,
+                available,
+            } => write!(
+                f,
+                "physical allocation of {requested} pages exceeds the {available} available page slots"
+            ),
             MemError::LengthMismatch => {
                 write!(f, "the range length and the page list disagree")
             }
