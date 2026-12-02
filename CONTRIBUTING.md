@@ -32,11 +32,29 @@ document it).
 ## Picking a task
 
 1. Read `NEXT.md` and `docs/STATUS.md`.
-2. Pick an issue labelled `good-first` (bounded, offline, testable without the game)
-   or the current milestone's next unchecked task in `docs/PLAN.md`.
+2. Pick an issue labelled `good first issue` (bounded, offline, testable without the
+   game) or the current milestone's next unchecked task in `docs/PLAN.md`.
 3. Comment on the issue with the approach and the evidence you intend to produce.
 4. Keep the change to one milestone. If it needs a new architectural decision, write
    an ADR in `docs/decisions/` first.
+
+## Start here if you do not have the title
+
+Most of this tree builds, tests and documents without the game. Issues labelled
+`evidence` need the exact user-supplied build, this machine and the measurement lock,
+so they are not a remote first task.
+
+Good offline first tasks:
+
+- `good first issue` issues - bounded and testable with `cargo test`.
+- CI: build, test and clippy on `windows-latest`.
+- Tests for `riptide-mem` and `riptide-pe` that use synthetic buffers.
+- Documentation that cites `file:line` from this tree.
+
+Changes to the live renderer (`crates/riptide-loader/src/hle/d3d12_xs.rs` and
+`hle/xmem.rs`) should wait for the current session to leave those files, or be
+coordinated in the issue first: the evidence for a live path only exists after a
+bounded run.
 
 ## Evidence discipline
 
