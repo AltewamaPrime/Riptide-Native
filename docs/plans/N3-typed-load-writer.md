@@ -131,3 +131,14 @@ metadata definitions, 7 named nodes, 275 blocks, 3,218 instructions, 556 calls a
 the two typed-load sites. Writer extensions (switch, alloca, general gep, vector and
 anonymous structs) landed in 886e336. Remaining: lower the two `xbox.TypedLoad.i32`
 calls and validate on the host.
+
+
+### Typed load lowered (2026-12-02)
+
+`riptide-dxil::lower` now rewrites the two `xbox.TypedLoad.i32` calls (format 65 =
+16_16_16_16_UNORM): `dx.op.bufferLoad.f32` (68) with offset 0, then per channel
+`fmul 65535.0` + `fptoui` to recover the raw 16-bit field, and a `ResRet.i32`
+rebuilt with `insertvalue` (status at [4]). The console declaration is dropped. The
+real blob re-emits as 28,108 bytes with `BC C0 DE 21 0C`, 3,254 instructions, 556
+calls, zero typed-load names. 25 reader tests. The host probe waits for the title
+executable, which is not reachable on this machine.

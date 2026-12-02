@@ -16,6 +16,10 @@ use crate::metadata::MdDef;
 use crate::module::{Module, ValueKind};
 use crate::types::{TyId, TypeDef};
 
+/// The console typed load and the host opcode it becomes.
+const CONSOLE_TYPED_LOAD: &str = "xbox.TypedLoad.i32";
+const BUFFER_LOAD_F32: u32 = 68;
+
 /// Re-emits `source` through the writer. The result is an LLVM 3.7 module with
 /// the source's triple and data layout.
 pub fn lower(source: &Module) -> Result<Vec<u8>, Error> {
@@ -26,6 +30,7 @@ pub fn lower(source: &Module) -> Result<Vec<u8>, Error> {
         building: HashSet::new(),
         values: HashMap::new(),
         blocks: Vec::new(),
+        buffer_load: None,
     };
     lowerer.run()?;
     Ok(lowerer
@@ -40,6 +45,7 @@ struct Lowerer<'a> {
     building: HashSet<u32>,
     values: HashMap<u32, w::V>,
     blocks: Vec<usize>,
+    buffer_load: Option<w::V>,
 }
 
 impl Lowerer<'_> {
@@ -56,6 +62,11 @@ impl Lowerer<'_> {
             let mapped = match value.kind {
                 ValueKind::Function(index) => {
                     let function = &source.functions[index as usize];
+                    if function.name == CONSOLE_TYPED_LOAD {
+                        // Lowered away below; keeping the declaration would
+                        // leave the console-only name in the module.
+                        continue;
+                    }
                     let ty = self.ty(function.ty)?;
                     // `type_of` on a function value needs its pointer type.
                     self.target.ptr(ty);
@@ -182,6 +193,12 @@ impl Lowerer<'_> {
     }
 
     fn instruction(&mut self, block: usize, inst: &Inst) -> Result<Option<w::V>, Error> {
+        if let Op::Call { callee, args, .. } = &inst.op
+            && self.is_typed_load(callee.id)
+        {
+            let result = inst.ty.ok_or(Error::BadRecord)?;
+            return Ok(Some(self.typed_load(block, args, result)?));
+        }
         let mapped = match &inst.op {
             Op::Bin { op, lhs, rhs } => {
                 self.target
@@ -332,6 +349,71 @@ impl Lowerer<'_> {
             self.target.named_md(name, nodes);
         }
         Ok(())
+    }
+
+    fn is_typed_load(&self, id: u32) -> bool {
+        matches!(
+            self.source.values.get(id as usize).map(|value| value.kind),
+            Some(ValueKind::Function(index))
+                if self.source.functions[index as usize].name == CONSOLE_TYPED_LOAD
+        )
+    }
+
+    /// `xbox.TypedLoad.i32(format)` on a UNORM buffer is a normalized float
+    /// load whose integer fields the shader reads raw. Load with
+    /// `dx.op.bufferLoad.f32` (the resource format converts), scale each
+    /// channel back by the format's maximum and truncate, then rebuild a
+    /// `ResRet.i32` so the console result's type and uses stay unchanged.
+    fn typed_load(&mut self, block: usize, args: &[ValueRef], result: TyId) -> Result<w::V, Error> {
+        if args.len() != 4 {
+            return Err(Error::Unsupported(
+                "a typed load without four operands".into(),
+            ));
+        }
+        let handle = self.value(&args[1])?;
+        let index = self.value(&args[2])?;
+        let i32_ty = self.target.int(32);
+        let f32_ty = self.target.float();
+        let callee = match self.buffer_load {
+            Some(callee) => callee,
+            None => {
+                let fields = [f32_ty, f32_ty, f32_ty, f32_ty, i32_ty];
+                let res_ret = self
+                    .target
+                    .named_struct("dx.types.ResRet.f32", fields.to_vec());
+                let handle_ty = self.target.type_of(handle);
+                let ty = self
+                    .target
+                    .func_ty(res_ret, vec![i32_ty, handle_ty, i32_ty, i32_ty]);
+                self.target.ptr(ty);
+                let callee = self.target.function(
+                    "dx.op.bufferLoad.f32",
+                    ty,
+                    Some(w::Attr::ReadOnly),
+                    false,
+                );
+                self.buffer_load = Some(callee);
+                callee
+            }
+        };
+        let opcode = self.target.i32(BUFFER_LOAD_F32);
+        let offset = self.target.i32(0);
+        let loaded = self
+            .target
+            .call(block, callee, vec![opcode, handle, index, offset]);
+        let res_ret_i32 = self.ty(result)?;
+        let max = self.target.f32(65535.0f32.to_bits());
+        let mut aggregate = self.target.undef(res_ret_i32);
+        for channel in 0..4 {
+            let float = self.target.extract(block, loaded, channel);
+            let scaled = self.target.bin(block, w::Bin::Mul, float, max);
+            let field = self.target.cast(block, w::Cast::FpToUi, scaled, i32_ty);
+            aggregate = self
+                .target
+                .insert_value(block, aggregate, field, vec![channel]);
+        }
+        let status = self.target.extract(block, loaded, 4);
+        Ok(self.target.insert_value(block, aggregate, status, vec![4]))
     }
 
     fn ty(&mut self, id: TyId) -> Result<w::Ty, Error> {
@@ -515,5 +597,63 @@ mod tests {
             binary(99),
             Err(Error::Unsupported("binary opcode 99".into()))
         );
+    }
+
+    #[test]
+    fn lowers_the_console_typed_load_to_buffer_load_f32() {
+        let mut module = w::Module::default();
+        let i32_ty = module.int(32);
+        let handle = module.named_struct("dx.types.Handle", vec![i32_ty]);
+        let res_ret_i32 = module.named_struct("dx.types.ResRet.i32", vec![i32_ty; 5]);
+        let void = module.void();
+        let main_ty = module.func_ty(void, vec![]);
+        module.function("main", main_ty, None, true);
+        let load_ty = module.func_ty(res_ret_i32, vec![i32_ty, handle, i32_ty, i32_ty]);
+        let console = module.function(
+            "xbox.TypedLoad.i32",
+            load_ty,
+            Some(w::Attr::ReadOnly),
+            false,
+        );
+        let opcode = module.i32(138);
+        let index = module.i32(0);
+        let format = module.i32(65);
+        let undef_handle = module.undef(handle);
+        let entry = module.new_block();
+        module.call(entry, console, vec![opcode, undef_handle, index, format]);
+        module.terminate(entry, w::Term::Ret);
+
+        let bytes = module.write(w::Target::host());
+        let source = Module::parse(&bytes).expect("read the console module");
+        let lowered = lower(&source).expect("lower");
+        assert_eq!(&lowered[..6], b"BC\xC0\xDE\x21\x0C");
+
+        let read = Module::parse(&lowered).expect("read the lowered module");
+        assert!(
+            read.functions
+                .iter()
+                .all(|function| function.name != "xbox.TypedLoad.i32"),
+            "the console declaration must be gone"
+        );
+        assert!(
+            read.functions
+                .iter()
+                .any(|function| function.name == "dx.op.bufferLoad.f32")
+        );
+        let body = read.functions[0].body.as_ref().expect("main body");
+        let mut calls = 0;
+        let mut fptoui = 0;
+        let mut inserts = 0;
+        for inst in &body.insts {
+            match &inst.op {
+                Op::Call { .. } => calls += 1,
+                Op::Cast { op: 3, .. } => fptoui += 1,
+                Op::InsertValue { .. } => inserts += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(calls, 1, "one bufferLoad.f32 call");
+        assert_eq!(fptoui, 4, "four channels scaled back to integers");
+        assert_eq!(inserts, 5, "four channels and the status");
     }
 }

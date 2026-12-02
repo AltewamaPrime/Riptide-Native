@@ -51,6 +51,19 @@ fn main() -> ExitCode {
             for (name, nodes) in &module.metadata.named {
                 println!("  !{name} = {nodes:?}");
             }
+            for (offset, constant) in module.constants.defs.iter().enumerate() {
+                println!(
+                    "  const{}: {constant:?}",
+                    module.constants_base() + offset as u32
+                );
+            }
+            for function in module.functions.iter().filter(|f| f.body.is_some()) {
+                let body = function.body.as_ref().unwrap();
+                let base = body.value_base - body.constants.defs.len() as u32;
+                for (offset, constant) in body.constants.defs.iter().enumerate() {
+                    println!("  const{}: {constant:?}", base + offset as u32);
+                }
+            }
             println!("types={}", module.types.defs.len());
             for (index, def) in module.types.defs.iter().enumerate() {
                 println!("  ty{index}: {def:?}");
