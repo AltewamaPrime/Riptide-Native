@@ -18,7 +18,7 @@ Read `PROCESS.md` and this file at the start of every turn.
   (or `gh issue list --state open --json number,title,labels`) and inspect every
   issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
   by someone else; open a claim issue before a new slice and keep its status current.
-  The protocol is pinned in #12; our current claim is **#45 console device IDXGIDevice QI**. The
+  The protocol is pinned in #12; our current claim is **#51 caught C++ exception 0xe06d7363**. The
   contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner self-AV** and
   **#19 DStorage (#4)**; do not take them.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
@@ -111,7 +111,7 @@ The next stop is after the DXGI path: at 17:38:29.494 the title throws a **caugh
 exception** (`0xe06d7363`) and writes a dump, then queries the known missing QAPI
 providers `973a344e`, `e349bd1a`, `b884675d`. No first-chance access violation, no
 `+0x247af2d`, no fatal stop; 581 lists, **0 draws**, 60 s bound. The next slice is the
-throw site / post-exception path.
+throw site / post-exception path, **claim #51**. The bridge removal is **claim #52**.
 
 Process: the `0x5c8f990` `int3` bridge is a **named temporary deviation** (ADR 0023);
 a follow-up claim removes it. It is not the permanent design. `SyncBottomOfPipeX`/
