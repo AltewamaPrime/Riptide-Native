@@ -66,7 +66,6 @@ for example:
 ```toml
 # README progress signals; the generator reads this block, never the prose.
 [progress]
-snapshot = "2026-12-02"
 psos = 53
 draws = 0
 presents = 0
@@ -82,7 +81,9 @@ N5 = "not-started"
 N6 = "not-started"
 ```
 
-The block is part of the status update, not the README. The generator validates every
+The block is part of the status update, not the README. The snapshot date is not in the
+block; the generator uses its clock (UTC), so there is no typed date to drift. The
+generator validates every
 milestone is present, every state is one of the three, the evidence link exists, and
 the counters are integers or explicitly `"not measured"`. Missing or unparsable data
 is a **hard failure**, never a zero.

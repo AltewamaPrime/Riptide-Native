@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Generate the README progress image and its text fallback from docs/STATUS.md."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+START = "<!-- progress:start -->"
+END = "<!-- progress:end -->"
+STATES = ("done", "partial", "not-started")
+MILESTONES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6")
+BLOCK_RE = re.compile(re.escape(START) + r".*?" + re.escape(END), re.S)
+FENCE_RE = re.compile(r"```(?:toml)?\s*\n(.*?)```", re.S)
+DEFAULT_STATUS = Path("docs/STATUS.md")
+DEFAULT_SVG = Path("docs/status.svg")
+DEFAULT_README = Path("README.md")
+
+
+def parse_status(text: str) -> dict:
+    match = BLOCK_RE.search(text)
+    if not match:
+        raise ValueError("STATUS.md has no progress block")
+    fenced = FENCE_RE.search(match.group(0))
+    payload = fenced.group(1) if fenced else match.group(0)
+    try:
+        data = tomllib.loads(payload)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"progress block is not TOML: {exc}") from exc
+    return normalize(data.get("progress"))
+
+
+def _counter(value, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
+
+
+def normalize(raw) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError("progress table is missing")
+    milestones = raw.get("milestones")
+    if not isinstance(milestones, dict):
+        raise ValueError("progress.milestones is missing")
+    if set(milestones) != set(MILESTONES):
+        raise ValueError("progress.milestones must contain exactly N0-N6")
+    for name in MILESTONES:
+        if milestones[name] not in STATES:
+            raise ValueError(
+                f"{name} state must be one of {', '.join(STATES)}"
+            )
+    tests = raw.get("tests")
+    if not (
+        isinstance(tests, int)
+        and not isinstance(tests, bool)
+        and tests >= 0
+        or isinstance(tests, str)
+        and tests.strip()
+    ):
+        raise ValueError("tests must be a non-negative integer or a non-empty string")
+    return {
+        "psos": _counter(raw.get("psos"), "psos"),
+        "draws": _counter(raw.get("draws"), "draws"),
+        "presents": _counter(raw.get("presents"), "presents"),
+        "tests": tests,
+        "milestones": {name: milestones[name] for name in MILESTONES},
+    }
+
+
+def snapshot_date(today: dt.date | None = None) -> dt.date:
+    return today or dt.datetime.now(dt.timezone.utc).date()
+
+
+def counts(progress: dict) -> tuple[int, int, int]:
+    states = list(progress["milestones"].values())
+    return states.count("done"), states.count("partial"), states.count("not-started")
+
+
+def render_svg(progress: dict, today: dt.date | None = None) -> str:
+    today = snapshot_date(today)
+    done, partial, not_started = counts(progress)
+    percent = round(done * 100 / len(MILESTONES))
+    rows = []
+    for index, name in enumerate(MILESTONES):
+        state = progress["milestones"][name]
+        y = 176 + index * 34
+        rows.append(f'<text x="24" y="{y + 5}" class="label">{name}</text>')
+        rows.append(
+            f'<rect x="92" y="{y - 13}" width="430" height="20" rx="4" '
+            f'class="bar {state}"/>'
+        )
+        rows.append(f'<text x="510" y="{y + 5}" class="state">{state}</text>')
+    tests = html.escape(str(progress["tests"]))
+    caveat = f"{done} done, {partial} partial, {not_started} not started"
+    description = (
+        f"{done} of 7 milestones done; {partial} partial, {not_started} not started. "
+        f"PSOs {progress['psos']}, draws {progress['draws']}, "
+        f"presents {progress['presents']}, tests {tests}."
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480" role="img" aria-labelledby="progress-title progress-desc">
+  <title id="progress-title">Riptide Native progress</title>
+  <desc id="progress-desc">{html.escape(description)}</desc>
+  <style>
+    :root {{ color-scheme: light dark; }}
+    .bg {{ fill: #ffffff; }}
+    .text {{ fill: #1f2328; }}
+    .muted {{ fill: #57606a; }}
+    .done {{ fill: #1f883d; }}
+    .partial {{ fill: #bf8700; }}
+    .not-started {{ fill: #8c959f; }}
+    .title {{ font-size: 24px; font-weight: 700; }}
+    .percent {{ font-size: 52px; font-weight: 700; }}
+    .big {{ font-size: 22px; font-weight: 600; }}
+    .muted-text {{ font-size: 20px; }}
+    .label {{ font-size: 22px; font-weight: 600; }}
+    .state {{ font-size: 20px; }}
+    .stats {{ font-size: 20px; font-weight: 600; }}
+    @media (prefers-color-scheme: dark) {{
+      .bg {{ fill: #0d1117; }}
+      .text {{ fill: #e6edf3; }}
+      .muted {{ fill: #8b949e; }}
+      .done {{ fill: #3fb950; }}
+      .partial {{ fill: #d29922; }}
+      .not-started {{ fill: #6e7681; }}
+    }}
+  </style>
+  <rect class="bg" width="640" height="480"/>
+  <text x="24" y="34" class="text title">Riptide Native progress</text>
+  <text x="24" y="92" class="text percent">{percent}%</text>
+  <text x="190" y="88" class="text big">{done}/7 milestones done</text>
+  <text x="24" y="122" class="muted muted-text">{caveat}</text>
+  {''.join(rows)}
+  <text x="24" y="434" class="text stats">PSOs {progress['psos']}  |  draws {progress['draws']}  |  presents {progress['presents']}  |  tests {tests}</text>
+  <text x="24" y="462" class="muted muted-text">Snapshot {today.isoformat()}</text>
+</svg>
+"""
+
+
+def render_readme(progress: dict, today: dt.date | None = None) -> str:
+    today = snapshot_date(today)
+    done, partial, not_started = counts(progress)
+    return (
+        f"{START}\n"
+        "![Riptide Native progress](docs/status.svg)\n\n"
+        f"**{done}/7 milestones done** — {partial} partial, {not_started} not started. "
+        f"PSOs: {progress['psos']}; draws: {progress['draws']}; "
+        f"presents: {progress['presents']}; tests: {progress['tests']}. "
+        f"Snapshot: {today.isoformat()}.\n"
+        f"{END}"
+    )
+
+
+def update_readme(text: str, block: str) -> str:
+    if not BLOCK_RE.search(text):
+        raise ValueError("README.md has no progress block")
+    return BLOCK_RE.sub(lambda _match: block, text, count=1)
+
+
+def load_status(path: Path) -> dict:
+    return parse_status(Path(path).read_text(encoding="utf-8"))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--status", default=str(DEFAULT_STATUS))
+    parser.add_argument("--svg", default=str(DEFAULT_SVG))
+    parser.add_argument("--readme", default=str(DEFAULT_README))
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+
+    try:
+        progress = load_status(Path(args.status))
+    except (OSError, ValueError) as exc:
+        print(f"progress: {exc}", file=sys.stderr)
+        return 2
+
+    today = snapshot_date()
+    svg = render_svg(progress, today)
+    block = render_readme(progress, today)
+    svg_path = Path(args.svg)
+    readme_path = Path(args.readme)
+
+    if args.check:
+        errors = []
+        try:
+            if svg_path.read_text(encoding="utf-8") != svg:
+                errors.append(f"{svg_path} is stale")
+        except OSError as exc:
+            errors.append(f"{svg_path}: {exc}")
+        try:
+            if update_readme(readme_path.read_text(encoding="utf-8"), block) != readme_path.read_text(encoding="utf-8"):
+                errors.append(f"{readme_path} progress block is stale")
+        except (OSError, ValueError) as exc:
+            errors.append(f"{readme_path}: {exc}")
+        for error in errors:
+            print(f"progress: {error}", file=sys.stderr)
+        if errors:
+            return 1
+        print("progress: up to date")
+        return 0
+
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_text(svg, encoding="utf-8")
+    text = readme_path.read_text(encoding="utf-8")
+    readme_path.write_text(update_readme(text, block), encoding="utf-8")
+    print(f"progress: wrote {svg_path} and {readme_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

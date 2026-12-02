@@ -18,19 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Refresh the 7-day README block
+      - name: Refresh the generated README blocks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/dashboard.py --readme README.md
+        run: |
+          python3 tools/dashboard.py --readme README.md
+          python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md
 
       - name: Commit if changed
         run: |
-          if git diff --quiet -- README.md; then
-            echo "dashboard is current"
+          if git diff --quiet -- README.md docs/status.svg; then
+            echo "generated README blocks are current"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md
-          git commit -m "docs: refresh the 7-day dashboard"
+          git add README.md docs/status.svg
+          git commit -m "docs: refresh README dashboard and progress"
           git push

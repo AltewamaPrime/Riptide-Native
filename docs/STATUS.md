@@ -5,6 +5,25 @@ or a primary source. If it has none, it is not done.
 
 Last updated: 2026-12-02.
 
+<!-- progress:start -->
+```toml
+[progress]
+psos = 53
+draws = 0
+presents = 0
+tests = "not measured"
+
+[progress.milestones]
+N0 = "done"
+N1 = "partial"
+N2 = "partial"
+N3 = "partial"
+N4 = "not-started"
+N5 = "not-started"
+N6 = "not-started"
+```
+<!-- progress:end -->
+
 ## Milestone: N0 is complete
 
 Run 13 is the milestone: **the title created its own host `ID3D12Device` and a real
