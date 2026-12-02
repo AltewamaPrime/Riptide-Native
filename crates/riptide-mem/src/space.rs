@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use crate::address::{FRAMES_PER_PAGE, MAX_ADDRESS, PAGE_SIZE, PageNumber, page_base};
+use crate::address::{
+    FRAMES_PER_PAGE, MAX_ADDRESS, MAX_PAGE_INDEX, PAGE_SIZE, PageNumber, page_base,
+};
 use crate::budget::{check_increase, check_release};
 use crate::{BudgetResource, MemError, MemoryBudget, MemoryUsage, ResourceUsage};
 
@@ -218,9 +220,18 @@ impl AddressSpace {
     /// Allocates `n` physical pages. The numbers are opaque but keep the console
     /// shape: a 4 KiB frame number, multiple of 16, 21-bit index.
     pub fn allocate_physical(&mut self, n: usize) -> Result<Vec<PageNumber>, MemError> {
+        let requested = n as u64;
+        let available =
+            self.free_frames.len() as u64 + MAX_PAGE_INDEX.saturating_sub(self.next_frame >> 4);
+        if requested > available {
+            return Err(MemError::PhysicalPageLimit {
+                requested,
+                available,
+            });
+        }
         check_increase(
             BudgetResource::PhysicalPages,
-            n as u64,
+            requested,
             self.physical.len() as u64,
             self.budget.physical_pages,
         )?;
