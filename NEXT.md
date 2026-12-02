@@ -18,19 +18,18 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Offline: decode the lookup before another run.** `0x56eb10` forwards to `0x56eb30`,
-which walks a table at `rcx` with count `[rcx+0xc04]`, entries of 0x100 bytes, and
-compares a key. Identify:
+**Offline: identify the path/mount producer behind `0x56eb10`.** The QAPI hypothesis was
+tested and rejected as a direct match: the lookup is a virtual path resolver
+(`0x643c90` tests `/`, `\`, `:`; `0x968480` parses drive/UNC prefixes), the key contains
+UTF-16 `D:\LocalDumps`, and none of the five GUIDs is passed. `0x643cd0` is a TLS getter
+and `0x643d60` initializes an empty path cache.
 
-1. what `0x643cd0` returns (the table owner);
-2. what the two key pointers passed at `0x2236e5d..0x2236e6e` contain (one is `.data`,
-   one is `.rdata`);
-3. why the lookup misses: a missing file/path, an early-returned object, or state we
-   failed to fill.
+Find what registers a path root and why `D:\LocalDumps` is not resolved. Check whether a
+runtime area (one of the five declined `QueryApiImpl` pairs) mounts it, or whether it is
+a host crash-dump path. Do **not** create `D:\LocalDumps` or set `+0xc` as a guess.
 
 Only when a real cause is known, make the change and request run 8 through
-`tools/run-bounded.ps1` (cache `riptide-live-8`). Do **not** set `+0xc` non-zero; it is
-an output, and a fake value will be consumed later as a count or pointer.
+`tools/run-bounded.ps1` (cache `riptide-live-8`).
 
 ## Acceptance
 
@@ -44,7 +43,7 @@ an output, and a fake value will be consumed later as a count or pointer.
 
 | result | number | evidence |
 |---|---|---|
-| Live run 7 + `rsi` instrumentation | private/heap struct, `[rsi]=0`, `+0xc=0`, creation `0x2236d85`, lookup miss `0x56eb10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md` |
+| Live run 7 + `rsi` instrumentation | private/heap struct, `[rsi]=0`, `+0xc=0`, creation `0x2236d85`; lookup is a path resolver for `D:\LocalDumps`; QAPI hypothesis rejected | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md` |
 | Live run 6 + VEH | storage factory accepted; no storage method; assert moves to `+0x2237178` | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md` |
 | Live run 5 + storage factory | input create passed; `DStorageGetFactory` fatal; assert `+0x1d8e505` | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` |
 

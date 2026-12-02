@@ -102,6 +102,34 @@ bytes (`0x56eb30`). The failure leaves the 0x28-byte result struct zero. The fie
   why the lookup misses (a missing file/path, an early-returned object, or a state we
   failed to fill). That is offline analysis before another run.
 
+## QAPI hypothesis: tested and rejected
+
+The leading hypothesis was that `[rcx+0xc04]` is the count of runtime areas we
+registered, so a declined `QueryApiImpl` left the lookup empty. The code does not fit:
+
+- `0x643cd0` is a **thread-local getter**: `gs:[0x58]` → TLS block → `+0x7f0`. It is
+  not a QAPI area registry.
+- `0x643d60` creates the thread-local object (0xc10 bytes) and initializes
+  `[+0xc00] = 0x1_00000000` (one-entry capacity, zero used), `[+0xc08] = 0`,
+  `[+0xc0c] = 0`. The table is a **path cache**, not a GUID table.
+- `0x643c90` tests a string for `/`, `\` or `:` — a path predicate.
+- `0x968480` parses drive/UNC prefixes and compares hashes
+  `0xb37535d9`, `0x46b0fb26`, `0x5dccb711` and string prefixes; it resolves a
+  filesystem root.
+- The key at `0x678d1bb` contains UTF-16 `D:\LocalDumps` and `D:/LocalDumps`.
+- The five QAPI GUIDs live at `0x5f41040`…`0x5f41180`; none is passed to `0x56eb10`.
+
+So the lookup is a **virtual path/mount resolver**, and the key is a path. The direct
+QAPI hypothesis is false. It remains possible that a runtime area populates the mount
+table, but the code does not show that; the next step is to identify what registers a
+path root and why `D:\LocalDumps` is not resolved.
+
+Host note: drive `D:` exists (8.9 GB free); `D:\LocalDumps` does not. The directory was
+not created and `+0xc` was not faked. The dump directory may be a crash-handler
+requirement rather than a game asset path; that has to be established from the mount
+producer, not assumed.
+
+
 ## Parsed and bound
 
 ```text

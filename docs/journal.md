@@ -705,3 +705,23 @@ that terminated the launcher before its exit-code check. The build now runs with
 
 Tests: `riptide-loader` 41, clippy clean. Next is offline decoding of the lookup
 (`0x56eb10` / `0x643cd0` and its key); no run 8 until a real change is known.
+
+## 2026-12-02 - QAPI hypothesis tested against the lookup: rejected
+
+The leading hypothesis was that `[rcx+0xc04]` counts runtime areas we declined, and the
+lookup key is one of the five GUID pairs. The code does not fit:
+
+- `0x643cd0` is a TLS getter (`gs:[0x58]` → `+0x7f0`), not a QAPI registry.
+- `0x643d60` initializes a 0xc10-byte thread-local path cache
+  (`[+0xc00]=0x1_00000000`, `[+0xc08]=0`, `[+0xc0c]=0`).
+- `0x643c90` tests `/`, `\`, `:` — a path predicate.
+- `0x968480` parses drive/UNC prefixes and hashes them (`0xb37535d9`, `0x46b0fb26`,
+  `0x5dccb711`).
+- The key at `0x678d1bb` contains UTF-16 `D:\LocalDumps` / `D:/LocalDumps`.
+- The five QAPI GUIDs are at `0x5f41040`…`0x5f41180`; none is passed to `0x56eb10`.
+
+So the lookup is a virtual path/mount resolver and the key is a path. The direct QAPI
+hypothesis is false. A runtime area may still populate mounts, but that has to be shown;
+the next step is to find the mount producer and why `D:\LocalDumps` is not resolved.
+`D:` exists on the host; `D:\LocalDumps` does not. The directory was not created and
+`+0xc` was not faked. Evidence updated in `2026-12-02-loader-live-7.md`.

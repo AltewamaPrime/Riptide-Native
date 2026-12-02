@@ -56,7 +56,7 @@ Last updated: 2026-12-02.
 | ADR 0010 storage scoping | `docs/decisions/0010-storage-factory-boot-instrument.md`; OpenFile/CreateQueue makes storage its own milestone; otherwise factory suffices |
 | Live entry run 6 | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`; storage factory accepted, no storage method named; new assert at `+0x2237178` in a graphics/feature path |
 | Breakpoint-context VEH | `examples/run.rs`; logs `BREAKPOINT rip`, `rsi` owner, a safe 0x40-byte dump with `+0xc`, vtable owner, and 12 caller frames before the title's own handler runs |
-| Live entry run 7 | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; `rsi` is title private heap, not an HLE object; `[rsi]=0`, `+0xc=0`, creation site `0x2236d85`, lookup miss at `0x56eb10` |
+| Live entry run 7 | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; `rsi` is title private heap, not an HLE object; `[rsi]=0`, `+0xc=0`; lookup is a virtual path resolver for `D:\LocalDumps`; QAPI hypothesis rejected |
 | Launcher stderr fix | `tools/run-bounded.ps1`; cargo stderr no longer terminates the launcher under `$ErrorActionPreference='Stop'`; build exit checked explicitly |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
