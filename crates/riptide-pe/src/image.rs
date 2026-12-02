@@ -192,7 +192,7 @@ impl ImageInfo {
         };
         let delay_imports = parse_delay_imports(&file, opt.size_of_image())?;
         let exports = parse_exports(&file, opt.image_base())?;
-        let tls = parse_tls(&file, data, opt.image_base())?;
+        let tls = parse_tls(&file, data, opt.image_base(), opt.size_of_image())?;
         let function_ranges = pdata::parse(&file, opt.size_of_image(), opt.size_of_headers())?;
         let codeview = file.pdb_info()?.map(|cv| CodeViewInfo {
             pdb_path: String::from_utf8_lossy(cv.path()).into_owned(),
@@ -412,6 +412,7 @@ fn parse_tls(
     file: &PeFile64<'_>,
     data: &[u8],
     image_base: u64,
+    image_size: u32,
 ) -> Result<Option<TlsInfo>, PeError> {
     let Some(dd) = file.data_directory(pe::IMAGE_DIRECTORY_ENTRY_TLS) else {
         return Ok(None);
@@ -429,7 +430,7 @@ fn parse_tls(
 
     let mut callback_rvas = Vec::new();
     if callbacks_va != 0 {
-        let array_rva = va_to_rva(callbacks_va, image_base)?;
+        let array_rva = va_to_rva(callbacks_va, image_base, image_size)?;
         let array = sections
             .pe_data_at(data, array_rva)
             .ok_or_else(|| PeError::Malformed("TLS callback array outside of sections".into()))?;
@@ -438,7 +439,7 @@ fn parse_tls(
             if va == 0 {
                 break;
             }
-            callback_rvas.push(va_to_rva(va, image_base)?);
+            callback_rvas.push(va_to_rva(va, image_base, image_size)?);
         }
     }
     Ok(Some(TlsInfo {
@@ -448,10 +449,17 @@ fn parse_tls(
     }))
 }
 
-fn va_to_rva(va: u64, image_base: u64) -> Result<u32, PeError> {
-    va.checked_sub(image_base)
+fn va_to_rva(va: u64, image_base: u64, image_size: u32) -> Result<u32, PeError> {
+    let rva = va
+        .checked_sub(image_base)
         .and_then(|rva| u32::try_from(rva).ok())
-        .ok_or_else(|| PeError::Malformed(format!("VA 0x{va:x} is outside the image")))
+        .ok_or_else(|| PeError::Malformed(format!("VA 0x{va:x} is outside the image")))?;
+    if rva >= image_size {
+        return Err(PeError::Malformed(format!(
+            "VA 0x{va:x} is outside the image (RVA 0x{rva:x}, SizeOfImage 0x{image_size:x})"
+        )));
+    }
+    Ok(rva)
 }
 
 #[cfg(test)]
@@ -561,6 +569,33 @@ mod tests {
         d.extend_from_slice(body);
         d.resize(0x400, 0);
         d
+    }
+
+    fn synthetic_tls_image(callback_va: u64) -> Vec<u8> {
+        const IMAGE_BASE: u64 = 0x1_8000_0000;
+        let mut body = vec![0u8; 0x100];
+        // AddressOfCallbacks at TLS directory offset 24.
+        body[24..32].copy_from_slice(&(IMAGE_BASE + 0x1040).to_le_bytes());
+        // First callback entry at RVA 0x1040.
+        body[0x40..0x48].copy_from_slice(&callback_va.to_le_bytes());
+        let mut data = synthetic_image(&body);
+        let opt = 0x58;
+        // Disable exports and point data directory 9 (TLS) at RVA 0x1000.
+        data[opt + 112..opt + 120].fill(0);
+        let tls = opt + 112 + 9 * 8;
+        data[tls..tls + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        data[tls + 4..tls + 8].copy_from_slice(&40u32.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn rejects_tls_callback_outside_the_image() {
+        // RVA 0x2000 equals SizeOfImage in the synthetic image.
+        let data = synthetic_tls_image(0x1_8000_2000);
+        assert!(
+            matches!(ImageInfo::parse(&data), Err(PeError::Malformed(_))),
+            "a TLS callback at RVA == SizeOfImage must be rejected"
+        );
     }
 
     #[test]
