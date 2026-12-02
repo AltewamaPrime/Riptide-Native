@@ -1469,3 +1469,27 @@ now records each queue create (`engine`, `queue`, `out`, kind), but the remainin
 in title code after the HLE calls and needs a non-patching instrument. No bind copy;
 tests 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.
+
+
+## 2026-12-02 - The false at 0x19f4f58 is named: a wrong host view slot, not a title check
+
+Static CFG of `0x2478440..0x2479682` (one `.pdata` function, shared epilogue `0x24787a9`)
+enumerated every path that returns `AL=0`. The selected one is
+`0x247934c: je 0x24787a9` with `ESI` zeroed at `0x247932b`: the array builder
+`0x161cef0` returned false because `CreateCommandAllocator` at `0x161d0a0` returned
+`0x887a0005` and the host reason was `0x887a0001` (`DXGI_ERROR_INVALID_CALL`).
+
+The host device had been removed by the view path: the console table and the PC
+`ID3D12Device` table are the same order, but the HLE called host slots 15-19 instead of
+17-21. The placed SRV at `0x2478f85` therefore called `CreateRootSignature` with a
+16-byte view description and `blob_len = host_handle`; the UAV called
+`CreateConstantBufferView` with a null handle. Corrected to CBV 17, SRV 18, UAV 19,
+RTV 20, DSV 21 (placed SRV 18, placed UAV 19); the tests' fake vtable moved with them.
+
+Run 63 (diagnostic, no patch) logged the caller, HRESULT, reason and thread. Run 64 (the
+fix) creates all allocators, clears the `0x19f4f58` assert, and stops at
+`+0x344196` after `MISSING-D3D12 Device.Unknown from +0x344188`: device slot 25
+`GetResourceAllocationInfo` is unimplemented, and the assert checks the returned size's
+high dword. That is the next work item. No bind copy; 0 draws; 0 executed binds; 0
+descriptors copied. Tests 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019.

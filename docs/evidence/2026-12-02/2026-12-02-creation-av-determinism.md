@@ -270,3 +270,107 @@ remained. The QI path is real but is not the false.
 checks. The probes are not a valid trace for this tail; the probe AV is an instrumentation
 artifact. The non-patching call ring records the queue creates now (`engine`, `queue`,
 `out`, kind), but the remaining false is in title code after the HLE calls.
+
+## Result: the false is `0x247934c`, and the host view slots were wrong by two
+
+This section supersedes the earlier "the false is later" note. The false is named.
+
+### The function and every path that returns `AL=0`
+
+`.pdata` gives one function, `0x2478440..0x2479682`, with the shared epilogue
+`0x24787a9` (`mov eax,esi; ret`) reached from both the early head and the
+continuation. The caller is exact:
+
+```text
+0x19f4f4f: call 0x2478440
+0x19f4f54: test al, al
+0x19f4f56: jne  0x19f4f59
+0x19f4f58: int3
+```
+
+Paths that leave zero (target `0x24787a7` is `xor esi,esi`; `0x24787a9` returns
+`ESI`):
+
+| site | condition | target |
+|---|---|---|
+| `0x24784de` | first create returns null | `0x24787a7` |
+| `0x2478543` | second create returns null | `0x24787a7` |
+| `0x24786d1` block | device create `jns` fails | release then `xor esi,esi` |
+| `0x2478d24` | `test rsi,rsi` after `0x17f6a30` false | `0x24787a7` |
+| `0x2478d40` | unconditional cleanup | `0x24787a7` |
+| `0x2478dee` | `[rax+0x278]` `js` | `0x24787a7` |
+| `0x2478e29` | `0x5c5ff00` returns false | `0x24787a7` |
+| **`0x247934c`** | **`0x161cef0` returns false** | **`0x24787a9`, ESI=0 from `0x247932b`** |
+| `0x247936d` | second `0x161cef0` returns false | `0x24787a7` |
+| `0x247955f`/`0x247959b`/`0x24795d7`/`0x2479616` | `[rax+0x148]` `js` | `0x24787a7` |
+| `0x2479657` | fifth `[rax+0x148]` `js` | `0x24787a9`, ESI=0 from `0x2479634` |
+
+The selected path is `0x247934c`:
+
+```text
+0x247932b: xor  esi, esi
+0x2479345: call 0x161cef0
+0x247934a: test al, al
+0x247934c: je   0x24787a9
+```
+
+### The callee that returned false
+
+Run 63 (diagnostic, no code patch) logged the failing allocator with its caller:
+
+```text
+D3D12-ALLOCATOR request kind=0 (DIRECT) source=CreateCommandAllocator   from=game_scarlett_master.exe+0x161d0a3 thread=ThreadId(3)
+D3D12-ALLOCATOR host create failed kind=0 hr=0x887a0005 reason=0x887a0001
+```
+
+`+0x161d0a3` is the return address after `call [rax+0x48]` at `+0x161d0a0`, inside the
+82-byte helper `0x161d080`. On failure it returns 0 (`0x161d0ce: xor eax,eax`). The
+array builder `0x161cef0` propagates 0 from its first call at `0x161cf73`; the title
+calls it at `0x2479345`, and the `je` above returns `AL=0`.
+
+`hr=0x887a0005` is `DXGI_ERROR_DEVICE_REMOVED`; the host reason is
+`0x887a0001` = `DXGI_ERROR_INVALID_CALL`. The host device was removed by an invalid
+call before the allocator, not by a title count or feature check.
+
+### Root cause: the host view slots were off by two
+
+`host_method(object, slot)` indexes `vtable[slot]`, and the host object is the raw PC
+`ID3D12Device`. The console table and the PC table are the same order:
+
+```text
+17 CreateConstantBufferView
+18 CreateShaderResourceView
+19 CreateUnorderedAccessView
+20 CreateRenderTargetView
+21 CreateDepthStencilView
+```
+
+The HLE called the host at 15/16/17/18/19, i.e. `GetDescriptorHandleIncrementSize`,
+`CreateRootSignature`, `CreateConstantBufferView`, `CreateShaderResourceView` and
+`CreateUnorderedAccessView`. The placed SRV at `0x2478f85` therefore called
+`CreateRootSignature` with a 16-byte view description and `blob_len = host_handle`, and
+the UAV called `CreateConstantBufferView` with a null handle. The device was removed
+with `DXGI_ERROR_INVALID_CALL`.
+
+Fixed in `crates/riptide-loader/src/hle/d3d12_xs.rs`:
+
+- CBV host slot 15 -> 17; SRV 16 -> 18; UAV 17 -> 19; RTV 18 -> 20; DSV 19 -> 21.
+- Placed SRV 16 -> 18; placed UAV 17 -> 19.
+- The comment claiming a two-slot console shift is corrected: both tables are PC order.
+
+### Run 64: the named branch is gone
+
+Run 64 (`riptide-live-64`) with the corrected slots:
+
+- The four queues are unchanged: engines 1/2/3 queue 0, engine 0 queue 1.
+- The placed SRV and UAV call host slots 18 and 19 (`D3D12-VIEW host fp=... slot=18/19`).
+- The allocators succeed (DIRECT and the COMPUTE array, many `created` lines).
+- The `0x19f4f58` assert is **gone**.
+- The next breakpoint is `game_scarlett_master.exe+0x344196`, immediately after
+  `MISSING-D3D12 Device.Unknown from game_scarlett_master.exe+0x344188`. That call is
+  `call [rax+0xc8]` (slot 25, `GetResourceAllocationInfo`), unimplemented. The assert
+  checks the returned size (`cmp dword [rsi+4],0`): the uninitialised output makes it
+  fire. This is the next missing method, not a regression of the view contract.
+
+The named false at `0x247934c` was therefore caused by a host vtable indexing error in
+our HLE, not by a console-only capability and not by the title's queue or feature checks.

@@ -773,8 +773,8 @@ fn log_view(
 }
 
 /// A console device view method with the standard `(resource, desc, handle)`
-/// shape (`SRV`, `RTV`, `DSV`). The console table is the standard D3D12 table
-/// shifted by two slots; the host call uses the standard slot.
+/// shape (`SRV`, `RTV`, `DSV`). The console table and the host `ID3D12Device`
+/// table are the same PC order, so the host call uses the same slot.
 fn create_view_impl(
     this: *mut DeviceObject,
     resource: *mut ResourceObject,
@@ -866,8 +866,8 @@ extern "system" fn create_constant_buffer_view(
         return E_INVALIDARG as u32 as u64;
     };
     log_view_call("Device.CreateConstantBufferView", handle, host_handle, desc);
-    let create = unsafe { host_method::<HostCreateCbv>(device.host, 15) };
-    log_view_function(create as usize, 15, device.host);
+    let create = unsafe { host_method::<HostCreateCbv>(device.host, 17) };
+    log_view_function(create as usize, 17, device.host);
     // SAFETY: a host device, the title's CBV description and a host descriptor
     // handle. The host method returns void.
     unsafe { create(device.host, desc, host_handle) };
@@ -905,7 +905,7 @@ extern "system" fn create_shader_resource_view(
         resource,
         desc,
         handle,
-        16,
+        18,
         "Device.CreateShaderResourceView",
     )
 }
@@ -983,8 +983,8 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         desc,
     );
-    let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
-    log_view_function(create as usize, 17, device.host);
+    let create = unsafe { host_method::<HostCreateUav>(device.host, 19) };
+    log_view_function(create as usize, 19, device.host);
     // SAFETY: a host device, a host resource and counter, the title's
     // description and a host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, host_counter, desc, host_handle) };
@@ -1022,7 +1022,7 @@ extern "system" fn create_render_target_view(
         resource,
         desc,
         handle,
-        18,
+        20,
         "Device.CreateRenderTargetView",
     )
 }
@@ -1039,7 +1039,7 @@ extern "system" fn create_depth_stencil_view(
         resource,
         desc,
         handle,
-        19,
+        21,
         "Device.CreateDepthStencilView",
     )
 }
@@ -1137,8 +1137,8 @@ fn create_placed_view_impl(
     );
     let host_desc = view_words.as_ptr() as *const c_void;
     if unordered {
-        let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
-        log_view_function(create as usize, 17, device.host);
+        let create = unsafe { host_method::<HostCreateUav>(device.host, 19) };
+        log_view_function(create as usize, 19, device.host);
         // SAFETY: a host device, the host resource, no counter, the title's
         // view description and a host descriptor handle.
         unsafe {
@@ -1151,8 +1151,8 @@ fn create_placed_view_impl(
             )
         };
     } else {
-        let create = unsafe { host_method::<HostCreateView>(device.host, 16) };
-        log_view_function(create as usize, 16, device.host);
+        let create = unsafe { host_method::<HostCreateView>(device.host, 18) };
+        log_view_function(create as usize, 18, device.host);
         // SAFETY: a host device, the host resource, the title's view
         // description and a host descriptor handle.
         unsafe { create(device.host, object.host, host_desc, host_handle) };
@@ -1896,6 +1896,7 @@ fn allocator_info(pointer: *mut c_void) -> Option<(u32, u32, *mut c_void)> {
 type HostCreateCommandAllocator =
     unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
 type HostAllocatorReset = unsafe extern "system" fn(*mut c_void) -> i32;
+type HostDeviceRemovedReason = unsafe extern "system" fn(*mut c_void) -> i32;
 
 fn log_allocator_mapping(kind: u32, host: u32) {
     let first = ALLOCATOR_MAPPINGS
@@ -2051,8 +2052,11 @@ extern "system" fn create_command_allocator(
         return E_INVALIDARG;
     };
     log_allocator_mapping(kind, host_type);
+    let caller = crate::thunks::caller();
+    let from = crate::boot::describe(caller);
+    let thread = std::thread::current().id();
     eprintln!(
-        "D3D12-ALLOCATOR request kind={kind} ({}) source=CreateCommandAllocator",
+        "D3D12-ALLOCATOR request kind={kind} ({}) source=CreateCommandAllocator from={from} thread={thread:?}",
         queue_kind_name(kind)
     );
     if device.host.is_null() {
@@ -2071,9 +2075,21 @@ extern "system" fn create_command_allocator(
         )
     };
     if hr < 0 || host.is_null() {
+        let reason = if device.host.is_null() {
+            E_FAIL
+        } else {
+            let removed = unsafe { host_method::<HostDeviceRemovedReason>(device.host, 37) };
+            // SAFETY: the host device and its own removed-reason method.
+            unsafe { removed(device.host) }
+        };
         eprintln!(
-            "D3D12-ALLOCATOR host create failed kind={kind} hr={:#x}",
-            hr as u32
+            "D3D12-ALLOCATOR host create failed kind={kind} hr={:#x} reason={:#x} from={from} thread={thread:?}",
+            hr as u32, reason as u32
+        );
+        record_call(
+            "Device.CreateCommandAllocator",
+            hr as i64,
+            format!("kind={kind} from={from} reason={:#x}", reason as u32),
         );
         return if hr < 0 { hr } else { E_FAIL };
     }
@@ -4997,8 +5013,8 @@ mod tests {
             vtable: std::ptr::null(),
             storage: [0; 20],
         });
-        fake_host.storage[15] = fake_cbv as *const () as usize;
-        fake_host.storage[17] = fake_uav as *const () as usize;
+        fake_host.storage[17] = fake_cbv as *const () as usize;
+        fake_host.storage[19] = fake_uav as *const () as usize;
         fake_host.vtable = fake_host.storage.as_ptr();
         let mut device = DeviceObject {
             vtable: std::ptr::null(),

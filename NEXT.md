@@ -44,7 +44,7 @@ console-only hints, not the known `ENABLE_IB_CHAINING=0x1`.
 Run 16 (`docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`) accepted the slice:
 581 lists created/closed, DIRECT and COMPUTE, with the kind pairing held. The first
 list's calls were `SyncBottomOfPipeX` (131/132), `SyncTopOfPipeX`, `Close`; there was no
-`Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** — no
+`Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** â€” no
 recording call has arrived.
 
 Run 17 (`docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`) accepted frame pacing
@@ -94,22 +94,31 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Trace the remaining tail without patching title code.** The queues, `0x4e9b660`, the
-queue-kind mapping, and the Device11 QI are ruled out: the translator copies `x.kind`
-directly, the title passes `kind=2` for all four queues, and the host QI succeeds without
-moving `+0x19f4f58`. The one-shot probes after the queues re-trigger the slot-48 probe AV,
-so they cannot trace this tail.
+**Implement device slot 25, `GetResourceAllocationInfo`, with the real host value.** The
+`0x19f4f58` assert is gone after run 64: the false was `0x247934c: je 0x24787a9` with
+`ESI=0`, caused by `CreateCommandAllocator` returning `DXGI_ERROR_DEVICE_REMOVED`
+(`reason=0x887a0001`) after the placed SRV and UAV called the wrong host vtable slots.
+The host view slots are corrected (CBV 17, SRV 18, UAV 19, RTV 20, DSV 21; placed SRV 18,
+placed UAV 17 -> 19). Run 64 creates all allocators and stops at:
 
-1. Use a non-patching instrument for the continuation after the four queues/Device11:
-   e.g., an ETW/provider trace, a debugger breakpoint on the title's own check, or a
-   host-D3D12 call trace. Record the QI return and the next ~10 calls and the instruction
-   that leaves `AL=0`.
-2. Classify the false as a count/coverage, feature/capability, or null check. If it is a
-   console-only capability the PC GPU does not expose, record the real host value and the
-   limitation; do not fabricate a capability to pass the assert.
-3. Do not change queue kind/return or the Device11 QI; both are correct on the evidence.
-4. No bind copy until the tail false is named. The bind remains unproven (0 draws, 0
-   executed binds, 0 descriptors copied).
+```text
+MISSING-D3D12 Device.Unknown from game_scarlett_master.exe+0x344188 -> E_NOTIMPL
+BREAKPOINT rip=... game_scarlett_master.exe+0x344196
+```
+
+`0x344182: call [rax+0xc8]` is device slot 25. The assert checks `cmp dword [rsi+4],0`,
+i.e. the returned size must fit in 32 bits. Implement the console slot with the host
+`GetResourceAllocationInfo` (host slot 25, already used by the resource path at
+`d3d12_xs.rs:3965`) and the real host size/alignment; do not fabricate a size.
+
+1. Read the slot-25 argument order from the title at `0x3440d0..0x344196` (the console
+   form passes the out buffer in `RCX`, the device in `RDX`).
+2. Implement `table[25]` and return the host `D3D12_RESOURCE_ALLOCATION_INFO`; log the
+   real size/alignment and the caller.
+3. Re-run once; if the assert moves, name the next missing method from its `MISSING`
+   line the same way.
+4. No bind copy. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors
+   copied).
 
 No run is approved by this file; request one with the lock free.
 
@@ -125,9 +134,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Queue hypotheses + QI | translator copies `x.kind` (no engine mapping); title passes kind=2 for all four; Device11 QI is a separate function and host QI succeeds; assert remains; probes invalid for the tail | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018 |
-| Queues + helper | four queues engines 1/2/3 queue 0, engine 0 queue 1, distinct out handles; `0x4e9b660` HRESULT pass-through | same evidence |
-| Slot 48 plain read | slot 48 = `create_command_queue_x` at `run.exe+0x2dcc0`, expected == actual; probe AV retired | same evidence |
+| False named + host view slots | `0x247934c je 0x24787a9` with `ESI=0`; allocator `hr=0x887a0005`, reason `0x887a0001`; host view slots off by two; fixed; run 64 clears `0x19f4f58`, next stop slot 25 `GetResourceAllocationInfo` at `0x344196` | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019 |
+| Queue hypotheses + QI | translator copies `x.kind`; Device11 QI is a separate function and host QI succeeds | same evidence; ADR 0018 |
+| Queues + helper | four queues engines 1/2/3 queue 0, engine 0 queue 1; `0x4e9b660` HRESULT pass-through | same evidence |
 
 ## Rules for this session
 

@@ -12,143 +12,22 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use riptide_loader::boot::BootResolver;
 use riptide_loader::{UnimplementedPolicy, prepare, win};
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
-    EXCEPTION_POINTERS, FlushInstructionCache, RtlCaptureStackBackTrace,
-    SetUnhandledExceptionFilter,
+    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+    RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
 };
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION,
-    PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_NOACCESS, VirtualProtect, VirtualQuery,
+    MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD,
+    PAGE_NOACCESS, VirtualQuery,
 };
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const STATUS_BREAKPOINT: i32 = 0x8000_0003_u32 as i32;
-const TRACE_PROBES: &[(usize, &str)] = &[
-    (0x24784db, "direct create (0x431b77d)"),
-    (0x2478540, "direct 0x431b708"),
-    (0x19f4f54, "assert check AL"),
-    (0x2478559, "direct call (0x431b70f)"),
-    (0x24785bc, "direct 0x5f3fd80"),
-    (0x247863a, "direct 0x55dea0c"),
-    (0x24786be, "direct 0x5f3fcc0"),
-    (0x24786e1, "direct 0x5f40580"),
-    (0x247870d, "site d0 arg1"),
-    (0x2478731, "site d0 arg2"),
-    (0x2478758, "site d0 arg3"),
-    (0x247878a, "site 40"),
-    (0x2478713, "virtual [rax+0xd0] arg1"),
-    (0x2478737, "virtual [rax+0xd0] arg2"),
-    (0x247875e, "virtual [rax+0xd0] arg3"),
-    (0x2478791, "virtual [rax+0x40]"),
-    (0x24787e7, "cont 5a86180"),
-    (0x2478818, "cont v180 a1"),
-    (0x2478858, "cont v180 a2"),
-    (0x2478898, "cont v180 a3"),
-    (0x24788d8, "cont v180 a4"),
-    (0x24788f1, "cont 4f97130 a1"),
-    (0x24788fc, "cont 2472560 a1"),
-    (0x247890e, "cont 5a86180 a2"),
-    (0x2478924, "cont 4f97130 a2"),
-    (0x247892f, "cont 2472560 a2"),
-    (0x2478941, "cont 5a86180 a3"),
-    (0x2478957, "cont 4f97130 a3"),
-    (0x2478962, "cont 2472560 a3"),
-    (0x2478974, "cont 5a86180 a4"),
-    (0x247898a, "cont 4f97130 a4"),
-    (0x2478995, "cont 2472560 a4"),
-    (0x2478b30, "check b30"),
-    (0x2478b77, "check b77"),
-    (0x2478bd0, "check bd0"),
-    (0x2478c3e, "check c3e"),
-    (0x2478c76, "check c76"),
-    (0x2478cc5, "check cc5"),
-    (0x2478dea, "check dea"),
-];
-
-#[derive(Clone, Copy)]
-struct TraceProbe {
-    address: usize,
-    original: u8,
-    label: &'static str,
-}
-
-static INSTALLED_PROBES: Mutex<Vec<TraceProbe>> = Mutex::new(Vec::new());
-
-fn install_trace_probes(base: usize) {
-    if std::env::var_os("RIPTIDE_TRACE_PROBES").is_none_or(|value| value != "1") {
-        return;
-    }
-    let mut probes = INSTALLED_PROBES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    for &(rva, label) in TRACE_PROBES {
-        let address = base + rva;
-        let mut old = 0u32;
-        // SAFETY: the title image page; we restore the original byte on first hit.
-        let ok = unsafe {
-            VirtualProtect(
-                address as *const core::ffi::c_void,
-                1,
-                PAGE_EXECUTE_READWRITE,
-                &mut old,
-            )
-        };
-        if ok == 0 {
-            eprintln!("TRACE probe {label} at {address:#x} protect failed");
-            continue;
-        }
-        let original = unsafe { *(address as *const u8) };
-        unsafe { *(address as *mut u8) = 0xCC };
-        unsafe {
-            VirtualProtect(address as *const core::ffi::c_void, 1, old, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), address as *const core::ffi::c_void, 1);
-        }
-        probes.push(TraceProbe {
-            address,
-            original,
-            label,
-        });
-        eprintln!("TRACE probe {label} at {address:#x} (was {original:#x})");
-    }
-}
-
-fn take_trace_probe(rip: usize) -> Option<TraceProbe> {
-    let mut probes = INSTALLED_PROBES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let index = probes.iter().position(|probe| probe.address == rip)?;
-    Some(probes.remove(index))
-}
-
-fn restore_trace_probe(probe: TraceProbe) {
-    let mut old = 0u32;
-    // SAFETY: the same title image page; the original byte is restored once.
-    unsafe {
-        if VirtualProtect(
-            probe.address as *const core::ffi::c_void,
-            1,
-            PAGE_EXECUTE_READWRITE,
-            &mut old,
-        ) != 0
-        {
-            *(probe.address as *mut u8) = probe.original;
-            VirtualProtect(probe.address as *const core::ffi::c_void, 1, old, &mut old);
-            FlushInstructionCache(
-                GetCurrentProcess(),
-                probe.address as *const core::ffi::c_void,
-                1,
-            );
-        }
-    }
-}
-
 const STATUS_ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
 const STATUS_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
 const STATUS_STACK_OVERFLOW: i32 = 0xC000_00FD_u32 as i32;
@@ -400,50 +279,6 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
     } else {
         unsafe { (*context).Rip as usize }
     };
-    if code == STATUS_BREAKPOINT
-        && let Some(probe) = take_trace_probe(rip)
-    {
-        let context = unsafe { (*info).ContextRecord };
-        let (rax, rcx, rdx, r8, r9) = if context.is_null() {
-            (0, 0, 0, 0, 0)
-        } else {
-            unsafe {
-                (
-                    (*context).Rax as usize,
-                    (*context).Rcx as usize,
-                    (*context).Rdx as usize,
-                    (*context).R8 as usize,
-                    (*context).R9 as usize,
-                )
-            }
-        };
-        if probe.label.starts_with("site ") {
-            let object = if probe.label.contains("site d0") {
-                rdx
-            } else {
-                rcx
-            };
-            let vtable = if object == 0 {
-                0
-            } else {
-                // SAFETY: the call site holds a live object.
-                unsafe { *(object as *const usize) }
-            };
-            eprintln!(
-                "TRACE {} rip={rip:#x} object={object:#x} vtable={vtable:#x} object_at={} vtable_at={} rcx={rcx:#x} rdx={rdx:#x} r8={r8:#x} r9={r9:#x}",
-                probe.label,
-                riptide_loader::boot::describe(object),
-                riptide_loader::boot::describe(vtable)
-            );
-        } else {
-            eprintln!(
-                "TRACE {} rip={rip:#x} rax={rax:#x} rcx={rcx:#x} rdx={rdx:#x} r8={r8:#x} r9={r9:#x}",
-                probe.label
-            );
-        }
-        restore_trace_probe(probe);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
     eprintln!(
         "BREAKPOINT rip={rip:#x} {}",
         riptide_loader::boot::describe(rip)
@@ -557,7 +392,6 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         AddVectoredExceptionHandler(1, Some(breakpoint_context));
         SetUnhandledExceptionFilter(Some(entry_fault));
     }
-    install_trace_probes(main.base() as usize);
     let resolver = BootResolver::new(dlls.clone());
 
     let main_report = main.bind_imports(&resolver, UnimplementedPolicy::Report)?;
