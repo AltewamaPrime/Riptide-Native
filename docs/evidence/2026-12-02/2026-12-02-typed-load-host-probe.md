@@ -1,67 +1,116 @@
-# Typed-load lowered blob: host probe result (2026-12-02, #77)
+# Typed-load lowered blob: host rejects it; validator and debug layer (2026-12-02, #77)
 
-The lowered blob reaches the host and `CreateComputePipelineState` rejects it
-with **`E_FAIL` (`0x80004005`)**. The count stays at 48 PSOs.
+Two host probes and an offline validator pass. The host still returns
+**`E_FAIL` (`0x80004005`)** on call #48 and the count stays at 48 PSOs. The debug
+layer cannot be enabled on this machine, so the info-queue line is not
+available; the offline validator did name one real bug, now fixed.
 
-## Run
-
-```text
-RIPTIDE_SHADER_PROBE=C:\Users\Nix\AppData\Local\Temp\opencode\shader-49-lowered.bin
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 \
-  -Exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe \
-  -Cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-probe-49 -RealDevice
-```
-
-Runner `sha256=6FE9C55DDD75C93CE111FF994E8DEF2DB2497521A262D95C83436FF930220854`,
-cache `riptide-probe-49`, 120 s bound, lock released by the launcher.
-
-## Sequence
+## Probe 1: 28,108-byte blob (before the GEP fix)
 
 ```text
-D3D12-PSO compute call #47 ... blake3=4ddd6f9702fab2a7 bytes=4500
-D3D12-PSO compute object=0x1a178d65860 ...
-D3D12-PSO compute call #48 root=0x1a0a7541140 cs=0x7ff8f388c1b0
-  from=riptide-image-2d3fbea0ca5034e7.dll+0x2c1b0 bytes=38248
-  magic=[44, 58, 42, 43] blake3=5e68767498c57eb6 node_mask=0 flags=0x0
-SHADER-PROBE lowered=28108 original=38248 path="...\shader-49-lowered.bin"
-CPP-THROW type=Some(".?AV_com_error@@") pretty=Some("_com_error")
-  image=Some("D3D12Core.dll+0x2fb060")
-CPP-THROW words=[0x7ff90ffa8938, 0x80004005, 0x0, 0x0, ...]
-CPP-THROW com_error hr=0x80004005
-D3D12-PSO compute failed hr=0x80004005 root=0x1a0a7541140
-  cs=0x7ff8f388c1b0 from=...dll+0x2c1b0 bytes=38248
-  blake3=5e68767498c57eb6 -> E_FAIL
+SHADER-PROBE lowered=28108 original=38248
+D3D12-PSO compute call #48 ... bytes=38248 blake3=5e68767498c57eb6
+CPP-THROW com_error hr=0x80004005 image=D3D12Core.dll+0x2fb060
+D3D12-PSO compute failed hr=0x80004005 ... blake3=5e68767498c57eb6 -> E_FAIL
 ```
 
-There is no `SHADER-CONSOLE-ONLY` line: the pre-pass accepted the lowered bytes
-(the console name is gone; it still denies the original). The host threw a clean
-COM `E_FAIL` from `D3D12Core.dll` (`CreateComputePipelineState`), not the earlier
-LLVM abort on the console bitcode, so it parsed the module and rejected it during
-validation/compilation. No validator message is surfaced; the title then raised a
-fatal and the launcher removed its 21,767,446-byte dump and the crash log.
+No `SHADER-CONSOLE-ONLY` line: the pre-pass accepted the lowered bytes.
 
-Result: **48 host PSOs, 0 draws, 0 dumps.** The pre-pass deny and allow list are
-unchanged.
+## Offline validator: the message we could get
 
-## What the lowered module does
+The SDK's `dxc.exe -dumpbin` loads a bitcode module and runs the validator:
 
-- both `xbox.TypedLoad.i32` calls (opcode 138, format operand 65) become
-  `dx.op.bufferLoad.f32` (68, offset 0) + per-channel `extractvalue`,
-  `fmul 65535.0`, `fptoui`, rebuilt into `%dx.types.ResRet.i32` with
-  `insertvalue` (status at `[4]`);
-- the console declaration is dropped; 28,108 bytes, `BC C0 DE 21 0C`.
+```text
+dxc.exe -dumpbin shader-49-lowered.bin
+error: Explicit load/store type does not match pointee type of pointer operand
+dxc failed : error code 0x80004005.
+```
 
-## Open questions for the next decision
+That is a real bug in the writer's `gep`: it typed the result as
+`pointer-to-source`, but LLVM's GEP result is the type reached by walking the
+indices (the first indexes the pointer itself). A load/store through a
+two-index GEP over `[2 x i32]` was therefore emitted with `[2 x i32]` as its
+explicit type instead of `i32`, and the validator rejected it.
 
-1. **Resource class.** `!dx.resources` names the SRV class
-   `class.StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>` (type 58,
-   pointer 59) and records `format 12` at element 7. If the handle is a
-   structured buffer, `bufferLoad.f32` (a typed-buffer load) is the wrong op;
-   the structured path is `rawBufferLoad` at an element/byte address.
-2. **Fourth operand.** `65` is not a byte offset. If it is the GFX10 format
-   `16_16_16_16_UNORM`, the format cannot apply to a structured buffer; if it is
-   something else, the byte address and channel count need re-deriving.
-3. **Writer vs lowering.** The writer is byte-exact against the translator's
-   baseline, but this is the first time its output is fed to this host. A control
-   that re-emits an already-accepted shader (same reader -> writer path, no typed
-   load) would separate a writer problem from a lowering problem.
+Fix (`crates/riptide-dxil-writer` + the reader's result type):
+
+- `gep` walks the indices: array/vector → element, struct → field (constant
+  index), pointer → pointee;
+- `Gep` result = pointer to the walked type;
+- test `gep_types_the_indexed_element_not_the_source` (the load through the GEP
+  is `i32`, and the round-trip reads it back as `i32`).
+
+After the fix the offline validator accepts the module:
+
+```text
+dxc.exe -dumpbin shader-49-lowered.bin   (28,104 bytes)   exit 0
+```
+
+## Probe 2: 28,104-byte blob (validator-clean)
+
+```text
+SHADER-PROBE lowered=28104 original=38248
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6
+D3D12-PSO compute failed hr=0x80004005 ... -> E_FAIL
+```
+
+So the module passes DXIL validation but `CreateComputePipelineState` still
+fails. The rejection is in the runtime/compiler path, not the module verifier.
+
+## Info queue: unavailable on this machine
+
+The loader now enables the D3D12 debug layer (`RIPTIDE_D3D12_DEBUG=1`), queries
+`ID3D12InfoQueue` (slots 5/8 per `d3d12sdklayers.h`) and dumps the messages
+stored since the failed call.
+
+```text
+D3D12-DEBUG unavailable hr=0x887a002d
+D3D12-INFOQUEUE unavailable (debug layer not active)
+```
+
+`0x887A002D` is `DXGI_ERROR_SDK_COMPONENT_MISSING`: the optional **Graphics
+Tools** capability is not installed, and adding it needs elevation
+(`Get-WindowsCapability -Online` fails without admin). Two Agility SDK copies on
+disk (Rockstar, Epic) were tried:
+
+- copying `d3d12SDKLayers.dll` beside the runner still returns `0x887A002D`;
+- opting into the Epic Agility core (1.611) with the documented
+  `D3D12SDKVersion`/`D3D12SDKPath` exports (verified in the PE export table:
+  version 611, path pointer to `.\D3D12\`) and deploying
+  `D3D12Core.dll` + `d3d12SDKLayers.dll` + `dxil.dll` next to the runner still
+  loads `C:\Windows\SYSTEM32\D3D12Core.dll`, so the layer is still absent.
+
+The Agility opt-in is gated behind `RIPTIDE_AGILITY_SDK` at build time and is
+inert by default. The debug-layer code is inert unless `RIPTIDE_D3D12_DEBUG=1`.
+
+## Metadata comparison with the original
+
+`dxc.exe -dumpbin` prints both modules' `!dx.*` graph. They are identical:
+
+```text
+!5 = !{!6, !9, !12, null}                  (resources)
+!7 = !{i32 0, %"class.StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>"*
+      undef, !"", i32 0, i32 0, i32 1, i32 12, i32 0, !8}
+!8 = !{i32 1, i32 48}
+!14 = !{void ()* @main, !"main", null, !5, !15}   (entry point)
+```
+
+The only difference is that the four unreachable TBAA nodes are not printed for
+the lowered module: the console body attaches `!tbaa` to its loads/stores via a
+`METADATA_ATTACHMENT` block this reader does not copy. TBAA is an optimization
+hint and does not affect validation; the `!dx.*` resources and entry point are
+byte-for-byte the same graph, and the console intrinsic is absent (pre-pass
+passes, the declaration is dropped).
+
+## Where that leaves it
+
+The prime remaining suspect is the lowering's *operation*: the SRV's declared
+class is `class.StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>` with
+element stride 48, and `dx.op.bufferLoad.f32` is the typed-buffer load. The
+runtime may reject a typed load on a structured-buffer handle. The structured
+path is `rawBufferLoad` at a byte address (`index * stride + offset`) with a
+mask, followed by the same field extraction.
+
+Without the info-queue line this is still a hypothesis, so the next step needs
+either the Graphics Tools debug layer (elevation) or a machine that has it, or
+an explicit decision to try the `rawBufferLoad` lowering.

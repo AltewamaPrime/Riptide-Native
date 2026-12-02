@@ -160,10 +160,11 @@ instructions / 556 calls. The two `xbox.TypedLoad.i32` sites are instructions 56
 (27,868 B, `BC C0 DE 21 0C`, same 275 blocks / 3,218 instructions / 556 calls /
 2 typed-load sites). The two `xbox.TypedLoad.i32` calls now lower to `dx.op.bufferLoad.f32` +
 `fmul 65535.0`/`fptoui` and a rebuilt `ResRet.i32`; the blob is 28,108 B with
-`BC C0 DE 21 0C` and no console name. Host probe run: the lowered blob passes the pre-pass but
-`CreateComputePipelineState` returns E_FAIL (0x80004005) on call #48; 48 PSOs.
-Next: decide between `rawBufferLoad` (the SRV class is a StructuredBuffer) and a
-control re-emit of an accepted shader to separate writer from lowering. Writer port #91
+`BC C0 DE 21 0C` and no console name. Host probe: the lowered blob passes the pre-pass and (after fixing the writer's GEP
+result type) the offline DXIL validator, but `CreateComputePipelineState` still returns
+E_FAIL (0x80004005) on call #48; 48 PSOs. The debug layer is unavailable here
+(0x887A002D, no elevation; Agility opt-in ignored). Next: `rawBufferLoad` for the
+StructuredBuffer SRV, or a debug-layer-capable machine. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

@@ -154,3 +154,19 @@ questions: the SRV class is StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES
 (so bufferLoad.f32 may be the wrong op), the fourth operand 65 is not a byte offset,
 and a control re-emit of an accepted shader is needed to separate the writer from the
 lowering.
+
+
+### Probe 2, validator bug and debug layer (2026-12-02)
+
+`dxc.exe -dumpbin` runs the DXIL validator offline and named the first failure:
+"Explicit load/store type does not match pointee type of pointer operand". The writer's
+`gep` typed its result as pointer-to-source instead of the type reached by walking the
+indices; fixed (writer + reader result type) and covered by
+gep_types_the_indexed_element_not_the_source. The 28,104-byte module now passes the
+offline validator, but the host still returns E_FAIL (0x80004005) on call #48. The
+debug layer cannot be enabled: 0x887A002D (SDK_COMPONENT_MISSING), no elevation, and
+the Agility SDK opt-in (exports verified, Epic 1.611 core+layer deployed) is ignored
+by this OS (system D3D12Core loads). Metadata comparison: !dx.resources and
+!dx.entryPoints are identical; only unreferenced TBAA nodes are not copied. Next:
+structured-buffer lowering (rawBufferLoad at index*stride) or a debug-layer-capable
+machine.

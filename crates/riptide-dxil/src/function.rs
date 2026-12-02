@@ -558,7 +558,28 @@ fn result_type(
             _ => return Err(Error::BadRecord),
         },
         Op::Phi(_) => return Err(Error::BadRecord),
-        Op::Gep { source, .. } => types.intern(TypeDef::Pointer(*source, 0)),
+        Op::Gep {
+            source, indices, ..
+        } => {
+            let mut current = *source;
+            for (position, index) in indices.iter().enumerate() {
+                if position == 0 {
+                    // The first index walks the pointer itself.
+                    continue;
+                }
+                current = match types.get(current) {
+                    Some(TypeDef::Array(_, element)) | Some(TypeDef::Vector(_, element)) => {
+                        *element
+                    }
+                    Some(TypeDef::Pointer(element, _)) => *element,
+                    // A struct's field index is a constant this reader does not
+                    // resolve here; the type table stays on the aggregate.
+                    _ => current,
+                };
+                let _ = index;
+            }
+            types.intern(TypeDef::Pointer(current, 0))
+        }
         Op::Load { ty, .. } => *ty,
         Op::Store { .. } | Op::Terminator => return Ok(None),
         Op::Alloca { ty, .. } => types.intern(TypeDef::Pointer(*ty, 0)),
