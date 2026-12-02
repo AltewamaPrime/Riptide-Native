@@ -25,6 +25,38 @@ starts from zero at N0.
 [work board #12](https://github.com/Nixitov/Riptide-Native/issues/12) ·
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
+<!-- dashboard:start -->
+### Last 7 days (2026-11-25..2026-12-02)
+
+**Merged PRs: 38** · **Closed issues: 64**
+
+**Merged PRs**
+- [#108 feat(dxil): port the LLVM 3.7 bitcode writer](https://github.com/Nixitov/Riptide-Native/pull/108)
+- [#110 test(dxil): random bitcode never panics](https://github.com/Nixitov/Riptide-Native/pull/110)
+- [#107 feat(render): add strict indirect CPU-contents path](https://github.com/Nixitov/Riptide-Native/pull/107)
+- [#105 feat(mem): replay XMem traces through the address space](https://github.com/Nixitov/Riptide-Native/pull/105)
+- [#104 test(dxbc): random input never panics](https://github.com/Nixitov/Riptide-Native/pull/104)
+- [#100 feat(loader): record console draw, dispatch and copy calls](https://github.com/Nixitov/Riptide-Native/pull/100)
+- [#99 feat(dxbc): add a bounded shader-census command](https://github.com/Nixitov/Riptide-Native/pull/99)
+- [#97 feat(render): execute ExecuteIndirect through a host trait](https://github.com/Nixitov/Riptide-Native/pull/97)
+- [#92 feat(mem): build the shader-visible directory from a snapshot](https://github.com/Nixitov/Riptide-Native/pull/92)
+- [#86 feat(pack): add pack-build with per-stage coverage report](https://github.com/Nixitov/Riptide-Native/pull/86)
+- _... and 28 more._
+
+**Closed issues**
+- [#117 \[claim\] riptide-dxil: decode InsertValue (27)](https://github.com/Nixitov/Riptide-Native/issues/117)
+- [#103 Offline: strict CPU-contents path for indirect execution (follow-up to #97)](https://github.com/Nixitov/Riptide-Native/issues/103)
+- [#89 Offline: execute ExecuteIndirect through the host list](https://github.com/Nixitov/Riptide-Native/issues/89)
+- [#91 \[claim\] Port the generic DXIL 3.7 bitcode writer (bitcode.rs)](https://github.com/Nixitov/Riptide-Native/issues/91)
+- [#109 \[claim\] riptide-dxil: random-input no-panic test](https://github.com/Nixitov/Riptide-Native/issues/109)
+- [#106 \[claim\] strict CPU-contents path for indirect execution (#103)](https://github.com/Nixitov/Riptide-Native/issues/106)
+- [#101 \[claim\] N2 prep: XMem trace replay harness (synthetic in CI, real trace local only)](https://github.com/Nixitov/Riptide-Native/issues/101)
+- [#102 \[claim\] riptide-dxbc: random-input no-panic test](https://github.com/Nixitov/Riptide-Native/issues/102)
+- [#88 Offline: record console draw/dispatch/copy calls into a host list](https://github.com/Nixitov/Riptide-Native/issues/88)
+- [#94 \[claim\] Record console draw/dispatch/copy calls into a host list (#88)](https://github.com/Nixitov/Riptide-Native/issues/94)
+- _... and 54 more._
+<!-- dashboard:end -->
+
 ## The pipeline
 
 ```mermaid
