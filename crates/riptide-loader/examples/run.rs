@@ -21,8 +21,88 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
     RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
 };
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD,
+    PAGE_NOACCESS, VirtualQuery,
+};
 
 const STATUS_BREAKPOINT: i32 = 0x8000_0003_u32 as i32;
+const BREAKPOINT_DUMP: usize = 0x40;
+
+fn memory_kind(address: usize) -> String {
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    // SAFETY: plain query of our own process address space.
+    if unsafe { VirtualQuery(address as *const _, &mut info, size) } == 0 {
+        return "unmapped".to_string();
+    }
+    match info.Type {
+        MEM_IMAGE => format!("title image {}", riptide_loader::boot::describe(address)),
+        MEM_MAPPED => "mapped view".to_string(),
+        MEM_PRIVATE => "private/heap".to_string(),
+        other => format!("memory type {other:#x}"),
+    }
+}
+
+fn readable(address: usize) -> bool {
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    // SAFETY: plain query of our own process address space.
+    if unsafe { VirtualQuery(address as *const _, &mut info, size) } == 0 {
+        return false;
+    }
+    info.State == MEM_COMMIT && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
+}
+
+fn runner_range() -> (usize, usize) {
+    static RANGE: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *RANGE.get_or_init(|| {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+        // SAFETY: our own function is a valid address in this process.
+        unsafe { VirtualQuery(breakpoint_context as *const _, &mut info, size) };
+        (info.AllocationBase as usize, info.RegionSize)
+    })
+}
+
+fn rsi_owner(rsi: usize) -> String {
+    if let Some(owner) = riptide_loader::hle::owner(rsi) {
+        return owner.to_string();
+    }
+    let (start, len) = runner_range();
+    if rsi >= start && rsi < start.saturating_add(len) {
+        return "runner".to_string();
+    }
+    memory_kind(rsi)
+}
+
+fn dump_rsi(rsi: usize) {
+    if !readable(rsi) || !readable(rsi.saturating_add(BREAKPOINT_DUMP - 1)) {
+        eprintln!("BREAKPOINT rsi={rsi:#x} unreadable");
+        return;
+    }
+    // SAFETY: readable checked the whole range.
+    let bytes = unsafe { std::slice::from_raw_parts(rsi as *const u8, BREAKPOINT_DUMP) };
+    for row in 0..BREAKPOINT_DUMP / 16 {
+        let at = row * 16;
+        let hex: String = bytes[at..at + 16]
+            .iter()
+            .map(|byte| format!("{byte:02x} "))
+            .collect();
+        eprintln!("BREAKPOINT rsi+{at:#04x}: {hex}");
+    }
+    let field = u32::from_le_bytes(bytes[0xc..0x10].try_into().expect("four bytes"));
+    eprintln!(
+        "BREAKPOINT rsi+0xc={field:#x} {}",
+        if field == 0 { "ZERO" } else { "nonzero" }
+    );
+    let vtable = u64::from_le_bytes(bytes[0..8].try_into().expect("eight bytes")) as usize;
+    eprintln!(
+        "BREAKPOINT [rsi]={vtable:#x} {} vtable_owner={:?}",
+        riptide_loader::boot::describe(vtable),
+        riptide_loader::hle::vtable_owner(vtable)
+    );
+}
 
 /// Logs the first frames and registers at a title breakpoint. The title installs its
 /// own handler, so the unhandled-exception filter never sees these; a vectored handler
@@ -46,9 +126,9 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         riptide_loader::boot::describe(rip)
     );
     if !context.is_null() {
-        // Do not dereference: the value is a hint, not a validated pointer.
         let rsi = unsafe { (*context).Rsi as usize };
-        eprintln!("BREAKPOINT rsi={rsi:#x} check=[rsi+0xc]");
+        eprintln!("BREAKPOINT rsi={rsi:#x} owner={}", rsi_owner(rsi));
+        dump_rsi(rsi);
     }
     let mut frames = [std::ptr::null_mut(); 12];
     // SAFETY: twelve frames into our own stack; the array has room.

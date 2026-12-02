@@ -206,6 +206,16 @@ extern "system" fn get_factory(iid: *const Guid, out: *mut *mut c_void) -> i32 {
     S_OK
 }
 
+/// The static factory's address, once `DStorageGetFactory` has initialised it.
+pub fn object_address() -> Option<usize> {
+    OBJECT.get().map(|object| object as *const Object as usize)
+}
+
+/// The 16-slot table's address, for ownership checks in the breakpoint logger.
+pub fn vtable_address() -> usize {
+    vtable().0.as_ptr() as usize
+}
+
 pub fn module() -> HleModule {
     HleModule {
         dlls: &["xcrdapi.dll"],

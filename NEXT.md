@@ -7,32 +7,36 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader: six live runs; the storage factory is past and the assert is in graphics.**
-Run 6 returned `S_OK` from `DStorageGetFactory`, accepted `SetStagingBufferSize`, named
-**no** `MISSING-DSTORAGE` method, and asserted at title RVA `0x2237178` in a
-graphics/feature dispatch path (`[rsi+0xc] != 0` check). ADR 0010's second branch holds:
-the factory object alone was enough; storage stays deferred.
+**N0 loader: seven live runs. The assert at `+0x2237178` is a title lookup miss, not an
+HLE object.** Run 7's VEH found `rsi=0xd01539b00` in **private/heap**, `[rsi]=0`,
+`+0xc=0`; the creation site is title code at `0x2236d85` (a zeroed 0x28-byte
+allocation). It is passed to `0x2236e00`, whose lookup at `0x56eb10` fails, leaving the
+output field zero and reaching `int3`. No GameInput/DStorage/QAPI object is involved.
 
 Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps, title DLLs 0.
-Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`.
+Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Do not launch run 7 on your own.** Run 7 is requested in `docs/REQUESTS.md`. It uses
-the new breakpoint-context VEH to log `BREAKPOINT rip`, `rsi`, and twelve caller frames
-at `+0x2237178`, which the title's own handler currently hides. If approved, launch
-**only** through `tools/run-bounded.ps1` with cache `riptide-live-7`, then write
-`docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`: first failure, then parsed, then
-bound.
+**Offline: decode the lookup before another run.** `0x56eb10` forwards to `0x56eb30`,
+which walks a table at `rcx` with count `[rcx+0xc04]`, entries of 0x100 bytes, and
+compares a key. Identify:
 
-If refused: decode `0x22370c0` and the `[rsi+0xc]` field offline; do not guess a
-renderer surface. No fabricated device, file or queue.
+1. what `0x643cd0` returns (the table owner);
+2. what the two key pointers passed at `0x2236e5d..0x2236e6e` contain (one is `.data`,
+   one is `.rdata`);
+3. why the lookup misses: a missing file/path, an early-returned object, or state we
+   failed to fill.
+
+Only when a real cause is known, make the change and request run 8 through
+`tools/run-bounded.ps1` (cache `riptide-live-8`). Do **not** set `+0xc` non-zero; it is
+an output, and a fake value will be consumed later as a count or pointer.
 
 ## Acceptance
 
+- The lookup key/table is named from code, not guessed.
+- Any change fixes the producer, never the symptom field.
 - The live report is first failure, then parsed, then bound, with caller module+RVA.
-- `BREAKPOINT` frames name the caller chain; the assert is not attributed to a guess.
-- The runner hash in the evidence equals `runner-sha256.txt` and the report line.
 - Missing count falls only for real implementations with claims (22 now).
 - No game data enters the repository; cache/log paths are outside it.
 
@@ -40,25 +44,23 @@ renderer surface. No fabricated device, file or queue.
 
 | result | number | evidence |
 |---|---|---|
-| Live run 6 + breakpoint VEH | storage factory accepted; no storage method; assert moves to `+0x2237178`; VEH added | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md` |
-| Live run 5 + storage factory | input create passed; first input method tolerated; storage fatal at `+0x1d8e505` | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` |
-| Canonical launcher + hash guard | rebuild → hash → lock → recheck → launch; blocked attempts recorded | `tools/run-bounded.ps1`; `2026-12-02-loader-run5-blocked.md`, `...run6-blocked.md` |
+| Live run 7 + `rsi` instrumentation | private/heap struct, `[rsi]=0`, `+0xc=0`, creation `0x2236d85`, lookup miss `0x56eb10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md` |
+| Live run 6 + VEH | storage factory accepted; no storage method; assert moves to `+0x2237178` | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md` |
+| Live run 5 + storage factory | input create passed; `DStorageGetFactory` fatal; assert `+0x1d8e505` | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` |
 
 ## Rules for this session
 
 - **No blocking question dialogs.** Access, a long run or a direction change goes into
   `docs/REQUESTS.md`; end the turn and the coordinator answers.
-- **One bounded instance per approval.** Always launch through
-  `tools/run-bounded.ps1`; it rebuilds and hashes first. Never launch a binary the
-  build did not just produce. If the lock is free and the run is approved, launch
-  promptly.
-- **The lock file is the arbiter.** If an active run holds it, do not launch and do not
-  remove it. A fresh lock is not stale.
+- **One bounded instance per approval.** Launch only through
+  `tools/run-bounded.ps1` (rebuild, hash, lock, recheck, launch). If the lock is free
+  and the run is approved, launch promptly; if an active run holds it, wait or stop.
+- **A breakpoint VEH logs and passes the exception on.** Never swallow it or continue
+  past an assert.
+- **Never fabricate a field to pass a check.** `[rsi+0xc]` is a symptom; find its
+  producer.
 - **A static import census is a lower bound (ADR 0008).**
-- **Input and storage objects are instruments (ADRs 0009, 0010).** No fabricated input
-  or I/O; each method is replaced when a run names it.
-- **The first failure is the result.** A new assert address is progress; the VEH names
-  the frames. Same address means check the table contents, not just the pointers.
+- **Input and storage objects are instruments (ADRs 0009, 0010).**
 - **N2 is core and has no copy fallback.** Temporal ring question parked until N4/N5 or
   a read/write trace.
 - **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).**

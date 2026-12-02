@@ -33,7 +33,7 @@ Last updated: 2026-12-02.
 | ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules; named 8 GB hardware evidence requirement |
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
-| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-6 |
+| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-7 |
 | Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; first run 1 HLE / 476 host / 72 title / 38 missing; TLS index 2, 53,246 loads patched |
 | `xmem` HLE layer over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; 13 exports, claims in `src/bind.rs`; `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
 | Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-missing-classification.md`; 23 HLE / 470 host / 72 title / **22 missing**; all title DLLs at 0 missing; first missing `d3d12_xs.dll!D3D12XboxCreateDevice` |
@@ -55,8 +55,9 @@ Last updated: 2026-12-02.
 | Run 6 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`; active `victory-rtcache.exe run ... --execute` holds the lock; no title launched |
 | ADR 0010 storage scoping | `docs/decisions/0010-storage-factory-boot-instrument.md`; OpenFile/CreateQueue makes storage its own milestone; otherwise factory suffices |
 | Live entry run 6 | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`; storage factory accepted, no storage method named; new assert at `+0x2237178` in a graphics/feature path |
-| Breakpoint-context VEH | `examples/run.rs`; logs `BREAKPOINT rip`, `rsi`, and 12 caller frames as `module+0x<rva>` before the title's own handler runs |
-| Live entry run 7 request | `docs/REQUESTS.md`; not launched |
+| Breakpoint-context VEH | `examples/run.rs`; logs `BREAKPOINT rip`, `rsi` owner, a safe 0x40-byte dump with `+0xc`, vtable owner, and 12 caller frames before the title's own handler runs |
+| Live entry run 7 | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; `rsi` is title private heap, not an HLE object; `[rsi]=0`, `+0xc=0`, creation site `0x2236d85`, lookup miss at `0x56eb10` |
+| Launcher stderr fix | `tools/run-bounded.ps1`; cargo stderr no longer terminates the launcher under `$ErrorActionPreference='Stop'`; build exit checked explicitly |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -65,7 +66,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran six times; virtual-memory config, six runtime exports, input object and storage factory implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 6 moved the assert to a graphics path at `+0x2237178`; run 7 requested | `2026-12-02-loader-live-6.md`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran seven times; virtual-memory config, six runtime exports, input object and storage factory implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 7 shows the `+0x2237178` assert is a title heap lookup miss, not an HLE object | `2026-12-02-loader-live-7.md`; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked

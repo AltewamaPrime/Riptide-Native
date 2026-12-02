@@ -65,6 +65,48 @@ pub fn resolve_name(dll: &str, name: &str) -> Option<usize> {
     )
 }
 
+/// Whether `address` belongs to one of our objects, tables or pseudo handles.
+///
+/// This is a diagnostic answer for the breakpoint logger: it decides whether a
+/// title register points at something we returned or at title memory.
+pub fn owner(address: usize) -> Option<&'static str> {
+    if let Some(object) = gameinput::object_address() {
+        let size = std::mem::size_of::<gameinput::Object>();
+        if address >= object && address < object + size {
+            return Some("GameInput object");
+        }
+    }
+    let input_table = gameinput::vtable_address();
+    if address >= input_table && address < input_table + 22 * 8 {
+        return Some("GameInput vtable");
+    }
+    if let Some(object) = dstorage::object_address() {
+        let size = std::mem::size_of::<dstorage::Object>();
+        if address >= object && address < object + size {
+            return Some("DStorage factory object");
+        }
+    }
+    let storage_table = dstorage::vtable_address();
+    if address >= storage_table && address < storage_table + 16 * 8 {
+        return Some("DStorage factory vtable");
+    }
+    if kernel::is_pseudo_handle(address) {
+        return Some("HLE pseudo handle");
+    }
+    None
+}
+
+/// The HLE object whose table is `vtable`, if it is one of ours.
+pub fn vtable_owner(vtable: usize) -> Option<&'static str> {
+    if vtable == gameinput::vtable_address() {
+        Some("GameInput object")
+    } else if vtable == dstorage::vtable_address() {
+        Some("DStorage factory object")
+    } else {
+        None
+    }
+}
+
 /// The address of an HLE export for `dll!symbol`, if this module set serves it.
 pub fn resolve(dll: &str, symbol: &ImportSymbol) -> Option<usize> {
     for module in modules() {

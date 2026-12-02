@@ -81,6 +81,11 @@ fn pseudo_name(handle: usize) -> Option<String> {
     pseudo_modules().by_handle.get(&handle).cloned()
 }
 
+/// Whether `address` is one of the stable pseudo handles this layer handed out.
+pub fn is_pseudo_handle(address: usize) -> bool {
+    pseudo_modules().by_handle.contains_key(&address)
+}
+
 /// Resolves a console DLL name to a pseudo handle or one of our title images.
 fn console_module(name: &str) -> Option<usize> {
     let file = module_file(name)?;

@@ -36,8 +36,13 @@ if ($cacheFull.StartsWith([IO.Path]::GetFullPath($repo), [StringComparison]::Ord
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 Push-Location $repo
 try {
+    # Cargo writes progress to stderr. Treating native stderr as terminating would
+    # abort the launcher before the exit-code check, so relax it for the build.
+    $ErrorActionPreference = 'Continue'
     cargo build --release -p riptide-loader --example run
-    if ($LASTEXITCODE -ne 0) {
+    $buildExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($buildExit -ne 0) {
         Write-Output 'BUILD FAILED'
         exit 6
     }

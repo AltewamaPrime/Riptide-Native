@@ -182,6 +182,16 @@ extern "system" fn game_input_create(out: *mut *const Object) -> i32 {
     S_OK
 }
 
+/// The static object's address, once `GameInputCreate` has initialised it.
+pub fn object_address() -> Option<usize> {
+    OBJECT.get().map(|object| object as *const Object as usize)
+}
+
+/// The 22-slot table's address, for ownership checks in the breakpoint logger.
+pub fn vtable_address() -> usize {
+    vtable().0.as_ptr() as usize
+}
+
 pub fn module() -> HleModule {
     HleModule {
         dlls: &["gameinput.dll"],

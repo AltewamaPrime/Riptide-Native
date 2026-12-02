@@ -674,3 +674,34 @@ guessing it.
 
 Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps. Tests:
 `riptide-loader` 41, clippy clean. Run 7 requested; not launched.
+
+## 2026-12-02 - Run 7: the assert is a title heap lookup miss
+
+**Run 7.** Launched after an active `victory-rtcache` job released the lock, through
+`tools/run-bounded.ps1` (runner
+`sha256=87AA1D8FA11A1A29CA5B62CC1A9AF2A9510B971ADA18A659C0F7D397BE875229`). The VEH
+caught the title assert before its own handler:
+
+- `rsi=0xd01539b00`, owner **private/heap**, not a GameInput/DStorage object, vtable,
+  pseudo handle or mapped image;
+- the 0x28-byte struct is zero: `[rsi]=0`, `[rsi+0xc]=0`; `+0x30=0x1b60` is the next
+  heap block, outside the allocation;
+- creation site is title code `0x2236d85` (allocate 0x28, zero it with `0x582a610`);
+- the struct is passed to `0x2236e00`, which calls a table lookup `0x56eb10`; the lookup
+  fails, jumps to `mov ecx,[rsi+0xc]`, and asserts because the output is zero.
+
+**No HLE return is at the creation site.** The field is an output of the title's lookup,
+not one of our objects. `+0xc` was not set to a fake value.
+
+Frames: int3 `+0x2237178` <- `+0x2236dae` <- `+0x2240eab` <- `+0x81b253` <-
+`+0x53ec04f` <- `+0x53ebf3a` <- `+0x661f0` <- `+0x1d109c9`. The lookup table walk is at
+`0x56eb30` (entry size 0x100, count at `[rcx+0xc04]`), keyed by the pointers passed from
+`0x2236e5d..0x2236e6e`.
+
+**Launcher fix.** Cargo writes progress to stderr; under `$ErrorActionPreference='Stop'`
+that terminated the launcher before its exit-code check. The build now runs with
+`Continue`, then the explicit exit code is checked. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
+
+Tests: `riptide-loader` 41, clippy clean. Next is offline decoding of the lookup
+(`0x56eb10` / `0x643cd0` and its key); no run 8 until a real change is known.
