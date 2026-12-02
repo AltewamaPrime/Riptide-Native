@@ -307,3 +307,15 @@ declarations are referenced by the body, so the used-set pass drops nothing; the
 identical to A. The remaining deltas are the body and resource formats, not dead
 declarations or flags. Added an entry-flags override to examples/lower and a
 used-functions filter to lower_target.
+
+
+### Resource bind check + writer round-trip (2026-12-02)
+
+Our !dx.resources is console-numbered: SRV bind 0, UAVs 0/1, CBV 0, space 0; 76 is the
+CBV format, not a bind, so no renumbering. Round-tripping the accepted bind-0 reference
+through our writer (Keep) gives a dxc-clean 1,888-byte module with identical metadata
+(zero fields as Integer(0) vs i32 Null), but the containers return E_INVALIDARG: the full
+one carries the original HASH/PSV0/STAT (stale for the new bytes) and the minimal one
+drops them (also rejected). The writer's encoding is neither exonerated nor proven; the
+next confound is generating DXC-consistent parts for a re-emitted module, or preserving
+the bitstream.

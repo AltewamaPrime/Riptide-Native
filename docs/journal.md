@@ -2173,3 +2173,18 @@ call #48 returns E_FAIL (28,152 B container, 48 real PSOs). Category B: the body
 19 declarations, so the used-functions pass drops nothing and the module is identical to
 A. The remaining deltas are the body and resource formats, not flags or dead declarations.
 Added the entry-flags override and the used-functions filter.
+
+
+## 2026-12-02 - #77: binds match; the writer round-trip is container-blocked
+
+Printed our !dx.resources exactly: SRV bind 0, UAVs 0/1, CBV 0, space 0 (76 is the CBV
+format), so the console numbering already matches the root signature; no renumbering.
+Round-tripped the accepted bind-0 DXC reference through our writer unchanged: the
+re-emission is 1,888 bytes, dxc -dumpbin clean, metadata semantically identical (zero
+fields as Integer(0) vs i32 Null). The DXIL part word1 is the part size in words (0x1B8
+-> 0x1DE for the new size). Both the same-parts container and the minimal-parts container
+return E_INVALIDARG: the full one has stale HASH/PSV0/STAT for the new bytes, the minimal
+one drops parts the runtime appears to require. So the writer's encoding is neither
+exonerated nor proven; the next confound is generating DXC-consistent parts for a
+re-emitted module, or preserving the original bitstream entirely. 48 real PSOs + 1
+stand-in.

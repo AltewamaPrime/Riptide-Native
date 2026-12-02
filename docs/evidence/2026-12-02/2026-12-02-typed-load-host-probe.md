@@ -716,3 +716,53 @@ and B (declarations), the differences from the reference are the body itself
 (this shader uses console intrinsics the 48 accepted shaders also use) and the
 resource formats (raw UAVs 11/0 and CBV 76 vs the reference's structured UAV
 12/16 and CBV 16). A and B alone do not move the host from E_FAIL.
+
+
+## Probe 1: our resource entries (exact)
+
+```text
+!dx.resources =
+  SRV : [0, undef, "", space 0, bind 0, flags 1, format 12, 0, !{1,48}]
+  UAV0: [0, undef, "", space 0, bind 0, flags 1, format 11, 0, 0, 0, null]
+  UAV1: [1, undef, "", space 0, bind 1, flags 1, format 11, 0, 0, 0, null]
+  CBV : [0, undef, "", space 0, bind 0, flags 1, format 76, null]
+```
+
+Binds are **0/0/1/0, space 0**, exactly the root-signature contract; `76` is the
+CBV format, not a bind. No structural renumbering needed.
+
+## Probe 2: round-trip the accepted reference through our writer
+
+The accepted bind-0 reference (`stride48-bind0-cs_6_5.dxbc`, 1,736-byte bitcode)
+was parsed and re-emitted unchanged (`Keep`, triple dxil-ms-dx):
+
+```text
+re-emitted bitcode   1888 B (unabbreviated writer output)
+container (same 7 parts, DXIL part size word fixed 0x1B8 -> 0x1DE)  4092 B
+  sha256 961f6c54f9ebd50a94cb032b49130490218746b634fc1ea46695114be2f24756 -> E_INVALIDARG
+container (minimal SFI0 ISG1 OSG1 DXIL)                             2016 B
+  sha256 0e0c6d5fc47841e96fe3f4499b32a07fb6eb921f833200a163b97065ce9aba5c -> E_INVALIDARG
+dxc -dumpbin reference:     exit 0
+dxc -dumpbin re-emission:   exit 0
+metadata diff: identical except zero fields encoded as i32 Null in DXC and
+               Integer(0) in our writer (semantically 0)
+```
+
+DXC's DXIL part header word1 is the part size in 4-byte words
+(`(24+bitcode)/4`): 0x1B8 for the reference, 0x1DE for our re-emission. Even with
+that fixed, both the full and the minimal containers return `E_INVALIDARG`.
+
+### Verdict: not a clean writer verdict
+
+The full container carries the **original** `HASH`/`PSV0`/`STAT` parts, which are
+stale for the re-emitted bytes; the minimal container drops them, and the host
+also rejects that (the runtime appears to want those parts). `dxc` accepts the
+re-emitted module and its metadata is semantically identical, so the
+`E_INVALIDARG` is at container/part validation, not the module verifier. The
+writer's encoding is therefore **neither exonerated nor proven**; the next
+confound is generating DXC-consistent `HASH`/`PSV0`/`STAT` parts for a re-emitted
+module (or preserving the original bitstream). Per the rule, stop here and record
+rather than try another numbering.
+
+Counts: 48 real title PSOs + 1 accepted stand-in (the bind-0 DXC reference, a
+path probe, never counted as 49 real PSOs).
