@@ -69,13 +69,19 @@ def validate(regressions, captures_root=None):
                 )
 
         validated_id = strings.get("id")
-        if validated_id is not None:
+        if validated_id is not None and not validated_id.strip():
+            errors.append(f"[{label}] id: must not be empty")
+        if validated_id is not None and validated_id.strip():
             if validated_id in seen_ids:
                 errors.append(
                     f"[{label}] duplicate id; first seen at entry #{seen_ids[validated_id] + 1}"
                 )
             else:
                 seen_ids[validated_id] = idx
+
+        title = strings.get("title")
+        if title is not None and not title.strip():
+            errors.append(f"[{label}] title: must not be empty")
 
         owner = strings.get("owner")
         if owner is not None and not owner.strip():
@@ -91,11 +97,16 @@ def validate(regressions, captures_root=None):
         unsafe_fields = set()
         for field in ("expected", "actual"):
             path = strings.get(field)
-            if path is not None:
-                err = _check_path(path, field, label)
-                if err:
-                    errors.append(err)
-                    unsafe_fields.add(field)
+            if path is None:
+                continue
+            if not path.strip():
+                errors.append(f"[{label}] {field}: must not be empty")
+                unsafe_fields.add(field)
+                continue
+            err = _check_path(path, field, label)
+            if err:
+                errors.append(err)
+                unsafe_fields.add(field)
 
         if captures_root is not None:
             for field in ("expected", "actual"):

@@ -226,6 +226,33 @@ class FieldTypeTest(unittest.TestCase):
         self.assertTrue(any("expected a table" in error for error in errors))
 
 
+class EmptyFieldTest(unittest.TestCase):
+    def test_empty_id_is_named(self):
+        errors = validate([{**_good(), "id": ""}])
+        self.assertTrue(any("id: must not be empty" in error for error in errors))
+
+    def test_empty_title_is_named(self):
+        errors = validate([{**_good(), "title": "   "}])
+        self.assertTrue(any("title: must not be empty" in error for error in errors))
+
+    def test_empty_paths_are_named_even_with_captures(self):
+        with _tmpdir() as root:
+            open(os.path.join(root, "a.png"), "w").close()
+            open(os.path.join(root, "b.png"), "w").close()
+            errors = validate(
+                [{**_good(), "expected": "", "actual": "   "}],
+                captures_root=root,
+            )
+        self.assertTrue(any("expected: must not be empty" in error for error in errors))
+        self.assertTrue(any("actual: must not be empty" in error for error in errors))
+        self.assertFalse(any("file not found" in error for error in errors))
+
+    def test_empty_id_is_not_counted_as_a_duplicate(self):
+        errors = validate([{**_good(), "id": ""}, {**_good(), "id": ""}])
+        self.assertEqual(sum("must not be empty" in error for error in errors), 2)
+        self.assertFalse(any("duplicate id" in error for error in errors))
+
+
 class CapturesRootTest(unittest.TestCase):
     def test_missing_file_named(self):
         with _tmpdir() as root:
