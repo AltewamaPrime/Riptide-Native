@@ -52,7 +52,7 @@ pub fn lower_with(source: &Module, lowering: TypedLoadLowering) -> Result<Vec<u8
     lowerer.run()?;
     Ok(lowerer
         .target
-        .write(w::Target::new(&source.triple, &source.data_layout)))
+        .try_write(w::Target::new(&source.triple, &source.data_layout))?)
 }
 
 struct Lowerer<'a> {
@@ -264,7 +264,7 @@ impl Lowerer<'_> {
                     .iter()
                     .map(|arg| self.value(arg))
                     .collect::<Result<Vec<_>, _>>()?;
-                self.target.call(block, callee, args)
+                self.target.try_call(block, callee, args)?
             }
             Op::Gep {
                 source,
@@ -422,11 +422,11 @@ impl Lowerer<'_> {
         let element_offset = self.target.i32(0);
         let mask = self.target.i8(3);
         let alignment = self.target.i32(4);
-        let loaded = self.target.call(
+        let loaded = self.target.try_call(
             block,
             callee,
             vec![opcode, handle, address, element_offset, mask, alignment],
-        );
+        )?;
         let mut aggregate = self.target.undef(res_ret_i32);
         for channel in 0..4u32 {
             let word = self.target.extract(block, loaded, channel / 2);

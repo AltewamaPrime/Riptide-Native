@@ -424,3 +424,68 @@ or absent STAT, is still rejected. Per the matrix, the next step is the offline,
 one-time AOT recompile of the lifted IR (console IR -> host DXIL -> container ->
 probe). The digest/HASH and PSV0 parts were left as-is; a recompiled module will
 need the same container treatment.
+
+
+## DXC control and the part-shape diff
+
+### The control: a DXC `cs_6_0` is accepted at call #48
+
+`dxc -T cs_6_0 -E main` on a trivial compute shader produced a 2,052-byte DXBC
+container (7 parts: SFI0, ISG1, OSG1, PSV0, STAT, HASH, DXIL; DXIL part is a
+16-byte header + 8-byte wrapper + an 864-byte bitcode, no XDAT/xbop). Submitted
+unchanged at call #48:
+
+```text
+SHADER-PROBE lowered=2052 original=38248
+D3D12-PSO compute object=0x24b791580b0 root=0x24aa6b148c0 ... bytes=38248
+```
+
+**Accepted.** This is a path probe, not 49 real PSOs: 48 title PSOs + 1 DXC
+stand-in proving call #48 accepts a DXC-shaped container. The PSO context, root
+signature and container path are fine.
+
+### Part-shape diff
+
+Accepted console DXIL parts and DXC's differ:
+
+```text
+console part:  112-byte header (XDAT entries) + 8-byte wrapper + bitcode + xbop
+DXC part:       16-byte header                  + 8-byte wrapper + bitcode
+DXC header:    50060  de  "DXIL"  100  10  <bitcode length>
+console header:50065 2189 "DXIL"  105  70  <bitcode length> + XDAT
+```
+
+`PSV0` and `HASH` are present in DXC's container but not required for the
+experiment below.
+
+### Container variants (corrected layout)
+
+Earlier A4/A5 had the wrapper duplicated (bitcode at 32, not 24); the corrected
+parts put the bitcode at 24.
+
+```text
+A3  patched module, console shape, PSV0 + HASH dropped   38028 B  181577f0?
+    -> E_INVALIDARG 0x80070057
+A4b patched module, DXC-shaped 16-byte-header part       28516 B  19942d23?
+    -> E_FAIL 0x80004005
+A5b writer rawBufferLoad module, same DXC-shaped part    31736 B  0980c0eb?
+    -> E_FAIL 0x80004005
+```
+
+Dropping `PSV0`/`HASH` changes nothing, and the console XDAT/xbop shape is what
+turns the failure into `E_INVALIDARG`; with a DXC-shaped part the host compiles
+the module and returns `E_FAIL`, even though both modules are `dxc -dumpbin`
+clean.
+
+### Conclusion
+
+The host, PSO context and container are validated by the DXC control; the wall is
+**our module content** when compiled at this call. The recompile slice is
+warranted, and the output must use the DXC-shaped DXIL part (16-byte header +
+wrapper + bitcode) with DXC-consistent PSV0/HASH or none.
+
+## Writer-side panics: `try_call`/`try_write`
+
+`lower_with` now calls `try_call`/`try_write` and maps `WriteError` into the
+converter's error (named `Error::Writer`), closing the writer half of the
+robustness issue. 29 reader tests, 8 writer tests, clippy clean.

@@ -240,3 +240,15 @@ bitcode is not the format). Patching STAT (A1) or removing it (A2) still gives
 E_INVALIDARG, as does the writer-lowered rawBufferLoad module (28,024 B, validator-clean)
 in the normal part (W1). So a host-valid writer emission in-container is also rejected;
 the next step is the offline AOT recompile of the lifted IR.
+
+
+### DXC control passes; module content is the wall (2026-12-02)
+
+A trivial DXC cs_6_0 container is accepted at call #48 (path probe: 48 real + 1
+stand-in), so the PSO context/root signature/container path are fine. Accepted parts are
+console-shaped (112-byte XDAT header + wrapper + bitcode + xbop) or DXC-shaped (16-byte
+header + wrapper + bitcode): both are accepted. Dropping PSV0/HASH changes nothing; the
+console XDAT/xbop shape gives E_INVALIDARG, while a DXC-shaped part with our patched or
+writer-lowered module compiles and returns E_FAIL. The wall is the module content.
+Recompile with DXC-shaped parts is the next slice. lower_with now uses
+try_call/try_write (Error::Writer), closing the writer half of the robustness issue.

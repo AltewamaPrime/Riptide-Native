@@ -2094,3 +2094,17 @@ removed, 34,928 B, 3a0b097a...) does too. The writer-lowered rawBufferLoad modul
 7e7aa3a6...) also returns E_INVALIDARG. Recorded the correction that the earlier (b)
 kept the intrinsic and did not test a host-valid writer emission. Next: the offline
 one-time AOT recompile of the lifted IR.
+
+
+## 2026-12-02 - #77: the DXC control passes; the module content is the wall
+
+Submitted a trivial DXC cs_6_0 container at call #48: the host created the PSO (path
+probe, 48 real + 1 stand-in), proving the context, root signature and container path are
+fine. Accepted DXIL parts come in two shapes: console (112-byte XDAT header + wrapper +
+bitcode + xbop) and DXC (16-byte header + wrapper + bitcode). Dropping PSV0/HASH does not
+help; with the console XDAT/xbop shape the patched module returns E_INVALIDARG, while a
+DXC-shaped part puts the bitcode at 24 and the host compiles it, returning E_FAIL for
+both the patched module (A4b, 28,516 B) and the writer rawBufferLoad module (A5b, 31,736 B),
+despite both being dxc -dumpbin clean. The wall is the module content. Next: the offline
+recompile with DXC-shaped parts. Also switched lower_with to try_call/try_write with a
+named Error::Writer, closing the writer half of the robustness issue.

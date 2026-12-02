@@ -55,6 +55,8 @@ pub enum Error {
     WidthTooLarge(u32),
     #[error("count {0} exceeds the remaining bitstream")]
     CountTooLarge(u64),
+    #[error("writer: {0}")]
+    Writer(#[from] riptide_dxil_writer::WriteError),
 }
 
 /// Upper bound for a single record/array count, before any allocation.
