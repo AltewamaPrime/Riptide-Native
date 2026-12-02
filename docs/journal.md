@@ -1411,3 +1411,23 @@ The initialiser false itself is named: slot 8 is our `create_command_queue`, ret
 `[rax+0x180]` slot and returns 0 to the caller. The bind copy stays gated. Tests 80,
 clippy clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`;
 ADR 0018.
+
+
+## 2026-12-02 - Slot 48 plain read: the probe AV was an artifact
+
+Run 59 dumped the whole 160-slot device vtable once at creation with plain reads and no
+patching. Every slot is non-null because the default stub fills unimplemented slots; slot
+48 is exactly our `create_command_queue_x` thunk (`run.exe+0x2dcc0`, expected == actual).
+The probe-induced AV's "low 32 bits match the slot" signature is therefore an artifact of
+the one-shot `int3` instrumentation. The pointer-width theory is retired.
+
+The continuation's four slot-48 calls are `CreateCommandQueueX` with an HRESULT checked by
+`jns`; the translator's `queue::create_x` returns `HRESULT`, so our `S_OK` is correct. The
+continuation does not return that result directly; the final `AL=0`/assert is later. No
+queue-return change is justified.
+
+The launcher now copies `runner.exe`, `runner.pdb` and both SHA-256 files into the cache
+beside every dump. Run 49/50's pair was lost to later builds; that process bug is fixed.
+The rare AV remains unexplained (0/50) and is not being chased further. Bind stays gated.
+Tests 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.

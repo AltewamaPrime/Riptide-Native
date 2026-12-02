@@ -71,6 +71,15 @@ if (Test-Path -LiteralPath $cacheFull) {
 }
 New-Item -ItemType Directory -Force $cacheFull | Out-Null
 Set-Content -LiteralPath (Join-Path $cacheFull 'runner-sha256.txt') -Value $built -Encoding ascii
+# Preserve the exact runner and PDB with the dump: a later build overwrites them,
+# and then the dump's frames cannot be symbolized.
+$runnerPdb = Join-Path (Split-Path -Parent $runner) 'run.pdb'
+Copy-Item -LiteralPath $runner -Destination (Join-Path $cacheFull 'runner.exe') -Force
+if (Test-Path -LiteralPath $runnerPdb) {
+    Copy-Item -LiteralPath $runnerPdb -Destination (Join-Path $cacheFull 'runner.pdb') -Force
+    $pdbHash = (Get-FileHash -LiteralPath $runnerPdb -Algorithm SHA256).Hash
+    Set-Content -LiteralPath (Join-Path $cacheFull 'runner-pdb-sha256.txt') -Value $pdbHash -Encoding ascii
+}
 
 try {
     $lockStream = [IO.File]::Open($lockPath, 'CreateNew', 'Write', 'None')

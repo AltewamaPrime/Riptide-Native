@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 
@@ -4373,6 +4373,16 @@ extern "system" fn get_frame_statistics(
     S_OK
 }
 
+fn runner_at(value: usize) -> String {
+    // SAFETY: the main module handle is stable for the process.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    if value >= base && value < base.saturating_add(0x40_0000) {
+        format!("run.exe+{:#x}", value - base)
+    } else {
+        crate::boot::describe(value)
+    }
+}
+
 fn device_vtable() -> &'static DeviceVTable {
     DEVICE_VTABLE.get_or_init(|| {
         let mut table = [device_missing_unknown as *const () as usize; 160];
@@ -4406,6 +4416,26 @@ fn device_vtable() -> &'static DeviceVTable {
         table[80] = wait_frame_event as *const () as usize;
         table[81] = get_frame_statistics as *const () as usize;
         table[133] = create_placed_resource_x as *const () as usize;
+        static DUMPED: std::sync::Once = std::sync::Once::new();
+        DUMPED.call_once(|| {
+            let nonnull = table.iter().filter(|&&value| value != 0).count();
+            eprintln!("D3D12-VTABLE slots=160 nonnull={nonnull}");
+            for (slot, &value) in table.iter().enumerate() {
+                if value != 0 {
+                    eprintln!(
+                        "D3D12-VTABLE slot={slot} value={value:#x} at={}",
+                        runner_at(value)
+                    );
+                }
+            }
+            eprintln!(
+                "D3D12-VTABLE slot48 expected={:#x} actual={:#x} match={} at={}",
+                create_command_queue_x as *const () as usize,
+                table[48],
+                table[48] == create_command_queue_x as *const () as usize,
+                runner_at(table[48])
+            );
+        });
         DeviceVTable(table)
     })
 }

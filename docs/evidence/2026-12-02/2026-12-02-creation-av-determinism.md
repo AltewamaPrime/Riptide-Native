@@ -159,3 +159,52 @@ build (dbghelp returns `ERROR_INVALID_PARAMETER`), so they are not named here.
 ## Bind status
 
 The bind copy remains blocked: 0 draws, 0 executed binds, 0 descriptors copied at bind.
+
+
+## Run 59: plain vtable read, no probes
+
+The device vtable was dumped once at creation with a plain 8-byte read and no byte
+patching. All 160 slots are non-null because the default stub (`device_missing_unknown`)
+fills every unimplemented slot. Slot 48 is exactly our thunk:
+
+```text
+D3D12-VTABLE slot=48 value=0x... actual
+D3D12-VTABLE slot48 expected=0x... actual=0x... match=true
+```
+
+In run 59 the runner base is `0x7ff77cef0000` and the slot value is
+`0x7ff77cf1dcc0`, so slot 48 is **`run.exe+0x2dcc0`**, the `create_command_queue_x`
+thunk. The probe-induced "low 32 bits match the slot" AV is therefore an artifact of the
+one-shot `int3` instrumentation, not a vtable-construction bug. The pointer-width theory
+is retired.
+
+The vtable dump now prints a runner RVA (`run.exe+0x...`) for values inside the main
+module, so future dumps name every slot without a PDB.
+
+## Continuation semantics: slot 48 is an HRESULT
+
+`0x24787d1` does **not** return `[rax+0x180]` directly. It calls slot 48 four times:
+
+```text
+0x2478813: call qword ptr [rax + 0x180]
+0x2478819: mov ecx, eax
+0x247881b: mov esi, eax
+0x247881d: call 0x4e9b660
+0x2478822: test esi, esi
+0x2478824: jns 0x2478827
+0x2478826: int3
+```
+
+The calls are `CreateCommandQueueX` (console description, IID, out) and their results
+are checked with `jns` (HRESULT, non-negative succeeds). The translator's
+`queue::create_x` returns `HRESULT`, so our `S_OK` return is the correct convention. The
+continuation creates four queues, then continues; the final `AL=0`/assert is **later** in
+the continuation, not the queue return. Changing slot 48 to a bool would be wrong.
+
+## Runner/PDB preservation
+
+The launcher now copies the exact `run.exe` and `run.pdb` into the cache beside every dump
+and writes both SHA-256 files. Run 59's cache contains
+`runner.exe`, `runner.pdb`, `runner-sha256.txt`, and `runner-pdb-sha256.txt`. The run 49/50
+runner/PDB were lost to later builds; that is the process bug that prevented frame naming,
+and it is fixed for future dumps.

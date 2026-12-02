@@ -102,11 +102,15 @@ behaviour/continuation, not in a host-object or descriptor-format check.
   destination is a stack local at `RSP+0xb8` pointing at `run.exe+0xa6303` in `.rdata`,
   not the shadow or host handle. The prime shadow-handle hypothesis is **falsified**.
   The bind copy stays gated until the creation path is deterministic and named.
-- With opt-in one-shot probes, run 56/58 hit a separate deterministic AV at
-  `+0x2478813` (`call [rax+0x180]`) with `rax` equal to our `DeviceVTable`; the slot's
-  pointer is not in any module and its low 32 bits match the slot address. That is a
-  pointer-width/truncation signature in the device continuation, not the shadow. The
-  probes are diagnostic only; the AV does not reproduce without them.
+- Run 59 read `device_vtable + 0x180` with a plain 8-byte read and no patching: slot 48 is
+  exactly `create_command_queue_x` (`run.exe+0x2dcc0`, expected == actual). The
+  probe-induced AV's "low 32 bits match the slot" signature is therefore an artifact of
+  the one-shot `int3` instrumentation, not a vtable-construction bug. The pointer-width
+  theory is retired.
+- The continuation's slot-48 calls are `CreateCommandQueueX` and are checked with `jns`
+  (HRESULT). The translator's `queue::create_x` returns `HRESULT`; our `S_OK` is correct.
+  The continuation does not return that result directly; the final `AL=0`/assert is later
+  in the continuation. No return-value change is justified from this evidence.
 - A bind that reads a zeroed `DESC-NULL-WRITTEN` slot and complains is the named revisit
   point for the null encoding.
 
