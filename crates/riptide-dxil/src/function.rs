@@ -387,7 +387,7 @@ fn decode(
             Op::Alloca {
                 ty,
                 size,
-                align_log2: align & 0x1f,
+                align_log2: (align & 0x1f).saturating_sub(1),
             }
         }
         FUNC_LOAD => {
