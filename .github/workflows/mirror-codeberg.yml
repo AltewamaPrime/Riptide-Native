@@ -41,5 +41,18 @@ jobs:
             exit 1
           fi
           git remote add codeberg "https://nixito:${CODEBERG_TOKEN}@codeberg.org/nixito/Riptide-Native.git"
-          git push codeberg --all
-          git push codeberg --tags
+          # Several pushes can land within seconds, and GitHub may start their
+          # runs out of order. A run for an older commit must not try to rewind
+          # the mirror, so only push when Codeberg is an ancestor of this commit.
+          if ! git fetch codeberg master; then
+            echo "Could not read Codeberg master; attempting the push anyway."
+            git push codeberg --all
+            git push codeberg --tags
+            exit 0
+          fi
+          if git merge-base --is-ancestor codeberg/master HEAD; then
+            git push codeberg --all
+            git push codeberg --tags
+          else
+            echo "Codeberg master is not an ancestor of $GITHUB_SHA; a newer run already owns the mirror. Skipping."
+          fi
