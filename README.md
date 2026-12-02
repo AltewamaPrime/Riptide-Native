@@ -91,7 +91,7 @@ Snapshot **2026-12-02**:
 | real host compute PSOs created | **48** |
 | draws / binds / presents | **0 / 0 / 0** |
 | tests | **135 loader + 6 reader** |
-| PRs merged that day | **35** |
+| PRs merged that day | **36 and counting** |
 | open PRs | **0** |
 | crash dumps retained | **0** |
 
