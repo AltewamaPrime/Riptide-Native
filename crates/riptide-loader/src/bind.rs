@@ -192,6 +192,42 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "BOOL FreeLibrary(HMODULE); victory-hle kernel.rs; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "QueryApiImpl",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT QueryApiImpl(const GUID* provider, const GUID* iid, void** out); victory-hle xgameruntime.rs:222-261; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "InitializeApiImpl",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT InitializeApiImpl(uint64_t version, uint64_t build); victory-hle xgameruntime.rs:193-196; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "InitializeApiImplEx",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT InitializeApiImplEx(uint64_t version, uint64_t build, uint64_t flags); victory-hle xgameruntime.rs:198-201; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "InitializeApiImplEx2",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "HRESULT InitializeApiImplEx2(uint64_t version, uint64_t build, uint64_t flags, const void* options); victory-hle xgameruntime.rs:206-214; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "UninitializeApiImpl",
+        arity: 0,
+        convention: Convention::System,
+        checked_by: "void UninitializeApiImpl(); victory-hle xgameruntime.rs:216-218; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XErrorReport",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "void XErrorReport(HRESULT hr, const char* message); victory-hle xgameruntime.rs:263-271; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
         function: "bind",
         arity: 3,
         convention: Convention::System,

@@ -14,7 +14,7 @@ the 24 below is a stub. Each has a working reference in the translator, and each
 deferred for a named reason. `accept` remains the only deliberate failure in the whole
 image (loud stub, ADR 0006) and it is bound, not missing.
 
-## Live runs 1-2 changed the picture twice
+## Live runs 1-3 changed the picture three times
 
 The first live trap run (`2026-12-02-loader-live-1.md`) called exactly one missing
 import: `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` from
@@ -42,6 +42,15 @@ loader now answers it:
   <module>+0x<rva>` once and returns null.
 - HLE went 14 -> 21, host 477 -> 470; missing stayed 24 because no static import moved.
 
+Live run 3 (`2026-12-02-loader-live-3.md`) then resolved six runtime exports in one
+block: `QueryApiImpl`, `InitializeApiImpl`, `InitializeApiImplEx`,
+`InitializeApiImplEx2`, `XErrorReport`, `UninitializeApiImpl`. All six were null, so the
+same assert fired. That is one lookup block, not a retry. The six exports are now real
+(three initialisers return `S_OK`, `UninitializeApiImpl` is a no-op, `XErrorReport`
+logs). `QueryApiImpl` has no areas yet; it returns `NOT_SUPPORTED` and logs the first
+provider/interface pair as `MISSING-QAPI … from …`, so run 4 names the next area. The
+static missing count is still 24: these are dynamic exports, not imports.
+
 ## Bound this pass
 
 | imports | route | evidence |
@@ -50,7 +59,7 @@ loader now answers it:
 | `d3d12_xs.dll!D3D12SerializeVersionedRootSignature` (main and `XboxBvhBuilder`) | checked host alias to `d3d12.dll` | `HOST_ALIASES` in `src/boot.rs`; claim in `src/bind.rs` |
 | `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` | HLE, real configuration | `src/hle/d3d12_xs.rs`; live run 1 |
 | `LoadLibraryExW/A`, `LoadLibraryW/A`, `GetProcAddress`, `GetModuleHandleW/A`, `FreeLibrary` | HLE loader routing; console names become pseudo handles | `src/hle/kernel.rs`; live run 2 |
-| `xgameruntime.dll` dynamic load | HLE pseudo module; unresolved exports logged as `MISSING-EXPORT` | `src/hle/xgameruntime.rs`; live run 2 |
+| `xgameruntime.dll` dynamic load | HLE pseudo module; six initialisation exports are real; other areas fail by name via `QueryApiImpl` | `src/hle/xgameruntime.rs`; live runs 2-3 |
 
 `D3D12SerializeVersionedRootSignature` is a pure serializer: it takes the versioned
 root-signature description and returns two `ID3DBlob`s. It creates no device, owns no
@@ -87,10 +96,11 @@ Totals: 9 + 5 + 5 + 1 + 2 + 1 + 1 = 24.
 
 ## Next on the scoreboard
 
-The live runs are the authority on call order, not this table. Run 3 will name the
-first `xgameruntime.dll` export the title resolves (a `MISSING-EXPORT` line) or show
-that the title proceeds past the dynamic load. Implement that export, then the next,
-in call order.
+The live runs are the authority on call order, not this table. Run 4 should show the
+six runtime initialisers succeeding and, if the title calls into a runtime area, a
+`MISSING-QAPI provider=<guid> iid=<guid> from <module>+0x<rva>` line. That pair is the
+next area to implement. If the title proceeds without a query, the initialisation
+surface was the whole requirement at this point.
 
 The first statically missing name is `D3D12XboxCreateDevice`, but it is renderer-bound
 and has not been called. Audio and input remain deferred until a run names them.

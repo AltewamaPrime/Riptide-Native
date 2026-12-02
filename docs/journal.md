@@ -538,3 +538,29 @@ Bind-only: **21 HLE / 470 host / 72 title / 24 missing**, 24 traps, all title DL
 The missing table did not move: this was a dynamic dependency, not a static import.
 Tests: `riptide-loader` 26 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4
 d3d12_xs, 3 kernel), clippy clean. Run 3 requested; not launched.
+
+## 2026-12-02 - Live run 3: six runtime exports, one resolution block
+
+**Run 3.** One instance, 120 s bound, lock released in `finally`. The load of
+`xgameruntime.dll` succeeded; the title resolved six exports in a single 4 ms block,
+all null, then hit the same assert at `+0x5a91c21`. Order:
+`QueryApiImpl`, `InitializeApiImpl`, `InitializeApiImplEx`, `InitializeApiImplEx2`,
+`XErrorReport`, `UninitializeApiImpl`. It is not a retry: the title's runtime stub
+builds its function table once. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-3.md`.
+
+**Implemented the six.** `src/hle/xgameruntime.rs`: the three initialisers log and
+return `S_OK`; `UninitializeApiImpl` is a no-op; `XErrorReport` logs the HRESULT and
+message; `QueryApiImpl` clears the out pointer, logs
+`MISSING-QAPI provider=<guid> iid=<guid> from <module>+0x<rva>` once per pair, and
+returns `HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)`. No runtime area is faked.
+
+**ADR 0008.** `docs/decisions/0008-dynamic-console-dependencies.md` records the rule:
+a static import census is a lower bound; `LoadLibraryExW` and `GetProcAddress` are part
+of the ABI. Pseudo handles are stable per module, come from a leaked one-byte
+allocation outside every image, and are kept in name and handle maps so they cannot
+collide or be reused. A missing dynamic export is a named null, not a success stub.
+
+Bind-only is unchanged at **21 HLE / 470 host / 72 title / 24 missing**, 24 traps:
+these were dynamic exports, not imports. Tests: `riptide-loader` 30 (including 4
+xgameruntime), clippy clean. Run 4 requested; not launched.

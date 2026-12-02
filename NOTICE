@@ -60,10 +60,12 @@ crates/riptide-loader/src/hle/kernel.rs
 
 crates/riptide-loader/src/hle/xgameruntime.rs
   Source: same checkout
-  Upstream: crates/victory-hle/src/modules/xgameruntime.rs (module shape only)
+  Upstream: crates/victory-hle/src/modules/xgameruntime.rs:193-286
   Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
   Licence: GPL-3.0-or-later
-  Changes: marks the DLL as ours for dynamic loads; no runtime exports yet.
+  Changes: the six initialisation exports are ported (three initialisers,
+  UninitializeApiImpl, QueryApiImpl, XErrorReport); no runtime area objects
+  yet, QueryApiImpl returns NOT_SUPPORTED.
 
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

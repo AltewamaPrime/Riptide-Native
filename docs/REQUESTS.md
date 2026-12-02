@@ -169,3 +169,56 @@ try {
 missing call, if the load path changes), its caller `module+RVA`, and whether the title
 proceeds after a null. Baseline: `21 HLE / 470 host / 72 title / 24 missing`, 24
 traps.
+
+## 2026-12-02 - Live N0 run 4 (runtime initialisers, first area query)
+
+**What.** Run the title once more now that the six `xgameruntime.dll` initialisation
+exports exist, to see whether the title proceeds past initialisation and which runtime
+area it asks for first.
+
+**Why.** Run 3 resolved six runtime exports in one block and got null for all of them,
+then asserted (`2026-12-02-loader-live-3.md`). Those six are now implemented; the
+initialisers return `S_OK`, `XErrorReport` logs, and `QueryApiImpl` returns
+`NOT_SUPPORTED` after logging `MISSING-QAPI provider=<guid> iid=<guid> from
+<module>+0x<rva>`. Run 4 names the next area in call order, or shows that the
+initialisation surface was all that was needed at this point.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. No runtime area is guessed from a GUID table; the run is
+the authority on which area is reached first.
+
+**Exact command.** Run in PowerShell. It takes `game.lock` with `CreateNew`, runs the
+release runner directly, and releases the lock in `finally`, even on failure.
+
+```powershell
+$lock = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+$cache = 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-4'
+$runner = 'C:\Users\Nix\Desktop\VIctory-research\repos\riptide-native\target\release\examples\run.exe'
+try { $lockStream = [IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }
+catch { Write-Output "LOCK HELD: $lock"; exit 5 }
+try {
+    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $p = Start-Process -FilePath $runner -ArgumentList @(
+        '--exe', 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe',
+        '--cache', $cache
+    ) -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$cache\stdout.log" -RedirectStandardError "$cache\stderr.log"
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMEOUT 120 s' }
+    Write-Output '--- MISSING-CALL / MISSING-EXPORT / MISSING-QAPI in order ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI' | ForEach-Object { $_.Line }
+    Write-Output '--- ENTRY FAULT ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'ENTRY FAULT' | ForEach-Object { $_.Line }
+    Write-Output '--- loader-report.txt ---'
+    Get-Content "$cache\loader-report.txt"
+} finally {
+    $lockStream.Dispose()
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+```
+
+**What it will teach.** Whether the six initialisers suffice, and if not, the first
+`MISSING-QAPI` GUID pair and caller. Baseline: `21 HLE / 470 host / 72 title / 24
+missing`, 24 traps, 30 loader tests.
