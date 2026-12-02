@@ -82,3 +82,13 @@ it is a legitimate contributor port.
 
 The pre-pass and allow list stay unchanged until a lowered blob is host-valid.
 #56/#52 remain blocked; #60/#79 are merged.
+
+
+## Converter started (2026-12-02)
+
+New `riptide-dxil` crate: the 3.7 bitstream reader (VBR/blocks/abbreviations/char6/
+blob/record tree), the module triple/data-layout, and five synthetic tests. The real
+24,804-byte blob parses the header, `MODULE_BLOCK` (6,198 words, code 3) and `VERSION`,
+then stops at the console module's `BLOCKINFO` abbreviation table. The next increment is
+BLOCKINFO/abbreviation inheritance, then the typed module. The converter estimate is
+unchanged (~1,200-2,500 lines).

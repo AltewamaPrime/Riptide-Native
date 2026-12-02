@@ -1904,3 +1904,17 @@ work. So the writer is a discrete/generic port: contributor claim #91. The conve
 critical path the converter; (b) a targeted patcher ~900-1,800 is the fallback. Downstream
 order: when host-valid, #88 -> #89 -> #56; #52 blocked; #88/#89/#90 are contributors'. Not
 started. Plan: docs/plans/N3-typed-load-writer.md.
+
+
+## 2026-12-02 - #77: converter started; DXIL 3.7 reader first increment
+
+Started the converter in a new riptide-dxil crate: bit-level reader (VBR with the top-bit
+continuation, blocks, abbreviation definitions, char6, blob, unabbreviated and abbreviated
+records, block tree), module triple/data-layout, examples/read.rs, and five synthetic
+tests. The real 24,804-byte console bitcode parses BC C0 DE, MODULE_BLOCK (6198 words,
+code 3) and VERSION, then stops at the console BLOCKINFO abbreviation table with bad
+record. llvm-bcanalyzer 7.0.1 gives the block sequence (MODULE, VERSION, BLOCKINFO,
+PARAMATTR_GROUP, PARAMATTR, TYPE...); the BLOCKINFO has 19 words of abbreviation table
+that the current reader does not decode. Next increment: BLOCKINFO SETBID/DEFINE_ABBREV
+inheritance, then the typed types/constants/functions/metadata. The writer port (#91)
+proceeds in parallel; the pre-pass/allow list are unchanged; 48 PSOs; 0 draws.

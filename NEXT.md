@@ -150,6 +150,13 @@ decision is **(a) generic writer + converter**:
   exceeds ~2,500 lines.
 Plan: `docs/plans/N3-typed-load-writer.md`.
 
+**Converter started (2026-12-02).** New `riptide-dxil` crate: the 3.7 bitstream reader
+(VBR/blocks/abbreviations/char6/blob/record tree) and the module triple/data-layout;
+5 synthetic tests. The real 24,804-byte blob parses the header, `MODULE_BLOCK`
+(6,198 words) and `VERSION`, then stops at the console **BLOCKINFO** abbreviation table.
+Next increment: BLOCKINFO/abbrev inheritance, then the typed module. Writer port #91
+proceeds in parallel; the pre-pass/allow list stay unchanged.
+
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
 the host list), then the submit recorder **#56**. Do not duplicate #88/#89/#90 or #60/#69/#70/
