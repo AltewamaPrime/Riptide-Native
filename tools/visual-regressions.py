@@ -3,6 +3,7 @@
 
 Usage:
     python3 tools/visual-regressions.py [--list PATH] [--captures ROOT]
+    python3 tools/visual-regressions.py --plan [--json] [--resolution LABEL]
 
 Checks performed:
     - Every required field (id, title, owner, status, expected, actual) is present.
@@ -17,6 +18,7 @@ On error:   print all named errors to stderr, exit 1.
 """
 
 import argparse
+import json
 import os
 import sys
 import tomllib
@@ -26,6 +28,7 @@ VALID_STATUSES = {"open", "fixed", "wontfix"}
 DEFAULT_LIST = os.path.join(
     os.path.dirname(__file__), "..", "docs", "visual-regressions.toml"
 )
+DEFAULT_RESOLUTION = "1440p"
 
 
 def _check_path(path, field, entry_id):
@@ -143,6 +146,30 @@ def summarise(regressions):
     return "\n".join(lines)
 
 
+def build_plan(regressions, resolution=DEFAULT_RESOLUTION):
+    """Return the ordered capture checklist for a validated regression list."""
+    return [
+        {
+            "id": entry["id"],
+            "resolution": resolution,
+            "expected": entry["expected"],
+            "actual": entry["actual"],
+        }
+        for entry in regressions
+    ]
+
+
+def format_plan(items):
+    """Render the capture checklist as stable human-readable text."""
+    lines = [f"pairs: {len(items)}"]
+    for item in items:
+        lines.append(
+            f"{item['id']}: resolution={item['resolution']} "
+            f"expected={item['expected']} actual={item['actual']}"
+        )
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -157,7 +184,24 @@ def main():
         default=None,
         help="capture root directory; when given, image paths are checked for existence",
     )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="print the ordered capture checklist instead of the status summary",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="with --plan, emit the checklist as JSON",
+    )
+    parser.add_argument(
+        "--resolution",
+        default=DEFAULT_RESOLUTION,
+        help=f"resolution label used by --plan (default: {DEFAULT_RESOLUTION})",
+    )
     args = parser.parse_args()
+    if args.json and not args.plan:
+        parser.error("--json requires --plan")
 
     try:
         with open(args.list, "rb") as fh:
@@ -176,6 +220,14 @@ def main():
         for err in errors:
             print(err, file=sys.stderr)
         sys.exit(1)
+
+    if args.plan:
+        items = build_plan(regressions, args.resolution)
+        if args.json:
+            print(json.dumps(items, indent=2, sort_keys=True, ensure_ascii=False))
+        else:
+            print(format_plan(items))
+        return
 
     print(summarise(regressions))
 
