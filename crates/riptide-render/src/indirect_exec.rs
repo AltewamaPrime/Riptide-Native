@@ -50,6 +50,8 @@ pub enum ExecuteError<E: std::error::Error> {
     CountAboveMax { count: u32, max: u32 },
     #[error("CPU count {contents} does not match the count buffer value {buffer}")]
     CountValueMismatch { buffer: u32, contents: u32 },
+    #[error("CPU count {contents} needs a count buffer; without one MaxCommandCount executes")]
+    CountValueWithoutBuffer { contents: u32 },
     #[error("host ExecuteIndirect failed: {0}")]
     Host(#[source] E),
 }
@@ -142,8 +144,10 @@ pub fn execute_indirect_with_contents<H: HostList>(
         (Some(contents), Some(buffer)) if contents != buffer => {
             return Err(ExecuteError::CountValueMismatch { buffer, contents });
         }
-        (Some(contents), _) => contents,
+        (Some(contents), Some(_)) => contents,
         (None, Some(buffer)) => buffer,
+        (Some(contents), None) if contents == call.max_count => contents,
+        (Some(contents), None) => return Err(ExecuteError::CountValueWithoutBuffer { contents }),
         (None, None) => call.max_count,
     };
     if count > call.max_count {
@@ -161,7 +165,7 @@ pub fn execute_indirect_with_contents<H: HostList>(
         call.count_buffer.map(|buffer| buffer.offset),
     )?;
     let call = IndirectCall {
-        count: Some(count),
+        count: call.count_buffer.map(|_| count),
         ..call
     };
     host.execute_indirect(&call).map_err(ExecuteError::Host)?;
