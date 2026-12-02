@@ -85,6 +85,19 @@ creation as fatal; it is not legitimate as the place where rendering is built.
 `D3D12XboxCreateDevice` carries a signature claim; bind-only is 31 HLE / 463 host / 72
 title / 21 missing.
 
+## Run 12: the boot device named the N3 boundary
+
+Live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`) created the boot
+device successfully. The first device calls were `GetCustomHeapProperties` (slot 26,
+`[rax+0xd0]`, caller `+0x2478713`) and `CreateCommandQueue` (slot 8, `[rax+0x40]`,
+caller `+0x247878d`); both returned `E_NOTIMPL` and the title asserted at `+0x19f4f58`.
+No resource or capability was faked.
+
+Per the run-12 instruction, this stops the wrapper chain. The N3 entry
+(`docs/plans/N3-entry.md`) makes the first real requirements explicit: a real host
+device, real `GetCustomHeapProperties`, real `CreateCommandQueue`, then the first real
+resource method. The ADR 0012 table is replaced by N3, not extended into a renderer.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md` (call site and new assert).

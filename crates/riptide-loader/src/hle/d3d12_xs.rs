@@ -172,6 +172,7 @@ missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
 missing_device!(create_fence, "Device.CreateFence");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
+missing_device!(get_custom_heap_properties, "Device.GetCustomHeapProperties");
 
 extern "system" fn device_missing_unknown(
     _this: *const DeviceObject,
@@ -199,6 +200,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[13] = check_feature_support as *const () as usize;
         table[14] = create_descriptor_heap as *const () as usize;
         table[16] = create_root_signature as *const () as usize;
+        table[26] = get_custom_heap_properties as *const () as usize;
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
         table[36] = create_fence as *const () as usize;

@@ -18,14 +18,18 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Run 12 is requested in `docs/REQUESTS.md`; do not launch it on your own.** Run 11
-opened the RPFs through the real `OpenFile` and named `D3D12XboxCreateDevice`; the ADR
-0012 boot device is implemented (160 slots, real IUnknown, NodeCount 1, named method
-failures). Run 12 should name the first device method (`CreateCommandQueue`,
-`CreateCommandAllocator`, `CheckFeatureSupport`, …) or move the assert.
+**Start the N3 entry, not another loader wrapper.** Run 12 named
+`GetCustomHeapProperties` (slot 26) then `CreateCommandQueue` (slot 8); the design is
+`docs/plans/N3-entry.md`. Implement, in order:
 
-If refused: continue offline with the device interface list and the real renderer entry
-(N3). Do not create `D:\LocalDumps`, write `+0xc`, or fake a queue/resource/renderer.
+1. a real host `ID3D12Device` replacing the ADR 0012 boot table;
+2. real `GetCustomHeapProperties`;
+3. a real `CreateCommandQueue`;
+4. the first real resource method the title names.
+
+No placeholder resources, no fabricated completion, no frame claims. No run 13 until
+that slice is testable; then request it through `tools/run-bounded.ps1` (cache
+`riptide-live-13`).
 
 ## Acceptance
 
@@ -39,9 +43,9 @@ If refused: continue offline with the device interface list and the real rendere
 
 | result | number | evidence |
 |---|---|---|
-| Live run 11 + device boot instrument | OpenFile opened all RPFs; device named; new assert `+0x19f4f58`; 31 HLE / 21 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; ADR 0012 |
+| Live run 12 + N3 entry | device created; `GetCustomHeapProperties` then `CreateCommandQueue` named; same assert; N3 entry written | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; `docs/plans/N3-entry.md` |
+| Live run 11 + device boot instrument | OpenFile opened all RPFs; device named; 31 HLE / 21 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; ADR 0012 |
 | Live run 10 + OpenFile | `G:\appdata0.rpf` resolves; OpenFile was the blocker; now real | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; ADR 0010 |
-| Path-API logging + mount cleanup | `TITLE-PATH` wrappers; mounts clean via guard+launcher | `src/hle/files.rs`; `src/mounts.rs`; ADR 0011 |
 
 ## Rules for this session
 

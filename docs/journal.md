@@ -859,3 +859,27 @@ table is in the run-11 evidence.
 Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, first missing
 `chad.dll!XDspActivate`; 21 traps. Tests: 48. Run 12 requested; not launched. No
 `D:\LocalDumps` directory, no `+0xc` write; `subst` empty.
+
+## 2026-12-02 - Run 12: device created; first device calls named; N3 boundary
+
+**Run 12.** The ADR 0012 boot device was created (`D3D12XboxCreateDevice` succeeded).
+The first device calls were:
+
+- `[rax+0xd0]` → slot 26 `GetCustomHeapProperties`, caller `+0x2478713`;
+- `[rax+0x40]` → slot 8 `CreateCommandQueue`, caller `+0x247878d`;
+
+both `E_NOTIMPL`, then the same `+0x19f4f58` assert. The boot table named the next
+surface instead of pretending to be a device. The launcher now prints `MISSING-D3D12`
+and slot 26 is named in the table.
+
+**N0 storage is proven.** The real `OpenFile` opened the RPF set through `CreateFileW`
+(appdata0, common, movies, shaders, anim, data, levels, navmeshes, packs, textures,
+audio, script). No `MISSING-DSTORAGE` method was named; queues/read wait for a run.
+
+**N3 entry.** Per the run-12 instruction, the wrapper chain stops here.
+`docs/plans/N3-entry.md` sets the first real requirements: a real host device, real
+`GetCustomHeapProperties`, a real `CreateCommandQueue`, then the first resource method.
+No placeholder resources; no frame is claimed.
+
+Tests: 48, clippy clean. No further loader run requested; the next step is the N3 entry
+design, not another wrapper.

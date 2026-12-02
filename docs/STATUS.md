@@ -33,7 +33,7 @@ Last updated: 2026-12-02.
 | ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules; named 8 GB hardware evidence requirement |
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
-| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-11 |
+| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-12 |
 | Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; first run 1 HLE / 476 host / 72 title / 38 missing; TLS index 2, 53,246 loads patched |
 | `xmem` HLE layer over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; 13 exports, claims in `src/bind.rs`; `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
 | Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-missing-classification.md`; 23 HLE / 470 host / 72 title / **22 missing**; all title DLLs at 0 missing; first missing `d3d12_xs.dll!D3D12XboxCreateDevice` |
@@ -69,7 +69,8 @@ Last updated: 2026-12-02.
 | `DStorage OpenFile` implementation | `src/hle/dstorage.rs`; real host file object, real `IUnknown`/`Release`, named file-method failures; no queue/read faked |
 | Live entry run 11 | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; OpenFile works; RPFs opened via `CreateFileW`; `D3D12XboxCreateDevice` fails; new assert `+0x19f4f58`; new QAPI pairs incl. storage `f4faf4d4…` |
 | Device boot instrument (ADR 0012) | `src/hle/d3d12_xs.rs`; 160-slot table, real IUnknown, `NodeCount` 1, known device methods named failures; no rendering faked |
-| Live entry run 12 request | `docs/REQUESTS.md`; not launched |
+| Live entry run 12 | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; device created; first calls `GetCustomHeapProperties` (slot 26) then `CreateCommandQueue` (slot 8); same assert `+0x19f4f58` |
+| N3 entry design | `docs/plans/N3-entry.md`; real host device, `GetCustomHeapProperties`, real queue, then first resource method; no placeholders |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -78,7 +79,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran eleven times; G:/T:, path logging, DStorage OpenFile and the device boot instrument implemented; bind-only is 31 HLE / 463 host / 72 title / 21 missing; run 11 opened the RPFs and named `D3D12XboxCreateDevice` | `2026-12-02-loader-live-11.md`; ADR 0012; `docs/REQUESTS.md` |
+| N0: loader port | entry ran twelve times; RPF storage, mounts, path logging and the device boot instrument done; bind-only is 31 HLE / 463 host / 72 title / 21 missing; run 12 named `GetCustomHeapProperties` then `CreateCommandQueue`, the N3 boundary | `2026-12-02-loader-live-12.md`; `docs/plans/N3-entry.md`; ADR 0012 |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
