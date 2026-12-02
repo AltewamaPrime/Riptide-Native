@@ -293,3 +293,39 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`. No title lau
 the GPU is free but a session waits for the maintainer's confirmation and
 `tools/game.lock`. Next is `crates/riptide-loader` (prepare, map, bind, TLS redirect,
 entry); the first live report keeps the parsed/bound/failed shape, failure list first.
+
+## 2026-12-02 - HLE reuse, ordinals, title DLLs, prepare()
+
+**ADR 0005: console HLE reuse.** The seven "ours" DLLs map to `xmem.rs`,
+`d3d12x.rs` + `victory-gpu/device.rs`, `xg.rs` + `victory-formats/texture.rs`,
+`apu.rs`, `audio.rs`, `dsp.rs`, `dstorage.rs`; `GameInput.dll` is the eighth surface
+via `gameinput.rs`. The ADR keeps the ABI/semantics/error codes/tests, redoes the
+translator's copy model, per-draw descriptor path and device interception, and keeps
+every known gap visible (SHAPE units, stereo/512 DSP, XOR/MSAA/metadata planes, unknown
+DirectStorage slots, APU limits). Ports are copy-and-adapt with `NOTICE` attribution,
+not blind copy-paste.
+
+**ADR 0006: ordinals and title DLLs.** The 23 `WS2_32` ordinals were checked against
+the local `ws2_32.dll` export table (sha256 `d4dbce97...`, base 1, 500 functions / 196
+names) and `GameInput.dll #1` is `GameInputCreate` (local sha256
+`28e72f14...`). The runtime binds from the **loaded module's export table**, not a
+hardcoded table; a missing export is a failure, never a guessed name. The translator's
+`net.rs` hardcoded aliases (`#2` bind, `#4` connect, `#20` sendto, ...) are reference
+only. The four title DLLs (`Bink2Scarlett`, `XboxBvhBuilder`,
+`amd_fidelityfx_loader_xbox`, `libHttpClient.GDK`) are mapped as real PE modules from
+the user's folder, dependency-first, not shimmed. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-hle-ordinals.md`; `tools/pe_exports.py`.
+
+**N0.2 `prepare()`.** Ported `victory-loader/src/prepare.rs` at `91fa02e8...` into
+`crates/riptide-loader` (GPL, `NOTICE`). The pure tests are 3/3: patching our own
+binary, keeping IAT slots when the import size excludes the terminator, and a stable
+file name. On the title: BLAKE3 `b99f876b...`; patched copy has DLL true, entry RVA 0,
+imports 0, delay imports 0, `FORCE_INTEGRITY` clear, TLS callback VA 0, 10 sections and
+120,181,760 bytes. The Windows-only TLS-slot test that needs `load()` was not ported
+yet. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`.
+
+No title launch. Next is map/bind/TLS/entry, then the first live report.
+
+Correction, same day: the dry-run report now counts `GameInput.dll` as **ours**
+(8 ours / 56 host / 4 title / 0 stub), because ADR 0006 binds its `#1` to our HLE.
+The "7 ours / 57 host" in the entry above is the pre-classification count.

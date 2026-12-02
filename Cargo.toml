@@ -14,6 +14,8 @@ publish = false
 object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "coff", "archive", "std"] }
 # Errors (MIT OR Apache-2.0), same crate the reference used.
 thiserror = "2.0.21"
+# Content identity (CC0-1.0 OR Apache-2.0), same crate the reference used.
+blake3 = "1.8.7"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

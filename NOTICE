@@ -14,5 +14,13 @@ crates/riptide-pe
   Changes: crate renamed riptide-pe; the COFF import-library module
   (implib.rs) is not included yet; reporting and tests added.
 
+crates/riptide-loader
+  Source: same checkout
+  Upstream: crates/victory-loader/src/prepare.rs
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: crate renamed riptide-loader; only prepare() is ported so far;
+  the Windows-only TLS-slot test that needs load() is not included yet.
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

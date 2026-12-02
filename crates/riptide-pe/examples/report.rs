@@ -38,11 +38,10 @@ fn classify(dll: &str) -> Class {
     match dll.as_str() {
         // Console/GDK surfaces our runtime has to implement.
         "xmem.dll" | "d3d12_xs.dll" | "xg_xs.dll" | "xapu.dll" | "acphal.dll" | "chad.dll"
-        | "xcrdapi.dll" => Class::Ours,
+        | "xcrdapi.dll" | "gameinput.dll" => Class::Ours,
         // Windows and the redistributables beside the title.
         "advapi32.dll" | "bcrypt.dll" | "mfplat.dll" | "mfreadwrite.dll" | "msvcp140.dll"
-        | "vcruntime140.dll" | "vcruntime140_1.dll" | "winhttp.dll" | "ws2_32.dll"
-        | "gameinput.dll" => Class::Host,
+        | "vcruntime140.dll" | "vcruntime140_1.dll" | "winhttp.dll" | "ws2_32.dll" => Class::Host,
         // DLLs the title ships and our loader maps like the image.
         "xboxbvhbuilder.dll"
         | "amd_fidelityfx_loader_xbox.dll"
@@ -152,6 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("  {}: 0 modules, 0 symbols", class.name());
         }
     }
+    println!("  note: title DLLs are mapped as real PE modules from the user's folder; no shim.");
 
     println!("\n== failed / needs attention ==");
     let mut items = 0usize;

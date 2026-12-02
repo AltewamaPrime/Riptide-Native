@@ -1,0 +1,35 @@
+//! Prepares a title image and prints what changed. No file is written, no
+//! process is started, and no import is bound.
+//!
+//! ```text
+//! cargo run -p riptide-loader --example prepare -- <exe>
+//! ```
+
+use riptide_loader::prepare;
+use riptide_pe::{ImageInfo, layout::dll_flags};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args().nth(1).ok_or("usage: prepare <exe>")?;
+    let original = std::fs::read(&path)?;
+    let prepared = prepare(&original)?;
+    let patched = ImageInfo::parse(&prepared.bytes)?;
+
+    println!("file: {path}");
+    println!("original_blake3: {}", prepared.original_hash.to_hex());
+    println!("patched_name: {}", prepared.file_name());
+    println!("bytes: {}", prepared.bytes.len());
+    println!("sections: {}", patched.sections.len());
+    println!("dll: {}", patched.is_dll());
+    println!("entry_rva: {:#x}", patched.entry_rva);
+    println!("imports: {}", patched.import_count());
+    println!("delay_imports: {}", patched.delay_imports.len());
+    println!(
+        "force_integrity: {}",
+        patched.dll_characteristics & dll_flags::FORCE_INTEGRITY != 0
+    );
+    println!(
+        "tls_callbacks_va: {}",
+        patched.tls.as_ref().map_or(0, |tls| tls.callbacks_va)
+    );
+    Ok(())
+}

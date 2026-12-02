@@ -26,13 +26,16 @@ Last updated: 2026-12-02.
 | ADR 0003 corrections: sorted-order warning, one placement at frame 89, temporal question parked | `docs/decisions/0003-ring-heap-evidence-gate.md` |
 | N0.1: PE32+ parser (`riptide-pe`) | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; 20 unit + 1 opt-in title test; clippy clean; ported from `victory-pe` with `NOTICE` |
 | Loader report 0: parse (not bind) | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; 68 modules, 587 symbols, 10 sections, 1 export, 2 TLS callbacks, 24 ordinal imports |
+| ADR 0005: console HLE reuse (keep/redo/differ for the 7 DLLs) | `docs/decisions/0005-console-hle-reuse.md` |
+| ADR 0006: ordinals from the loaded module; title DLLs as modules | `docs/decisions/0006-import-resolution.md`; `docs/evidence/2026-12-02/2026-12-02-hle-ordinals.md`; `tools/pe_exports.py` |
+| N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
 ## In progress
 
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
-| N0: loader port | PE parse done; `riptide-loader` (prepare, map, bind, TLS redirect, entry) next; waits for a confirmed session | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; `NEXT.md` |
+| N0: loader port | parse and `prepare()` done; map, bind, TLS callbacks and entry next; live run waits for a confirmed session | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
@@ -63,7 +66,9 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-mem` tests | 3 unit + 17 integration + 1 doc | `2026-12-02-riptide-mem-tests.md` |
 | `riptide-pe` tests | 20 unit + 1 opt-in title test | `2026-12-02-loader-report-0.md` |
 | title parse | 10 sections; 68 import modules / 587 symbols; 0 delay imports; 1 export `__XMemAllocationHooks__` at RVA `0x6844380`; 2 TLS callbacks | `2026-12-02-loader-report-0.md` |
-| dry-run binding classes | 7 ours / 57 host / 4 title / 0 stub; 24 ordinal imports | `2026-12-02-loader-report-0.md` |
+| dry-run binding classes | 8 ours / 56 host / 4 title / 0 stub; 24 ordinal imports | `2026-12-02-loader-report-0.md` |
+| ordinal table check | 23 WS2_32 ordinals map to names on local `ws2_32.dll` (sha256 `d4db…`); `GameInput.dll #1` is `GameInputCreate` | `2026-12-02-hle-ordinals.md` |
+| `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | XMem trace | 189,914 lines / 37,142 calls; frames 0..5790; 37 frame-0 calls | `2026-12-02-xmem-trace-analysis.md` |
 | `D3D12ConfigureVirtualMemoryX` | flags 0, page_table_pages 4, preserved 0, range `0x10000..0x7ffffffeffff` | same |
 | ring virtual run | 36,146 pages at `0xe1fe00000..0xead110000`; 2,259.125 MiB; all maps at frame 89 | same |
