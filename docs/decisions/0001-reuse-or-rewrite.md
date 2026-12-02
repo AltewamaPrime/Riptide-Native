@@ -112,6 +112,23 @@ machinery. They corrected five assumptions in the first draft:
    (`.../2026-12-02-translator-replay-detiling.md:220-222`), so N4's detiling
    acceptance needs an explicit upload test.
 
+## Hard constraint: N4 does not depend on translator replay
+
+The translator's capture begins *after* it has already turned the title's stream into
+host D3D12 calls. Anything rebuilt from it inherits the translator's decisions, which
+is the thing this project exists to avoid. Therefore:
+
+- N4's frame source is only our runtime's command IR.
+- The translator's `wire`/`snap`/`play` may be read as references and for tooling
+  ideas; they are not a dependency, not imported, and not used to produce N4 frames
+  or N4 evidence.
+- Issue #25 replay work stays for the translator's benefit only. If a translator
+  capture is used in an experiment, the experiment is labelled a reference
+  experiment, not an N4 result.
+- A future reviewer should reject an N4 change whose frame source is a translator
+  capture, even if it produces a matching image: it would be measuring the translator,
+  not the native path.
+
 ## Alternatives considered
 
 | alternative | why not |
@@ -145,9 +162,11 @@ machinery. They corrected five assumptions in the first draft:
 ## Follow-up
 
 - N0: port `victory-pe` + `victory-loader` and the minimal HLE, boot to the first
-  graphics call.
-- N1: implement the page directory and allocator from the dump, not from the
+  graphics call. Log every XMem call and the `D3D12ConfigureVirtualMemoryX`
+  inputs/outputs; ADR 0002 says which parts of those are ABI and which are ours.
+- N1: implement the page table and XMem state machine from ADR 0002, not from the
   translator's copy policy.
+- N2: blocked on the second capture in ADR 0003; do not invent a ring layout.
 - N3: confirm whether the existing `PipelineLibrary` path can be keyed by console
   shader + PSO identity, or must be wrapped; that is a separate ADR.
 - Add `NOTICE` with the exact upstream paths and commits for every ported file.

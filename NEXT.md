@@ -7,28 +7,30 @@ end of every work session.
 
 ## Current milestone
 
-**N1 - native continuing page allocator.** The offline reader (N1.1) is done. N0
-(boot with our loader) is planned but waits for a game session; N1 continues offline.
-See `docs/PLAN.md`.
+**N1 - native continuing page allocator.** ADR 0002 is accepted; the offline reader
+(N1.1) is done. N0 waits for the GPU benchmark to finish; N2 is blocked on a second
+capture (ADR 0003). N1 is the right offline place to be.
 
 ## One next action
 
-Write **ADR 0002: `riptide-mem` ownership, the 40-bit page table, and the `XMem*` ABI
-subset**, then scaffold the device-free page table it describes.
+Scaffold **`crates/riptide-mem`** from ADR 0002: the sparse page table, the
+physical-page pool, and the ten operations (`reserve`, `commit`, `decommit`,
+`release`, `allocate_physical`, `free_physical`, `map`, `unmap`, `alias`, `query`),
+with synthetic tests and no device dependency.
 
-Start from `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md` (the
-`xmem.rs` model and the `memory.rs` page directory) and the verified dump map. The ADR
-must name, with `file:line`: the address ranges, the 64 KiB page / 4 KiB page-number
-rule, placeholder reserve + lazy commit, continued runs, aliases, and which `XMem*`
-entry points the title actually imports.
+Use ADR 0002's invariants as the test list. Do not port
+`victory-gpu/src/memory.rs`; it is a mirror/cache. The Windows section/placeholder
+provider comes later, behind the arena trait, when `riptide-runtime` needs it.
 
 ## Acceptance
 
-- ADR 0002 is accepted and names every owned fact and every non-goal.
-- `crates/riptide-mem` builds with no D3D12/Windows-device dependency.
-- A page table test maps, continues, aliases, decommits and recommits a 40-bit range;
-  no two live pages alias unless mapped; continued pages preserve every byte;
-  recommitted pages read zero.
+- `cargo test -p riptide-mem` passes with no Windows/D3D12 feature enabled.
+- The table maps, commits, decommits, releases, continues, aliases and queries a
+  synthetic 40-bit range.
+- No two live pages alias unless mapped; a continued allocation preserves every byte;
+  decommit then recommit reads zero; freeing a mapped physical page fails loudly.
+- Physical page numbers are 4 KiB-frame numbers, multiples of 16; the title's 21-bit
+  `number >> 4` is representable.
 - The table can represent all 36,025 page-directory entries from the 2026-12-02 dump
   (the reader that proves the mapping is `riptide-dump`).
 
@@ -37,13 +39,18 @@ entry points the title actually imports.
 | result | number | evidence |
 |---|---|---|
 | N1.1 dump reader and independent gate scan | 36,025/36,025 pages; 2,682 headers, marks 4/251/1,395/762/270; 15+1+1 tests; clippy clean | `docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`; commit `aaacf87` |
-| Translator machinery map | loader: guest VA = process VA, no allocator/ring heap; replay: post-translation host D3D12, no PM4; shader: VS/PS/CS/MS only, library ~1.3 GB adapter-bound | three files under `docs/evidence/2026-12-02/`; ADR 0001 |
-| Translator's wall | 12.0 fps; 5,800-6,800 draws; 13.9 us/draw descriptors (8.2 us views); 55.8 ms/frame views | `public-v082/docs/riptide-hard-roads.md:10-25` |
+| Import census and ADR 0002 | 68 DLLs, 587 symbols, all 12 `XMem*`; hooks at RVA `0x6844380`; 14-row ABI/invention split | `docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
+| N2 evidence gate | constants ring at `0x34e10000`; 185 MB pool at `0x34310000`; no submission-ring spec; N2 blocked | `docs/decisions/0003-ring-heap-evidence-gate.md` |
 
 ## Rules for this session
 
-- The title is not launched for N1. If a later task needs it, take the measurement
-  lock first and say so here.
+- **Do not launch the title.** A GPU traversal microbenchmark is running; the
+  maintainer will say when it is done. Then take `tools/game.lock` from the riptide
+  tools folder before launching, and never during another measurement.
+- **N2 is blocked.** Do not invent a ring address layout from the 185 MB figure; ADR
+  0003 says what second capture is needed.
+- **N4 must not depend on translator replay.** Issue #25 replay work is
+  translator-only; our frame source is our runtime's IR.
 - No game data in the repo; the dump path is a runtime argument, never a fixture.
 - Every claim gets a log path. Update `docs/STATUS.md` and `docs/journal.md` before
   ending the session.

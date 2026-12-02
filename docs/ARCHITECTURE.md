@@ -97,7 +97,9 @@ A translator capture cannot be that source. Its recorder hooks the host
 title's inline packet writer is disabled
 (`docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38`). It is a
 reference for the frame model, memory snapshot and player, not a reconstruction of
-what the title submitted.
+what the title submitted. **N4 must not depend on it**; issue #25 replay work stays
+translator-only, because anything rebuilt from the capture inherits the translator's
+decisions.
 
 **UNVERIFIED:** whether our runtime can record the title's D3D12 calls with resolved
 handles at acceptable cost, or whether resolution has to stay lazy. No command-stream
@@ -119,7 +121,8 @@ Our model:
 
 - `riptide-mem` implements the `XMem*` ABI the title imports: 64 KiB pages, 4 KiB page
   numbers, placeholder reservation, lazy commit, continued runs and aliases. It owns a
-  sparse 40-bit page table for shader reads.
+  sparse 40-bit page table for shader reads. The ABI-versus-invention split is ADR
+  0002; the page table is authoritative, and the shader directory is a snapshot of it.
 - A page is either absent, backed by an arena, or backed by a window into a title
   buffer.
 - An arena is a contiguous host allocation with a stable identity.
@@ -198,12 +201,17 @@ is submission, not translation.
 
 ## Open questions
 
-1. Which Xbox D3D12 entry points does the title actually use? A census from the HLE
-   import table is the first N0 artifact.
+1. Which Xbox D3D12 entry points does the title actually use? The import census names
+   all 12 `XMem*`, `D3D12ConfigureVirtualMemoryX`, and the graphics entry points
+   (`docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`); the call trace is the
+   first N0 artifact.
 2. Can the command IR be recorded with resolved handles at acceptable cost, or does
    resolution have to stay lazy? Measure in N4.
-3. What is the ring heap's real contract? N2, from a capture.
+3. What is the ring heap's real contract? ADR 0003 blocks N2 until a second capture
+   shows the rotation; do not guess from the 185 MB figure.
 4. Does the host `D3D12PipelineLibrary` accept our pack entries across driver
    versions, or do we need our own PSO blob plus a library warm-up? N3.
 5. Is the API boundary sufficient for mesh shaders and ExecuteIndirect arguments the
    title builds in memory? N4, with a fail-fast test.
+6. Does `D3D12ConfigureVirtualMemoryX` expect the range we own, or a host range? ADR
+   0002 says ours; verify at N0 with the logged inputs/outputs.

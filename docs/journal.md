@@ -74,3 +74,44 @@ Consequences, applied to ADR 0001 and PLAN N1-N4: N1 owns the `XMem*` ABI and th
 shader-visible page table; N2 starts by defining the ring contract; N3 ships its own
 pack, not the translator library; N4's frame source is our runtime's IR, and its
 detiling acceptance needs an explicit test.
+
+## 2026-12-02 - Maintainer constraints, import census, ADR 0002/0003
+
+**Three constraints from the maintainer.**
+
+1. **N4 must not depend on translator replay.** The capture begins after the
+   translator has turned the title's stream into host calls; rebuilding from it
+   inherits the translator's decisions. Issue #25 replay work stays translator-only.
+   Applied as a hard constraint in ADR 0001, PLAN N4 and `docs/ARCHITECTURE.md`.
+2. **N2 is evidence-gated.** There is no ring-heap spec. What exists: a ring of
+   constants at `0x34e10000` (`port.rs:15-16`, `host.rs:3697`), a 185 MB GPU-visible
+   reservation at `0x34310000` (`port.rs:5-9`), and a translator staging ring that is
+   ours, not the title's. The 185 MB figure is consistent with a ring of GPU-visible
+   buffers but does not prove one. ADR 0003 blocks N2 until a second capture diff
+   shows the rotation, and defines the capture and analysis. No address layout is
+   invented.
+3. **N0 waits.** A GPU traversal microbenchmark (hardware vs emulated) is running;
+   launching the title would poison it. The maintainer will say when. Then take
+   `tools/game.lock` from the riptide tools folder before launching, and never during
+   another measurement. N1 offline meanwhile.
+
+**Import census.** `tools/pe_census.py` (pefile 2024.8.26) read the user-supplied
+exe without launching it: 68 imported DLLs, 587 imported symbols. The title imports
+all 12 `XMem*` functions, `D3D12ConfigureVirtualMemoryX`,
+`D3D12XboxCreateDevice`, `XGCreateTextureComputer`, `XGSuggestSwizzleMode`, and the
+XboxBvhBuilder entry points; it exports `__XMemAllocationHooks__` at RVA `0x6844380`.
+Evidence: `docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`.
+
+**ADR 0002.** `riptide-mem` owns the XMem state machine, the physical-page pool, the
+sparse page table and a device-free snapshot; the page table is the source of truth
+and the shader directory is a snapshot of it. Confirmed ABI facts: 64 KiB pages,
+4 KiB page numbers (multiple of 16, title keeps 21-bit `number >> 4`), the hooks
+export, placeholder reservation and mapping. Ours, not ABI: host section backing, the
+page-number base, the 4 GiB..2^40 default range, write-watch/lazy views, run
+coalescing, the 2^21-entry/2^37 shader directory, the working-set "used" figure and
+the budgets. The ADR has a 14-row split and a boot-fault checklist. Still missing: a
+call trace of the title's XMem calls, official GDK headers, the
+`D3D12ConfigureVirtualMemoryX` inputs, and the title's hook policy. The first is an N0
+artifact.
+
+No title launch this session.

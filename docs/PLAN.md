@@ -85,8 +85,11 @@ so the GPU reads what the title wrote without a mirror?
 
 **Context.** No ring-heap implementation exists in the reference tree; the word does
 not appear, and the nearest allocators are generic host free-lists
-(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). The first
-deliverable is therefore the contract, not the code.
+(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). A ring of
+constants is confirmed at `0x34e10000`, and a 185 MB GPU-visible reservation at
+`0x34310000`, but neither proves the submission ring. ADR 0003 therefore blocks N2
+until a second capture shows the rotation; the first deliverable is the contract, not
+the code.
 
 **Acceptance.**
 - A placement trace from a capture defines the ring: address range, alignment, unit,
@@ -139,7 +142,9 @@ shaders, UAVs and Xbox texture detiling?
 **Context.** The translator's replay records the *post-translation* host D3D12 calls,
 not the title's console stream (`docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38`).
 Its frame model, memory snapshot and player are references; N4's frame source is our
-runtime's own IR. Its replay never calls the detiler, because `contents.bin` is already
+runtime's own IR, and **N4 must not depend on translator replay**: issue #25 replay
+work stays translator-only, because anything rebuilt from it inherits the translator's
+decisions. Its replay never calls the detiler, because `contents.bin` is already
 host-layout (`:220-222`), so detiling needs an explicit test.
 
 **Acceptance.**
