@@ -374,3 +374,91 @@ Run 64 (`riptide-live-64`) with the corrected slots:
 
 The named false at `0x247934c` was therefore caused by a host vtable indexing error in
 our HLE, not by a console-only capability and not by the title's queue or feature checks.
+
+## Class fix: the named host slot table (run 65)
+
+`d3d12_xs.rs` now carries `mod pc` with the real PC `ID3D12*` slots, derived from
+`d3d12.h` 10.0.26100.0. The header's `#if defined(_MSC_VER)` / `#else` pairs for
+`GetResourceAllocationInfo` and `GetCustomHeapProperties` are one slot each, not two.
+Every `host_method` index now comes from that table; no numeric host index remains. The
+fake host vtable in the tests uses the same named slots, and
+`the_pc_device_slots_are_the_sdk_order` pins the constants.
+
+The device map now trusted (own methods start at 7, after IUnknown and ID3D12Object):
+
+```text
+0 QueryInterface            1 AddRef                  2 Release
+3 GetPrivateData            4 SetPrivateData          5 SetPrivateDataInterface
+6 SetName                   7 GetNodeCount            8 CreateCommandQueue
+9 CreateCommandAllocator   10 CreateGraphicsPipelineState
+11 CreateComputePipelineState 12 CreateCommandList   13 CheckFeatureSupport
+14 CreateDescriptorHeap     15 GetDescriptorHandleIncrementSize
+16 CreateRootSignature      17 CreateConstantBufferView
+18 CreateShaderResourceView 19 CreateUnorderedAccessView
+20 CreateRenderTargetView   21 CreateDepthStencilView 22 CreateSampler
+23 CopyDescriptors          24 CopyDescriptorsSimple   25 GetResourceAllocationInfo
+26 GetCustomHeapProperties  27 CreateCommittedResource 28 CreateHeap
+29 CreatePlacedResource     30 CreateReservedResource  31 CreateSharedHandle
+32 OpenSharedHandle         33 OpenSharedHandleByName 34 MakeResident
+35 Evict                    36 CreateFence            37 GetDeviceRemovedReason
+38 GetCopyableFootprints    39 CreateQueryHeap        40 SetStablePowerState
+41 CreateCommandSignature   42 GetResourceTiling       43 GetAdapterLuid
+48 OpenExistingHeapFromAddress (ID3D12Device3)
+81 OpenExistingHeapFromAddress1 (ID3D12Device13)
+```
+
+Other interfaces used: queue (Signal 14, Wait 15, TimestampFrequency 16, Desc 18),
+fence (CompletedValue 8, SetEventOnCompletion 9, Signal 10), allocator (Reset 8),
+list (Close 9, Reset 10), heap (Desc 8, CPU handle 9, GPU handle 10), resource
+(Map 8, Unmap 9, Desc 10, GPU VA 11, HeapProperties 14).
+
+## Descriptor equality (run 65)
+
+`RIPTIDE_VIEW_EQUALITY=1` re-created the wrapper's descriptor at the same host handle
+with the named PC slot and compared the 32 bytes the title's shadow holds with the bytes
+the host writes directly:
+
+```text
+DESC-EQUALITY label=Device.CreatePlacedSRVX placed=true equal=true
+shadow=0000001200000000ffffb702026c4f50000000800000e00a0000001200000000
+direct=0000001200000000ffffb702026c4f50000000800000e00a0000001200000000
+
+DESC-EQUALITY label=Device.CreateUnorderedAccessView placed=true equal=true
+shadow=0000001200000000ffffb702026c4f50000000800000e00a0000000000000000
+direct=0000001200000000ffffb702026c4f50000000800000e00a0000000000000000
+```
+
+Both are placed heaps (`shadow_start != host_start`), so the shadow comparison is real,
+not an alias. On a mismatch the checker restores the wrapper's bytes to the host slot, so
+the title's path is unchanged. Null views are zeroed and skipped.
+
+## Console slot 25 (`+0xc8`)
+
+The translator's console table has `f[25] = resource::allocation_info` (comment `0xc8`),
+and its ABI is `(out, this, visible, count, descs) -> out`. Run 65's vtable dump shows the
+mapping (`slot=25 value=0x7ff7b30029e0 at=run.exe+0x329e0`). The implementation returns the
+real host allocation:
+
+```text
+D3D12-ALLOC size=33423360 alignment=65536 visible=1 count=1 from=+0x344188
+```
+
+`33,423,360` is below 4 GiB, so `cmp dword [rsi+4],0` at `0x344194` passes and the
+`0x344196` assert is gone. The host slot is the same 25 but the argument order is
+`(this, out, visible, count, descs)`; the two orders are not interchangeable.
+
+## Next stop: console slot 127
+
+Run 65 then stops at:
+
+```text
+MISSING-D3D12 Device.Unknown from game_scarlett_master.exe+0x193e1ba -> E_NOTIMPL
+BREAKPOINT rip=... game_scarlett_master.exe+0xcc2834
+```
+
+`0x193e1b4: call [rax+0x3f8]` is console slot 127. The translator table has
+`f[127] = resource::create_committed3` (`0x3f8`). The title checks the HRESULT with
+`setns`; our missing shim returns `E_NOTIMPL`, and the title reaches its `+0xcc2834`
+assert. That is the next method to implement; the PC host slot is Device10 slot 76, not
+the console slot, and the ABI must be read from the translator's `create_committed3`
+before the call.

@@ -94,29 +94,30 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Implement device slot 25, `GetResourceAllocationInfo`, with the real host value.** The
-`0x19f4f58` assert is gone after run 64: the false was `0x247934c: je 0x24787a9` with
-`ESI=0`, caused by `CreateCommandAllocator` returning `DXGI_ERROR_DEVICE_REMOVED`
-(`reason=0x887a0001`) after the placed SRV and UAV called the wrong host vtable slots.
-The host view slots are corrected (CBV 17, SRV 18, UAV 19, RTV 20, DSV 21; placed SRV 18,
-placed UAV 17 -> 19). Run 64 creates all allocators and stops at:
+**Implement console slot 127, `CreateCommittedResource3`, from the translator's ABI.** Run
+65 verified console slot 25 and cleared the `0x344196` assert with the real host value
+(`size=33423360 alignment=65536`). The named host slot table is in `mod pc`; every
+`host_method` index is named, the fake test vtable uses the same names, and the placed SRV
+and UAV descriptors are byte-equal to a direct host call (`DESC-EQUALITY ... equal=true`).
+
+The boot now stops at:
 
 ```text
-MISSING-D3D12 Device.Unknown from game_scarlett_master.exe+0x344188 -> E_NOTIMPL
-BREAKPOINT rip=... game_scarlett_master.exe+0x344196
+MISSING-D3D12 Device.Unknown from game_scarlett_master.exe+0x193e1ba -> E_NOTIMPL
+BREAKPOINT rip=... game_scarlett_master.exe+0xcc2834
 ```
 
-`0x344182: call [rax+0xc8]` is device slot 25. The assert checks `cmp dword [rsi+4],0`,
-i.e. the returned size must fit in 32 bits. Implement the console slot with the host
-`GetResourceAllocationInfo` (host slot 25, already used by the resource path at
-`d3d12_xs.rs:3965`) and the real host size/alignment; do not fabricate a size.
+`0x193e1b4: call [rax+0x3f8]` is console slot 127; the translator table has
+`f[127] = resource::create_committed3`. The title checks the HRESULT with `setns`.
 
-1. Read the slot-25 argument order from the title at `0x3440d0..0x344196` (the console
-   form passes the out buffer in `RCX`, the device in `RDX`).
-2. Implement `table[25]` and return the host `D3D12_RESOURCE_ALLOCATION_INFO`; log the
-   real size/alignment and the caller.
-3. Re-run once; if the assert moves, name the next missing method from its `MISSING`
-   line the same way.
+1. Read `resource::create_committed3` in the translator for the console description
+   (`ResourceDesc1`, 72 bytes), heap flags, initial layout, clear value, protected
+   session and castable formats.
+2. Implement `device_vtable[127]`; the host method is PC `CreateCommittedResource3`
+   (Device10 slot 76), and its ABI is not implied by the console slot. Translate the
+   description with `host_resource_desc` and log the real HRESULT and the caller.
+3. Do not fabricate a resource or a capability. If the host rejects the description,
+   record the real HRESULT and the reason.
 4. No bind copy. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors
    copied).
 
@@ -134,9 +135,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| False named + host view slots | `0x247934c je 0x24787a9` with `ESI=0`; allocator `hr=0x887a0005`, reason `0x887a0001`; host view slots off by two; fixed; run 64 clears `0x19f4f58`, next stop slot 25 `GetResourceAllocationInfo` at `0x344196` | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019 |
+| Slot audit + equality + slot 25 | `mod pc` named host slots; every `host_method` index named; fake vtable uses the same names; run 65 placed SRV/UAV `DESC-EQUALITY equal=true`; slot 25 returns `size=33423360 alignment=65536` and clears `0x344196`; next stop slot 127 `CreateCommittedResource3` at `+0x193e1ba`/`+0xcc2834` | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019 |
+| False named + host view slots | `0x247934c je 0x24787a9` with `ESI=0`; allocator `hr=0x887a0005` reason `0x887a0001`; host view slots fixed; run 64 clears `0x19f4f58` | same evidence; ADR 0019 |
 | Queue hypotheses + QI | translator copies `x.kind`; Device11 QI is a separate function and host QI succeeds | same evidence; ADR 0018 |
-| Queues + helper | four queues engines 1/2/3 queue 0, engine 0 queue 1; `0x4e9b660` HRESULT pass-through | same evidence |
 
 ## Rules for this session
 

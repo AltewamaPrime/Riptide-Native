@@ -450,6 +450,108 @@ pub fn dump_behavior() {
 
 // ---- host COM calls -------------------------------------------------------
 
+/// PC `ID3D12*` vtable slots, in SDK order (`d3d12.h`, 10.0.26100.0).
+///
+/// The header's `#if defined(_MSC_VER)` / `#else` pairs are one slot, not two:
+/// they are alternative source spellings of the same virtual function. The
+/// device table continues into `ID3D12Device1..13`; the two extensions the HLE
+/// uses are named here. Console slots that look like PC slots (for example
+/// console slot 48 `CreateCommandQueueX`) are **not** in this module.
+pub mod pc {
+    pub mod object {
+        pub const QUERY_INTERFACE: usize = 0;
+        pub const ADD_REF: usize = 1;
+        pub const RELEASE: usize = 2;
+    }
+
+    pub mod device {
+        pub const QUERY_INTERFACE: usize = 0;
+        pub const ADD_REF: usize = 1;
+        pub const RELEASE: usize = 2;
+        pub const GET_NODE_COUNT: usize = 7;
+        pub const CREATE_COMMAND_QUEUE: usize = 8;
+        pub const CREATE_COMMAND_ALLOCATOR: usize = 9;
+        pub const CREATE_GRAPHICS_PIPELINE_STATE: usize = 10;
+        pub const CREATE_COMPUTE_PIPELINE_STATE: usize = 11;
+        pub const CREATE_COMMAND_LIST: usize = 12;
+        pub const CHECK_FEATURE_SUPPORT: usize = 13;
+        pub const CREATE_DESCRIPTOR_HEAP: usize = 14;
+        pub const GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE: usize = 15;
+        pub const CREATE_ROOT_SIGNATURE: usize = 16;
+        pub const CREATE_CONSTANT_BUFFER_VIEW: usize = 17;
+        pub const CREATE_SHADER_RESOURCE_VIEW: usize = 18;
+        pub const CREATE_UNORDERED_ACCESS_VIEW: usize = 19;
+        pub const CREATE_RENDER_TARGET_VIEW: usize = 20;
+        pub const CREATE_DEPTH_STENCIL_VIEW: usize = 21;
+        pub const CREATE_SAMPLER: usize = 22;
+        pub const COPY_DESCRIPTORS: usize = 23;
+        pub const COPY_DESCRIPTORS_SIMPLE: usize = 24;
+        pub const GET_RESOURCE_ALLOCATION_INFO: usize = 25;
+        pub const GET_CUSTOM_HEAP_PROPERTIES: usize = 26;
+        pub const CREATE_COMMITTED_RESOURCE: usize = 27;
+        pub const CREATE_HEAP: usize = 28;
+        pub const CREATE_PLACED_RESOURCE: usize = 29;
+        pub const CREATE_RESERVED_RESOURCE: usize = 30;
+        pub const CREATE_SHARED_HANDLE: usize = 31;
+        pub const OPEN_SHARED_HANDLE: usize = 32;
+        pub const OPEN_SHARED_HANDLE_BY_NAME: usize = 33;
+        pub const MAKE_RESIDENT: usize = 34;
+        pub const EVICT: usize = 35;
+        pub const CREATE_FENCE: usize = 36;
+        pub const GET_DEVICE_REMOVED_REASON: usize = 37;
+        pub const GET_COPYABLE_FOOTPRINTS: usize = 38;
+        pub const CREATE_QUERY_HEAP: usize = 39;
+        pub const SET_STABLE_POWER_STATE: usize = 40;
+        pub const CREATE_COMMAND_SIGNATURE: usize = 41;
+        pub const GET_RESOURCE_TILING: usize = 42;
+        pub const GET_ADAPTER_LUID: usize = 43;
+        /// `ID3D12Device3`.
+        pub const OPEN_EXISTING_HEAP_FROM_ADDRESS: usize = 48;
+        /// `ID3D12Device13`.
+        pub const OPEN_EXISTING_HEAP_FROM_ADDRESS_1: usize = 81;
+    }
+
+    pub mod queue {
+        pub const UPDATE_TILE_MAPPINGS: usize = 8;
+        pub const COPY_TILE_MAPPINGS: usize = 9;
+        pub const EXECUTE_COMMAND_LISTS: usize = 10;
+        pub const SIGNAL: usize = 14;
+        pub const WAIT: usize = 15;
+        pub const GET_TIMESTAMP_FREQUENCY: usize = 16;
+        pub const GET_CLOCK_CALIBRATION: usize = 17;
+        pub const GET_DESC: usize = 18;
+    }
+
+    pub mod fence {
+        pub const GET_COMPLETED_VALUE: usize = 8;
+        pub const SET_EVENT_ON_COMPLETION: usize = 9;
+        pub const SIGNAL: usize = 10;
+    }
+
+    pub mod allocator {
+        pub const RESET: usize = 8;
+    }
+
+    pub mod list {
+        pub const CLOSE: usize = 9;
+        pub const RESET: usize = 10;
+    }
+
+    pub mod heap {
+        pub const GET_DESC: usize = 8;
+        pub const GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START: usize = 9;
+        pub const GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START: usize = 10;
+    }
+
+    pub mod resource {
+        pub const MAP: usize = 8;
+        pub const UNMAP: usize = 9;
+        pub const GET_DESC: usize = 10;
+        pub const GET_GPU_VIRTUAL_ADDRESS: usize = 11;
+        pub const GET_HEAP_PROPERTIES: usize = 14;
+    }
+}
+
 type HostRelease = unsafe extern "system" fn(*mut c_void) -> u32;
 
 unsafe fn host_vtable(object: *mut c_void, slot: usize) -> usize {
@@ -470,7 +572,7 @@ unsafe fn host_release(object: *mut c_void) {
         return;
     }
     // SAFETY: IUnknown::Release is slot 2 on every host interface.
-    let release = unsafe { host_method::<HostRelease>(object, 2) };
+    let release = unsafe { host_method::<HostRelease>(object, pc::object::RELEASE) };
     unsafe { release(object) };
 }
 
@@ -545,7 +647,9 @@ extern "system" fn device_query(
         // SAFETY: checked non-null; the device lives for the call.
         let device = unsafe { &*this };
         if !device.host.is_null() && !out.is_null() {
-            let query = unsafe { host_method::<HostQueryInterface>(device.host, 0) };
+            let query = unsafe {
+                host_method::<HostQueryInterface>(device.host, pc::device::QUERY_INTERFACE)
+            };
             let mut host_interface: *mut c_void = std::ptr::null_mut();
             // SAFETY: the host device, the standard IID and our out pointer.
             let hr = unsafe { query(device.host, &IID_ID3D12_DEVICE11, &mut host_interface) };
@@ -747,6 +851,83 @@ fn copy_view_to_shadow(record: HeapRecord, host_handle: u64, handle: u64) {
     };
 }
 
+/// Opt-in (`RIPTIDE_VIEW_EQUALITY=1`) check that the wrapper's descriptor is
+/// the one the host itself writes for the same arguments. The wrapper's bytes
+/// are compared from the title's shadow; the reference bytes come from a direct
+/// call at the named PC slot. On a mismatch the wrapper's bytes are restored to
+/// the host slot, so the title's path is unchanged and the mismatch is the only
+/// difference.
+struct ViewEquality {
+    label: &'static str,
+    is_uav: bool,
+    host: *mut c_void,
+    resource: *mut c_void,
+    counter: *mut c_void,
+    desc: *const c_void,
+    host_handle: u64,
+    shadow_handle: u64,
+}
+
+fn verify_view_equality(view: &ViewEquality) {
+    let ViewEquality {
+        label,
+        is_uav,
+        host,
+        resource,
+        counter,
+        desc,
+        host_handle,
+        shadow_handle,
+    } = *view;
+    if std::env::var_os("RIPTIDE_VIEW_EQUALITY").is_none_or(|value| value != "1") {
+        return;
+    }
+    static CHECKED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let first = CHECKED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(label);
+    if !first {
+        return;
+    }
+    let mut shadow = [0u8; 32];
+    // SAFETY: a CBV/SRV/UAV slot is 32 bytes at both handles.
+    unsafe { std::ptr::copy_nonoverlapping(shadow_handle as *const u8, shadow.as_mut_ptr(), 32) };
+    if is_uav {
+        let create =
+            unsafe { host_method::<HostCreateUav>(host, pc::device::CREATE_UNORDERED_ACCESS_VIEW) };
+        // SAFETY: the same host resource, counter, description and handle the
+        // wrapper just used.
+        unsafe { create(host, resource, counter, desc, host_handle) };
+    } else {
+        let create =
+            unsafe { host_method::<HostCreateView>(host, pc::device::CREATE_SHADER_RESOURCE_VIEW) };
+        // SAFETY: as above.
+        unsafe { create(host, resource, desc, host_handle) };
+    }
+    let mut direct = [0u8; 32];
+    // SAFETY: the same 32-byte host slot.
+    unsafe { std::ptr::copy_nonoverlapping(host_handle as *const u8, direct.as_mut_ptr(), 32) };
+    let equal = shadow == direct;
+    if !equal {
+        // SAFETY: restore the wrapper's bytes; the host slot is writable.
+        unsafe { std::ptr::copy_nonoverlapping(shadow.as_ptr(), host_handle as *mut u8, 32) };
+    }
+    let hex = |bytes: &[u8; 32]| {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    eprintln!(
+        "DESC-EQUALITY label={label} placed={} equal={equal} shadow={} direct={}",
+        shadow_handle != host_handle,
+        hex(&shadow),
+        hex(&direct)
+    );
+}
+
 fn log_view(
     label: &'static str,
     total: u64,
@@ -827,6 +1008,18 @@ fn create_view_impl(
     // host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, desc, host_handle) };
     copy_view_to_shadow(record, host_handle, handle);
+    if label == "Device.CreateShaderResourceView" {
+        verify_view_equality(&ViewEquality {
+            label,
+            is_uav: false,
+            host: device.host,
+            resource: host_resource,
+            counter: std::ptr::null_mut(),
+            desc,
+            host_handle,
+            shadow_handle: handle,
+        });
+    }
     let detail = format!("handle={handle:#x} host={host_handle:#x}");
     record_call(label, 0, detail);
     note_view(label, handle, host_handle, record);
@@ -866,7 +1059,9 @@ extern "system" fn create_constant_buffer_view(
         return E_INVALIDARG as u32 as u64;
     };
     log_view_call("Device.CreateConstantBufferView", handle, host_handle, desc);
-    let create = unsafe { host_method::<HostCreateCbv>(device.host, 17) };
+    let create = unsafe {
+        host_method::<HostCreateCbv>(device.host, pc::device::CREATE_CONSTANT_BUFFER_VIEW)
+    };
     log_view_function(create as usize, 17, device.host);
     // SAFETY: a host device, the title's CBV description and a host descriptor
     // handle. The host method returns void.
@@ -905,7 +1100,7 @@ extern "system" fn create_shader_resource_view(
         resource,
         desc,
         handle,
-        18,
+        pc::device::CREATE_SHADER_RESOURCE_VIEW,
         "Device.CreateShaderResourceView",
     )
 }
@@ -983,12 +1178,24 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         desc,
     );
-    let create = unsafe { host_method::<HostCreateUav>(device.host, 19) };
+    let create = unsafe {
+        host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
+    };
     log_view_function(create as usize, 19, device.host);
     // SAFETY: a host device, a host resource and counter, the title's
     // description and a host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, host_counter, desc, host_handle) };
     copy_view_to_shadow(record, host_handle, handle);
+    verify_view_equality(&ViewEquality {
+        label: "Device.CreateUnorderedAccessView",
+        is_uav: true,
+        host: device.host,
+        resource: host_resource,
+        counter: host_counter,
+        desc,
+        host_handle,
+        shadow_handle: handle,
+    });
     let detail = format!("handle={handle:#x} host={host_handle:#x}");
     record_call("Device.CreateUnorderedAccessView", 0, detail);
     note_view(
@@ -1022,7 +1229,7 @@ extern "system" fn create_render_target_view(
         resource,
         desc,
         handle,
-        20,
+        pc::device::CREATE_RENDER_TARGET_VIEW,
         "Device.CreateRenderTargetView",
     )
 }
@@ -1039,7 +1246,7 @@ extern "system" fn create_depth_stencil_view(
         resource,
         desc,
         handle,
-        21,
+        pc::device::CREATE_DEPTH_STENCIL_VIEW,
         "Device.CreateDepthStencilView",
     )
 }
@@ -1137,7 +1344,9 @@ fn create_placed_view_impl(
     );
     let host_desc = view_words.as_ptr() as *const c_void;
     if unordered {
-        let create = unsafe { host_method::<HostCreateUav>(device.host, 19) };
+        let create = unsafe {
+            host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
+        };
         log_view_function(create as usize, 19, device.host);
         // SAFETY: a host device, the host resource, no counter, the title's
         // view description and a host descriptor handle.
@@ -1151,13 +1360,25 @@ fn create_placed_view_impl(
             )
         };
     } else {
-        let create = unsafe { host_method::<HostCreateView>(device.host, 18) };
+        let create = unsafe {
+            host_method::<HostCreateView>(device.host, pc::device::CREATE_SHADER_RESOURCE_VIEW)
+        };
         log_view_function(create as usize, 18, device.host);
         // SAFETY: a host device, the host resource, the title's view
         // description and a host descriptor handle.
         unsafe { create(device.host, object.host, host_desc, host_handle) };
     }
     copy_view_to_shadow(record, host_handle, handle);
+    verify_view_equality(&ViewEquality {
+        label,
+        is_uav: unordered,
+        host: device.host,
+        resource: object.host,
+        counter: std::ptr::null_mut(),
+        desc: host_desc,
+        host_handle,
+        shadow_handle: handle,
+    });
     let detail = format!("address={address:#x} handle={handle:#x} host={host_handle:#x}");
     record_call(label, 0, detail);
     note_view(label, handle, host_handle, record);
@@ -1264,6 +1485,74 @@ extern "system" fn get_custom_heap_properties(
         // SAFETY: the title passes room for the result.
         unsafe { out.write(properties) };
     }
+    out
+}
+
+/// Console slot 25 (`+0xc8`): `GetResourceAllocationInfo`, confirmed against
+/// the translator's console table (`f[25] = resource::allocation_info`) and its
+/// implementation: `(out, this, visible, count, descs) -> out`. The host method
+/// is the same PC slot, but its argument order is `(this, out, visible, count,
+/// descs)`; the two orders are not interchangeable.
+extern "system" fn get_resource_allocation_info(
+    out: *mut ResourceAllocationInfo,
+    this: *mut DeviceObject,
+    visible: u32,
+    count: u32,
+    descs: *const ResourceDesc,
+) -> *mut ResourceAllocationInfo {
+    if out.is_null() {
+        return out;
+    }
+    // SAFETY: the caller passes room for the 16-byte result.
+    unsafe { out.write(ResourceAllocationInfo::default()) };
+    if this.is_null() {
+        return out;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.GetResourceAllocationInfo");
+        return out;
+    }
+    let count = count as usize;
+    let host_descs: Vec<ResourceDesc> = if descs.is_null() || count == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: the title passes `count` console descriptions.
+        unsafe { std::slice::from_raw_parts(descs, count) }
+            .iter()
+            .map(host_resource_desc)
+            .collect()
+    };
+    let (host_descs_ptr, host_count) = if host_descs.is_empty() {
+        (std::ptr::null(), 0)
+    } else {
+        (host_descs.as_ptr(), host_descs.len() as u32)
+    };
+    let allocation = unsafe {
+        host_method::<HostAllocationInfo>(device.host, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+    };
+    let mut info = ResourceAllocationInfo::default();
+    // SAFETY: the host device, its out struct, the visible mask, the count and
+    // the translated host descriptions.
+    unsafe { allocation(device.host, &mut info, visible, host_count, host_descs_ptr) };
+    // SAFETY: checked non-null at the top.
+    unsafe { out.write(info) };
+    let caller = crate::thunks::caller();
+    eprintln!(
+        "D3D12-ALLOC size={} alignment={} visible={visible} count={host_count} from={}",
+        info.size,
+        info.alignment,
+        crate::boot::describe(caller)
+    );
+    record_call(
+        "Device.GetResourceAllocationInfo",
+        0,
+        format!(
+            "size={} alignment={} count={host_count}",
+            info.size, info.alignment
+        ),
+    );
     out
 }
 
@@ -1474,7 +1763,7 @@ extern "system" fn queue_signal(this: *mut QueueObject, fence: *mut c_void, valu
         note_missing("Queue.Signal");
         return E_NOTIMPL;
     }
-    let signal = unsafe { host_method::<HostQueueSignal>(host, 14) };
+    let signal = unsafe { host_method::<HostQueueSignal>(host, pc::queue::SIGNAL) };
     // SAFETY: the host queue and a host fence of ours.
     let hr = unsafe { signal(host, host_fence, value) };
     if hr == S_OK {
@@ -1510,7 +1799,8 @@ extern "system" fn queue_timestamp_frequency(this: *mut QueueObject, out: *mut u
         note_missing("Queue.GetTimestampFrequency");
         return E_NOTIMPL;
     }
-    let frequency = unsafe { host_method::<HostTimestampFrequency>(host, 16) };
+    let frequency =
+        unsafe { host_method::<HostTimestampFrequency>(host, pc::queue::GET_TIMESTAMP_FREQUENCY) };
     unsafe { frequency(host, out) }
 }
 
@@ -1706,7 +1996,7 @@ extern "system" fn fence_completed(this: *mut FenceObject) -> u64 {
         // SAFETY: checked non-null.
         return unsafe { (*this).value.load(Ordering::Acquire) };
     }
-    let get = unsafe { host_method::<HostGetCompletedValue>(host, 8) };
+    let get = unsafe { host_method::<HostGetCompletedValue>(host, pc::fence::GET_COMPLETED_VALUE) };
     // SAFETY: a host fence and no arguments.
     let value = unsafe { get(host) };
     // SAFETY: checked non-null; mirror the host value for direct reads.
@@ -1724,7 +2014,9 @@ extern "system" fn fence_set_event(this: *mut FenceObject, value: u64, event: *m
         note_missing("Fence.SetEventOnCompletion");
         return E_NOTIMPL;
     }
-    let set = unsafe { host_method::<HostSetEventOnCompletion>(host, 9) };
+    let set = unsafe {
+        host_method::<HostSetEventOnCompletion>(host, pc::fence::SET_EVENT_ON_COMPLETION)
+    };
     // SAFETY: a host fence; the event belongs to the title.
     unsafe { set(host, value, event) }
 }
@@ -1739,7 +2031,7 @@ extern "system" fn fence_signal(this: *mut FenceObject, value: u64) -> i32 {
         note_missing("Fence.Signal");
         return E_NOTIMPL;
     }
-    let signal = unsafe { host_method::<HostFenceSignal>(host, 10) };
+    let signal = unsafe { host_method::<HostFenceSignal>(host, pc::fence::SIGNAL) };
     // SAFETY: a host fence and a value.
     let hr = unsafe { signal(host, value) };
     if hr == S_OK {
@@ -1817,7 +2109,7 @@ extern "system" fn create_fence(
         note_missing("Device.CreateFence");
         return E_NOTIMPL;
     }
-    let create = unsafe { host_method::<HostCreateFence>(device.host, 36) };
+    let create = unsafe { host_method::<HostCreateFence>(device.host, pc::device::CREATE_FENCE) };
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device and its own fence interface.
     let hr = unsafe { create(device.host, initial, flags, &IID_ID3D12_FENCE, &mut host) };
@@ -1982,7 +2274,7 @@ extern "system" fn allocator_reset(this: *mut AllocatorObject) -> i32 {
         note_missing("Allocator.Reset");
         return E_NOTIMPL;
     }
-    let reset = unsafe { host_method::<HostAllocatorReset>(host, 8) };
+    let reset = unsafe { host_method::<HostAllocatorReset>(host, pc::allocator::RESET) };
     // SAFETY: a host allocator and no arguments.
     let hr = unsafe { reset(host) };
     if hr < 0 {
@@ -2063,7 +2355,9 @@ extern "system" fn create_command_allocator(
         note_missing("Device.CreateCommandAllocator");
         return E_NOTIMPL;
     }
-    let create = unsafe { host_method::<HostCreateCommandAllocator>(device.host, 9) };
+    let create = unsafe {
+        host_method::<HostCreateCommandAllocator>(device.host, pc::device::CREATE_COMMAND_ALLOCATOR)
+    };
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device and its own allocator interface.
     let hr = unsafe {
@@ -2078,7 +2372,12 @@ extern "system" fn create_command_allocator(
         let reason = if device.host.is_null() {
             E_FAIL
         } else {
-            let removed = unsafe { host_method::<HostDeviceRemovedReason>(device.host, 37) };
+            let removed = unsafe {
+                host_method::<HostDeviceRemovedReason>(
+                    device.host,
+                    pc::device::GET_DEVICE_REMOVED_REASON,
+                )
+            };
             // SAFETY: the host device and its own removed-reason method.
             unsafe { removed(device.host) }
         };
@@ -2139,7 +2438,9 @@ fn create_queue_object(
         note_missing(missing_label);
         return E_NOTIMPL;
     }
-    let create = unsafe { host_method::<HostCreateCommandQueue>(device.host, 8) };
+    let create = unsafe {
+        host_method::<HostCreateCommandQueue>(device.host, pc::device::CREATE_COMMAND_QUEUE)
+    };
     let mut host_queue: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device and a host descriptor; the console IID is not
     // passed to the host because the host creates its own interface.
@@ -2516,7 +2817,7 @@ extern "system" fn list_close(this: *mut ListObject) -> i32 {
         note_missing("List.Close");
         return E_NOTIMPL;
     }
-    let close = unsafe { host_method::<HostListClose>(host, 9) };
+    let close = unsafe { host_method::<HostListClose>(host, pc::list::CLOSE) };
     // SAFETY: a host command list.
     let hr = unsafe { close(host) };
     // SAFETY: checked non-null.
@@ -2574,7 +2875,7 @@ extern "system" fn list_reset(
         note_missing("List.Reset");
         return E_NOTIMPL;
     }
-    let reset = unsafe { host_method::<HostListReset>(host, 10) };
+    let reset = unsafe { host_method::<HostListReset>(host, pc::list::RESET) };
     // SAFETY: a host command list, the host allocator and a null pipeline.
     let hr = unsafe { reset(host, host_allocator, std::ptr::null_mut()) };
     if hr < 0 {
@@ -2828,7 +3129,9 @@ extern "system" fn create_command_list_x(
         note_missing("Device.CreateCommandListX");
         return E_NOTIMPL;
     }
-    let create = unsafe { host_method::<HostCreateCommandList>(device.host, 12) };
+    let create = unsafe {
+        host_method::<HostCreateCommandList>(device.host, pc::device::CREATE_COMMAND_LIST)
+    };
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device, the host allocator, a null initial pipeline and
     // the host graphics-list interface. The console IID is not forwarded.
@@ -3110,7 +3413,9 @@ extern "system" fn heap_gpu_start(this: *mut DescriptorHeapObject) -> u64 {
         note_missing("DescriptorHeap.GetGPUDescriptorHandleForHeapStart");
         return 0;
     }
-    let get = unsafe { host_method::<HostHeapHandle>(host, 10) };
+    let get = unsafe {
+        host_method::<HostHeapHandle>(host, pc::heap::GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START)
+    };
     // SAFETY: a host descriptor heap; the 8-byte handle comes back through the
     // hidden result pointer (the host thunk is `(this, out)`).
     let mut handle = 0u64;
@@ -3170,7 +3475,12 @@ extern "system" fn get_descriptor_handle_increment_size(this: *mut DeviceObject,
         note_missing("Device.GetDescriptorHandleIncrementSize");
         return 0;
     }
-    let get = unsafe { host_method::<HostDescriptorIncrement>(device.host, 15) };
+    let get = unsafe {
+        host_method::<HostDescriptorIncrement>(
+            device.host,
+            pc::device::GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE,
+        )
+    };
     // SAFETY: a host device and a host heap type.
     let size = unsafe { get(device.host, kind) };
     let first = DESCRIPTOR_INCREMENT_LOGGED
@@ -3241,7 +3551,12 @@ extern "system" fn create_descriptor_heap(
             .cast::<DescriptorHeapPlacement>()
             .read_unaligned()
     };
-    let get_increment = unsafe { host_method::<HostDescriptorIncrement>(device.host, 15) };
+    let get_increment = unsafe {
+        host_method::<HostDescriptorIncrement>(
+            device.host,
+            pc::device::GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE,
+        )
+    };
     // SAFETY: a host device and a host heap type.
     let stride = unsafe { get_increment(device.host, requested.kind) };
     let size = u64::from(stride) * u64::from(requested.count.max(1));
@@ -3278,7 +3593,9 @@ extern "system" fn create_descriptor_heap(
         flags: host_flags,
         nodes: requested.nodes,
     };
-    let create = unsafe { host_method::<HostCreateDescriptorHeap>(device.host, 14) };
+    let create = unsafe {
+        host_method::<HostCreateDescriptorHeap>(device.host, pc::device::CREATE_DESCRIPTOR_HEAP)
+    };
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device and its own descriptor-heap interface.
     let hr = unsafe {
@@ -3340,7 +3657,9 @@ extern "system" fn create_descriptor_heap(
             placement.address, shadow.backed, shadow.logical
         );
     }
-    let get_cpu = unsafe { host_method::<HostHeapHandle>(host, 9) };
+    let get_cpu = unsafe {
+        host_method::<HostHeapHandle>(host, pc::heap::GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START)
+    };
     // SAFETY: a host descriptor heap; the 8-byte handle comes back through the
     // hidden result pointer (the host thunk is `(this, out)`).
     let mut host_start = 0u64;
@@ -3760,7 +4079,7 @@ extern "system" fn resource_map(
         note_missing("Resource.Map");
         return E_NOTIMPL;
     }
-    let map = unsafe { host_method::<HostResourceMap>(host, 8) };
+    let map = unsafe { host_method::<HostResourceMap>(host, pc::resource::MAP) };
     crate::hle::resource_watch::note_map();
     // SAFETY: a host resource, a subresource index and the title's range.
     let hr = unsafe { map(host, subresource, range, out) };
@@ -3784,7 +4103,7 @@ extern "system" fn resource_unmap(
         note_missing("Resource.Unmap");
         return;
     }
-    let unmap = unsafe { host_method::<HostResourceUnmap>(host, 9) };
+    let unmap = unsafe { host_method::<HostResourceUnmap>(host, pc::resource::UNMAP) };
     // SAFETY: a host resource and the title's range.
     unsafe { unmap(host, subresource, range) };
 }
@@ -3826,7 +4145,9 @@ extern "system" fn resource_heap_properties(
         note_missing("Resource.GetHeapProperties");
         return E_NOTIMPL;
     }
-    let get = unsafe { host_method::<HostResourceHeapProperties>(host, 14) };
+    let get = unsafe {
+        host_method::<HostResourceHeapProperties>(host, pc::resource::GET_HEAP_PROPERTIES)
+    };
     // SAFETY: a host resource and the title's out pointers.
     unsafe { get(host, properties, flags) }
 }
@@ -3962,7 +4283,9 @@ fn create_gpu_local_resource(
             requested.format, host_desc.format
         );
     }
-    let allocation = unsafe { host_method::<HostAllocationInfo>(device.host, 25) };
+    let allocation = unsafe {
+        host_method::<HostAllocationInfo>(device.host, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+    };
     let mut info = ResourceAllocationInfo::default();
     // SAFETY: a host device, one description and our out struct.
     unsafe { allocation(device.host, &mut info, 0, 1, &host_desc) };
@@ -3977,7 +4300,12 @@ fn create_gpu_local_resource(
         creation_node_mask: 1,
         visible_node_mask: 1,
     };
-    let create = unsafe { host_method::<HostCreateCommittedResource>(device.host, 27) };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            device.host,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
     let mut host_resource: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device, a default heap description, the console
     // description and the title's clear value.
@@ -3997,7 +4325,9 @@ fn create_gpu_local_resource(
         eprintln!("D3D12-RESOURCE host committed create failed hr={hr:#x}");
         return refuse_backing(address, requested, "host CreateCommittedResource failed");
     }
-    let gpu = unsafe { host_method::<HostResourceGpuAddress>(host_resource, 11) };
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(host_resource, pc::resource::GET_GPU_VIRTUAL_ADDRESS)
+    };
     // SAFETY: a host resource.
     let gpu_address = unsafe { gpu(host_resource) };
 
@@ -4106,7 +4436,9 @@ extern "system" fn create_placed_resource_x(
     }
 
     // The host's size and alignment for this description.
-    let allocation = unsafe { host_method::<HostAllocationInfo>(device.host, 25) };
+    let allocation = unsafe {
+        host_method::<HostAllocationInfo>(device.host, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+    };
     let mut info = ResourceAllocationInfo::default();
     // SAFETY: a host device, one description and our out struct.
     unsafe { allocation(device.host, &mut info, 0, 1, &host_desc) };
@@ -4145,7 +4477,8 @@ extern "system" fn create_placed_resource_x(
 
     // Open a host heap over the committed pages: the part first, then the whole
     // allocation. The host decides whether the pages can be imported.
-    let query_interface = unsafe { host_method::<HostQueryInterface>(device.host, 0) };
+    let query_interface =
+        unsafe { host_method::<HostQueryInterface>(device.host, pc::device::QUERY_INTERFACE) };
     let mut heap: *mut c_void = std::ptr::null_mut();
     let mut hr1 = -1i32;
     let mut device13: *mut c_void = std::ptr::null_mut();
@@ -4153,7 +4486,12 @@ extern "system" fn create_placed_resource_x(
     if unsafe { query_interface(device.host, &IID_ID3D12_DEVICE13, &mut device13) } >= 0
         && !device13.is_null()
     {
-        let open = unsafe { host_method::<HostOpenExistingHeap1>(device13, 81) };
+        let open = unsafe {
+            host_method::<HostOpenExistingHeap1>(
+                device13,
+                pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS_1,
+            )
+        };
         let size = (info.size as usize).max(1);
         // SAFETY: the host device, the title's committed range and its size.
         hr1 = unsafe {
@@ -4174,7 +4512,12 @@ extern "system" fn create_placed_resource_x(
         if unsafe { query_interface(device.host, &IID_ID3D12_DEVICE3, &mut device3) } >= 0
             && !device3.is_null()
         {
-            let open = unsafe { host_method::<HostOpenExistingHeap>(device3, 48) };
+            let open = unsafe {
+                host_method::<HostOpenExistingHeap>(
+                    device3,
+                    pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS,
+                )
+            };
             // SAFETY: the host device and the title's allocation base.
             hr3 = unsafe {
                 open(
@@ -4199,7 +4542,9 @@ extern "system" fn create_placed_resource_x(
         );
     }
 
-    let create = unsafe { host_method::<HostCreatePlacedResource>(device.host, 29) };
+    let create = unsafe {
+        host_method::<HostCreatePlacedResource>(device.host, pc::device::CREATE_PLACED_RESOURCE)
+    };
     let mut host_resource: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host heap, one description and the title's clear value.
     let hr = unsafe {
@@ -4220,7 +4565,9 @@ extern "system" fn create_placed_resource_x(
         eprintln!("D3D12-RESOURCE host create failed hr={hr:#x}");
         return refuse_placement(address, &requested, "host CreatePlacedResource failed");
     }
-    let gpu = unsafe { host_method::<HostResourceGpuAddress>(host_resource, 11) };
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(host_resource, pc::resource::GET_GPU_VIRTUAL_ADDRESS)
+    };
     // SAFETY: a host resource.
     let gpu_address = unsafe { gpu(host_resource) };
     let resource = Box::new(ResourceObject {
@@ -4535,6 +4882,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[19] = create_unordered_access_view as *const () as usize;
         table[20] = create_render_target_view as *const () as usize;
         table[21] = create_depth_stencil_view as *const () as usize;
+        table[25] = get_resource_allocation_info as *const () as usize;
         table[26] = get_custom_heap_properties as *const () as usize;
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
@@ -4974,7 +5322,7 @@ mod tests {
     #[repr(C)]
     struct FakeHost {
         vtable: *const usize,
-        storage: [usize; 20],
+        storage: [usize; 32],
     }
 
     static FAKE_CBV_DESC: AtomicU64 = AtomicU64::new(0);
@@ -5011,10 +5359,11 @@ mod tests {
     fn fake_device() -> (DeviceObject, Box<FakeHost>) {
         let mut fake_host = Box::new(FakeHost {
             vtable: std::ptr::null(),
-            storage: [0; 20],
+            storage: [0; 32],
         });
-        fake_host.storage[17] = fake_cbv as *const () as usize;
-        fake_host.storage[19] = fake_uav as *const () as usize;
+        fake_host.storage[pc::device::CREATE_CONSTANT_BUFFER_VIEW] = fake_cbv as *const () as usize;
+        fake_host.storage[pc::device::CREATE_UNORDERED_ACCESS_VIEW] =
+            fake_uav as *const () as usize;
         fake_host.vtable = fake_host.storage.as_ptr();
         let mut device = DeviceObject {
             vtable: std::ptr::null(),
@@ -5311,5 +5660,35 @@ mod tests {
             .remove(&(allocator as usize));
         // SAFETY: the registry no longer holds it and nothing else does.
         unsafe { drop(Box::from_raw(allocator)) };
+    }
+
+    #[test]
+    fn the_pc_device_slots_are_the_sdk_order() {
+        // `d3d12.h` 10.0.26100.0. The `#if _MSC_VER` / `#else` pairs for the
+        // struct-returning methods are one slot each, not two.
+        assert_eq!(pc::device::GET_NODE_COUNT, 7);
+        assert_eq!(pc::device::CREATE_COMMAND_QUEUE, 8);
+        assert_eq!(pc::device::CREATE_COMMAND_ALLOCATOR, 9);
+        assert_eq!(pc::device::CREATE_COMMAND_LIST, 12);
+        assert_eq!(pc::device::CHECK_FEATURE_SUPPORT, 13);
+        assert_eq!(pc::device::CREATE_DESCRIPTOR_HEAP, 14);
+        assert_eq!(pc::device::GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE, 15);
+        assert_eq!(pc::device::CREATE_ROOT_SIGNATURE, 16);
+        assert_eq!(pc::device::CREATE_CONSTANT_BUFFER_VIEW, 17);
+        assert_eq!(pc::device::CREATE_SHADER_RESOURCE_VIEW, 18);
+        assert_eq!(pc::device::CREATE_UNORDERED_ACCESS_VIEW, 19);
+        assert_eq!(pc::device::CREATE_RENDER_TARGET_VIEW, 20);
+        assert_eq!(pc::device::CREATE_DEPTH_STENCIL_VIEW, 21);
+        assert_eq!(pc::device::GET_RESOURCE_ALLOCATION_INFO, 25);
+        assert_eq!(pc::device::GET_CUSTOM_HEAP_PROPERTIES, 26);
+        assert_eq!(pc::device::CREATE_COMMITTED_RESOURCE, 27);
+        assert_eq!(pc::device::CREATE_HEAP, 28);
+        assert_eq!(pc::device::CREATE_PLACED_RESOURCE, 29);
+        assert_eq!(pc::device::CREATE_FENCE, 36);
+        assert_eq!(pc::device::GET_DEVICE_REMOVED_REASON, 37);
+        assert_eq!(pc::device::CREATE_QUERY_HEAP, 39);
+        assert_eq!(pc::device::CREATE_COMMAND_SIGNATURE, 41);
+        assert_eq!(pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS, 48);
+        assert_eq!(pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS_1, 81);
     }
 }

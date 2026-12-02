@@ -54,3 +54,31 @@ the `0x19f4f58` assert is gone, and the next stop is the still-missing
   (`GetResourceAllocationInfo`, slot 25), which must be implemented with the real host
   allocation info rather than fabricated.
 - No bind copy is enabled by this decision; the bind path stays gated.
+
+
+## The named table (run 65)
+
+`d3d12_xs.rs` now has `mod pc` with the SDK slots, and every `host_method` index is a
+named constant. The fake host vtable in the tests uses the same names, and
+`the_pc_device_slots_are_the_sdk_order` pins the SDK order. The two `#if _MSC_VER` /
+`#else` spellings in `d3d12.h` are one slot each; the device map continues to 43, then
+Device3 slot 48 and Device13 slot 81.
+
+The wrapper's descriptor was checked against a direct host call with the same arguments
+at the same handle (run 65, `RIPTIDE_VIEW_EQUALITY=1`): the placed SRV and the UAV are
+both `equal=true` over all 32 bytes. The shadow is therefore the host's own descriptor,
+not a coincidence of a wrong method.
+
+## Slot 25 ABI
+
+Console slot 25 and host slot 25 are both `GetResourceAllocationInfo`, but the argument
+order differs: the console is `(out, this, visible, count, descs) -> out` (translator
+`resource::allocation_info`); the host is `(this, out, visible, count, descs)`. Run 65
+returns `size=33423360 alignment=65536` and clears the `0x344196` size assert. Slot
+alignment does not imply ABI alignment.
+
+## Next
+
+Console slot 127 is `CreateCommittedResource3`; the title stops at `+0x193e1ba` and
+`+0xcc2834` after the missing shim. Its implementation must follow the translator's
+`resource::create_committed3`, not the PC slot number or ABI.

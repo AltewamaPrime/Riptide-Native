@@ -1493,3 +1493,25 @@ fix) creates all allocators, clears the `0x19f4f58` assert, and stops at
 high dword. That is the next work item. No bind copy; 0 draws; 0 executed binds; 0
 descriptors copied. Tests 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019.
+
+
+## 2026-12-02 - Named host slots, descriptor equality, and console slot 25
+
+The host slot bug is now a class fix: `mod pc` names the PC `ID3D12Device` slots from
+`d3d12.h` 10.0.26100.0 (0-43, Device3 48, Device13 81), every `host_method` index is a
+named constant, and the fake vtable in the tests uses the same names. A slot-map test
+pins the SDK order. The `#if _MSC_VER` / `#else` pairs are one slot each.
+
+Run 65 checked the wrapper's descriptors (`RIPTIDE_VIEW_EQUALITY=1`): the placed SRV and
+the UAV shadow bytes are byte-equal to a direct host call with the same arguments at the
+same handle (`equal=true` for all 32 bytes). Null views are skipped.
+
+Console slot 25 is `GetResourceAllocationInfo` in the translator's table (`f[25]`,
+`0xc8`), with console ABI `(out, this, visible, count, descs) -> out`. The host is the same
+slot but `(this, out, visible, count, descs)`. Run 65 returns the real
+`size=33423360 alignment=65536`, and the `0x344196` assert is gone.
+
+The boot now stops at console slot 127 (`+0x3f8`), `CreateCommittedResource3` in the
+translator's table: `MISSING-D3D12 Device.Unknown from +0x193e1ba`, breakpoint
+`+0xcc2834`. That is the next method. No bind copy; 0 draws; 0 executed binds; 0
+descriptors copied. Tests 81, clippy clean.
