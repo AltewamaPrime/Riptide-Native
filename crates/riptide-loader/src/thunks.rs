@@ -89,7 +89,7 @@ pub fn failure_value(symbol: &str) -> u64 {
 }
 
 /// The caller's return address: the first frame that lands in a known module.
-fn caller() -> usize {
+pub(crate) fn caller() -> usize {
     let mut frames = [std::ptr::null_mut(); 4];
     // SAFETY: four frames into our own stack; the array has room for them.
     let captured =

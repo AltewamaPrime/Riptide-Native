@@ -28,6 +28,37 @@ pub fn set_modules(modules: Vec<(String, usize, usize)>) {
     let _ = MODULES.set(modules);
 }
 
+/// The file name reduced to `name.dll`, as the Windows loader compares it.
+fn module_file(name: &str) -> Option<String> {
+    let file = name.rsplit(['\\', '/']).next()?.trim();
+    if file.is_empty() {
+        return None;
+    }
+    let file = if file.contains('.') {
+        file.to_owned()
+    } else {
+        format!("{file}.dll")
+    };
+    Some(file)
+}
+
+/// The base of an image we mapped (main or title DLL), by file name.
+pub fn module_base(name: &str) -> Option<usize> {
+    let file = module_file(name)?;
+    MODULES.get()?.iter().find_map(|(module, base, _)| {
+        module_file(module)
+            .is_some_and(|module| module.eq_ignore_ascii_case(&file))
+            .then_some(*base)
+    })
+}
+
+/// Whether `base` is one of the images we mapped and must keep loaded.
+pub fn is_loaded_module(base: usize) -> bool {
+    MODULES
+        .get()
+        .is_some_and(|modules| modules.iter().any(|(_, start, _)| *start == base))
+}
+
 pub fn describe(address: usize) -> String {
     MODULES
         .get()

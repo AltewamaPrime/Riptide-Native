@@ -48,5 +48,22 @@ crates/riptide-loader/src/hle/d3d12_xs.rs
   the range is the concrete host user-space range, not the translator's
   GPU virtual-address abstraction; device creation is not included.
 
+crates/riptide-loader/src/hle/kernel.rs
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/kernel.rs:107-178, 302-330
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: only the loader calls the title imports are implemented
+  (LoadLibrary*, GetProcAddress, GetModuleHandle*, FreeLibrary); title DLL
+  mapping stays in the loader; unresolved dynamic exports return null and
+  are logged by name.
+
+crates/riptide-loader/src/hle/xgameruntime.rs
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/xgameruntime.rs (module shape only)
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: marks the DLL as ours for dynamic loads; no runtime exports yet.
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

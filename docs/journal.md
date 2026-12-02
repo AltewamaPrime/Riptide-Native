@@ -512,3 +512,29 @@ called next.
 
 Tests: `riptide-loader` 23 (6 xmem, 4 d3d12_xs, 2 HLE), clippy clean. No second run
 launched.
+
+## 2026-12-02 - Live run 2: a dynamic dependency, not an import
+
+**Run 2.** One instance, 120 s bound, lock released in `finally`.
+`D3D12ConfigureVirtualMemoryX` returned `S_OK` (flags 0, 4 page-table pages, 0
+preserved). No `MISSING-CALL` followed. Windows recorded `STATUS_BREAKPOINT`
+(`0x80000003`) at title RVA `0x5a91c21`; disassembly at `0x5a91bd0` shows the assert
+after a negative HRESULT, and the chain reaches `LoadLibraryExW("xgameruntime.dll")`.
+The host has no such DLL, the load returned null, and the title asserted. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-2.md`.
+
+**Kernel loader HLE.** `src/hle/kernel.rs` now binds the loader calls the title
+imports: `LoadLibraryExW/A`, `LoadLibraryW/A`, `GetProcAddress`, `GetModuleHandleW/A`
+and `FreeLibrary`. Console DLL names get a stable pseudo handle; title images return
+their mapped base; anything else goes to the host. `GetProcAddress` resolves HLE
+exports and logs `MISSING-EXPORT <dll>!<name> from <module>+0x<rva>` once, returning
+null for a name we do not implement. Null is the correct failure for a lookup and does
+not move the failure away from the name.
+
+**xgameruntime.** `src/hle/xgameruntime.rs` marks the DLL as ours with no exports yet,
+so the load succeeds and run 3 will name the first runtime export the title asks for.
+
+Bind-only: **21 HLE / 470 host / 72 title / 24 missing**, 24 traps, all title DLLs 0.
+The missing table did not move: this was a dynamic dependency, not a static import.
+Tests: `riptide-loader` 26 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4
+d3d12_xs, 3 kernel), clippy clean. Run 3 requested; not launched.

@@ -1,9 +1,9 @@
 ﻿# Missing-import classification after xmem
 
 - Date: 2026-12-02
-- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind6 --no-entry`
+- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind7 --no-entry`
 - Mode: bind-only. No title entry point, no title TLS callback, no title code.
-- Result: main **14 HLE / 477 host / 72 title / 24 missing**; all four title DLLs at
+- Result: main **21 HLE / 470 host / 72 title / 24 missing**; all four title DLLs at
   **0 missing**; **24 traps bound**. The first missing is
   `d3d12_xs.dll!D3D12XboxCreateDevice`.
 - Baseline before `xmem`: `2026-12-02-loader-bind-only.md` (1 HLE / 476 host / 72 title
@@ -14,7 +14,7 @@ the 24 below is a stub. Each has a working reference in the translator, and each
 deferred for a named reason. `accept` remains the only deliberate failure in the whole
 image (loud stub, ADR 0006) and it is bound, not missing.
 
-## Live run 1 changed one line
+## Live runs 1-2 changed the picture twice
 
 The first live trap run (`2026-12-02-loader-live-1.md`) called exactly one missing
 import: `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` from
@@ -29,6 +29,19 @@ at `+0x1e1cfe9` (`STATUS_BREAKPOINT`). So that surface was implemented, not stub
 The live run confirmed the table's order: the first call was the first missing name,
 and the `d3d12_xs` group was already marked on the boot path at N1.
 
+Live run 2 (`2026-12-02-loader-live-2.md`) then called no missing import at all.
+`D3D12ConfigureVirtualMemoryX` returned `S_OK`, and the title asserted at
+`game_scarlett_master.exe+0x5a91c21` because `LoadLibraryExW("xgameruntime.dll")`
+returned null. That is a dynamic dependency the static import table cannot show. The
+loader now answers it:
+
+- `src/hle/kernel.rs`: pseudo handles for console DLL names, HLE-aware
+  `GetProcAddress`, `GetModuleHandle`, `FreeLibrary`.
+- `src/hle/xgameruntime.rs`: marks the DLL as ours; its exports are not implemented
+  yet, so `GetProcAddress` logs `MISSING-EXPORT xgameruntime.dll!<name> from
+  <module>+0x<rva>` once and returns null.
+- HLE went 14 -> 21, host 477 -> 470; missing stayed 24 because no static import moved.
+
 ## Bound this pass
 
 | imports | route | evidence |
@@ -36,6 +49,8 @@ and the `d3d12_xs` group was already marked on the boot path at N1.
 | 12 main `xmem.dll` names + 1 in `XboxBvhBuilder` + 2 in `Bink2Scarlett` | HLE over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; claims in `src/bind.rs` |
 | `d3d12_xs.dll!D3D12SerializeVersionedRootSignature` (main and `XboxBvhBuilder`) | checked host alias to `d3d12.dll` | `HOST_ALIASES` in `src/boot.rs`; claim in `src/bind.rs` |
 | `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` | HLE, real configuration | `src/hle/d3d12_xs.rs`; live run 1 |
+| `LoadLibraryExW/A`, `LoadLibraryW/A`, `GetProcAddress`, `GetModuleHandleW/A`, `FreeLibrary` | HLE loader routing; console names become pseudo handles | `src/hle/kernel.rs`; live run 2 |
+| `xgameruntime.dll` dynamic load | HLE pseudo module; unresolved exports logged as `MISSING-EXPORT` | `src/hle/xgameruntime.rs`; live run 2 |
 
 `D3D12SerializeVersionedRootSignature` is a pure serializer: it takes the versioned
 root-signature description and returns two `ID3DBlob`s. It creates no device, owns no
@@ -72,12 +87,13 @@ Totals: 9 + 5 + 5 + 1 + 2 + 1 + 1 = 24.
 
 ## Next on the scoreboard
 
-The live trap run is the authority on call order, not this table. With virtual-memory
-configuration implemented, run 2 will name the next missing call after it. The first
-name in the list is now `D3D12XboxCreateDevice`, but it is renderer-bound; the run may
-instead reach `XMemAlloc` (implemented), audio or input first. Implement in call order,
-not list order. `GameInputCreate` is only next if the run shows it is called before the
-world.
+The live runs are the authority on call order, not this table. Run 3 will name the
+first `xgameruntime.dll` export the title resolves (a `MISSING-EXPORT` line) or show
+that the title proceeds past the dynamic load. Implement that export, then the next,
+in call order.
+
+The first statically missing name is `D3D12XboxCreateDevice`, but it is renderer-bound
+and has not been called. Audio and input remain deferred until a run names them.
 
 ## Reproduction
 
@@ -85,7 +101,7 @@ world.
 $ cargo run --release -p riptide-loader --example run -- --exe <title exe> --cache <outside repo> --no-entry
 mode: bind-only
 first missing: d3d12_xs.dll!D3D12ConfigureVirtualMemoryX
-bound: hle=14 host=477 title=72 missing=24
+bound: hle=21 host=470 title=72 missing=24
 title xboxbvhbuilder.dll: hle=1 host=56 title=0 missing=0
 title amd_fidelityfx_loader_xbox.dll: hle=0 host=22 title=0 missing=0
 title libhttpclient.gdk.dll: hle=0 host=198 title=0 missing=0

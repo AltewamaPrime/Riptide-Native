@@ -115,3 +115,57 @@ try {
 **What it will teach.** The next missing import in call order, its caller
 `module+RVA`, the failure value it was given, and whether the title proceeds past it.
 `traps bound: 24` is the baseline; no missing import has been stubbed.
+
+## 2026-12-02 - Live N0 run 3 (kernel loader, dynamic export names)
+
+**What.** Run the title once more to name the first `xgameruntime.dll` export that the
+title resolves after the dynamic load now succeeds.
+
+**Why.** Run 2 got past `D3D12ConfigureVirtualMemoryX` but asserted because
+`LoadLibraryExW("xgameruntime.dll")` returned null (`2026-12-02-loader-live-2.md`). The
+kernel-loader HLE now answers console names with a pseudo handle and logs every
+unresolved dynamic export as `MISSING-EXPORT <dll>!<name> from <module>+0x<rva>` before
+returning null (`src/hle/kernel.rs`, `src/hle/xgameruntime.rs`). The next run tells us
+the first runtime export the title actually asks for, in order.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. The next offline work is the first `xgameruntime` export
+only if the title's own code or the translator makes the order clear; otherwise wait for
+the run rather than guess.
+
+**Exact command.** Run in PowerShell. It takes `game.lock` with `CreateNew`, runs the
+release runner directly, and releases the lock in `finally`, even on failure.
+
+```powershell
+$lock = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+$cache = 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-3'
+$runner = 'C:\Users\Nix\Desktop\VIctory-research\repos\riptide-native\target\release\examples\run.exe'
+try { $lockStream = [IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }
+catch { Write-Output "LOCK HELD: $lock"; exit 5 }
+try {
+    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $p = Start-Process -FilePath $runner -ArgumentList @(
+        '--exe', 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe',
+        '--cache', $cache
+    ) -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$cache\stdout.log" -RedirectStandardError "$cache\stderr.log"
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMEOUT 120 s' }
+    Write-Output '--- MISSING-CALL / MISSING-EXPORT in order ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'MISSING-CALL|MISSING-EXPORT' | ForEach-Object { $_.Line }
+    Write-Output '--- ENTRY FAULT ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'ENTRY FAULT' | ForEach-Object { $_.Line }
+    Write-Output '--- loader-report.txt ---'
+    Get-Content "$cache\loader-report.txt"
+} finally {
+    $lockStream.Dispose()
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+```
+
+**What it will teach.** The first dynamic export the title resolves (or the first
+missing call, if the load path changes), its caller `module+RVA`, and whether the title
+proceeds after a null. Baseline: `21 HLE / 470 host / 72 title / 24 missing`, 24
+traps.

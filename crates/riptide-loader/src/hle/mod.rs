@@ -6,6 +6,8 @@
 //! name match.
 
 pub mod d3d12_xs;
+pub mod kernel;
+pub mod xgameruntime;
 pub mod xmem;
 
 pub use xmem::set_main_base;
@@ -27,7 +29,36 @@ pub struct HleModule {
 static MODULES: OnceLock<Vec<HleModule>> = OnceLock::new();
 
 fn modules() -> &'static [HleModule] {
-    MODULES.get_or_init(|| vec![xmem::module(), d3d12_xs::module()])
+    MODULES.get_or_init(|| {
+        vec![
+            xmem::module(),
+            d3d12_xs::module(),
+            kernel::module(),
+            xgameruntime::module(),
+        ]
+    })
+}
+
+/// Whether `dll` is one of the console modules this layer serves. A load of
+/// such a name gets a pseudo handle instead of going to the host loader.
+pub fn serves(dll: &str) -> bool {
+    modules().iter().any(|module| {
+        module
+            .dlls
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(dll))
+    })
+}
+
+/// The address of an HLE export by name, for `GetProcAddress`.
+pub fn resolve_name(dll: &str, name: &str) -> Option<usize> {
+    resolve(
+        dll,
+        &ImportSymbol::Name {
+            hint: 0,
+            name: name.to_owned(),
+        },
+    )
 }
 
 /// The address of an HLE export for `dll!symbol`, if this module set serves it.
