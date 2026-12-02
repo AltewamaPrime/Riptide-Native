@@ -1332,3 +1332,31 @@ Status: the descriptor **cap** and **typed creation** are answered; the **bind p
 still unproven** (0 draws, 0 executed binds, 0 descriptors copied at bind). The shadow is
 10 MiB / 327,680 slots, max 327,679; `DESC-SHADOW-BOUNDS` is enforced. Tests: 80, clippy
 clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-48.md`.
+
+
+## 2026-12-02 - Run 51: the assert compares a boolean; shadow content contract is host-format
+
+The breakpoint and first-chance paths now dump a bounded D3D12 call ring with HRESULTs,
+the last view's shadow/host bytes and the heap ranges. Run 51 reached the assert with no
+first-chance fault and **23 recorded calls, all `hr=0x0`**: five null SRVs, five null
+UAVs, a CBV, a placed SRV of the 174 MiB buffer at `0x148f0000`, and a UAV. The last view
+is the UAV at `0x13df0240`; its shadow and host bytes are zero.
+
+The assert site is `call sub_2478440; test al, al; jne; int3`. Its immediate operand is
+**AL**, the boolean return of `sub_2478440`; there is no descriptor pointer, handle, byte
+or format field at the assert. `sub_2478440` is a subsystem state check (first calls
+`0x5caba60`, a `0x300000050` structure, a function pointer, `test ax, ax`). This is the
+**second** fork: a behavioural/earlier state mismatch, not console-format shadow reading.
+
+ADR 0018 records the shadow content contract: **host-format descriptors + identity
+copy-on-bind**, no console -> host translation on this evidence. The fork stays open only
+if a later assert/validation names a descriptor byte/format operand or `sub_2478440` is
+shown to read the shadow. Null views are zeroed and counted as `DESC-NULL-WRITTEN`
+(10 in run 51); that is a named deviation, not the runtime null encoding.
+
+The creation-time host call is not settled: runs 49/50 hit a D3D12Core write AV at the
+placed-SRV call, run 51 completed it. That is a separate risk; it is not evidence for
+console format.
+
+Tests: 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018.

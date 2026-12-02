@@ -95,7 +95,9 @@ the whole shadow and nothing above it:
   above the shadow would be corruption of another allocation, not a tail descriptor.
 
 A virtual tail heap would therefore be a large mechanism for a range the title never
-writes. The identity-slot model plus `DESC-SHADOW-BOUNDS` is the measured answer.
+writes. The identity-slot model plus `DESC-SHADOW-BOUNDS` is the measured answer. The
+shadow's **content** format is decided separately in ADR 0018 (host-format descriptors,
+copy on bind; no console -> host translation on the current evidence).
 
 ## Cost and risk
 

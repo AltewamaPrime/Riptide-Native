@@ -94,22 +94,29 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Name the `+0x19f4f58` assert, then reach a bind.** The cap and typed-creation path are
-answered; the **bind path is unproven** (0 draws, 0 executed binds, 0 descriptors copied
-at bind). Run 48 completed four SRVs, a CBV, a placed SRV of the 174 MiB buffer and a
-UAV with no first-chance fault. The title then hits its generic assert at
-`game_scarlett_master.exe+0x19f4f58`; there is no further `MISSING-D3D12` call, so this is
-not another unmapped slot.
+**Name `sub_2478440`, the boolean behind `+0x19f4f58`.** Run 51 measured the assert:
+`call sub_2478440; test al, al; jne; int3`. The immediate operand is **AL**, not a
+descriptor byte, handle or format. All 23 recorded D3D12 calls succeeded, so the mismatch
+is a subsystem state check inside `sub_2478440`, not a failed HRESULT or the shadow's
+descriptor format. ADR 0018 therefore keeps the **host-format shadow + identity
+copy-on-bind** and does not introduce console -> host translation.
 
-1. Disassemble the caller chain `+0x580437e`, `+0x43a4911`, `+0x224070b`, `+0x23cf00a`,
-   `+0x2215eca` and name the condition at `+0x19f4f58`.
-2. Decide whether the assert is about the descriptor shadow's content (the title may
-   expect a console descriptor, not the host descriptor we copy there) or the next
-   resource/root-signature call.
-3. When the title names `SetDescriptorHeaps` / `SetGraphicsRootDescriptorTable`, implement
-   the bind copy and record **descriptors/frame, bytes/frame and microseconds/frame**.
-4. Keep the measured bounds: 10,485,760 bytes / 327,680 slots; `DESC-SHADOW-BOUNDS` at the
-   API boundary; virtual tail heap rejected by measurement.
+1. Name the failing direct call inside `sub_2478440`. It is a title-side D3D12
+   initialiser: it builds a `0x20004`/`0x100000` structure, calls `0x5f3fd80`,
+   `0x55dea0c`, `0x5f3fcc0`, `0x5f40580`, three virtual methods with heap types 1/2/3,
+   and returns `[rax+0x40]`. Those calls bypass the HLE, so instrument the initialiser
+   or its imports; do not infer a descriptor format from it.
+2. Satisfy that expectation in the loader; do not disable the assert.
+3. The creation-time host call is unstable: runs 49/50 hit a D3D12Core write AV at the
+   placed-SRV call, run 51 completed it. Treat that as a separate risk; do not change the
+   shadow contract for it.
+4. After the assert, reach `SetDescriptorHeaps` / `SetGraphicsRootDescriptorTable` and
+   measure **descriptors/frame, bytes/frame and microseconds/frame** for the bind copy.
+   The bind remains unproven until then.
+
+The null-view zeroing is counted as `DESC-NULL-WRITTEN` (10 in run 51); it is a named
+deviation, not the runtime's null encoding. The shadow is 10,485,760 bytes / 327,680
+slots; `DESC-SHADOW-BOUNDS` is enforced.
 
 No run is approved by this file; request one with the lock free.
 
@@ -125,8 +132,8 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
+| Live run 51 + shadow contract | 23 D3D12 calls all `hr=0x0`; assert site compares `AL` from `sub_2478440`, no descriptor operand; host-format shadow + copy-on-bind; `DESC-NULL-WRITTEN=10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018 |
 | Live run 48 + placed SRV | standard SRV/CBV/UAV and placed SRV of the 174 MiB buffer at `0x37170000`; no first-chance fault; generic assert `+0x19f4f58`; bind still unproven | `docs/evidence/2026-12-02/2026-12-02-loader-live-48.md` |
-| Live run 47 + typed creation | four null SRVs, CBV and UAV complete; next wall console slot 70; shadow max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-47.md` |
 | Live run 34 + descriptor shadow | CPU shadow **10,485,760 bytes** / 327,680 slots; max index **327,679**; no tail write; virtual tail heap rejected by measurement | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
 
 ## Rules for this session

@@ -19,7 +19,7 @@
 //! Behavioural reference: `victory-gpu/src/device.rs`, `queue.rs:491-580` and
 //! `resource.rs:3859-3889` in the translator checkout.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -209,7 +209,141 @@ fn note_missing(method: &'static str) {
             crate::boot::describe(caller)
         };
         eprintln!("MISSING-D3D12 {method} from {from} -> E_NOTIMPL");
+        record_call(method, E_NOTIMPL as i64, String::new());
         tracing::error!(method, from = %from, "MISSING-D3D12");
+    }
+}
+
+/// The last few D3D12 calls, successes included, so a generic assert can be
+/// read against the calls that preceded it. The ring is bounded; the first
+/// line of a breakpoint report is the tail.
+struct CallRecord {
+    label: &'static str,
+    hr: i64,
+    detail: String,
+}
+
+static CALL_HISTORY: OnceLock<Mutex<VecDeque<CallRecord>>> = OnceLock::new();
+const CALL_HISTORY_LEN: usize = 32;
+
+fn call_history() -> &'static Mutex<VecDeque<CallRecord>> {
+    CALL_HISTORY.get_or_init(|| Mutex::new(VecDeque::with_capacity(CALL_HISTORY_LEN)))
+}
+
+fn record_call(label: &'static str, hr: i64, detail: impl Into<String>) {
+    let mut history = call_history()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if history.len() == CALL_HISTORY_LEN {
+        history.pop_front();
+    }
+    history.push_back(CallRecord {
+        label,
+        hr,
+        detail: detail.into(),
+    });
+}
+
+#[derive(Clone, Copy)]
+struct LastView {
+    label: &'static str,
+    handle: u64,
+    host_handle: u64,
+    record: HeapRecord,
+}
+
+static LAST_VIEW: Mutex<Option<LastView>> = Mutex::new(None);
+static NULL_DESCRIPTORS: AtomicU64 = AtomicU64::new(0);
+
+fn note_view(label: &'static str, handle: u64, host_handle: u64, record: HeapRecord) {
+    *LAST_VIEW.lock().unwrap_or_else(|error| error.into_inner()) = Some(LastView {
+        label,
+        handle,
+        host_handle,
+        record,
+    });
+}
+
+fn dump_32(address: u64) -> String {
+    if address == 0 {
+        return "unavailable".to_string();
+    }
+    let mut text = String::with_capacity(64);
+    for offset in 0..32u64 {
+        // SAFETY: the caller names a live descriptor slot (shadow or host heap).
+        let byte = unsafe { ((address + offset) as *const u8).read_volatile() };
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
+/// Called from the breakpoint VEH. It reads only live slots and the bounded
+/// ring; it never changes title state.
+pub fn dump_behavior() {
+    eprintln!(
+        "BEHAVIOR null_descriptors={}",
+        NULL_DESCRIPTORS.load(Ordering::Relaxed)
+    );
+    if let Ok(view) = LAST_VIEW.try_lock() {
+        if let Some(view) = *view {
+            let record = view.record;
+            let shadow_bytes = u64::from(record.shadow_count) * u64::from(record.stride);
+            let logical_bytes = u64::from(record.logical_count) * u64::from(record.stride);
+            eprintln!(
+                "BEHAVIOR last_view label={} handle={:#x} host_handle={:#x} shadow_start={:#x} shadow_bytes={shadow_bytes} shadow_slots={} logical_bytes={logical_bytes} logical_slots={} host_start={:#x} host_slots={} stride={}",
+                view.label,
+                view.handle,
+                view.host_handle,
+                record.start,
+                record.shadow_count,
+                record.logical_count,
+                record.host_start,
+                record.host_count,
+                record.stride
+            );
+            eprintln!("BEHAVIOR last_view shadow_bytes32={}", dump_32(view.handle));
+            if record.start != record.host_start {
+                eprintln!(
+                    "BEHAVIOR last_view host_bytes32={}",
+                    dump_32(view.host_handle)
+                );
+            }
+        } else {
+            eprintln!("BEHAVIOR last_view none");
+        }
+    }
+    if let Ok(registry) = HEAP_REGISTRY
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .try_lock()
+    {
+        for record in registry.iter() {
+            eprintln!(
+                "BEHAVIOR heap start={:#x} host_start={:#x} shadow_slots={} logical_slots={} host_slots={} stride={}",
+                record.start,
+                record.host_start,
+                record.shadow_count,
+                record.logical_count,
+                record.host_count,
+                record.stride
+            );
+        }
+    }
+    if let Ok(history) = call_history().try_lock() {
+        eprintln!("BEHAVIOR calls={}", history.len());
+        let skip = history.len().saturating_sub(16);
+        for (index, call) in history.iter().skip(skip).enumerate() {
+            eprintln!(
+                "BEHAVIOR call #{} {} hr={:#x} {}",
+                index, call.label, call.hr, call.detail
+            );
+        }
+        let last4 = history.len().saturating_sub(4);
+        for (index, call) in history.iter().skip(last4).enumerate() {
+            eprintln!(
+                "BEHAVIOR last4 #{} {} hr={:#x} {}",
+                index, call.label, call.hr, call.detail
+            );
+        }
     }
 }
 
@@ -293,7 +427,9 @@ extern "system" fn device_query(
     if !iid.is_null() {
         // SAFETY: the title passes a 16-byte IID.
         let bytes = unsafe { *iid };
-        eprintln!("D3D12-DEVICE QueryInterface iid={}", iid_text(&bytes));
+        let text = iid_text(&bytes);
+        eprintln!("D3D12-DEVICE QueryInterface iid={text}");
+        record_call("Device.QueryInterface", E_NOINTERFACE as i64, text);
         note_missing("Device.QueryInterface");
     }
     E_NOINTERFACE
@@ -447,7 +583,11 @@ fn view_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
 /// A null view is a zeroed descriptor slot: no resource, no host call. The
 /// title's heap initialisation creates many of these; calling D3D12Core for
 /// each one was unnecessary and was the source of the run-45/46 write AV.
-fn write_null_view(record: HeapRecord, host_handle: u64, handle: u64) {
+fn write_null_view(label: &'static str, record: HeapRecord, host_handle: u64, handle: u64) {
+    let count = NULL_DESCRIPTORS.fetch_add(1, Ordering::Relaxed) + 1;
+    if count <= 4 || count.is_multiple_of(4096) {
+        eprintln!("DESC-NULL-WRITTEN count={count} label={label} handle={handle:#x}");
+    }
     let stride = record.stride as usize;
     // SAFETY: the host heap slot and the title's shadow are committed CPU
     // memory, `stride` bytes each.
@@ -528,9 +668,13 @@ fn create_view_impl(
     let Some((host_handle, record)) = view_handle(label, handle) else {
         return E_INVALIDARG as u32 as u64;
     };
+    note_view(label, handle, host_handle, record);
     // A null resource is a null descriptor; write zeroes, not a host call.
     if host_resource.is_null() {
-        write_null_view(record, host_handle, handle);
+        write_null_view(label, record, host_handle, handle);
+        let detail = format!("null handle={handle:#x} host={host_handle:#x}");
+        record_call(label, 0, detail);
+        note_view(label, handle, host_handle, record);
         let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
         log_view(
             label,
@@ -550,6 +694,9 @@ fn create_view_impl(
     // host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, desc, host_handle) };
     copy_view_to_shadow(record, host_handle, handle);
+    let detail = format!("handle={handle:#x} host={host_handle:#x}");
+    record_call(label, 0, detail);
+    note_view(label, handle, host_handle, record);
     let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
     log_view(
         label,
@@ -592,6 +739,14 @@ extern "system" fn create_constant_buffer_view(
     // handle. The host method returns void.
     unsafe { create(device.host, desc, host_handle) };
     copy_view_to_shadow(record, host_handle, handle);
+    let detail = format!("handle={handle:#x} host={host_handle:#x}");
+    record_call("Device.CreateConstantBufferView", 0, detail);
+    note_view(
+        "Device.CreateConstantBufferView",
+        handle,
+        host_handle,
+        record,
+    );
     let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
     log_view(
         "Device.CreateConstantBufferView",
@@ -656,8 +811,27 @@ extern "system" fn create_unordered_access_view(
     else {
         return E_INVALIDARG as u32 as u64;
     };
+    note_view(
+        "Device.CreateUnorderedAccessView",
+        handle,
+        host_handle,
+        record,
+    );
     if host_resource.is_null() {
-        write_null_view(record, host_handle, handle);
+        write_null_view(
+            "Device.CreateUnorderedAccessView",
+            record,
+            host_handle,
+            handle,
+        );
+        let detail = format!("null handle={handle:#x} host={host_handle:#x}");
+        record_call("Device.CreateUnorderedAccessView", 0, detail);
+        note_view(
+            "Device.CreateUnorderedAccessView",
+            handle,
+            host_handle,
+            record,
+        );
         let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
         log_view(
             "Device.CreateUnorderedAccessView",
@@ -682,6 +856,14 @@ extern "system" fn create_unordered_access_view(
     // description and a host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, host_counter, desc, host_handle) };
     copy_view_to_shadow(record, host_handle, handle);
+    let detail = format!("handle={handle:#x} host={host_handle:#x}");
+    record_call("Device.CreateUnorderedAccessView", 0, detail);
+    note_view(
+        "Device.CreateUnorderedAccessView",
+        handle,
+        host_handle,
+        record,
+    );
     let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
     log_view(
         "Device.CreateUnorderedAccessView",
@@ -794,6 +976,7 @@ fn create_placed_view_impl(
     let Some((host_handle, record)) = view_handle(label, handle) else {
         return E_INVALIDARG as u32 as u64;
     };
+    note_view(label, handle, host_handle, record);
     let host_desc = view_words.as_ptr() as *const c_void;
     if unordered {
         let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
@@ -817,6 +1000,9 @@ fn create_placed_view_impl(
         unsafe { create(device.host, object.host, host_desc, host_handle) };
     }
     copy_view_to_shadow(record, host_handle, handle);
+    let detail = format!("address={address:#x} handle={handle:#x} host={host_handle:#x}");
+    record_call(label, 0, detail);
+    note_view(label, handle, host_handle, record);
     let total = PLACED_VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
     if total <= 4 || total.is_multiple_of(1024) {
         eprintln!(
@@ -2855,6 +3041,11 @@ extern "system" fn create_descriptor_heap(
             "D3D12-DESC heap create failed kind={} count={} hr={:#x}",
             requested.kind, requested.count, hr as u32
         );
+        record_call(
+            "Device.CreateDescriptorHeap",
+            hr as i64,
+            format!("kind={} count={}", requested.kind, requested.count),
+        );
         return if hr < 0 { hr } else { E_FAIL };
     }
     let mut shadow = crate::hle::xmem::PlacementShadow::default();
@@ -2975,6 +3166,14 @@ extern "system" fn create_descriptor_heap(
         requested.nodes,
         requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0,
         capped
+    );
+    record_call(
+        "Device.CreateDescriptorHeap",
+        S_OK as i64,
+        format!(
+            "kind={} count={} start={start:#x} shadow={shadow_count}",
+            requested.kind, requested.count
+        ),
     );
     S_OK
 }
@@ -3415,6 +3614,11 @@ fn refuse_placement(address: u64, desc: &ResourceDesc, reason: &str) -> i32 {
         "RESOURCE-PLACEMENT {reason} va={address:#x} dimension={} width={} height={} format={} flags={:#x} from {from} -> E_NOTIMPL",
         desc.dimension, desc.width, desc.height, desc.format, desc.flags
     );
+    record_call(
+        "CreatePlacedResourceX",
+        E_NOTIMPL as i64,
+        format!("place {reason} va={address:#x}"),
+    );
     tracing::error!(
         address = format_args!("{address:#x}"),
         reason,
@@ -3430,6 +3634,11 @@ fn refuse_backing(address: u64, desc: &ResourceDesc, reason: &str) -> i32 {
     eprintln!(
         "RESOURCE-BACKING {reason} va={address:#x} dimension={} width={} height={} format={} flags={:#x} from {from} -> E_NOTIMPL",
         desc.dimension, desc.width, desc.height, desc.format, desc.flags
+    );
+    record_call(
+        "CreatePlacedResourceX",
+        E_NOTIMPL as i64,
+        format!("backing {reason} va={address:#x}"),
     );
     tracing::error!(
         address = format_args!("{address:#x}"),
@@ -3462,6 +3671,11 @@ fn finish_resource(
     register_resource(pointer);
     // SAFETY: checked non-null by the caller.
     unsafe { out.write(pointer as *mut c_void) };
+    record_call(
+        "CreateResource",
+        S_OK as i64,
+        format!("address={address:#x} host={host_resource:p} gpu={gpu_address:#x}"),
+    );
     S_OK
 }
 
@@ -3779,6 +3993,11 @@ extern "system" fn create_placed_resource_x(
         RESOURCES_REFUSED.load(Ordering::Relaxed),
         RESOURCE_BYTES.load(Ordering::Relaxed),
         DEBUG_COPIES.load(Ordering::Relaxed)
+    );
+    record_call(
+        "CreatePlacedResourceX",
+        S_OK as i64,
+        format!("address={address:#x} host={host_resource:p} gpu={gpu_address:#x}"),
     );
     S_OK
 }

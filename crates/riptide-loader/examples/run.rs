@@ -226,6 +226,7 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                 "EXCEPTION first code={code:#010x} rip={at:#x} {} info0={info0:#x} info1={info1:#x}",
                 riptide_loader::boot::describe(at)
             );
+            riptide_loader::hle::d3d12_xs::dump_behavior();
         }
     }
     if code != STATUS_BREAKPOINT {
@@ -241,6 +242,7 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         "BREAKPOINT rip={rip:#x} {}",
         riptide_loader::boot::describe(rip)
     );
+    riptide_loader::hle::d3d12_xs::dump_behavior();
     if !context.is_null() {
         let rsi = unsafe { (*context).Rsi as usize };
         eprintln!("BREAKPOINT rsi={rsi:#x} owner={}", rsi_owner(rsi));
