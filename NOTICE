@@ -67,5 +67,14 @@ crates/riptide-loader/src/hle/xgameruntime.rs
   UninitializeApiImpl, QueryApiImpl, XErrorReport); no runtime area objects
   yet, QueryApiImpl returns NOT_SUPPORTED.
 
+crates/riptide-loader/src/hle/gameinput.rs
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/gameinput.rs:765-777, 1099-1122
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: GameInputCreate and the 22-slot object shape are ported;
+  IUnknown and the timestamp are real; readings, devices and callbacks are
+  named failures until implemented (ADR 0009).
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

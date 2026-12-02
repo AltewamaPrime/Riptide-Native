@@ -171,6 +171,18 @@ impl ImportResolver for BootResolver {
             };
         }
 
+        // `GameInput.dll #1` is `GameInputCreate` (ADR 0006). It is exported by
+        // name from our module, so the ordinal needs one explicit mapping.
+        if lower == "gameinput.dll"
+            && matches!(symbol, ImportSymbol::Ordinal(1))
+            && let Some(address) = crate::hle::resolve_name("gameinput.dll", "GameInputCreate")
+        {
+            return Resolution::Found {
+                address,
+                provenance: Provenance::Hle,
+            };
+        }
+
         if let Some(address) = crate::hle::resolve(&lower, symbol) {
             return Resolution::Found {
                 address,

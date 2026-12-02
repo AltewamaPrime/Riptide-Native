@@ -222,3 +222,60 @@ try {
 **What it will teach.** Whether the six initialisers suffice, and if not, the first
 `MISSING-QAPI` GUID pair and caller. Baseline: `21 HLE / 470 host / 72 title / 24
 missing`, 24 traps, 30 loader tests.
+
+## 2026-12-02 - Live N0 run 5 (first input method)
+
+**What.** Run the title once more now that `GameInputCreate` returns a real COM object,
+to name the first `IGameInput` method the title calls.
+
+**Why.** Run 4 got past the runtime initialisers and five area queries, then asserted at
+`+0x5925915` because `GameInputCreate` returned `E_NOTIMPL`
+(`2026-12-02-loader-live-4.md`). It is on the boot path. The object now exists with
+working `IUnknown` and timestamp; every input method logs
+`MISSING-GAMEINPUT <method> from <module>+0x<rva>` once and returns `E_NOTIMPL` or
+zero. Run 5 names the first method, which is the next implementable piece.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. Do not guess an input method order; the run is the
+authority.
+
+**Exact command.** Run in PowerShell. It **rebuilds the release runner first** (the run
+4 false start used a stale binary), then takes `game.lock` with `CreateNew`, runs the
+release runner directly, and releases the lock in `finally`, even on failure.
+
+```powershell
+$lock = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+$cache = 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5'
+$runner = 'C:\Users\Nix\Desktop\VIctory-research\repos\riptide-native\target\release\examples\run.exe'
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo build --release -p riptide-loader --example run
+if ($LASTEXITCODE -ne 0) { Write-Output 'BUILD FAILED'; exit 6 }
+try { $lockStream = [IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }
+catch { Write-Output "LOCK HELD: $lock"; exit 5 }
+try {
+    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $p = Start-Process -FilePath $runner -ArgumentList @(
+        '--exe', 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe',
+        '--cache', $cache
+    ) -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$cache\stdout.log" -RedirectStandardError "$cache\stderr.log"
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMEOUT 120 s' }
+    Write-Output '--- MISSING-* in order ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT' | ForEach-Object { $_.Line }
+    Write-Output '--- ENTRY FAULT ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'ENTRY FAULT' | ForEach-Object { $_.Line }
+    Write-Output '--- loader-report.txt ---'
+    Get-Content "$cache\loader-report.txt"
+} finally {
+    $lockStream.Dispose()
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+```
+
+**What it will teach.** The first `IGameInput` method the title calls and its caller.
+Baseline: `22 HLE / 470 host / 72 title / 23 missing`, 23 traps, 35 loader tests. The
+five `MISSING-QAPI` pairs from run 4 are recorded in first-seen order and are not the
+immediate blocker.

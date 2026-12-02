@@ -564,3 +564,30 @@ collide or be reused. A missing dynamic export is a named null, not a success st
 Bind-only is unchanged at **21 HLE / 470 host / 72 title / 24 missing**, 24 traps:
 these were dynamic exports, not imports. Tests: `riptide-loader` 30 (including 4
 xgameruntime), clippy clean. Run 4 requested; not launched.
+
+## 2026-12-02 - Live run 4: runtime works; input is the next blocker
+
+**A false start first.** The first run-4 launch used a `run.exe` built before the six
+runtime exports existed and reproduced run 3. That is not evidence about the new code.
+The release runner was rebuilt and the approved run repeated once with the corrected
+binary; the lock was taken and released each time. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-4.md`.
+
+**Corrected run.** `D3D12ConfigureVirtualMemoryX` returned `S_OK`;
+`InitializeApiImplEx2` ran with version 109083579393810, build 112098646433501, flags
+2, options null. The title asked for five runtime areas through `QueryApiImpl` from
+`+0x55de08c`, all logged in first-seen order and all `NOT_SUPPORTED`; it tolerated
+them. Then it called `GameInputCreate` from `+0x59258c8`; the trap returned
+`E_NOTIMPL` and the title asserted at `+0x5925915` — a **new** address. Input is on the
+boot path, which is the condition ADR 0006 set.
+
+**Input object.** `src/hle/gameinput.rs` returns `S_OK` and a real static COM object
+with the console's 22-slot table: `QueryInterface` clears out and returns
+`E_NOINTERFACE` (IID logged), `AddRef` 1, `Release` 0, timestamp from
+`GetTickCount64`. Every input method logs `MISSING-GAMEINPUT <method> from
+<module>+0x<rva> -> failure` once and returns `E_NOTIMPL` or zero; no reading or device
+is fabricated. ADR 0009 records that this is a boot instrument, not the input layer.
+
+Bind-only: **22 HLE / 470 host / 72 title / 23 missing**, 23 traps, all title DLLs 0.
+`GameInput.dll #1` moved from missing to HLE. Tests: `riptide-loader` 35 (5 gameinput),
+clippy clean. Run 5 requested; not launched.
