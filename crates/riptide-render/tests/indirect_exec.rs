@@ -458,6 +458,48 @@ fn strict_contents_reject_a_cpu_count_that_disagrees_with_the_buffer() {
 }
 
 #[test]
+fn strict_without_a_count_buffer_uses_max_count() {
+    let args = vec![0x44; 32];
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::Draw, 16),
+        max_count: 2,
+        arguments: Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: None,
+    };
+    let mut host = FakeList::default();
+    let records = execute_indirect_with_contents(&mut host, call, &args, None).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(host.calls.len(), 1);
+    assert_eq!(host.calls[0].count, None);
+}
+
+#[test]
+fn strict_rejects_a_cpu_count_without_a_count_buffer() {
+    let args = vec![0x55; 32];
+    let call = IndirectCall {
+        signature: signature(ArgumentKind::Draw, 16),
+        max_count: 2,
+        arguments: Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        count: None,
+        count_buffer: None,
+    };
+    let mut host = FakeList::default();
+    let err = execute_indirect_with_contents(&mut host, call, &args, Some(1)).unwrap_err();
+    assert!(matches!(
+        err,
+        ExecuteError::CountValueWithoutBuffer { contents: 1 }
+    ));
+    assert!(host.calls.is_empty());
+}
+
+#[test]
 fn random_small_inputs_do_not_panic() {
     let mut state = 0x1234_5678_9abc_def0u64;
     let mut random = || {
