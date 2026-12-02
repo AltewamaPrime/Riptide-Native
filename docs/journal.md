@@ -1979,3 +1979,16 @@ not emitted, so the pre-pass name scan is clean. The real blob lowers to 28,108 
 with BC C0 DE 21 0C, 3,254 instructions (was 3,218), 556 calls, and zero typed-load
 sites. 25 reader tests, clippy clean. The host probe is not run yet: the title
 executable is not reachable on this machine. Pre-pass deny unchanged; 48 PSOs.
+
+
+## 2026-12-02 - #77: the lowered typed-load blob fails the host with E_FAIL
+
+Ran the bounded loader with RIPTIDE_SHADER_PROBE pointing at the 28,108-byte lowered
+blob. The probe replaced the console bitcode for call #48 (blake3 5e68767498c57eb6),
+the pre-pass accepted it (no console name), and CreateComputePipelineState returned
+E_FAIL (0x80004005), a clean COM throw from D3D12Core rather than the earlier LLVM
+abort. Count stays at 48 host PSOs; the launcher removed the 21.7 MB dump. Open
+questions: the SRV class is StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>
+so bufferLoad.f32 may be the wrong op, operand 65 is not a byte offset, and a control
+re-emit of an already-accepted shader would separate a writer problem from the
+lowering. Pre-pass deny unchanged.

@@ -142,3 +142,15 @@ rebuilt with `insertvalue` (status at [4]). The console declaration is dropped. 
 real blob re-emits as 28,108 bytes with `BC C0 DE 21 0C`, 3,254 instructions, 556
 calls, zero typed-load names. 25 reader tests. The host probe waits for the title
 executable, which is not reachable on this machine.
+
+
+### Host probe: E_FAIL (2026-12-02)
+
+The lowered 28,108-byte blob (bufferLoad.f32 + *65535/fptoui, ResRet.i32 rebuilt)
+passes the pre-pass but `CreateComputePipelineState` returns E_FAIL (0x80004005) on
+call #48 (blake3 5e68767498c57eb6). The host throws a clean COM error from
+D3D12Core (no LLVM abort), so it parsed the module. Count stays 48 host PSOs. Next
+questions: the SRV class is StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>
+(so bufferLoad.f32 may be the wrong op), the fourth operand 65 is not a byte offset,
+and a control re-emit of an accepted shader is needed to separate the writer from the
+lowering.
