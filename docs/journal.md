@@ -1847,3 +1847,17 @@ names the host accepted and fails any other name as SHADER-CONSOLE-ONLY before t
 call. Run 93: 48 real PSOs, then SHADER-CONSOLE-ONLY intrinsic=xbox.TypedLoad.i32, no
 Invalid record/Program aborted, E_NOTIMPL, upload refused, dump deleted, 0 draws. Port
 scope: one intrinsic, two call sites; do not translate the 29 accepted names. 135 tests.
+
+
+## 2026-12-02 - Typed-load lowering: rewrite valid, LLVM 15 re-emission rejected
+
+xbox.TypedLoad.i32 is opcode 138 on an R16G16B16A16_UNORM SRV; the shader consumes raw
+integer fields. The translator lowers typed loads to bufferLoad.f32 (68) plus format
+conversion, or rawBufferLoad (139) for raw/structured. Three LLVM 15 rewrites were tested
+against the host via the env-gated RIPTIDE_SHADER_PROBE: bufferLoad.i32 (68), rawBufferLoad
+(139) with 16-bit extraction, and bufferLoad.f32 (68) with fmul 65535/fptoui. All parse and
+verify in LLVM 15 and the host parses them (no Invalid record), but each returns E_FAIL.
+The control - re-emitting the unmodified module through LLVM 15 - also returns E_FAIL, so
+the cause is the LLVM 15 bitcode version (header 35 14 vs the original 21 0C), not the
+lowering or the resource type. The next slice is an LLVM 7-compatible bitcode writer
+(translator emit/bitcode), not the GFX10 path. Pre-pass unchanged; 48 PSOs; 0 draws.

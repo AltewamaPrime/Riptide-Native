@@ -18,11 +18,12 @@ Read `PROCESS.md` and this file at the start of every turn.
   (or `gh issue list --state open --json number,title,labels`) and inspect every
   issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
   by someone else; open a claim issue before a new slice and keep its status current.
-  The protocol is pinned in #12; **#51/#57/#61/#63/#66 are closed**, and our next claim is
-  **#56 wire the submit recorder + first live submit** (blocked on @Quat3rnion's module
-  and on the one console intrinsic `xbox.TypedLoad.i32`). The contributor owns **#14 Slot
-  41**, **#15 Proton launcher**, **#16 runner self-AV**, **#19 DStorage (#4)**, **#60
-  submit recorder** and the PSO builder **#44**; do not take them.
+  The protocol is pinned in #12; **#51/#57/#61/#63/#66 are closed**; our active claim is
+  **#77 LLVM 7-compatible bitcode rewrite for `xbox.TypedLoad.i32`** (blocked on the
+  writer), and **#56 wire the submit recorder + first live submit** stays blocked on #77
+  and #60. The contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner
+  self-AV**, **#19 DStorage (#4)**, **#60 submit recorder**, **#69/#70/#71 shader front-end
+  prep** and the PSO builder **#44**; do not take them.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
   `tools/run-bounded.ps1`. No game data in the repository.
 
@@ -125,11 +126,19 @@ module. The only `xbox.*` name outside the 48 host-accepted shaders is
 `SHADER-CONSOLE-ONLY intrinsic="xbox.TypedLoad.i32" ... E_NOTIMPL`, no
 `Invalid record`/`Program aborted`, upload refused, dump deleted, 0 draws.
 
-**Next slice: the one intrinsic, not the whole front end.** Scope: **1 intrinsic,
-2 call sites**; the other 29 `xbox.*` names are host-accepted and must not be translated.
-Decide a targeted lowering of `xbox.TypedLoad.i32` to a standard DXIL load vs the
-`victory-shader` GFX10 path (native compute code 36,096 bytes, wave64 flags).
+**Next slice: an LLVM 7-compatible bitcode writer (claim #77).** The translator lowers
+`xbox.TypedLoad.i32` (opcode 138) to `bufferLoad.f32` (68) + format conversion (typed) or
+`rawBufferLoad` (139) (raw/structured). Three LLVM 15 rewrites — `bufferLoad.i32`,
+`rawBufferLoad` + 16-bit extraction, and `bufferLoad.f32` + `fmul 65535`/`fptoui` — all
+parse and are accepted by the host's bitcode reader, but `CreateComputePipelineState`
+returns `E_FAIL`. The **control** re-emitting the unmodified module through LLVM 15 also
+returns `E_FAIL`, so the cause is the LLVM 15 bitcode version (`35 14` vs the console's
+`21 0C`), not the lowering. The next attempt must emit bitcode matching the console's
+LLVM 7.0.1 (translator `victory-shader/src/emit/bitcode`); it is **not** the GFX10 path
+and does not need the 36,096-byte native program. Scope is 2 call sites of 1 intrinsic;
+the other 29 `xbox.*` names are host-accepted.
 #56 stays blocked by this and #60; #52 stays blocked.
+Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-97).
 
 **Next-slice split (maintainer decision):** @Quat3rnion claims the host-side
 submit/recording module (queue slot 35 `ExecuteCommandLists`, slot 32 `PresentX`

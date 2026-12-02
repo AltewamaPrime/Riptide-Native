@@ -49,18 +49,23 @@ pub const SUPPORTED_XBOX_INTRINSICS: &[&str] = &[
     "xbox.compiler.options",
 ];
 
-/// Console-only intrinsics observed in a shader the host rejects. The 49th
-/// compute PSO calls this twice.
-pub const UNSUPPORTED_XBOX_INTRINSICS: &[&str] = &["xbox.TypedLoad.i32"];
+/// Console-only intrinsics observed in a shader the host rejects, with the
+/// standard DXIL name that keeps the same operands. The 49th compute PSO calls
+/// `xbox.TypedLoad.i32` twice; both calls are `(i32 138, %handle, i32, i32)`,
+/// the same shape as `dx.op.bufferLoad.i32`.
+pub const UNSUPPORTED_XBOX_INTRINSICS: &[(&str, &str)] =
+    &[("xbox.TypedLoad.i32", "dx.op.bufferLoad.i32")];
 
 const CHAR6: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._";
 const PREFIX: &str = "xbox.";
 const NAME_CHARS: usize = 32;
 
-/// The console-only name that stopped the pre-pass.
+/// The console-only name that stopped the pre-pass, and the standard DXIL name
+/// that keeps the same operands when one is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleOnly {
     pub intrinsic: String,
+    pub lowering: Option<&'static str>,
 }
 
 /// `Ok` means the host has accepted this bitcode's `xbox.*` set before; `Err`
@@ -87,12 +92,13 @@ pub fn pre_pass(bitcode: &[u8]) -> Result<(), ConsoleOnly> {
             }
             name.push(CHAR6[read_bits(bitcode, at, 6) as usize] as char);
         }
-        if let Some(bad) = UNSUPPORTED_XBOX_INTRINSICS
+        if let Some((bad, lowering)) = UNSUPPORTED_XBOX_INTRINSICS
             .iter()
-            .find(|bad| name.starts_with(**bad))
+            .find(|(bad, _)| name.starts_with(*bad))
         {
             return Err(ConsoleOnly {
                 intrinsic: (*bad).to_string(),
+                lowering: Some(*lowering),
             });
         }
         if !SUPPORTED_XBOX_INTRINSICS
@@ -101,6 +107,7 @@ pub fn pre_pass(bitcode: &[u8]) -> Result<(), ConsoleOnly> {
         {
             return Err(ConsoleOnly {
                 intrinsic: name.chars().take(64).collect(),
+                lowering: None,
             });
         }
         start += 1;
@@ -161,6 +168,7 @@ mod tests {
     fn fails_named_on_typed_load() {
         let error = pre_pass(&blob("xbox.TypedLoad.i32", 0)).unwrap_err();
         assert_eq!(error.intrinsic, "xbox.TypedLoad.i32");
+        assert_eq!(error.lowering, Some("dx.op.bufferLoad.i32"));
     }
 
     #[test]
@@ -184,5 +192,6 @@ mod tests {
     fn fails_on_an_unknown_console_name() {
         let error = pre_pass(&blob("xbox.NewThing.i32", 0)).unwrap_err();
         assert!(error.intrinsic.starts_with("xbox.NewThing.i32"));
+        assert_eq!(error.lowering, None);
     }
 }

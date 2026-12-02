@@ -1431,7 +1431,7 @@ extern "system" fn create_compute_pipeline_state_x(
         return E_INVALIDARG;
     }
     // SAFETY: desc_readable checked the shader bytes.
-    let cs = unsafe { std::slice::from_raw_parts(head.cs as *const u8, head.cs_len) };
+    let mut cs = unsafe { std::slice::from_raw_parts(head.cs as *const u8, head.cs_len) };
     let magic = if cs.len() >= 4 {
         format!("{:02x?}", &cs[..4])
     } else {
@@ -1453,10 +1453,32 @@ extern "system" fn create_compute_pipeline_state_x(
             head.flags
         );
     }
+    // A one-shot probe for the lowered blob: replace the console bitcode with
+    // the host-valid rewrite for the known failing source hash only.
+    let mut probe: Option<Vec<u8>> = None;
+    if let Ok(path) = std::env::var("RIPTIDE_SHADER_PROBE")
+        && hash.to_hex().starts_with("5e68767498c57eb6")
+    {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                eprintln!(
+                    "SHADER-PROBE lowered={} original={} path={path:?}",
+                    bytes.len(),
+                    head.cs_len
+                );
+                probe = Some(bytes);
+            }
+            Err(error) => eprintln!("SHADER-PROBE read failed path={path:?}: {error}"),
+        }
+    }
+    if let Some(bytes) = &probe {
+        cs = bytes;
+    }
     if let Err(console) = crate::hle::shader::pre_pass(cs) {
         eprintln!(
-            "SHADER-CONSOLE-ONLY intrinsic={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
+            "SHADER-CONSOLE-ONLY intrinsic={:?} lowering={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
             console.intrinsic,
+            console.lowering,
             head.root_signature,
             head.cs,
             head.cs_len,
