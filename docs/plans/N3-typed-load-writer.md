@@ -112,3 +112,11 @@ relative/forward-reference scheme from LLVM's `PushValueAndType`, contiguous ove
 non-void instructions, with local constants before the body (base 114). 18 reader
 tests, clippy clean. The writer (`riptide-dxil-writer`, #108) is available; next is
 `!dx.*` metadata and then the mapping to `Module::write(&Target)`.
+
+
+### Metadata done (2026-12-02)
+
+The metadata blocks decode (48 definitions, 7 named nodes, 18 kinds) including
+`!dx.version` 1.5, `!dx.valver`, `!dx.shaderModel` cs 6.5, `!dx.resources` and
+`!dx.entryPoints` with `@main`. Record order gives IDs in the writer's creation
+order, so the mapping is a replay. 21 reader tests.

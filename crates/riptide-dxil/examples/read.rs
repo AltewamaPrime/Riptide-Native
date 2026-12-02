@@ -39,6 +39,18 @@ fn main() -> ExitCode {
                     child.children.len()
                 );
             }
+            println!(
+                "metadata defs={} named={} kinds={}",
+                module.metadata.defs.len(),
+                module.metadata.named.len(),
+                module.metadata.kinds.len()
+            );
+            for (index, def) in module.metadata.defs.iter().enumerate() {
+                println!("  md{index}: {def:?}");
+            }
+            for (name, nodes) in &module.metadata.named {
+                println!("  !{name} = {nodes:?}");
+            }
             println!("types={}", module.types.defs.len());
             for (index, def) in module.types.defs.iter().enumerate() {
                 println!("  ty{index}: {def:?}");
@@ -68,6 +80,20 @@ fn main() -> ExitCode {
             }
             for function in module.functions.iter().filter(|f| f.body.is_some()) {
                 let body = function.body.as_ref().unwrap();
+                let mut bins = std::collections::BTreeMap::new();
+                let mut casts = std::collections::BTreeMap::new();
+                let mut preds = std::collections::BTreeMap::new();
+                for inst in &body.insts {
+                    match &inst.op {
+                        riptide_dxil::Op::Bin { op, .. } => *bins.entry(*op).or_insert(0) += 1,
+                        riptide_dxil::Op::Cast { op, .. } => *casts.entry(*op).or_insert(0) += 1,
+                        riptide_dxil::Op::Cmp { pred, .. } => *preds.entry(*pred).or_insert(0) += 1,
+                        _ => {}
+                    }
+                }
+                println!("  bin ops={bins:?}");
+                println!("  cast ops={casts:?}");
+                println!("  cmp preds={preds:?}");
                 println!(
                     "calls in {:?}: {} total",
                     function.name,

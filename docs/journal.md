@@ -1945,3 +1945,13 @@ non-void instructions, and a function's local constants precede its body. The re
 with the two xbox.TypedLoad.i32 sites at instructions 56 and 98 (value IDs 168 and
 207). 18 reader tests, clippy clean. Next: the !dx.* metadata and the mapping to
 riptide-dxil-writer. Pre-pass unchanged; 48 PSOs; 0 draws.
+
+
+## 2026-12-02 - #77: the DXIL reader decodes !dx.* metadata
+
+Added the metadata layer: METADATA_STRING/VALUE/NODE/NAME/NAMED_NODE/KIND with
+LLVM 3.7's 1-based node operands and record-order IDs. The real module has 48
+definitions, 7 named nodes and 18 kinds: xbox.compiler.options, llvm.ident,
+dx.version 1.5, dx.valver, dx.shaderModel cs 6.5, dx.resources and dx.entryPoints
+(which points at @main through its pointer-to-function type). 21 reader tests,
+clippy clean. Next: the mapping to riptide-dxil-writer.

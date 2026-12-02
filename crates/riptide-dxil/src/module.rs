@@ -9,6 +9,7 @@
 use crate::bitcode::{self, Block, Error, Operand};
 use crate::constants::{CONSTANTS_BLOCK, ConstantTable};
 use crate::function::{FUNCTION_BLOCK, FunctionBody};
+use crate::metadata::Metadata;
 use crate::types::{TYPE_BLOCK, TyId, TypeTable, record_values};
 
 pub const MODULE_BLOCK: u64 = 8;
@@ -51,6 +52,7 @@ pub struct Module {
     pub functions: Vec<Function>,
     /// Module constants, at value IDs `values.len()..`.
     pub constants: ConstantTable,
+    pub metadata: Metadata,
     pub root: Block,
 }
 
@@ -134,6 +136,7 @@ impl Module {
             }
         }
 
+        let metadata = Metadata::parse(&module.children)?;
         let constants = module
             .children
             .iter()
@@ -172,6 +175,7 @@ impl Module {
             values,
             functions,
             constants,
+            metadata,
             root,
         })
     }
