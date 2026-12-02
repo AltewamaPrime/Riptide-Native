@@ -336,3 +336,34 @@ and stopped at `LOCK HELD` before `Start-Process`. The lock is active:
 06:18:01, 305 s CPU), lock content `23016 m2c-fallback`. It is not stale and was not
 removed. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`.
 Rerun the canonical command above when the lock clears.
+
+## 2026-12-02 - Live N0 run 7 (breakpoint context at the graphics assert)
+
+**What.** Run the title once more with the new breakpoint-context VEH, to name the caller
+chain and register state at the `+0x2237178` assert.
+
+**Why.** Run 6 passed the storage factory, named no `MISSING-DSTORAGE` method, and
+asserted at title RVA `0x2237178` in a graphics/feature path
+(`2026-12-02-loader-live-6.md`). The title's own exception handler hides this from the
+unhandled-exception filter. The runner now installs a vectored handler that logs
+`BREAKPOINT rip=… <module>+0x…`, `rsi`, and twelve caller frames before passing the
+exception on unchanged. Run 7 turns "some graphics path" into a named caller chain.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. Continue offline by decoding the function at `0x22370c0`
+and the `[rsi+0xc]` field; do not guess a renderer surface.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-7'
+```
+
+**What it will teach.** The breakpoint RIP, the `rsi` value, and the first title frames
+leading to the assert. If the frames name a known subsystem (renderer, shader, storage),
+that is the next piece; if not, the decoded frames decide the next offline step.
+Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 41 loader tests.

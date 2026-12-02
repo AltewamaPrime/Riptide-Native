@@ -83,6 +83,14 @@ tells us which side we are on:
 Neither branch permits a fabricated file, queue, status array or completion. A fake
 completion would look like progress and poison every later storage result.
 
+## Outcome of run 6
+
+Run 6 (`docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`) took the second branch:
+the factory returned `S_OK`, `SetStagingBufferSize` was accepted, **no storage method was
+named**, and the assert moved to title RVA `0x2237178`. The factory object alone was
+enough at this point. Storage remains a deferred milestone; no file, queue, status array
+or completion exists. The next storage work waits for a run that names a storage method.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

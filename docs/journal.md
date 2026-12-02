@@ -652,3 +652,25 @@ factory object alone was enough and storage stays deferred. Neither branch permi
 fabricated file, queue or completion. Commit `3b6e0d3`.
 
 Tests: `riptide-loader` 41, clippy clean.
+
+## 2026-12-02 - Run 6: factory alone was enough; assert moves to graphics
+
+**Run 6.** Launched through `tools/run-bounded.ps1` with runner
+`sha256=5A877AABF9C258AA910C1DECAB5FBEDE0BDEB810EA4957171C646507B306D210`. The storage
+factory returned `S_OK`, `SetStagingBufferSize` was accepted, and **no `MISSING-DSTORAGE`
+method was named**. The five area queries and `RegisterDeviceCallback` were tolerated.
+The title asserted at a new RVA, `0x2237178`, in a graphics/feature dispatch path: it
+checks `[rsi+0xc] != 0` after a feature-flag call. No missing import or storage call
+precedes it. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`.
+
+**ADR 0010 outcome.** Second branch: the factory object alone was enough at this point.
+Storage stays a deferred milestone; no file, queue, status array or completion exists.
+
+**Instrumentation.** `examples/run.rs` now installs a vectored exception handler for
+`STATUS_BREAKPOINT`. The title's own handler hides these from the unhandled-exception
+filter; the VEH logs `BREAKPOINT rip=… <module>+0x…`, `rsi`, and twelve caller frames
+before passing the exception on unchanged. Run 7 will name the graphics path instead of
+guessing it.
+
+Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps. Tests:
+`riptide-loader` 41, clippy clean. Run 7 requested; not launched.

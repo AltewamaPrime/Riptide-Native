@@ -18,8 +18,57 @@ use anyhow::{Context, Result, bail};
 use riptide_loader::boot::BootResolver;
 use riptide_loader::{UnimplementedPolicy, prepare, win};
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+    RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
 };
+
+const STATUS_BREAKPOINT: i32 = 0x8000_0003_u32 as i32;
+
+/// Logs the first frames and registers at a title breakpoint. The title installs its
+/// own handler, so the unhandled-exception filter never sees these; a vectored handler
+/// runs first, records the context, and passes the exception on unchanged.
+unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i32 {
+    if info.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    let record = unsafe { (*info).ExceptionRecord };
+    if record.is_null() || unsafe { (*record).ExceptionCode } != STATUS_BREAKPOINT {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    let context = unsafe { (*info).ContextRecord };
+    let rip = if context.is_null() {
+        unsafe { (*record).ExceptionAddress as usize }
+    } else {
+        unsafe { (*context).Rip as usize }
+    };
+    eprintln!(
+        "BREAKPOINT rip={rip:#x} {}",
+        riptide_loader::boot::describe(rip)
+    );
+    if !context.is_null() {
+        // Do not dereference: the value is a hint, not a validated pointer.
+        let rsi = unsafe { (*context).Rsi as usize };
+        eprintln!("BREAKPOINT rsi={rsi:#x} check=[rsi+0xc]");
+    }
+    let mut frames = [std::ptr::null_mut(); 12];
+    // SAFETY: twelve frames into our own stack; the array has room.
+    let captured = unsafe {
+        RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    for (index, frame) in frames.iter().take(captured as usize).enumerate() {
+        let address = *frame as usize;
+        eprintln!(
+            "BREAKPOINT frame {index} {address:#x} {}",
+            riptide_loader::boot::describe(address)
+        );
+    }
+    EXCEPTION_CONTINUE_SEARCH
+}
 
 unsafe extern "system" fn entry_fault(info: *const EXCEPTION_POINTERS) -> i32 {
     if !info.is_null() {
@@ -97,8 +146,12 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         modules.push((name.clone(), dll.base(), dll.info().size_of_image as usize));
     }
     riptide_loader::boot::set_modules(modules);
-    // SAFETY: installs a process-wide last-chance filter; it only reads and logs.
-    unsafe { SetUnhandledExceptionFilter(Some(entry_fault)) };
+    // SAFETY: installs process-wide filters; they only read and log. The vectored
+    // handler runs before the title's own and does not change the exception.
+    unsafe {
+        AddVectoredExceptionHandler(1, Some(breakpoint_context));
+        SetUnhandledExceptionFilter(Some(entry_fault));
+    }
     let resolver = BootResolver::new(dlls.clone());
 
     let main_report = main.bind_imports(&resolver, UnimplementedPolicy::Report)?;
