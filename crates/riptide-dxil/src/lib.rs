@@ -8,11 +8,13 @@
 pub mod bitcode;
 pub mod constants;
 pub mod function;
+pub mod metadata;
 pub mod module;
 pub mod types;
 
 pub use bitcode::{Block, Error, Operand, Record, parse};
 pub use constants::{ConstKind, Constant, ConstantTable};
 pub use function::{BasicBlock, FunctionBody, Inst, Op, Term, ValueRef};
+pub use metadata::{MdDef, Metadata};
 pub use module::Module;
 pub use types::{TyId, TypeDef, TypeTable};

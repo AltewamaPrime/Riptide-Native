@@ -155,7 +155,8 @@ Plan: `docs/plans/N3-typed-load-writer.md`.
 5 synthetic tests. The real 24,804-byte blob now decodes to a typed module: 73 types, 21 functions, 17
 module constants, 76 function constants, and `main` as 275 blocks / 3,218
 instructions / 556 calls. The two `xbox.TypedLoad.i32` sites are instructions 56/98
-(value IDs 168/207). Next: `!dx.*` metadata, then the mapping to
+(value IDs 168/207); `!dx.*` metadata also decodes (48 defs, 7 named nodes, version
+1.5, shaderModel cs 6.5, entryPoints with `@main`). Next: map the typed module to
 `riptide-dxil-writer` (`Module::write(&Target)`); the writer needs a switch term and
 an alloca op for this body. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.

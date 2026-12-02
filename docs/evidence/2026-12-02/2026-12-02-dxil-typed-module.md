@@ -78,3 +78,29 @@ current `Term` has no switch and its ops have no alloca, which the console body
 needs; that extension belongs to the integration.
 
 Pre-pass and allow list unchanged; 48 PSOs; 0 draws.
+
+
+## Metadata (2026-12-02)
+
+`METADATA_BLOCK` records decode with LLVM 3.7's codes: `1` string, `2` value
+(type + value ID), `3` node (operands are 1-based, `0` is null), `4` name, `10`
+named node (direct 0-based IDs), `6` kind (no ID). IDs follow record order, which
+is the writer's creation order.
+
+The real module has 48 definitions, 7 named nodes and 18 kinds:
+
+```text
+!xbox.compiler.options = [2]      !dx.resources     = [31]
+!llvm.ident            = [4]      !dx.entryPoints   = [39]
+!dx.version            = [7]      (i32 1, i32 5)
+!dx.valver             = [9]      (i32 1, i32 8)
+!dx.shaderModel        = [12]     ("cs", i32 6, i32 5)
+```
+
+`!dx.entryPoints` holds the function value `@main` (type 2 = pointer to its
+`void ()` function type, value ID 0), the name, a null signature, the resources
+node and the shader-attribute node. `!dx.resources` is the SRV/UAV/CBV/sampler
+quad, with the console's SRV class pointer as an `undef` constant. This is
+exactly the writer's `md_str`/`md_value`/`md_node`/`named_md` surface.
+
+Tests: 21 (three metadata tests). Clippy clean.
