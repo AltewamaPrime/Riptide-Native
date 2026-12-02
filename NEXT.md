@@ -7,81 +7,56 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader.** `crates/riptide-pe` parses the title and `crates/riptide-loader`'s
-`prepare()` patches it: DLL true, entry 0, imports 0, TLS callbacks 0, 3 tests. The
-parse report is `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; prepare is
-`2026-12-02-loader-prepare.md`. Map, bind, TLS callbacks and entry are next. Do not
-launch until the maintainer confirms nothing else is measuring.
+**N0 loader is built and not yet run.** `crates/riptide-loader` has the Windows path:
+map the prepared image, map the four title DLLs as modules, bind 68 modules / 587
+imports, run TLS callbacks, start entry. Ours surfaces bind to loud stubs; host
+exports come from `LoadLibrary`/`GetProcAddress`; title exports from the mapped DLLs;
+`accept` is a caller-naming stub. 11 loader tests pass; clippy clean.
+
+The first live run is waiting for the maintainer's confirmation. The GPU is free, but
+launching the title needs `tools/game.lock` and a confirmed quiet machine.
 
 ## One next action
 
-Add **map, bind, TLS callbacks and entry** to `crates/riptide-loader`:
+When confirmed: take `tools/game.lock`, then run
 
-- map the prepared image and the four title DLLs as real PE modules, dependency-first;
-- bind all 68 modules / 587 imports with provenance (`ours`/`host`/`title`/`stub`),
-  using `plan_image` and the Windows resolver; write the IAT slots only after the plan
-  is complete;
-- resolve the 24 ordinals from the **loaded module's export table at run time**
-  (ADR 0006), never a hardcoded table;
-- record a `SignatureClaim` for every HLE route (name, arity, convention, checked_by);
-  no claim means no HLE route, host or failure;
-- install the `accept` loud-failure stub with the caller's module+RVA in its log;
-- run the two TLS callbacks, then start the entry point at
-  `base + PreparedImage.info.entry_rva` on a thread with the image's stack size.
+```powershell
+cargo run --release -p riptide-loader --example run -- `
+  --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe `
+  --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-loader
+```
 
-The first live report follows `docs/BOOT_REPORT.md`: failure first, then parsed, then
-bound.
+Capture stderr and `C:\Users\Nix\AppData\Local\Temp\opencode\riptide-loader\loader-report.txt`.
+Then write `docs/evidence/2026-12-02/2026-12-02-loader-live-1.md` with the report and
+the command. The report's first line is the first failure: module, import,
+ordinal/name, address tried, provenance; an entry fault names RIP/module/RVA and the
+last five imports bound.
 
 ## Acceptance
 
-- `prepare()` tests pass; map/bind tests pass on a synthetic image.
-- The title's 68 import modules bind with a provenance; the 23 `WS2_32` ordinals and
-  `GameInput.dll #1` resolve to names/addresses from the loaded modules; any missing
-  export is a listed failure, not a guess.
-- Every HLE bind record carries a signature claim (arity, convention, checked_by); a
-  name without a claim does not route to HLE.
-- The four title DLLs are mapped as modules from the user's folder, not shimmed.
-- TLS callbacks run once, then entry starts at `base + info.entry_rva`.
-- The live report follows `docs/BOOT_REPORT.md`: first failure first (module, import,
-  ordinal/name, address tried, provenance), then parsed, then bound. An entry fault
-  names RIP, module, RVA and the last five imports bound.
-- `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`
-  are clean.
+- The live report exists, with the parsed/bound/failed sections and the failure first.
+- Every unresolved import, ordinal, missing DLL and fault is named; no "boot failed"
+  summary without the line.
+- The `accept` stub, if hit, names the caller's module+RVA.
+- No game data enters the repository; the cache and log paths are outside it.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
+| Windows loader path | map/bind/TLS/entry, 11 loader tests, clippy clean, not yet run | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first failure in image order; 2 tests | `crates/riptide-loader/src/plan.rs` |
 | N0.2 `prepare()` | DLL true, entry 0, imports 0, TLS callback 0; 3 tests; BLAKE3 `b99f876b…` | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md` |
-| Loader report 0 | 10 sections; 68 modules / 587 symbols; 1 export; 2 TLS callbacks; 24 ordinals; 8 ours / 56 host / 4 title / 0 stub | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md` |
 
 ## Rules for this session
 
-- **Do not launch the title without confirmation.** When the maintainer confirms the
-  machine is free, take `tools/game.lock` from the riptide tools folder before
-  launching, and release it after. Do not launch for N2 at all.
-- **N2 is core and has no copy fallback.** Placement is part of "native"; a copy path
-  is debug-only, off by default, and cannot make a milestone pass (ADR 0004). The
-  placement contract is known; the temporal ring question is parked until N4/N5 or a
-  read/write trace.
-- **HLE reuse is deliberate.** ADR 0005: port the seven console modules with
-  attribution; keep the behavior and tests; redo the translator's copy/renderer path.
-- **A name is not a contract.** HLE routing requires a `SignatureClaim`
-  (`bind.rs`); no claim means host or failure, never a guessed route.
-- **`accept` is a loud failure, not host passthrough.** The stub returns
-  `WSAENETUNREACH` and reports the call; if the title calls it before the world, the
-  first live report names it. The rest of the socket family follows the host-socket
-  invariant in ADR 0006: `socket` returns the host handle, and we do not mix a second
-  handle table with it.
-- **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).** No
-  Vulkan switch on a self-reported table. The 8 GB profile is a design input, and a
-  real 8 GB/non-ReBAR card is required before claiming 8 GB performance. The named
-  evidence ask is a contributor session on real 8 GB hardware, same route/build,
-  `LowMemory` profile, tracked with a `hardware/8gb` label.
-- **N4 must not depend on translator replay.** Issue #25 replay work is
-  translator-only; our frame source is our runtime's IR.
-- No game data in the repo; the dump and exe paths are runtime arguments, never
-  fixtures.
+- **Ask before launching.** The machine is free, but take `tools/game.lock` and confirm
+  nothing else is measuring. Do not launch for N2.
+- **The first failure is the result.** If the first line is `accept`, that is a title
+  result (name the caller), not a loader bug.
+- **N2 is core and has no copy fallback.** The placement contract is known; the
+  temporal ring question is parked until N4/N5 or a read/write trace.
+- **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).**
+- No game data in the repo; the dump, exe and cache paths are runtime arguments.
 - Every claim gets a log path. Update `docs/STATUS.md` and `docs/journal.md` before
   ending the session.

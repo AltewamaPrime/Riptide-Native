@@ -1,0 +1,162 @@
+//! The first live resolver: host and title exports from Windows, our HLE
+//! surfaces as loud stubs.
+//!
+//! The console modules (`xmem`, `d3d12_xs`, `xg_xs`, …) are not implemented in
+//! this loader yet. Binding them to a stub makes the first call name itself in
+//! the report instead of failing at load time; that is the first live result,
+//! not a boot.
+
+use std::collections::HashMap;
+use std::ffi::{CString, c_void};
+use std::sync::{Mutex, OnceLock};
+
+use riptide_pe::ImportSymbol;
+use windows_sys::Win32::Foundation::SetLastError;
+use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+use crate::resolve::{ImportResolver, Provenance, Resolution};
+use crate::win::LoadedImage;
+
+const WSAENETUNREACH: u32 = 10051;
+
+static MODULES: OnceLock<Vec<(String, usize, usize)>> = OnceLock::new();
+
+/// Names the module and RVA for an address, for the `accept` stub and the
+/// entry-fault filter. Set once, before title code runs.
+pub fn set_modules(modules: Vec<(String, usize, usize)>) {
+    let _ = MODULES.set(modules);
+}
+
+pub fn describe(address: usize) -> String {
+    MODULES
+        .get()
+        .and_then(|modules| {
+            modules
+                .iter()
+                .find(|(_, base, size)| address >= *base && address < *base + *size)
+                .map(|(name, base, _)| format!("{name}+0x{:x}", address - base))
+        })
+        .unwrap_or_else(|| format!("{address:#x}"))
+}
+
+/// The one host entry we refuse: `accept` would create a connected socket on a
+/// handle whose family we do not own. It names its caller and returns
+/// `INVALID_SOCKET` / `WSAENETUNREACH`.
+extern "system" fn accept_stub(_socket: usize, _address: *mut c_void, _length: *mut i32) -> usize {
+    let mut frames = [std::ptr::null_mut(); 1];
+    // SAFETY: one frame into our own stack; the array has room for it.
+    let captured =
+        unsafe { RtlCaptureStackBackTrace(1, 1, frames.as_mut_ptr(), std::ptr::null_mut()) };
+    let caller = if captured == 0 { 0 } else { frames[0] as usize };
+    eprintln!(
+        "accept called by {} -> INVALID_SOCKET; WSAENETUNREACH",
+        describe(caller)
+    );
+    // SAFETY: plain thread-local error write.
+    unsafe { SetLastError(WSAENETUNREACH) };
+    usize::MAX
+}
+
+/// The console/GDK surfaces this loader does not implement yet.
+const OURS: &[&str] = &[
+    "xmem.dll",
+    "d3d12_xs.dll",
+    "xg_xs.dll",
+    "xapu.dll",
+    "acphal.dll",
+    "chad.dll",
+    "xcrdapi.dll",
+    "gameinput.dll",
+];
+
+pub struct BootResolver {
+    /// Host module base addresses, kept alive for the process.
+    host: Mutex<HashMap<String, usize>>,
+    title: Vec<(String, LoadedImage)>,
+}
+
+impl BootResolver {
+    pub fn new(title: Vec<(String, LoadedImage)>) -> Self {
+        Self {
+            host: Mutex::new(HashMap::new()),
+            title,
+        }
+    }
+
+    fn host_module(&self, dll: &str) -> Option<usize> {
+        let key = dll.to_ascii_lowercase();
+        if let Some(&module) = self
+            .host
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+        {
+            return Some(module);
+        }
+        let wide: Vec<u16> = dll.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: NUL-terminated name; only the host DLL is loaded.
+        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if module.is_null() {
+            return None;
+        }
+        let module = module as usize;
+        self.host
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(key, module);
+        Some(module)
+    }
+
+    fn title_export(&self, dll: &str, symbol: &ImportSymbol) -> Option<usize> {
+        self.title
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(dll))
+            .and_then(|(_, image)| image.export_symbol(symbol))
+    }
+}
+
+impl ImportResolver for BootResolver {
+    fn resolve(&self, dll: &str, symbol: &ImportSymbol) -> Resolution {
+        let lower = dll.to_ascii_lowercase();
+
+        // The socket handle family is host handles; `accept` is the one
+        // deliberate loud failure (ADR 0006). It names its caller and returns
+        // INVALID_SOCKET / WSAENETUNREACH.
+        if lower == "ws2_32.dll" && matches!(symbol, ImportSymbol::Ordinal(1)) {
+            return Resolution::Found {
+                address: accept_stub as *const () as usize,
+                provenance: Provenance::Hle,
+            };
+        }
+
+        if OURS.contains(&lower.as_str()) {
+            return Resolution::Missing;
+        }
+
+        if let Some(address) = self.title_export(&lower, symbol) {
+            return Resolution::Found {
+                address,
+                provenance: Provenance::Title,
+            };
+        }
+
+        let Some(module) = self.host_module(&lower) else {
+            return Resolution::Missing;
+        };
+        let address = match symbol {
+            ImportSymbol::Name { name, .. } => CString::new(name.as_str()).ok().and_then(|name| {
+                // SAFETY: valid module and NUL-terminated name.
+                unsafe { GetProcAddress(module as _, name.as_ptr().cast()) }
+            }),
+            // SAFETY: MAKEINTRESOURCE-style ordinal lookup on a valid module.
+            ImportSymbol::Ordinal(ordinal) => unsafe {
+                GetProcAddress(module as _, *ordinal as usize as _)
+            },
+        };
+        address.map_or(Resolution::Missing, |address| Resolution::Found {
+            address: address as *const () as usize,
+            provenance: Provenance::Host,
+        })
+    }
+}

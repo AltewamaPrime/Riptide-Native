@@ -404,3 +404,27 @@ Tests: 2 plan + 5 bind + 3 prepare = 10 loader tests. Actual IAT writes, map, TL
 callbacks and entry are still next.
 
 No title launch.
+
+## 2026-12-02 - Windows loader path built; first live run pending
+
+Ported `victory-loader`'s Windows machinery (`win.rs`, `tls.rs`, `thunks.rs`,
+`resolve.rs`) with attribution in `NOTICE`; replaced its HLE dependency with
+`BootResolver`:
+
+- host imports come from `LoadLibraryW`/`GetProcAddress` (name or ordinal);
+- title imports come from the mapped title DLLs' exports;
+- the eight "ours" surfaces bind to loud stubs (trap on first call), so the first live
+  report names the first unimplemented surface instead of failing at load;
+- `WS2_32!accept` is a caller-naming stub: `RtlCaptureStackBackTrace` gives the caller,
+  `describe` maps it to module+RVA, it returns `INVALID_SOCKET` and sets
+  `WSAENETUNREACH`;
+- a last-chance exception filter logs `ENTRY FAULT rip=... module+0x...` if entry
+  faults before a stub;
+- `examples/run.rs` maps the prepared image and the four title DLLs, binds main and
+  title imports, writes `loader-report.txt`, runs TLS callbacks and entry.
+
+Loader tests are 11 (3 prepare, 5 bind, 2 plan, 1 TLS); workspace tests and clippy
+clean. The title has **not** been launched; the run waits for the maintainer's
+confirmation and `tools/game.lock`. The first live report follows
+`docs/BOOT_REPORT.md`, failure first. If the first line is `accept`, it is a result
+about the title and names the caller, not a loader bug.

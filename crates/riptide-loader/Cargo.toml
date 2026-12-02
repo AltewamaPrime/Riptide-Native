@@ -9,8 +9,16 @@ publish.workspace = true
 
 [dependencies]
 riptide-pe = { path = "../riptide-pe" }
-blake3.workspace = true
+anyhow.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+blake3.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

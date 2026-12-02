@@ -11,9 +11,28 @@
 //! `91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0`; see `NOTICE`.
 
 pub mod bind;
+#[cfg(windows)]
+pub mod boot;
 pub mod plan;
 mod prepare;
+#[cfg(windows)]
+pub mod resolve;
+#[cfg(windows)]
+mod thunks;
+#[cfg(windows)]
+mod tls;
+#[cfg(windows)]
+pub mod win;
 
 pub use bind::{BindRecord, Convention, Provenance, SignatureClaim, Symbol, claim};
 pub use plan::{BindReport, Resolution, Resolver, plan_image, plan_imports};
 pub use prepare::{PrepareError, PreparedImage, prepare};
+#[cfg(windows)]
+pub use thunks::{UnimplementedPolicy, unimplemented_call_count};
+#[cfg(windows)]
+pub use win::{LoadedImage, MissingImport};
+
+/// `DLL_PROCESS_ATTACH`, for TLS callbacks.
+pub const DLL_PROCESS_ATTACH: u32 = 1;
+/// `DLL_PROCESS_DETACH`, for TLS callbacks.
+pub const DLL_PROCESS_DETACH: u32 = 0;
