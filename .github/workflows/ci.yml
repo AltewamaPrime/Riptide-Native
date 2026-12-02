@@ -36,3 +36,24 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the workspace
+        run: cargo check --workspace --locked
+
+      - name: Test host-buildable crates
+        run: cargo test --locked -p riptide-dump -p riptide-mem -p riptide-pe -p riptide-pack -p riptide-render
+
+      - name: Clippy host-buildable crates
+        run: cargo clippy --locked -p riptide-dump -p riptide-mem -p riptide-pe -p riptide-pack -p riptide-render --all-targets -- -D warnings
