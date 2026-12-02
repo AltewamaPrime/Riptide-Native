@@ -169,6 +169,12 @@ const IID_ID3D12_DEVICE11: Guid = Guid {
     data3: 0x44e6,
     data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
 };
+const IID_ID3D12_DEVICE10: Guid = Guid {
+    data1: 0x517f_8718,
+    data2: 0xaa66,
+    data3: 0x49f9,
+    data4: [0xb0, 0x2b, 0xa7, 0xab, 0x89, 0xc0, 0x60, 0x31],
+};
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
@@ -507,6 +513,12 @@ pub mod pc {
         pub const GET_ADAPTER_LUID: usize = 43;
         /// `ID3D12Device3`.
         pub const OPEN_EXISTING_HEAP_FROM_ADDRESS: usize = 48;
+        /// `ID3D12Device8`.
+        pub const CREATE_COMMITTED_RESOURCE_2: usize = 69;
+        /// `ID3D12Device8`.
+        pub const CREATE_PLACED_RESOURCE_1: usize = 70;
+        /// `ID3D12Device10`.
+        pub const CREATE_COMMITTED_RESOURCE_3: usize = 76;
         /// `ID3D12Device13`.
         pub const OPEN_EXISTING_HEAP_FROM_ADDRESS_1: usize = 81;
     }
@@ -3799,6 +3811,19 @@ const _: () = assert!(std::mem::offset_of!(ResourceDesc, height) == 24);
 const _: () = assert!(std::mem::offset_of!(ResourceDesc, layout) == 44);
 const _: () = assert!(std::mem::offset_of!(ResourceDesc, flags) == 48);
 
+/// `D3D12_RESOURCE_DESC1`: the 56-byte description plus the 12-byte sampler
+/// feedback mip region. The console's `create_committed3` description is the
+/// 56-byte form in the translator; the mip region is zero for the back buffers
+/// this path creates, and the translator does not read it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ResourceDesc1 {
+    desc: ResourceDesc,
+    mip_region: [u32; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<ResourceDesc1>() == 72);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResourceClass {
     /// Constants, vertex/index data, sampled textures: no copy is worth the
@@ -3894,6 +3919,22 @@ type HostCreateCommittedResource = unsafe extern "system" fn(
     *const ResourceDesc,
     u32,
     *const c_void,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+/// `ID3D12Device10::CreateCommittedResource3` (PC slot 76). The description is
+/// the 72-byte `D3D12_RESOURCE_DESC1`, and the method carries the initial
+/// barrier layout, the protected session and the castable-format array.
+type HostCreateCommittedResource3 = unsafe extern "system" fn(
+    *mut c_void,
+    *const HeapProperties,
+    u32,
+    *const ResourceDesc1,
+    u32,
+    *const c_void,
+    *mut c_void,
+    u32,
+    *const u32,
     *const Guid,
     *mut *mut c_void,
 ) -> i32;
@@ -4355,6 +4396,150 @@ fn create_gpu_local_resource(
         DEBUG_COPIES.load(Ordering::Relaxed)
     );
     finish_resource(this, address, *requested, host_resource, gpu_address, out)
+}
+
+static COMMITTED3_FALLBACKS: AtomicU64 = AtomicU64::new(0);
+
+/// Console device slot 127 (`+0x3f8`): `CreateCommittedResource3`.
+///
+/// The translator's `resource::create_committed3` is a **committed** allocation,
+/// not a placed one: the first argument after `this` is a heap description, not
+/// a title address, and it forwards to `create_committed` with the initial
+/// layout forced to COMMON. The console ABI is
+/// `(this, heap, heap_flags, desc, layout, clear, protected, castable_count,
+/// castable, iid, out)`.
+///
+/// The PC method is `ID3D12Device10::CreateCommittedResource3` (slot 76), with a
+/// 72-byte `D3D12_RESOURCE_DESC1`, the initial barrier layout, the protected
+/// session and the castable-format array. The host is QI'd for `ID3D12Device10`
+/// first; if it is absent, the call falls back to `CreateCommittedResource`
+/// (slot 27) in COMMON, counted and named.
+extern "system" fn create_committed_resource3(
+    this: *mut DeviceObject,
+    heap: *const HeapProperties,
+    heap_flags: u32,
+    desc: *const ResourceDesc,
+    layout: u32,
+    clear: *const c_void,
+    protected: *mut c_void,
+    castable_count: u32,
+    castable: *const u32,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || heap.is_null() || desc.is_null() || iid.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateCommittedResource3");
+        return E_NOTIMPL;
+    }
+    // SAFETY: checked non-null; the console description is copied out.
+    let requested = unsafe { *desc };
+    let host_desc = host_resource_desc(&requested);
+    // The console `create_committed3` description is the 56-byte form in the
+    // translator; its mip region is not read. The host form is 72 bytes.
+    let desc1 = ResourceDesc1 {
+        desc: host_desc,
+        mip_region: [0, 0, 0],
+    };
+    let caller = crate::thunks::caller();
+    let query =
+        unsafe { host_method::<HostQueryInterface>(device.host, pc::device::QUERY_INTERFACE) };
+    let mut device10: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device, the Device10 IID and our out pointer.
+    let qi = unsafe { query(device.host, &IID_ID3D12_DEVICE10, &mut device10) };
+    let used_device10 = qi >= 0 && !device10.is_null();
+    let mut host_resource: *mut c_void = std::ptr::null_mut();
+    let hr = if used_device10 {
+        let create = unsafe {
+            host_method::<HostCreateCommittedResource3>(
+                device10,
+                pc::device::CREATE_COMMITTED_RESOURCE_3,
+            )
+        };
+        // SAFETY: the Device10 host interface, the console's heap, description
+        // and arguments; the host writes the resource pointer.
+        let hr = unsafe {
+            create(
+                device10,
+                heap,
+                heap_flags,
+                &desc1,
+                layout,
+                clear,
+                protected,
+                castable_count,
+                castable,
+                iid,
+                &mut host_resource,
+            )
+        };
+        unsafe { host_release(device10) };
+        hr
+    } else {
+        let fallbacks = COMMITTED3_FALLBACKS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "D3D12-RESOURCE CreateCommittedResource3 fallback=CreateCommittedResource count={fallbacks} qi={qi:#x} from={}",
+            crate::boot::describe(caller)
+        );
+        let create = unsafe {
+            host_method::<HostCreateCommittedResource>(
+                device.host,
+                pc::device::CREATE_COMMITTED_RESOURCE,
+            )
+        };
+        // SAFETY: the host device, the console heap and description, COMMON, the
+        // clear value, the title IID and a local host-resource out pointer.
+        unsafe {
+            create(
+                device.host,
+                heap,
+                heap_flags,
+                &host_desc,
+                legacy_state(layout),
+                clear,
+                iid,
+                &mut host_resource,
+            )
+        }
+    };
+    if hr < 0 || host_resource.is_null() {
+        eprintln!(
+            "D3D12-RESOURCE CreateCommittedResource3 host create failed hr={hr:#x} host={host_resource:p} from={}",
+            crate::boot::describe(caller)
+        );
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(host_resource, pc::resource::GET_GPU_VIRTUAL_ADDRESS)
+    };
+    // SAFETY: a host resource.
+    let gpu_address = unsafe { gpu(host_resource) };
+    eprintln!(
+        "D3D12-RESOURCE CreateCommittedResource3 device10={used_device10} heap_flags={heap_flags:#x} layout={layout:#x} castable={castable_count} dim={} width={} height={} format={} flags={:#x} host={host_resource:p} gpu={gpu_address:#x} hr={hr:#x} from={}",
+        requested.dimension,
+        requested.width,
+        requested.height,
+        requested.format,
+        requested.flags,
+        crate::boot::describe(caller)
+    );
+    record_call(
+        "Device.CreateCommittedResource3",
+        S_OK as i64,
+        format!(
+            "heap_flags={heap_flags:#x} layout={layout:#x} castable={castable_count} host={host_resource:p}"
+        ),
+    );
+    // The title receives a console resource object, not the raw host pointer:
+    // its later view calls pass this pointer to our device, which reads the
+    // wrapper's `host` field. A committed resource has no title address.
+    finish_resource(this, 0, requested, host_resource, gpu_address, out)
 }
 
 /// Device method `CreatePlacedResourceX` (slot 133): a real GPU-local committed
@@ -4896,6 +5081,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[79] = schedule_frame_event as *const () as usize;
         table[80] = wait_frame_event as *const () as usize;
         table[81] = get_frame_statistics as *const () as usize;
+        table[127] = create_committed_resource3 as *const () as usize;
         table[133] = create_placed_resource_x as *const () as usize;
         static DUMPED: std::sync::Once = std::sync::Once::new();
         DUMPED.call_once(|| {
@@ -5660,6 +5846,321 @@ mod tests {
             .remove(&(allocator as usize));
         // SAFETY: the registry no longer holds it and nothing else does.
         unsafe { drop(Box::from_raw(allocator)) };
+    }
+
+    #[test]
+    fn console_slot_127_calls_create_committed_resource3_in_order() {
+        // The named PC slot and the console mapping are pinned.
+        assert_eq!(pc::device::CREATE_COMMITTED_RESOURCE, 27);
+        assert_eq!(pc::device::CREATE_COMMITTED_RESOURCE_3, 76);
+        assert_eq!(
+            device_vtable().0[127],
+            create_committed_resource3 as *const () as usize
+        );
+
+        static FAKE3: Mutex<[usize; 11]> = Mutex::new([0; 11]);
+        static FAKE3_DESC: Mutex<[usize; 8]> = Mutex::new([0; 8]);
+        static QI_OK: AtomicU64 = AtomicU64::new(0);
+        static FAKE_RESOURCE: AtomicU64 = AtomicU64::new(0);
+
+        #[repr(C)]
+        struct FakeResource {
+            vtable: *const usize,
+            storage: [usize; 16],
+        }
+        extern "system" fn fake_release(_this: *mut c_void) -> u32 {
+            1
+        }
+        extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            0xfeed
+        }
+        extern "system" fn fake_qi(
+            this: *mut c_void,
+            iid: *const [u8; 16],
+            out: *mut *mut c_void,
+        ) -> i32 {
+            let expected = unsafe {
+                std::slice::from_raw_parts(
+                    &IID_ID3D12_DEVICE10 as *const Guid as *const u8,
+                    std::mem::size_of::<Guid>(),
+                )
+            };
+            // SAFETY: the host query passes a 16-byte IID.
+            let given = unsafe { std::slice::from_raw_parts(iid as *const u8, 16) };
+            QI_OK.store(u64::from(given == expected), Ordering::Relaxed);
+            // SAFETY: checked non-null in the caller.
+            unsafe { out.write(this) };
+            S_OK
+        }
+        extern "system" fn fake_create3(
+            this: *mut c_void,
+            heap: *const HeapProperties,
+            heap_flags: u32,
+            desc: *const ResourceDesc1,
+            layout: u32,
+            clear: *const c_void,
+            protected: *mut c_void,
+            castable_count: u32,
+            castable: *const u32,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32 {
+            // SAFETY: the test passes a full description.
+            let desc = unsafe { &*desc };
+            *FAKE3.lock().unwrap_or_else(|error| error.into_inner()) = [
+                this as usize,
+                heap as usize,
+                heap_flags as usize,
+                desc as *const ResourceDesc1 as usize,
+                layout as usize,
+                clear as usize,
+                protected as usize,
+                castable_count as usize,
+                castable as usize,
+                iid as usize,
+                out as usize,
+            ];
+            *FAKE3_DESC.lock().unwrap_or_else(|error| error.into_inner()) = [
+                desc.desc.dimension as usize,
+                desc.desc.width as usize,
+                desc.desc.height as usize,
+                desc.desc.format as usize,
+                desc.desc.flags as usize,
+                desc.mip_region[0] as usize,
+                desc.mip_region[1] as usize,
+                desc.mip_region[2] as usize,
+            ];
+            // SAFETY: checked non-null in the caller.
+            unsafe { out.write(FAKE_RESOURCE.load(Ordering::Relaxed) as usize as *mut c_void) };
+            S_OK
+        }
+
+        #[repr(C)]
+        struct FakeHost {
+            vtable: *const usize,
+            storage: [usize; 96],
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 96],
+        });
+        host.storage[pc::object::RELEASE] = fake_release as *const () as usize;
+        host.storage[pc::device::QUERY_INTERFACE] = fake_qi as *const () as usize;
+        host.storage[pc::device::CREATE_COMMITTED_RESOURCE_3] = fake_create3 as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let heap = HeapProperties {
+            heap_type: 1,
+            ..HeapProperties::default()
+        };
+        let desc = ResourceDesc {
+            dimension: 3,
+            width: 1920,
+            height: 1080,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 0,
+            sample_count: 1,
+            layout: 0,
+            flags: 0x8,
+            ..ResourceDesc::default()
+        };
+        let iid = IID_ID3D12_RESOURCE;
+        let mut resource = Box::new(FakeResource {
+            vtable: std::ptr::null(),
+            storage: [0; 16],
+        });
+        resource.storage[pc::resource::GET_GPU_VIRTUAL_ADDRESS] =
+            fake_gpu_address as *const () as usize;
+        resource.vtable = resource.storage.as_ptr();
+        FAKE_RESOURCE.store(
+            &*resource as *const FakeResource as usize as u64,
+            Ordering::Relaxed,
+        );
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let hr = create_committed_resource3(
+            &mut device,
+            &heap,
+            8,
+            &desc,
+            2,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            &iid,
+            &mut out,
+        );
+        assert_eq!(hr, S_OK);
+        assert_eq!(QI_OK.load(Ordering::Relaxed), 1);
+        let call = *FAKE3.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(call[0], &*host as *const FakeHost as usize);
+        assert_eq!(call[1], &heap as *const HeapProperties as usize);
+        assert_eq!(call[2], 8);
+        assert_eq!(call[4], 2);
+        assert_eq!(call[7], 0);
+        assert_eq!(call[9], &iid as *const Guid as usize);
+        let wrapper = out as *mut ResourceObject;
+        assert!(!wrapper.is_null());
+        // SAFETY: the wrapper is the console object `finish_resource` made.
+        unsafe {
+            assert_eq!(
+                (*wrapper).host,
+                &*resource as *const FakeResource as *mut c_void
+            );
+            assert_eq!((*wrapper).gpu_address, 0xfeed);
+            assert_eq!((*wrapper).vtable, resource_vtable().0.as_ptr());
+            unregister_resource(wrapper);
+            drop(Box::from_raw(wrapper));
+        }
+        let shape = *FAKE3_DESC.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(shape[0], 3);
+        assert_eq!(shape[1], 1920);
+        assert_eq!(shape[2], 1080);
+        assert_eq!(shape[4], 0x8);
+        assert_eq!(&shape[5..], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn console_slot_127_falls_back_to_committed_resource_in_common() {
+        static FALLBACK: Mutex<[usize; 8]> = Mutex::new([0; 8]);
+        static FALLBACK_RESOURCE: AtomicU64 = AtomicU64::new(0);
+
+        #[repr(C)]
+        struct FakeResource {
+            vtable: *const usize,
+            storage: [usize; 16],
+        }
+        extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            0xbeef
+        }
+        extern "system" fn fake_absent(
+            _this: *mut c_void,
+            _iid: *const [u8; 16],
+            out: *mut *mut c_void,
+        ) -> i32 {
+            // SAFETY: the caller passes an out pointer.
+            unsafe { out.write(std::ptr::null_mut()) };
+            E_NOINTERFACE
+        }
+        extern "system" fn fake_create(
+            this: *mut c_void,
+            heap: *const HeapProperties,
+            heap_flags: u32,
+            desc: *const ResourceDesc,
+            state: u32,
+            clear: *const c_void,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32 {
+            *FALLBACK.lock().unwrap_or_else(|error| error.into_inner()) = [
+                this as usize,
+                heap as usize,
+                heap_flags as usize,
+                desc as usize,
+                state as usize,
+                clear as usize,
+                iid as usize,
+                out as usize,
+            ];
+            // SAFETY: checked non-null in the caller.
+            unsafe { out.write(FALLBACK_RESOURCE.load(Ordering::Relaxed) as usize as *mut c_void) };
+            S_OK
+        }
+
+        #[repr(C)]
+        struct FakeHost {
+            vtable: *const usize,
+            storage: [usize; 32],
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 32],
+        });
+        host.storage[pc::device::QUERY_INTERFACE] = fake_absent as *const () as usize;
+        host.storage[pc::device::CREATE_COMMITTED_RESOURCE] = fake_create as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let heap = HeapProperties {
+            heap_type: 1,
+            ..HeapProperties::default()
+        };
+        let desc = ResourceDesc {
+            dimension: 3,
+            width: 1920,
+            height: 1080,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 0,
+            sample_count: 1,
+            layout: 0,
+            flags: 0x8,
+            ..ResourceDesc::default()
+        };
+        let iid = IID_ID3D12_RESOURCE;
+        let mut resource = Box::new(FakeResource {
+            vtable: std::ptr::null(),
+            storage: [0; 16],
+        });
+        resource.storage[pc::resource::GET_GPU_VIRTUAL_ADDRESS] =
+            fake_gpu_address as *const () as usize;
+        resource.vtable = resource.storage.as_ptr();
+        FALLBACK_RESOURCE.store(
+            &*resource as *const FakeResource as usize as u64,
+            Ordering::Relaxed,
+        );
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let before = COMMITTED3_FALLBACKS.load(Ordering::Relaxed);
+        let hr = create_committed_resource3(
+            &mut device,
+            &heap,
+            8,
+            &desc,
+            2,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            &iid,
+            &mut out,
+        );
+        assert_eq!(hr, S_OK);
+        assert!(COMMITTED3_FALLBACKS.load(Ordering::Relaxed) > before);
+        let call = *FALLBACK.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(call[0], device.host as usize);
+        assert_eq!(call[1], &heap as *const HeapProperties as usize);
+        assert_eq!(call[2], 8);
+        assert_eq!(call[4], 0);
+        assert_eq!(call[6], &iid as *const Guid as usize);
+        let wrapper = out as *mut ResourceObject;
+        assert!(!wrapper.is_null());
+        // SAFETY: the wrapper is the console object `finish_resource` made.
+        unsafe {
+            assert_eq!(
+                (*wrapper).host,
+                &*resource as *const FakeResource as *mut c_void
+            );
+            assert_eq!((*wrapper).gpu_address, 0xbeef);
+            assert_eq!((*wrapper).vtable, resource_vtable().0.as_ptr());
+            unregister_resource(wrapper);
+            drop(Box::from_raw(wrapper));
+        }
     }
 
     #[test]

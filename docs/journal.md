@@ -1515,3 +1515,23 @@ The boot now stops at console slot 127 (`+0x3f8`), `CreateCommittedResource3` in
 translator's table: `MISSING-D3D12 Device.Unknown from +0x193e1ba`, breakpoint
 `+0xcc2834`. That is the next method. No bind copy; 0 draws; 0 executed binds; 0
 descriptors copied. Tests 81, clippy clean.
+
+
+## 2026-12-02 - Console slot 127 creates the back buffers; the next wall is a span assert
+
+`CreateCommittedResource3` is console slot 127 and the translator's `create_committed3`
+is a plain committed allocation (heap, no title address), ABI
+`(this, heap, heap_flags, desc, layout, clear, protected, castable_count, castable, iid,
+out)`. The host is QI'd for `ID3D12Device10` and called at PC slot 76 with the 72-byte
+`D3D12_RESOURCE_DESC1`; no fallback was needed. Two 3840x2160 back buffers are created
+(heap_flags 8, layout 3, format 28, flags 0x300005).
+
+Run 66 showed the wrapper gap: the host pointer was handed out raw and the title's view
+calls rejected it (`vtable=0x7ff90ffa89d0` vs our resource vtable). Run 67 wraps it with
+`finish_resource`: the SRV/RTV/UAV views are accepted and the first back-buffer SRV is
+byte-equal to a direct host call (ADR 0020). The placed SRV/UAV equality still passes.
+
+The boot stops at `+0x247af2d`: `0x247ad10` sets a 64/82 MiB range at `[rsp+0x70..0x78]`,
+calls `0x5c8f990`, and asserts `span + [rip+0x516c0cb] <= 0x1fffff`. No D3D12 call before
+it is missing. Next is to name the range and the global. Tests 83, clippy clean. No bind
+copy; 0 draws; 0 executed binds; 0 descriptors copied.

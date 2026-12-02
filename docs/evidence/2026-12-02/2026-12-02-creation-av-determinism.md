@@ -462,3 +462,79 @@ BREAKPOINT rip=... game_scarlett_master.exe+0xcc2834
 assert. That is the next method to implement; the PC host slot is Device10 slot 76, not
 the console slot, and the ABI must be read from the translator's `create_committed3`
 before the call.
+
+## Console slot 127: `CreateCommittedResource3` (runs 66-67)
+
+The translator's `resource::create_committed3` is a **committed** allocation, not a
+placed one. Its first argument after `this` is `D3D12_HEAP_PROPERTIES`, not a title
+address; it forwards to `create_committed` with COMMON because the translator does not
+track barrier layouts. The console ABI is:
+
+```text
+(this, heap, heap_flags, desc, layout, clear, protected,
+ castable_count, castable, iid, out) -> HRESULT
+```
+
+The PC method is `ID3D12Device10::CreateCommittedResource3`, slot 76. The host is QI'd
+for `IID_ID3D12Device10` (`517f8718-aa66-49f9-b02b-a7ab89c06031`) first. If it is absent,
+the call falls back to `CreateCommittedResource` (slot 27) with COMMON, counted as
+`COMMITTED3_FALLBACKS` and named in the log. Run 67 had **no fallback line**, and both
+calls returned `hr=0`; the Device10 QI succeeded.
+
+The `desc` is the console 56-byte form; the host needs `D3D12_RESOURCE_DESC1` (72 bytes),
+so the HLE appends a zero `D3D12_MIP_REGION` (the translator does not read the console
+mip region either). The two back buffers are:
+
+```text
+D3D12-RESOURCE CreateCommittedResource3 heap_flags=0x8 layout=0x3 castable=0
+dim=3 width=3840 height=2160 format=28 flags=0x300005 host=... gpu=0x0 hr=0x0
+from=game_scarlett_master.exe+0x193e1ba
+```
+
+Run 66 exposed a second contract: the host writes a raw `ID3D12Resource` into the title's
+`out`, and the title then passes that pointer to our device view methods. Our view code
+expects a console `ResourceObject`, so it rejected the raw pointer:
+
+```text
+D3D12-VIEW Device.CreateShaderResourceView reject resource=... vtable=0x7ff90ffa89d0
+expected=0x7ff664319390 host=0x2a795023
+```
+
+Run 67 wraps the host resource with `finish_resource` (the same console object
+`CreatePlacedResourceX` hands out): the views are accepted and their descriptors pass the
+equality check:
+
+```text
+DESC-EQUALITY label=Device.CreateShaderResourceView placed=true equal=true
+shadow=0000e01c00000000200007001a0b0830ff0e42116f0800000000000300000000
+direct=0000e01c00000000200007001a0b0830ff0e42116f0800000000000300000000
+```
+
+The two back buffers get an SRV, an RTV and a UAV each; all are created. The placed SRV
+and UAV equality checks still pass.
+
+## Next stop: the span assert at `0x247af2d`
+
+After the second back buffer's views, run 67 stops at:
+
+```text
+BREAKPOINT rip=... game_scarlett_master.exe+0x247af2d
+```
+
+Function `0x247ad10` (called from `0x247942b` in the initialiser) ends with:
+
+```text
+0x247af14: mov rax, [rsp + 0x78]
+0x247af19: sub rax, [rsp + 0x70]
+0x247af1e: add rax, [rip + 0x516c0cb]
+0x247af25: cmp rax, 0x1fffff
+0x247af2b: jbe 0x247af2e
+0x247af2d: int3
+```
+
+Earlier in the function it sets `[rsp+0x70]=0` and `[rsp+0x78]=0x4000000` or `0x5200000`
+(64 or 82 MiB) and calls `0x5c8f990` with that range. The assert is a title-side span
+check (`span + global <= 2 MiB`), not a D3D12 call: the HLE log has no missing method or
+failed D3D12 call after the second back buffer. The next step is to name the range and
+the global, then decide whether the HLE reservation/mapping is wrong. No resource or
+descriptor change is justified from the current evidence.
