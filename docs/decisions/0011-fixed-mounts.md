@@ -81,6 +81,16 @@ that unmounts on normal return; and `tools/run-bounded.ps1` removes both letters
 `finally`, because a title that calls `ExitProcess` bypasses the guard. The leftover
 mappings were removed and `subst` is empty after the test run.
 
+## Run 10: the root is correct; the crash path is not the game path
+
+Run 10 (`docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`) logged
+`GetFileAttributesW("G:\\appdata0.rpf")` succeeding and then `DStorage OpenFile` failing.
+`G:` is the right root; the mount layer worked. `D:\LocalDumps` is the crash-reporting
+fallback: after the assert the title writes a minidump to `T:\...dmp`, and the
+`D:\LocalDumps` literal sits with `upload_file_minidump` / `ForceUseLocalServices` in
+`.rdata`. It is not written by the loader and not a game-data root. No directory was
+created.
+
 ## Evidence
 
 - `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and

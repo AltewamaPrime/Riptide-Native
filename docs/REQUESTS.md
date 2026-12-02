@@ -461,3 +461,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 first use of each path, whether any call names `D:\LocalDumps`, and whether the fixed
 G:/T: mapping is gone after the process (`subst` empty). Baseline: `30 HLE / 463 host /
 72 title / 22 missing`, 22 traps, 45 loader tests.
+
+## 2026-12-02 - Live N0 run 11 (after a real DStorage OpenFile)
+
+**What.** Run the title once more now that `DStorageGetFactory` slot 4 (`OpenFile`)
+opens a real host file and returns a real file object.
+
+**Why.** Run 10 showed `GetFileAttributesW("G:\\appdata0.rpf")` succeeding and
+`OpenFile` failing (`2026-12-02-loader-live-10.md`). The root is correct; storage is the
+blocker. `OpenFile` now owns the handle, has real `IUnknown`/`Release`, and names the
+remaining file methods. Run 11 names the next storage surface (`File.GetFileInfo`,
+`CreateQueue`, …) or moves the assert.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the DStorage file/queue interfaces
+and BCPack decompression. Do not create `D:\LocalDumps`, write `+0xc`, or fake a queue,
+read or completion.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-11'
+```
+
+**What it will teach.** Whether `OpenFile` succeeds far enough to reach
+`File.GetFileInfo`/`CreateQueue`; the next `MISSING-DSTORAGE` method and its caller, or a
+new assert. Baseline: `30 HLE / 463 host / 72 title / 22 missing`, 22 traps, 46 loader
+tests. No `D:\LocalDumps` creation, no `+0xc`.

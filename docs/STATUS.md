@@ -33,7 +33,7 @@ Last updated: 2026-12-02.
 | ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules; named 8 GB hardware evidence requirement |
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
-| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-9 |
+| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-10 |
 | Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; first run 1 HLE / 476 host / 72 title / 38 missing; TLS index 2, 53,246 loads patched |
 | `xmem` HLE layer over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; 13 exports, claims in `src/bind.rs`; `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
 | Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-missing-classification.md`; 23 HLE / 470 host / 72 title / **22 missing**; all title DLLs at 0 missing; first missing `d3d12_xs.dll!D3D12XboxCreateDevice` |
@@ -65,7 +65,9 @@ Last updated: 2026-12-02.
 | Live entry run 9 | `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md`; path recovered: `appdata0.rpf` under `D:\LocalDumps`; G:/T: mounts do not populate the cache; sixth QAPI pair `b884675d` |
 | Mount cleanup fix | `src/mounts.rs` removal now uses `DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH`; `Mounts` drop guard; launcher removes G:/T: in `finally`; `subst` empty after tests |
 | Path-API logging | `src/hle/files.rs`; `CreateFileW`, `GetFileAttributesW/ExW`, `FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW`, `MoveFileExW` log the first path per API with caller and forward to host; bind-only 30 HLE / 463 host |
-| Live entry run 10 request | `docs/REQUESTS.md`; not launched |
+| Live entry run 10 | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; `GetFileAttributesW("G:\\appdata0.rpf")` succeeds; `OpenFile` fails; `D:\LocalDumps` is the crash fallback; `subst` empty after run |
+| `DStorage OpenFile` implementation | `src/hle/dstorage.rs`; real host file object, real `IUnknown`/`Release`, named file-method failures; no queue/read faked |
+| Live entry run 11 request | `docs/REQUESTS.md`; not launched |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -74,7 +76,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran nine times; runtime/input/storage objects, G:/T: mounts and path-API logging implemented; bind-only is 30 HLE / 463 host / 72 title / 22 missing; run 9 found `appdata0.rpf` under `D:\LocalDumps`; run 10 requested | `2026-12-02-loader-live-9.md`; `src/hle/files.rs`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran ten times; G:/T: mounts, path logging and DStorage OpenFile implemented; bind-only is 30 HLE / 463 host / 72 title / 22 missing; run 10 shows `G:\appdata0.rpf` resolves and OpenFile is the blocker | `2026-12-02-loader-live-10.md`; ADR 0010; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
@@ -110,7 +112,7 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | HLE signature claims | 42 claims (13 xmem + 2 d3d12_xs + 8 kernel loader + 6 xgameruntime + GameInputCreate + DStorageGetFactory + 7 file-path + bind/connect/sendto/gethostbyname) | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
-| Loader tests | 45 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4 d3d12_xs, 3 kernel, 4 xgameruntime, 5 gameinput, 6 dstorage, 2 mounts, 1 files) | `cargo test -p riptide-loader` |
+| Loader tests | 46 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4 d3d12_xs, 3 kernel, 4 xgameruntime, 5 gameinput, 7 dstorage, 2 mounts, 1 files) | `cargo test -p riptide-loader` |
 | Bind-only main (after xmem, virtual-memory config, kernel loader, input/storage objects, path logging) | 30 HLE / 463 host / 72 title / 22 missing | `2026-12-02-missing-classification.md` |
 | Bind-only title DLLs | all 0 missing; XboxBvhBuilder 1 HLE / 56 host; Bink 2 HLE / 58 host | same |
 | TLS redirect | index 2, 53,246 loads patched | `2026-12-02-loader-bind-only.md` |

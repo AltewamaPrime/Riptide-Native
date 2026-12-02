@@ -813,3 +813,25 @@ next to `upload_file_minidump` and `ForceUseLocalServices`.
 
 Run 10 requested to see the actual path API calls; not launched. No `D:\LocalDumps`
 directory, no `+0xc` write.
+
+## 2026-12-02 - Run 10: the root is right; OpenFile is the blocker
+
+**Path log.** `TITLE-PATH GetFileAttributesW "G:\\appdata0.rpf" from +0x28c8bfe`
+succeeded, then `MISSING-DSTORAGE OpenFile` from `+0x28c8c21` failed. The mounts work;
+the package file is at the right root. `D:\LocalDumps` is the crash-reporting fallback:
+after the assert the title writes `T:\<guid>.dmp`, and the literal sits with
+`upload_file_minidump` / `ForceUseLocalServices` in `.rdata`. It is not a game-data root
+and was not created.
+
+**No storage API in the 22.** The missing imports are `d3d12_xs`, `chad`, `xg_xs`,
+`xapu`, `AcpHal`; the title imports only `GetModuleFileNameA/W` from root-getting APIs.
+The configs contain no `LocalDumps`. The root was never the bug.
+
+**OpenFile.** `DStorageGetFactory` slot 4 now opens the host file for reading and
+returns a real file object: real `IUnknown`, `Release` closes the handle, and the file
+methods are named failures. No queue, read or decompression is faked. A test opens a
+real temp file and checks AddRef/Release.
+
+**Mounts.** The launcher's `finally` cleaned G:/T: after the run; `subst` is empty.
+Tests: 46, clippy clean. Run 11 requested; not launched. No `D:\LocalDumps` directory,
+no `+0xc` write.

@@ -129,6 +129,15 @@ that lookup is `appdata0.rpf` under `D:\LocalDumps` (ADR 0011). The six-pair tab
 kept in the run-9 evidence as the map for the runtime-area layer; no area is implemented
 on speculation.
 
+## Run 10: OpenFile implemented; queues/reads still missing
+
+Live run 10 (`docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`) showed
+`GetFileAttributesW("G:\\appdata0.rpf")` succeeding and `OpenFile` failing. The path is
+correct; storage was the blocker. Factory slot 4 now opens the host file for reading and
+returns a real file object: `IUnknown` is real, `Release` closes the handle, and the
+remaining file methods are named failures. No queue, read or decompression is
+implemented or faked. `CreateQueue`/`File.GetFileInfo` are the next named surfaces.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

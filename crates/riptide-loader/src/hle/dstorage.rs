@@ -14,6 +14,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, OPEN_EXISTING};
+
 use super::{HleExport, HleModule};
 
 pub const S_OK: i32 = 0;
@@ -146,7 +149,6 @@ missing_method!(
     "CreateQueue (legacy slot 3)",
     MISSING_HRESULT
 );
-missing_method!(open_file, "OpenFile", MISSING_HRESULT);
 missing_method!(create_status_array, "CreateStatusArray", MISSING_HRESULT);
 missing_method!(set_cpu_affinity, "SetCpuAffinity", MISSING_HRESULT);
 missing_method!(set_debug_flags, "SetDebugFlags", MISSING_HRESULT);
@@ -157,6 +159,161 @@ missing_method!(missing_twelve, "Slot12", MISSING_HRESULT);
 missing_method!(missing_thirteen, "Slot13", MISSING_HRESULT);
 missing_method!(missing_fourteen, "Slot14", MISSING_HRESULT);
 missing_method!(missing_fifteen, "Slot15", MISSING_HRESULT);
+
+/// One opened file. The handle is real; the vtable is IUnknown plus named failures
+/// until a queue/read method is implemented.
+struct FileObject {
+    /// The object's first word; the title reads it, Rust does not.
+    #[allow(dead_code)]
+    vtable: *const usize,
+    handle: HANDLE,
+    refs: AtomicU32,
+}
+
+// SAFETY: the handle is process-wide; the object has no interior mutability besides
+// the reference count.
+unsafe impl Send for FileObject {}
+// SAFETY: as above.
+unsafe impl Sync for FileObject {}
+
+struct FileVTable([usize; 8]);
+// SAFETY: function addresses only.
+unsafe impl Sync for FileVTable {}
+static FILE_VTABLE: OnceLock<FileVTable> = OnceLock::new();
+
+extern "system" fn file_query(
+    _this: *const FileObject,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        // SAFETY: checked non-null.
+        let iid = unsafe { *iid };
+        note_missing("File.QueryInterface");
+        tracing::warn!(iid = %iid, "DStorage file QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn file_add_ref(this: *const FileObject) -> u32 {
+    // SAFETY: one of our file objects.
+    unsafe { &*this }.refs.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+extern "system" fn file_release(this: *const FileObject) -> u32 {
+    // SAFETY: one of our file objects.
+    let object = unsafe { &*this };
+    let remaining = object.refs.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+    if remaining == 0 {
+        // SAFETY: the handle came from CreateFileW and is owned by this object.
+        unsafe { CloseHandle(object.handle) };
+    }
+    remaining
+}
+
+macro_rules! missing_file {
+    ($name:ident, $label:literal) => {
+        extern "system" fn $name(
+            _this: *const FileObject,
+            _a: usize,
+            _b: usize,
+            _c: usize,
+            _d: usize,
+            _e: usize,
+            _f: usize,
+        ) -> u64 {
+            note_missing($label);
+            MISSING_HRESULT
+        }
+    };
+}
+
+missing_file!(file_missing_3, "File.GetFileInfo");
+missing_file!(file_missing_4, "File.Read");
+missing_file!(file_missing_5, "File.Close");
+missing_file!(file_missing_6, "File.Slot6");
+missing_file!(file_missing_7, "File.Slot7");
+
+fn file_vtable() -> &'static FileVTable {
+    FILE_VTABLE.get_or_init(|| {
+        FileVTable([
+            file_query as *const () as usize,
+            file_add_ref as *const () as usize,
+            file_release as *const () as usize,
+            file_missing_3 as *const () as usize,
+            file_missing_4 as *const () as usize,
+            file_missing_5 as *const () as usize,
+            file_missing_6 as *const () as usize,
+            file_missing_7 as *const () as usize,
+        ])
+    })
+}
+
+fn wide_text(name: *const u16) -> String {
+    let mut len = 0;
+    // SAFETY: the title passes a NUL-terminated name.
+    while unsafe { *name.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: `len` units before the NUL.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, len) })
+}
+
+fn from_win32(error: &std::io::Error) -> i32 {
+    error.raw_os_error().map_or(E_INVALIDARG, |e| {
+        0x8007_0000u32.wrapping_add(e as u32 & 0xffff) as i32
+    })
+}
+
+/// Factory slot 4: opens a real host file and returns a file object.
+extern "system" fn open_file(
+    _factory: *const Object,
+    path: *const u16,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() || path.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the caller owns the out slot.
+    unsafe { out.write(std::ptr::null_mut()) };
+    let name = wide_text(path);
+    // SAFETY: the title's NUL-terminated path and standard open flags.
+    let handle = unsafe {
+        CreateFileW(
+            path,
+            GENERIC_READ,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let error = std::io::Error::last_os_error();
+        note_missing("OpenFile");
+        tracing::warn!(path = %name, %error, "DStorage OpenFile failed");
+        return from_win32(&error);
+    }
+    let object = Box::leak(Box::new(FileObject {
+        vtable: file_vtable().0.as_ptr(),
+        handle,
+        refs: AtomicU32::new(1),
+    }));
+    tracing::info!(
+        path = %name,
+        iid = ?unsafe { iid.as_ref() }.map(|iid| iid.to_string()),
+        "DStorage OpenFile"
+    );
+    // SAFETY: checked non-null; writes our leaked file object.
+    unsafe { out.write(object as *mut FileObject as *mut c_void) };
+    S_OK
+}
 
 fn vtable() -> &'static VTable {
     VTABLE.get_or_init(|| {
@@ -229,6 +386,7 @@ pub fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::ffi::OsStrExt;
 
     #[test]
     fn the_factory_id_has_the_console_layout() {
@@ -273,6 +431,38 @@ mod tests {
     fn the_staging_size_is_real() {
         assert_eq!(set_staging_buffer_size(std::ptr::null(), 0x0200_0000), S_OK);
         assert_eq!(STAGING_SIZE.load(Ordering::Relaxed), 0x0200_0000);
+    }
+
+    #[test]
+    fn open_file_returns_a_real_file_object() {
+        let path = std::env::temp_dir().join(format!("riptide-open-{}.bin", std::process::id()));
+        std::fs::write(&path, b"data").unwrap();
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut object: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            open_file(
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                &mut object
+            ),
+            S_OK
+        );
+        assert!(!object.is_null());
+        // SAFETY: `open_file` wrote one of our file objects.
+        let file = object as *const FileObject;
+        // SAFETY: the object is ours and alive until released.
+        unsafe {
+            assert_eq!((*file).vtable, file_vtable().0.as_ptr());
+            assert_eq!(file_add_ref(file), 2);
+            assert_eq!(file_release(file), 1);
+            assert_eq!(file_release(file), 0);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
