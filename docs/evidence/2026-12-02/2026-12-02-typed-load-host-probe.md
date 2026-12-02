@@ -529,3 +529,64 @@ set). The recompile slice is justified: an offline, one-time module shaped like
 the DXC reference (host triple, entry point, valver/SM, resources) in DXC-shaped
 parts. New API for the experiments: `lower_target` accepts explicit target
 strings; `examples/lower` reads `RIPTIDE_DXIL_TRIPLE`/`RIPTIDE_DXIL_LAYOUT`.
+
+
+## Reference: a DXC `cs_6_5` module for the exact operation is accepted
+
+HLSL (`stride48-ref.hlsl`): `StructuredBuffer<Elem>` with 48-byte elements,
+`src.Load(id.x, status).a.xy` (two dwords at the element), four 16-bit
+extractions, `CheckAccessFullyMapped(status)`, store to a UAV. Compiled with the
+SDK's DXC:
+
+```text
+stride48-cs_6_5.dxbc  3508 B  parts SFI0 ISG1 OSG1 PSV0 STAT HASH DXIL
+DXIL part             1556 B  24-byte header (50065 185 "DXIL" 105 10 5fc) + wrapper + 1532-byte bitcode
+stride48-cs_6_0.dxbc  3492 B  same shape, header 50060 ... 100
+```
+
+Submitted at call #48:
+
+```text
+SHADER-PROBE lowered=3508 original=38248
+D3D12-PSO compute object=0x15cf916b720 ... -> accepted
+```
+
+**Path probe: 48 real PSOs + 1 stand-in**, never 49 real PSOs. The operation
+(structured stride 48, two dwords, four 16-bit fields, status) and shader model
+6.5 are host-consumable.
+
+### Reference module
+
+```text
+triple dxil-ms-dx   !dx.version 1.5   !dx.valver 1.8   shaderModel cs 6.5
+declarations: main + dx.op.threadId.i32 + dx.op.rawBufferLoad.i32
+              + dx.op.checkAccessFullyMapped.i32 + dx.op.rawBufferStore.i32
+              + dx.op.createHandle
+resources: SRV format 12 stride 48; UAV format 12 stride 16
+entry point: main, null signature, numthreads !{1,1,1}, attrs {null, 4112, 4, ...}
+declarations are exactly what the body uses (6 functions total)
+```
+
+### Diff against our writer emission (A5b / C3c)
+
+```text
+                     DXC reference                 ours
+triple               dxil-ms-dx                    xb2 (dx in C3c; still E_FAIL)
+size                 1532 B                        28024 B
+declarations         6                             20, incl. console xbox.*
+resources            SRV 12/48, UAV 12/16          SRV 12/48, 2 UAV 11/0, CBV 76
+entry-point attrs    {null, 4112, 4, [1,1,1]}      {0, 9437200, 4, [1024,1,1]}
+```
+
+The reference proves the container shape, triple, DXIL version, shader model and
+the raw-buffer operation; the remaining differences are in our module's
+declaration set, resource metadata and entry-point attributes. The next writer
+increment is to make those match the reference (declare only what the body uses,
+reference-shaped resources and entry-point attributes).
+
+### Container invariant (keep in the record)
+
+The DXIL part's program/DXIL header words must match the module: C1-C3 carried a
+6.0/1.0 header with a 6.5/1.5 module and produced `E_INVALIDARG` **before the
+module was compiled**; the same modules with a 6.5/1.5 header (C2c/C3c) reached
+the compiler and returned `E_FAIL`.

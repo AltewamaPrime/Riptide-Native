@@ -171,12 +171,12 @@ unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on ca
 PSO-context check done: the original 38,248-byte container, submitted unchanged to call
 #48, aborts the host's LLVM 7.0.1 reader with "Invalid record". The context and shader
 model match accepted call #1 (cs 6.5, DXIL 1.5, node mask 0, flags 0, same root family),
-so no editor will help. The DXC control passes (path probe: 48 real + 1 stand-in). The C matrix shows the
-E_INVALIDARG variants were a 6.0/1.0 header with a 6.5/1.5 module; with a consistent
-header and minimal DXC-shaped parts both the patched and dx-triple writer modules compile
-and return E_FAIL. The triple alone is not the wall; the module content is. Next: the
-offline one-time recompile shaped like the DXC reference (host triple, entry point,
-valver/SM, resources). Writer port #91
+so no editor will help. The DXC control passes. A DXC-built reference for the exact operation (48-byte-element
+StructuredBuffer, two dwords, four 16-bit fields, status) is also accepted at call #48
+(path probe: 48 real + 1 stand-in). Reference: dxil-ms-dx, DXIL 1.5, cs 6.5, six
+declarations, SRV 12/48 + UAV 12/16, numthreads entry. Next: match our writer emission
+to it (declarations, resources, entry attrs) increment by increment. Container header
+version must match the module, else E_INVALIDARG before compile. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

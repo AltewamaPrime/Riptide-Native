@@ -263,3 +263,16 @@ parts, module-consistent 6.5/1.5 header) give E_FAIL for both the patched module
 dx-triple writer module. So the E_INVALIDARG was the header-version mismatch, and the
 triple alone is not the wall. The module content is; the recompile slice is justified
 with the DXC-shaped target.
+
+
+### DXC reference for the exact operation is accepted (2026-12-02)
+
+An HLSL structured buffer with 48-byte elements, two dwords loaded at the element, four
+16-bit extractions and a status check compiles with DXC to cs_6_5 and is accepted at call
+#48 (path probe: 48 real + 1 stand-in). The reference is 1,532 bytes: triple dxil-ms-dx,
+DXIL 1.5, cs 6.5, six declarations (main, threadId, rawBufferLoad, checkAccessFullyMapped,
+rawBufferStore, createHandle), SRV 12/48 + UAV 12/16, numthreads entry point. Our
+writer emission differs in the declaration set (20 incl. console intrinsics), resource
+metadata and entry-point attributes. Next writer increment: match the reference. Container
+invariant: the DXIL part header's program/DXIL version must match the module, else
+E_INVALIDARG before compilation.

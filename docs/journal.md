@@ -2121,3 +2121,17 @@ E_FAIL for both modules. So the E_INVALIDARG was the header-version mismatch, th
 alone is not the wall, and the module content is. Added lower_target plus
 RIPTIDE_DXIL_TRIPLE/LAYOUT env overrides for the experiments. The recompile slice is
 justified with the DXC-shaped target.
+
+
+## 2026-12-02 - #77: a DXC reference for the exact operation is accepted
+
+Wrote an HLSL structured buffer with 48-byte elements, loaded two dwords at the element,
+extracted four 16-bit fields and checked the status. DXC compiles it to cs_6_5 and the
+3,508-byte container is accepted at call #48 (path probe: 48 real PSOs + 1 stand-in). The
+reference bitcode is 1,532 bytes: dxil-ms-dx, DXIL 1.5, cs 6.5, six declarations (main,
+threadId, rawBufferLoad, checkAccessFullyMapped, rawBufferStore, createHandle), SRV 12/48,
+UAV 12/16, numthreads entry point. Our writer emission still differs: 20 declarations
+including console intrinsics, two UAVs 11/0 plus a CBV 76, and console entry attributes
+{0,9437200,4,[1024,1,1]}. The next writer increment is to match the reference. Recorded
+the container invariant: a DXIL part header with 6.0/1.0 carrying a 6.5/1.5 module
+produces E_INVALIDARG before the module is compiled.
