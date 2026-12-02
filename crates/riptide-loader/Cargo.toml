@@ -14,6 +14,7 @@ test = true
 [dependencies]
 riptide-pe = { path = "../riptide-pe" }
 riptide-mem = { path = "../riptide-mem" }
+riptide-render = { path = "../riptide-render" }
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

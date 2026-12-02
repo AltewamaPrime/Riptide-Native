@@ -191,6 +191,7 @@ dependencies = [
  "riptide-bcpack",
  "riptide-mem",
  "riptide-pe",
+ "riptide-render",
  "thiserror",
  "tracing",
  "tracing-subscriber",

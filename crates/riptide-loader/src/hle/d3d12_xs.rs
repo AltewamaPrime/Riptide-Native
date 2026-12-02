@@ -31,6 +31,10 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 
+use riptide_render::pso::{
+    ComputePipelineDesc, GraphicsPipelineDesc, PipelineDevice, RootSignatureDesc,
+};
+
 use super::{HleExport, HleModule};
 
 pub const S_OK: i32 = 0;
@@ -1262,6 +1266,225 @@ extern "system" fn create_root_signature(
         eprintln!("D3D12-ROOT-SIG object={handle:#x} node_mask={node_mask} bytes={blob_size}");
     }
     hr
+}
+
+/// The console `D3D12_COMPUTE_PIPELINE_STATE_DESC` prefix the title uses. The
+/// console extension list after it is ignored (`victory-gpu/src/pipeline.rs`
+/// `create_compute_x`, 695-708).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConsoleComputeHead {
+    root_signature: usize,
+    cs: usize,
+    cs_len: usize,
+    node_mask: u32,
+    flags: u32,
+}
+
+fn parse_compute_head(bytes: &[u8; 56]) -> ConsoleComputeHead {
+    let word = |at: usize| usize::from_ne_bytes(bytes[at..at + 8].try_into().unwrap());
+    let dword = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
+    ConsoleComputeHead {
+        root_signature: word(0),
+        cs: word(8),
+        cs_len: word(16),
+        node_mask: dword(24),
+        flags: dword(48),
+    }
+}
+
+#[repr(C)]
+struct ComputeShaderBytecode {
+    code: *const c_void,
+    size: usize,
+}
+
+#[repr(C)]
+struct ComputeCachedState {
+    blob: *const c_void,
+    size: usize,
+}
+
+/// `D3D12_COMPUTE_PIPELINE_STATE_DESC`: root signature, CS, node mask, cached
+/// PSO, flags.
+#[repr(C)]
+struct HostComputePipelineDesc {
+    root_signature: *mut c_void,
+    cs: ComputeShaderBytecode,
+    node_mask: u32,
+    cached_pso: ComputeCachedState,
+    flags: u32,
+}
+
+type HostCreateComputePipelineState = unsafe extern "system" fn(
+    *mut c_void,
+    *const HostComputePipelineDesc,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+
+#[derive(Debug)]
+struct PipelineCreateError(i32);
+
+impl std::fmt::Display for PipelineCreateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "host CreateComputePipelineState failed with {:#010x}",
+            self.0 as u32
+        )
+    }
+}
+
+impl std::error::Error for PipelineCreateError {}
+
+/// Bridges the merged `riptide-render` pipeline description to the host device.
+struct HostPipelineDevice {
+    host: *mut c_void,
+    iid: *const Guid,
+}
+
+impl PipelineDevice for HostPipelineDevice {
+    type RootSignature = *mut c_void;
+    type Pipeline = *mut c_void;
+    type Error = PipelineCreateError;
+
+    fn create_root_signature(
+        &mut self,
+        _desc: &RootSignatureDesc<'_>,
+    ) -> Result<Self::RootSignature, Self::Error> {
+        // Slot 62 already carries the title's root signature; this adapter only
+        // creates the compute pipeline.
+        Err(PipelineCreateError(E_NOTIMPL))
+    }
+
+    fn create_graphics_pipeline(
+        &mut self,
+        _desc: &GraphicsPipelineDesc<'_, Self::RootSignature>,
+    ) -> Result<Self::Pipeline, Self::Error> {
+        Err(PipelineCreateError(E_NOTIMPL))
+    }
+
+    fn create_compute_pipeline(
+        &mut self,
+        desc: &ComputePipelineDesc<'_, Self::RootSignature>,
+    ) -> Result<Self::Pipeline, Self::Error> {
+        let host_desc = HostComputePipelineDesc {
+            root_signature: *desc.root_signature,
+            cs: ComputeShaderBytecode {
+                code: desc.cs.as_ptr().cast(),
+                size: desc.cs.len(),
+            },
+            node_mask: desc.node_mask,
+            cached_pso: ComputeCachedState {
+                blob: std::ptr::null(),
+                size: 0,
+            },
+            flags: desc.flags,
+        };
+        let call = unsafe {
+            host_method::<HostCreateComputePipelineState>(
+                self.host,
+                pc::device::CREATE_COMPUTE_PIPELINE_STATE,
+            )
+        };
+        let mut object = std::ptr::null_mut();
+        // SAFETY: the host device is live and the description maps one-to-one.
+        let hr = unsafe { call(self.host, &host_desc, self.iid, &mut object) };
+        if hr < 0 {
+            Err(PipelineCreateError(hr))
+        } else {
+            Ok(object)
+        }
+    }
+}
+
+/// Console slot 62 (`0x1f0`): `CreateComputePipelineStateX`. Decode the PC
+/// compute prefix, ignore the console extension list, and create the host PSO
+/// through the merged builder's `ComputePipelineDesc` contract.
+extern "system" fn create_compute_pipeline_state_x(
+    this: *mut DeviceObject,
+    desc: *const c_void,
+    extensions: u32,
+    extended: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    // SAFETY: the title passes its live device object.
+    let host = unsafe { (*this).host };
+    if host.is_null() || desc.is_null() || out.is_null() {
+        note_missing_hr("Device.CreateComputePipelineStateX", E_NOTIMPL);
+        return E_NOTIMPL;
+    }
+    if !desc_readable(desc as usize, 56) {
+        eprintln!("D3D12-PSO compute desc={desc:p} unreadable -> E_INVALIDARG");
+        return E_INVALIDARG;
+    }
+    let mut bytes = [0u8; 56];
+    // SAFETY: desc_readable checked the 56-byte prefix.
+    unsafe { std::ptr::copy_nonoverlapping(desc as *const u8, bytes.as_mut_ptr(), 56) };
+    let head = parse_compute_head(&bytes);
+    if head.cs == 0 || head.cs_len == 0 || !desc_readable(head.cs, head.cs_len) {
+        eprintln!(
+            "D3D12-PSO compute cs={:#x} len={} unreadable -> E_INVALIDARG",
+            head.cs, head.cs_len
+        );
+        return E_INVALIDARG;
+    }
+    // SAFETY: desc_readable checked the shader bytes.
+    let cs = unsafe { std::slice::from_raw_parts(head.cs as *const u8, head.cs_len) };
+    let magic = if cs.len() >= 4 {
+        format!("{:02x?}", &cs[..4])
+    } else {
+        "short".to_string()
+    };
+    let hash = blake3::hash(cs);
+    let from = crate::eh::module_of(head.cs)
+        .map(|module| module.describe())
+        .unwrap_or_else(|| format!("{:#x}", head.cs));
+    let call = PSO_CALLS.fetch_add(1, Ordering::Relaxed);
+    if call < 64 {
+        eprintln!(
+            "D3D12-PSO compute call #{call} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} node_mask={} flags={:#x}",
+            head.root_signature,
+            head.cs,
+            head.cs_len,
+            &hash.to_hex()[..16],
+            head.node_mask,
+            head.flags
+        );
+    }
+    let root_signature = head.root_signature as *mut c_void;
+    let mut device = HostPipelineDevice { host, iid };
+    let pipeline = ComputePipelineDesc {
+        root_signature: &root_signature,
+        cs,
+        node_mask: head.node_mask,
+        flags: head.flags,
+    };
+    match device.create_compute_pipeline(&pipeline) {
+        Ok(object) => {
+            // SAFETY: the caller's out pointer is non-null and writable.
+            unsafe { *out = object };
+            eprintln!(
+                "D3D12-PSO compute object={object:p} root={:#x} cs={:#x} bytes={} node_mask={} flags={:#x} extensions={extensions} extended={extended:p}",
+                head.root_signature, head.cs, head.cs_len, head.node_mask, head.flags
+            );
+            S_OK
+        }
+        Err(error) => {
+            eprintln!(
+                "D3D12-PSO compute failed hr={:#010x} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} node_mask={} flags={:#x}",
+                error.0 as u32,
+                head.root_signature,
+                head.cs,
+                head.cs_len,
+                &hash.to_hex()[..16],
+                head.node_mask,
+                head.flags
+            );
+            error.0
+        }
+    }
 }
 
 type HostCreateView = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64);
@@ -5812,6 +6035,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
         table[36] = create_fence as *const () as usize;
+        // Console slot 62 (0x1f0): CreateComputePipelineStateX.
+        table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;
         table[CREATE_COMMAND_SIGNATURE_SLOT] = create_command_signature as *const () as usize;
         table[48] = create_command_queue_x as *const () as usize;
@@ -5940,6 +6165,7 @@ pub const CONSOLE_ROOT_SIGNATURE_FLAGS: u32 = 0xff00_0000;
 
 static ROOT_SIG_LOGGED: AtomicUsize = AtomicUsize::new(0);
 static ROOT_SIG_CONSOLE_FLAGS: AtomicUsize = AtomicUsize::new(0);
+static PSO_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 /// The flags the host accepts.
 pub fn mask_root_signature_flags(flags: u32) -> u32 {
@@ -6068,6 +6294,31 @@ mod tests {
         assert_eq!(mask_root_signature_flags(0x0100_0001), 0x0000_0001);
         assert_eq!(mask_root_signature_flags(0xff00_0000), 0);
         assert_eq!(mask_root_signature_flags(0xffff_ffff), 0x00ff_ffff);
+    }
+
+    #[test]
+    fn reads_the_console_compute_head() {
+        let mut bytes = [0u8; 56];
+        bytes[0..8].copy_from_slice(&0x1111_2222_3333_4444usize.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&0x5555_6666_7777_8888usize.to_ne_bytes());
+        bytes[16..24].copy_from_slice(&140usize.to_ne_bytes());
+        bytes[24..28].copy_from_slice(&1u32.to_ne_bytes());
+        bytes[48..52].copy_from_slice(&0x2u32.to_ne_bytes());
+        let head = parse_compute_head(&bytes);
+        assert_eq!(head.root_signature, 0x1111_2222_3333_4444);
+        assert_eq!(head.cs, 0x5555_6666_7777_8888);
+        assert_eq!(head.cs_len, 140);
+        assert_eq!(head.node_mask, 1);
+        assert_eq!(head.flags, 2);
+    }
+
+    #[test]
+    fn the_compute_pipeline_slot_is_62() {
+        let table = device_vtable();
+        assert_eq!(
+            table.0[62],
+            create_compute_pipeline_state_x as *const () as usize
+        );
     }
 
     #[repr(C)]

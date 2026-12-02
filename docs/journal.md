@@ -1817,3 +1817,18 @@ ROOT-SIG version=2 params=3 flags=0x3000000 -> 0x0 and the serializer succeeds. 
 call, Device.CreateRootSignature (console slot 16), now forwards to the host device and
 returns a real object (bytes=140). The next wall is slot 62 create_compute_x (0x1f0),
 the console compute-PSO translation owned by #44; 0 draws throughout.
+
+
+## 2026-12-02 - #63: console compute-PSO slot 62 wired; the 49th shader is the wall
+
+Slot 62 (0x1f0, CreateComputePipelineStateX) now decodes the console compute desc prefix,
+ignores the console extension list (victory-gpu/src/pipeline.rs:695-708), builds
+riptide_render::pso::ComputePipelineDesc, and creates the host PSO through a
+PipelineDevice adapter and ID3D12Device::CreateComputePipelineState. Runs 90 and 92 create
+48 real host PSOs. The 49th call is XboxBvhBuilder+0x2c1b0, a 38,248-byte DXBC container
+(blake3 5e68767498c57eb6) whose DXIL part uses the console XDAT layout (bitcode offset
+0x70, 24,804 bytes of LLVM bitcode). Run 90 returned E_OUTOFMEMORY and run 92 aborted in
+the host LLVM with Invalid record (LLVM7.0.1); no dump. The 48 successes use the same XDAT
+layout, so the container is accepted and the failing bitcode content is the wall. The
+translator's victory-shader documents console-only intrinsics/GFX10 translation. That is
+the next slice; #56 stays blocked on it and on #60. 0 draws; 130 tests; no bind copy.
