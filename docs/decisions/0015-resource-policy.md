@@ -80,11 +80,15 @@ Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) reached slot 13
 the title asserted at `+0x19f4f58`. That is the policy working on its first concrete
 case, not a missing wrapper.
 
-The next backing question is where a write-heavy buffer lives. It cannot be title
-memory. The candidates are a real host GPU-local resource (no copy; the title VA is a
-key and the host GPU address is what views/commands use) when the title only uses it
-from the GPU, or a real host CPU-writable GPU-local resource (GPU_UPLOAD / mapped VRAM)
-when the title writes it on the CPU. The first use (Map/CPU write versus GPU binds)
+The next backing question is where a write-heavy buffer lives. It is answered in
+**ADR 0016**: the buffer is the translator's 174 MB constants/skinning span (the same
+routine at `+0x1e86440`; exactly `0xAE00000` bytes), the title **writes** it on the CPU
+(`port.rs:20-21`: 17 MB a frame in ~600 pieces), and the `0xae00000` traffic line is an
+upload source (`copystat.rs:1426-1435`), not a readback. A pure GPU-local copy without an
+upload would drop those writes; a `GPU_UPLOAD` heap cannot alias the title VA; and
+in-place placement of this span measured 2.5x worse (`riptide-journal.md:355-372`).
+ADR 0016 backs the buffer GPU-local and watches CPU access, so uploads and copy-backs are
+counted and demand-driven. CPU reads of GPU-written pages remain unproven; the watch
 decides. If neither can be established, the named failure stays.
 
 ## Evidence

@@ -1,9 +1,10 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; resource slice implemented, run 19 named a
-  write-heavy 174 MiB buffer, write-heavy backing next
+- Status: entry design, 2026-12-02; resource slice implemented, run 19 identified the
+  first resource as the translator's 174 MB constants/skinning span, write-heavy backing
+  in ADR 0016
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
-- Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014, ADR 0015
+- Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014, ADR 0015, ADR 0016
 
 ## What the title has asked for, in order
 
@@ -330,13 +331,20 @@ RESOURCE-PLACEMENT ... -> E_NOTIMPL
 ```
 
 The policy refused it: no host resource, no copy; the title asserted at `+0x19f4f58`.
-This is the measured case ADR 0015 warned about (the translator's 185 MB in-place heap
-lost 2.5x). The next backing question is where a write-heavy buffer lives: a real host
-GPU-local resource (no copy, title VA as a key) if the title only uses it from the GPU,
-or a real host CPU-writable GPU-local resource (GPU_UPLOAD) if the title maps/writes it
-on the CPU. The first use decides. No silent committed copy either way.
+The buffer is the translator's 174 MB constants/skinning span: the size is exactly
+`0xAE00000`, and the call is inside the routine `port.rs:4-5` identifies at `+0x1e86440`.
+The `copied from 0x...+0xae00000` traffic line is an **upload source**
+(`copystat.rs:186-188`, `:1423-1435`), not a readback: the title writes 17 MB a frame in
+~600 pieces (`port.rs:20-21`). CPU reads of GPU-written bytes are unproven; the
+translator's copy-back is defensive (`riptide-journal.md:222-240`).
 
-No run 20 is requested until that backing is designed and testable.
+ADR 0016 chooses a real GPU-local resource with a watched, counted sync. The write path
+still crosses PCIe (the title writes its VA, not a `Map` pointer, so `GPU_UPLOAD` does not
+remove the copy); the read path copies back only pages the title actually reads. In-place
+placement stays rejected by measurement (`riptide-journal.md:355-372`: fps 18.9 -> 7.6).
+
+No run 20 is requested until ADR 0016 is approved and its slice 1 exists: GPU-local
+creation plus access telemetry. Upload and readback land with `ExecuteCommandLists`.
 
 ## Design inputs
 

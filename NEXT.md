@@ -49,30 +49,42 @@ Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) ran the slot-13
 The first resource is a **174 MiB write-heavy buffer** at VA `0x162f0000`
 (`flags=0x20004`, UAV, format 0, layout 1). The classifier returned `WriteHeavy` and the
 named `RESOURCE-PLACEMENT` failure; no host resource or copy was created, and the title
-asserted at `+0x19f4f58`. That is the read/write policy working on its first concrete
-case.
+asserted at `+0x19f4f58`.
+
+The buffer is the translator's 174 MB constants/skinning span: the size is exactly
+`0xAE00000`, and the call returns inside the routine `port.rs:4-5` identifies at
+`+0x1e86440`. The `copied from 0x...+0xae00000` traffic line is an **upload source**
+(`copystat.rs:186-188`, `:1423-1435`), not a readback; the title writes 17 MB a frame in
+~600 pieces (`port.rs:20-21`). CPU reads of GPU-written bytes are unproven: the
+translator's copy-back is defensive because it has no read hook
+(`riptide-journal.md:222-240`).
 
 Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 72.
 
 ## One next action
 
-**Design and implement the write-heavy backing, then request run 20.** The first buffer
-cannot use title-memory placement. Decide from its first use:
+**Review and approve ADR 0016 (`docs/decisions/0016-write-heavy-backing.md`), then
+implement slice 1 and request run 20.**
 
-1. If the title only uses it from the GPU: a real host **GPU-local** resource
-   (committed/default or placed in a host heap), title VA as a key, host GPU address for
-   views/commands, no copy.
-2. If the title maps or writes it from the CPU: a real host **CPU-writable GPU-local**
-   resource (GPU_UPLOAD / mapped VRAM), with the PCIe write cost recorded; no silent
-   copy.
-3. If neither can be established: the named failure stays. The debug copy switch remains
-   a label only, never evidence.
+ADR 0016 backs write-heavy resources with a real GPU-local resource and watches CPU
+access, so uploads and copy-backs are counted and demand-driven; it does not copy back
+blindly. In-place placement stays rejected by measurement (`riptide-journal.md:355-372`:
+fps 18.9 -> 7.6), and `GPU_UPLOAD` cannot alias the title VA.
 
-After the resource, the expected order is descriptor heap creation or `SetDescriptorHeaps`,
-then the first recording call; read the counters before forwarding it.
+Slice 1 (run 20):
 
-Do not launch run 20 until the write-heavy backing is testable; then request it with
-cache `riptide-live-20` (and `-RealDevice`).
+1. Create the real GPU-local committed resource for the write-heavy class (buffer,
+   174 MiB) and return it with the console description and host GPU address.
+2. Install the page watch over the title range and log/count read and write faults and
+   dirty pages. No upload or readback yet: `ExecuteCommandLists` is not reached, so no
+   GPU work consumes the data.
+3. Read the stream counters and the next call before forwarding it.
+
+Run 20 measures the real access pattern and the next call; it makes no frame claim.
+Upload/readback are slice 2, after execution exists.
+
+Check the lock first; then request run 20 with cache `riptide-live-20` (and
+`-RealDevice`).
 
 ## Acceptance
 
@@ -86,7 +98,7 @@ cache `riptide-live-20` (and `-RealDevice`).
 
 | result | number | evidence |
 |---|---|---|
-| Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`; class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015 |
+| Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`, identified as the translator's constants/skinning span (`0xAE00000`, routine `+0x1e86440`); class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015; ADR 0016 |
 | Live run 18 + first resource | increment size 32 accepted; `CreatePlacedResourceX` (slot 133) named; resource policy written | `docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`; `docs/plans/N3-resource-policy.md` |
 | Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next descriptor increment size | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; ADR 0014 |
 

@@ -1086,16 +1086,41 @@ memory.
 **The policy held.** The call returned the named `RESOURCE-PLACEMENT` failure with the
 VA, description and caller RVA; no host resource, committed copy or debug copy was
 created; the title asserted at `+0x19f4f58`. This is the translator's 185 MB in-place
-lesson made concrete: the first big resource is a UAV destination, not a constants
-buffer.
+lesson made concrete: the first big resource is the constants/skinning span itself, the
+one the translator placed and lost on.
 
-**The next decision.** Where a write-heavy buffer lives: a real host GPU-local resource
-(no copy; title VA as a key, host GPU address for views) if the title only uses it from
-the GPU, or a real host CPU-writable GPU-local resource (GPU_UPLOAD / mapped VRAM) if the
-title maps/writes it on the CPU. The first use decides; if neither is available, the
-named failure stays. No silent copy either way.
+**Cross-reference: this is the translator's 174 MB span.** The size is exactly
+`0xAE00000 = 182,452,224 = 174 MiB`, and the call returns to `+0x1e86853`, inside the
+routine `victory-gpu/src/port.rs:4-5` identifies at `+0x1e86440` as the one that reserves
+the 185 MB graphics heap. `port.rs:15-24` places the title's 174 MB buffer at
+`0x34e10000` (at `+0xB00000` in the 185 MB stretch) - "where its ring of constants lies,
+and what the skinning passes write through one view of all of it". Our VA `0x162f0000`
+fits the same layout (stretch base `0x16240000`).
+
+**What the `0xae00000` traffic line is.** `copystat.rs:186-188` defines `RANGES` "per
+source range"; `copystat.rs:1423-1435` prints `copied from {src:#x}+{len:#x}`. So the
+line is the **upload source**, title memory to the card, not a readback: the title writes
+the span on the CPU (`port.rs:20-21`: 17 MB a frame in ~600 pieces; the line quoted from a
+live translator log, outside this repository, showed ~1.2 MB a frame). Copy-back is the
+separate `COMPARED`/`Shadow::copy_back` stat (`copystat.rs:283-289`, `shadow.rs:4005-4076`),
+87 MB / 23 ms at 9k+ draws (`riptide-journal.md:237-240`).
+
+**CPU reads are the open question.** The translator's GPU-only copyback was rejected
+because its shadow model has no CPU-read hook; "the title reads title memory directly
+through data pointers, and the copy-back *is* the sync" (`:222-240`). That is a defensive
+copy-back, not evidence that this buffer is read. Which buffers the title never reads is
+what the translator "cannot observe" (`:239-240`).
+
+**The next decision is ADR 0016.** The buffer is GPU-local; CPU writes are watched and
+uploaded as dirty pages; CPU reads of GPU-written pages are watched and copied back only
+when observed, counted. In-place placement stays rejected on measurement (`:355-372`:
+copies 96.6 -> 46.6 MB and prepare 37 -> 27 ms, but GPU wait 1-3 -> 87-90 ms, fps 18.9 ->
+7.6). `GPU_UPLOAD` does not remove the copy because the title writes its VA, not a `Map`
+pointer. Slice 1 (run 20) creates the GPU-local resource and watches CPU access; upload
+and readback land with `ExecuteCommandLists`, which the loader has not reached
+(`draws=0 dispatches=0 copies=0`). No frame claim from that run.
 
 The 581-list loading phase, the host increment size 32 and the pacing calls are
 unchanged; the stream counts are still lists=581, calls=591, draws=0, dispatches=0,
-copies=0. Tests: 72, clippy clean. No run 20 until the write-heavy backing is designed
-and testable.
+copies=0. Tests: 72, clippy clean. No run 20 until ADR 0016 is approved and its slice 1
+exists.

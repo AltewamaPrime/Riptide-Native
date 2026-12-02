@@ -1,9 +1,10 @@
 # N3 resource policy
 
-- Status: written before the first GPU-memory resource, 2026-12-02
+- Status: written before the first GPU-memory resource, 2026-12-02; the write-heavy
+  backing is ADR 0016 (proposed)
 - Trigger: live run 18, `CreatePlacedResourceX` (device slot 133)
 - Related: ADR 0003 (ring heap), ADR 0004 (no copy fallback), ADR 0013 (real device),
-  ADR 0015 (this policy's decision)
+  ADR 0015 (this policy's decision), ADR 0016 (write-heavy backing)
 
 ## The first resource
 
@@ -36,17 +37,25 @@ no host resource or copy was created. The title asserted at `+0x19f4f58`. This i
 read/write split working: the largest first resource is exactly the kind that must not
 be placed over system memory.
 
-The next backing question:
+The first use is now known, and it is a CPU write. The buffer is the translator's
+174 MB constants/skinning span: `port.rs:15-24` says the title's writes are "found and
+sent up (17 MB a frame in ~600 pieces)" and that the skinning passes write through the
+same view. The `copied from 0x...+0xae00000` traffic line is the upload-source statistic
+(`copystat.rs:186-188`, `:1423-1435`), not a readback. CPU reads of GPU-written bytes are
+not established; the translator's copy-back is defensive because it has no read hook
+(translator journal, `public-v082/docs/riptide-journal.md:222-240`).
 
-- if the title only uses the buffer from the GPU: a real host GPU-local resource
-  (committed/default or placed in a host heap), the title VA as a key, the host GPU
-  address for views/commands, no copy;
-- if the title maps or writes it from the CPU: a real host CPU-writable GPU-local
-  resource (GPU_UPLOAD / mapped VRAM), accepting the PCIe write cost; no silent copy;
-- if neither is available: the named failure stays.
+The earlier three-way question therefore resolves to:
 
-The first use (Map/CPU write versus GPU binds only) decides. No run 20 until that
-backing is designed and testable.
+- **write path:** the title writes the VA directly; a GPU-local resource needs a
+  dirty-page upload (no `Map` pointer, so `GPU_UPLOAD` does not remove the copy);
+- **read path:** if the title reads a GPU-written page, a copy-back is physically
+  required; the page watch counts how much;
+- **in-place:** exact but measured 2.5x worse on this span (`riptide-journal.md:355-372`).
+
+ADR 0016 chooses GPU-local with a watched, counted sync. Run 20 is its first slice:
+resource creation plus access telemetry; upload and readback land with
+`ExecuteCommandLists`. No run 20 until that slice exists.
 
 ## Principles
 
@@ -70,6 +79,7 @@ backing is designed and testable.
 | Upload, readback and staging buffers | real host `D3D12_HEAP_TYPE_UPLOAD` / `READBACK` committed heap; CPU-visible mapping | the title VA aliases the mapped range where the API allows; otherwise the host handle is what the title uses |
 | Constant buffers and small CPU-written buffers | same as upload, or a placed range in a CPU-visible host heap | no per-draw rebuild |
 | Default/custom GPU textures and buffers the title does not place | real host default/custom heap, committed or placed | the host resource is created from the console description |
+| Write-heavy buffers (UAV destinations, render/depth targets) | real host GPU-local committed resource; the title VA is a key | CPU writes are watched and uploaded as dirty pages; CPU reads of GPU-written pages are watched and counted (ADR 0016) |
 | Swapchain buffers | real DXGI swapchain buffers (N5) | no fake present; not built yet |
 
 The descriptor heap path has one rule: **we copy nothing and rebuild nothing.** The
@@ -80,6 +90,8 @@ descriptor-table rebuilds per frame and 81 % per-draw cost are not ported.
 
 For `CreatePlacedResourceX` (slot 133):
 
+- This path is for the read-occasionally class only. Write-heavy resources are GPU-local
+  (ADR 0016) and do not use title placement.
 - The VA is a 40-bit title address. `riptide-mem` owns the page table and is the source
   of truth (ADR 0002). The 64 KiB page run behind the VA is the placement contract.
 - The host resource is created **placed** in a host heap whose backing is the same pages
@@ -150,20 +162,22 @@ as a fallback. It is not a substitute for placement.
 | `debug_copies` / `debug_copy_bytes` | explicit debug stand-in only; zero in normal runs |
 | `title_copies` | `Copy*` calls the title records |
 | `descriptor_heaps` / `descriptor_cpu_handles` / `descriptor_gpu_handles` | real heaps and handles handed out; our descriptor copies are zero |
+| `resource_cpu_writes` / `resource_cpu_write_pages` | title writes observed by the page watch (ADR 0016) |
+| `resource_cpu_reads` / `resource_cpu_read_pages` | title reads observed by the page watch |
+| `upload_bytes` / `readback_bytes` | bytes moved to/from the GPU-local host resource, counted by reason |
 
 No frame, image or resource content is claimed until the host resource exists and the
 renderer executes. Offline replay (N4) and live present (N5) get their evidence later.
 
-## Open items for the first resource slice
+## Open items for the write-heavy slice (ADR 0016)
 
-- Decode the 56-byte console resource description at slot 133 (dimension, format, flags,
-  layout, size) from the title's call, and map it to the host `D3D12_RESOURCE_DESC`.
-- Decide the host placement mechanism for title pages on the target Windows/D3D12
-  backend (external/shared heap vs a host heap backed by those pages); if neither works,
-  placement is unavailable and the named failure is the answer, not a copy.
-- Keep the title VA as the CPU-visible address only where the host allocation can be
-  mapped there; otherwise the title uses the host resource's handles and the VA is the
-  placement key, not a CPU pointer.
+- Create the GPU-local resource for the write-heavy class and return it with the console
+  description and the host GPU address (done in the classifier, not yet for this class).
+- Watch the title VA pages for CPU writes and reads. Slice 1 (run 20) logs and counts
+  them; upload and readback land after `ExecuteCommandLists` exists, because no GPU work
+  consumes the data yet.
+- Keep the 56-byte decode and the read/write classifier; the read-occasionally placement
+  path stays as written.
 - The next calls after the resource are expected to be descriptor heap creation and
   `SetDescriptorHeaps`; count before forwarding, as agreed.
 
