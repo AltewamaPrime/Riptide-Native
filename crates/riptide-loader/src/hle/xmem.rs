@@ -88,6 +88,12 @@ fn space() -> std::sync::MutexGuard<'static, AddressSpace> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
+/// The state of the page containing `address`, for the resource policy. The
+/// page table is the source of truth; callers only read it.
+pub fn query_page(address: u64) -> riptide_mem::PageState {
+    space().query(address)
+}
+
 fn reservations() -> std::sync::MutexGuard<'static, HashMap<usize, usize>> {
     RESERVATIONS
         .get_or_init(|| Mutex::new(HashMap::new()))

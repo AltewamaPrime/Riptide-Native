@@ -25,13 +25,38 @@ standing rule is that the first resource gets a policy before it is wrapped.
    count, flags and nodes preserved, including the shader-visible bit. The title writes
    through the host CPU handle; we copy and rebuild nothing. The increment size is the
    host's number.
-4. **Unavailable placement fails by name.** If the host cannot place over the title's
+4. **Reads may be placed; writes are not (measured).** The translator tried in-place
+   host memory and it lost: `VICTORY_PORT_CONSTANTS=1` moved the frame 34.3 -> 37.2 ms,
+   the card 46% -> 88-92% busy and fps at 6k+ draws 18.9 -> 7.6 (2.5x worse); the cause
+   was the GPU reading the placed 185 MB heap out of host memory over PCIe (latency, not
+   bandwidth). `VICTORY_WC_BAR=1` produced flicker and broken faces, and the two-sided
+   ring measured a median of 0.00 MB free (max 0.20 MB): not worth building. Therefore:
+   - **read-occasionally** data (constants, vertex/index buffers, sampled textures, copy
+     sources) may be placed over title memory: the win is no copy;
+   - **write-heavy** objects (render targets, depth targets, UAV destinations, anything
+     in the swapchain path) are not placed over system memory: every write would stall
+     over PCIe. The first resource slice logs the class it assigned from the 56-byte
+     description and refuses a write-heavy placement with a named
+     `RESOURCE-PLACEMENT write-heavy` failure. It does not silently commit a copy.
+5. **Unavailable placement fails by name.** If the host cannot place over the title's
    pages, return `RESOURCE-PLACEMENT <reason>` with the VA, description and caller RVA,
    and count it. Do not silently commit or copy.
-5. **A copy is explicit or absent.** A debug stand-in is allowed only with
+6. **A copy is explicit or absent.** A debug stand-in is allowed only with
    `RIPTIDE_DEBUG_RESOURCE_COPY=1`, labelled `DEBUG-COPY`, counted, and never used for
-   live/offline evidence. A `Copy*` the title records is the title's own copy, counted
-   separately.
+   live/offline evidence or in a measurement. A `Copy*` the title records is the title's
+   own copy, counted separately. The path is not implemented in the first-resource
+   slice; a placement failure stays a failure even with the switch, with the switch
+   logged.
+
+## Wrapping the pages
+
+`OpenExistingHeapFromAddress` (ID3D12Device3) or `OpenExistingHeapFromAddress1`
+(ID3D12Device13) wraps the title's committed range as a host heap; `CreatePlacedResource`
+then places the host resource at offset 0. The first attempt logs the address alignment
+and `MEMORY_BASIC_INFORMATION` (base, allocation base, region size, state, protect,
+type) once. If the range is a section view the host refuses, the named failure is the
+result. The title VA remains the placement key; `GetGPUVirtualAddress` returns the host
+resource's GPU address, which is what shaders and descriptors use.
 
 ## Consequences
 
@@ -44,6 +69,23 @@ standing rule is that the first resource gets a policy before it is wrapped.
   question remains parked (ADR 0003).
 - No frame, image or resource content is claimed by this ADR. The policy is
   `docs/plans/N3-resource-policy.md`.
+
+## Run 19: the first resource is write-heavy
+
+Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) reached slot 133 with a
+174 MiB buffer (`dimension=1`, `width=182452224`, `format=0`, `flags=0x20004`,
+`console_layout=1`) at title VA `0x162f0000`, initial layout UNDEFINED. Flags include
+`ALLOW_UNORDERED_ACCESS`; the class is **write-heavy**. The named
+`RESOURCE-PLACEMENT` failure was returned: no host resource and no copy were created, and
+the title asserted at `+0x19f4f58`. That is the policy working on its first concrete
+case, not a missing wrapper.
+
+The next backing question is where a write-heavy buffer lives. It cannot be title
+memory. The candidates are a real host GPU-local resource (no copy; the title VA is a
+key and the host GPU address is what views/commands use) when the title only uses it
+from the GPU, or a real host CPU-writable GPU-local resource (GPU_UPLOAD / mapped VRAM)
+when the title writes it on the CPU. The first use (Map/CPU write versus GPU binds)
+decides. If neither can be established, the named failure stays.
 
 ## Evidence
 

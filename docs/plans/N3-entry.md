@@ -1,7 +1,7 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; pacing, increment-size and descriptor-heap slices
-  implemented, run 18 complete, first resource policy written
+- Status: entry design, 2026-12-02; resource slice implemented, run 19 named a
+  write-heavy 174 MiB buffer, write-heavy backing next
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
 - Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014, ADR 0015
 
@@ -316,6 +316,27 @@ stand-in is opt-in (`RIPTIDE_DEBUG_RESOURCE_COPY=1`), labelled and counted, neve
 for evidence.
 
 No run 19 is requested until the first-resource slice exists.
+
+## Run 19 result: the first resource is write-heavy
+
+Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) reached slot 133 with
+a 174 MiB **buffer** at title VA `0x162f0000`:
+
+```text
+dimension=1 width=182452224 format=0 flags=0x20004 console_layout=1
+initial_layout=0xffffffff UNDEFINED
+class=WriteHeavy (ALLOW_UNORDERED_ACCESS)
+RESOURCE-PLACEMENT ... -> E_NOTIMPL
+```
+
+The policy refused it: no host resource, no copy; the title asserted at `+0x19f4f58`.
+This is the measured case ADR 0015 warned about (the translator's 185 MB in-place heap
+lost 2.5x). The next backing question is where a write-heavy buffer lives: a real host
+GPU-local resource (no copy, title VA as a key) if the title only uses it from the GPU,
+or a real host CPU-writable GPU-local resource (GPU_UPLOAD) if the title maps/writes it
+on the CPU. The first use decides. No silent committed copy either way.
+
+No run 20 is requested until that backing is designed and testable.
 
 ## Design inputs
 

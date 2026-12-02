@@ -21,6 +21,33 @@ descriptor heap. This policy is the boundary that must be decided before that ca
 wrapped: what is host memory, what is the title's placement, and what happens when
 placement is unavailable.
 
+## The first resource (run 19)
+
+Run 19 reached slot 133 with a **write-heavy** resource:
+
+```text
+va=0x162f0000 dimension=1 buffer width=182452224 (174 MiB) format=0
+flags=0x20004 (ALLOW_UNORDERED_ACCESS + 0x20000 console) console_layout=1
+initial_layout=0xffffffff UNDEFINED
+```
+
+The class is `WriteHeavy`; the call returned the named `RESOURCE-PLACEMENT` failure and
+no host resource or copy was created. The title asserted at `+0x19f4f58`. This is the
+read/write split working: the largest first resource is exactly the kind that must not
+be placed over system memory.
+
+The next backing question:
+
+- if the title only uses the buffer from the GPU: a real host GPU-local resource
+  (committed/default or placed in a host heap), the title VA as a key, the host GPU
+  address for views/commands, no copy;
+- if the title maps or writes it from the CPU: a real host CPU-writable GPU-local
+  resource (GPU_UPLOAD / mapped VRAM), accepting the PCIe write cost; no silent copy;
+- if neither is available: the named failure stays.
+
+The first use (Map/CPU write versus GPU binds only) decides. No run 20 until that
+backing is designed and testable.
+
 ## Principles
 
 1. **A resource is a real host `ID3D12Resource`.** No ghost object, no zeroed texture,

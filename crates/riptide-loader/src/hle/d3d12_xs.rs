@@ -26,6 +26,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 
 use super::{HleExport, HleModule};
@@ -137,6 +138,30 @@ const IID_ID3D12_DESCRIPTOR_HEAP: Guid = Guid {
     data2: 0x616c,
     data3: 0x4f49,
     data4: [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51],
+};
+const IID_ID3D12_RESOURCE: Guid = Guid {
+    data1: 0x6964_42be,
+    data2: 0xa72e,
+    data3: 0x4059,
+    data4: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad],
+};
+const IID_ID3D12_HEAP: Guid = Guid {
+    data1: 0x6b3b_2502,
+    data2: 0x6e51,
+    data3: 0x45b3,
+    data4: [0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3],
+};
+const IID_ID3D12_DEVICE3: Guid = Guid {
+    data1: 0x81da_dc15,
+    data2: 0x2bad,
+    data3: 0x4392,
+    data4: [0x93, 0xc5, 0x10, 0x13, 0x45, 0xc4, 0xaa, 0x98],
+};
+const IID_ID3D12_DEVICE13: Guid = Guid {
+    data1: 0x14ee_cffc,
+    data2: 0x4df8,
+    data3: 0x40f7,
+    data4: [0xa1, 0x18, 0x5c, 0x81, 0x6f, 0x45, 0x69, 0x5e],
 };
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
@@ -320,7 +345,6 @@ missing_device!(check_feature_support, "Device.CheckFeatureSupport");
 missing_device!(create_root_signature, "Device.CreateRootSignature");
 missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
-missing_device!(create_placed_resource_x, "Device.CreatePlacedResourceX");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
 
 extern "system" fn device_missing_unknown(
@@ -2233,6 +2257,570 @@ extern "system" fn create_descriptor_heap(
     S_OK
 }
 
+// ---- the first GPU resource ------------------------------------------------
+
+/// The console `CreatePlacedResourceX` description: the host
+/// `D3D12_RESOURCE_DESC` layout plus the console layout word in `layout` and
+/// trailing padding, 56 bytes in all.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResourceDesc {
+    dimension: u32,
+    _pad0: u32,
+    alignment: u64,
+    width: u64,
+    height: u32,
+    depth_or_array_size: u16,
+    mip_levels: u16,
+    format: u32,
+    sample_count: u32,
+    sample_quality: u32,
+    layout: u32,
+    flags: u32,
+    _pad1: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<ResourceDesc>() == 56);
+const _: () = assert!(std::mem::offset_of!(ResourceDesc, alignment) == 8);
+const _: () = assert!(std::mem::offset_of!(ResourceDesc, width) == 16);
+const _: () = assert!(std::mem::offset_of!(ResourceDesc, height) == 24);
+const _: () = assert!(std::mem::offset_of!(ResourceDesc, layout) == 44);
+const _: () = assert!(std::mem::offset_of!(ResourceDesc, flags) == 48);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResourceClass {
+    /// Constants, vertex/index data, sampled textures: no copy is worth the
+    /// PCIe read, so title-memory placement is the candidate.
+    ReadOccasionally,
+    /// Render targets, depth targets, UAV destinations: the GPU writes every
+    /// frame; host-memory placement would turn each write into a stall.
+    WriteHeavy,
+    /// Nothing in the description says what it is.
+    Unclassified,
+}
+
+fn resource_class(desc: &ResourceDesc) -> (ResourceClass, &'static str) {
+    const WRITE_FLAGS: u32 = 0x1 | 0x2 | 0x4; // render target | depth | UAV
+    if desc.flags & WRITE_FLAGS != 0 {
+        return (
+            ResourceClass::WriteHeavy,
+            "flags request render-target, depth-stencil or unordered-access writes",
+        );
+    }
+    match desc.dimension {
+        1 => (
+            ResourceClass::ReadOccasionally,
+            "buffer with no write flags (constants, vertex/index or sampled data)",
+        ),
+        2..=4 => (
+            ResourceClass::ReadOccasionally,
+            "texture with no write flags (sampled or copy source)",
+        ),
+        _ => (
+            ResourceClass::Unclassified,
+            "dimension is neither a buffer nor a texture",
+        ),
+    }
+}
+
+fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
+    let mut host = *desc;
+    // A buffer is ROW_MAJOR; a texture is UNKNOWN. The console layout word is
+    // kept in the console description for the title, not passed to the host.
+    host.layout = if desc.dimension == 1 { 1 } else { 0 };
+    host.flags = desc.flags & 0x1FF;
+    host.format = match desc.format {
+        118 => 45,
+        119 => 46,
+        120 => 47,
+        other => other,
+    };
+    host
+}
+
+fn legacy_state(layout: u32) -> u32 {
+    // 0xffffffff is UNDEFINED; COMMON is the safe legacy state. Other console
+    // barrier layouts are logged and also start COMMON for now.
+    if layout != 0xffff_ffff {
+        eprintln!(
+            "D3D12-RESOURCE initial layout 0x{layout:x} is not UNDEFINED; starting COMMON (legacy mapping not implemented)"
+        );
+    }
+    0
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct ResourceAllocationInfo {
+    size: u64,
+    alignment: u64,
+}
+
+type HostQueryInterface =
+    unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
+type HostAllocationInfo = unsafe extern "system" fn(
+    *mut ResourceAllocationInfo,
+    *mut c_void,
+    u32,
+    u32,
+    *const ResourceDesc,
+) -> *mut ResourceAllocationInfo;
+type HostOpenExistingHeap =
+    unsafe extern "system" fn(*mut c_void, *const c_void, *const Guid, *mut *mut c_void) -> i32;
+type HostOpenExistingHeap1 = unsafe extern "system" fn(
+    *mut c_void,
+    *const c_void,
+    usize,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+type HostCreatePlacedResource = unsafe extern "system" fn(
+    *mut c_void,
+    *mut c_void,
+    u64,
+    *const ResourceDesc,
+    u32,
+    *const c_void,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+type HostResourceGpuAddress = unsafe extern "system" fn(*mut c_void) -> u64;
+type HostResourceMap =
+    unsafe extern "system" fn(*mut c_void, u32, *const c_void, *mut *mut c_void) -> i32;
+type HostResourceUnmap = unsafe extern "system" fn(*mut c_void, u32, *const c_void);
+type HostResourceHeapProperties =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, *mut u32) -> i32;
+
+/// The console resource object: header, console description at `+0x10`, host
+/// resource at `+0x48`, then the title address and the host GPU address.
+#[repr(C)]
+struct ResourceObject {
+    vtable: *const usize,
+    bits: u32,
+    refs: AtomicU32,
+    desc: ResourceDesc,
+    host: *mut c_void,
+    device: *mut DeviceObject,
+    title_address: u64,
+    gpu_address: u64,
+}
+
+const _: () = assert!(std::mem::offset_of!(ResourceObject, desc) == 0x10);
+const _: () = assert!(std::mem::offset_of!(ResourceObject, host) == 0x48);
+
+struct ResourceVTable([usize; 32]);
+// SAFETY: function addresses only.
+unsafe impl Sync for ResourceVTable {}
+
+static RESOURCE_VTABLE: OnceLock<ResourceVTable> = OnceLock::new();
+static RESOURCE_MBI_LOGGED: OnceLock<()> = OnceLock::new();
+static RESOURCES_PLACED: AtomicU64 = AtomicU64::new(0);
+static RESOURCES_REFUSED: AtomicU64 = AtomicU64::new(0);
+static RESOURCE_BYTES: AtomicU64 = AtomicU64::new(0);
+static DEBUG_COPIES: AtomicU64 = AtomicU64::new(0);
+
+extern "system" fn resource_query(
+    _this: *mut ResourceObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        note_missing("Resource.QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn resource_add_ref(this: *mut ResourceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
+}
+
+extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    let left = previous - 1;
+    if left == 0 {
+        // SAFETY: the last reference releases the host resource and the wrapper.
+        let host = unsafe { (*this).host };
+        if !host.is_null() {
+            unsafe { host_release(host) };
+        }
+        unsafe { drop(Box::from_raw(this)) };
+    }
+    left
+}
+
+extern "system" fn resource_parent_device(this: *mut ResourceObject) -> *mut c_void {
+    if this.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    device_add_ref(device);
+    device as *mut c_void
+}
+
+extern "system" fn resource_map(
+    this: *mut ResourceObject,
+    subresource: u32,
+    range: *const c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Resource.Map");
+        return E_NOTIMPL;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(host, 8) };
+    // SAFETY: a host resource, a subresource index and the title's range.
+    let hr = unsafe { map(host, subresource, range, out) };
+    // SAFETY: checked non-null; the out pointer was written by the host.
+    let ptr = unsafe { *out };
+    eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
+    hr
+}
+
+extern "system" fn resource_unmap(
+    this: *mut ResourceObject,
+    subresource: u32,
+    range: *const c_void,
+) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Resource.Unmap");
+        return;
+    }
+    let unmap = unsafe { host_method::<HostResourceUnmap>(host, 9) };
+    // SAFETY: a host resource and the title's range.
+    unsafe { unmap(host, subresource, range) };
+}
+
+extern "system" fn resource_desc(this: *mut ResourceObject, out: *mut ResourceDesc) {
+    if this.is_null() || out.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the console description is copied out.
+    unsafe { out.write((*this).desc) };
+}
+
+extern "system" fn resource_gpu_address(this: *mut ResourceObject) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let (title, gpu) = unsafe { ((*this).title_address, (*this).gpu_address) };
+    static LOGGED: OnceLock<()> = OnceLock::new();
+    LOGGED.get_or_init(|| {
+        eprintln!(
+            "D3D12-RESOURCE gpu_address title_va={title:#x} host_gpu={gpu:#x} (the title VA is the placement key; shaders use the host GPU address)"
+        );
+    });
+    gpu
+}
+
+extern "system" fn resource_heap_properties(
+    this: *mut ResourceObject,
+    properties: *mut c_void,
+    flags: *mut u32,
+) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Resource.GetHeapProperties");
+        return E_NOTIMPL;
+    }
+    let get = unsafe { host_method::<HostResourceHeapProperties>(host, 14) };
+    // SAFETY: a host resource and the title's out pointers.
+    unsafe { get(host, properties, flags) }
+}
+
+extern "system" fn resource_missing_unknown(
+    _this: *mut ResourceObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    note_missing("Resource.Unknown");
+    E_NOTIMPL as u32 as u64
+}
+
+fn resource_vtable() -> &'static ResourceVTable {
+    RESOURCE_VTABLE.get_or_init(|| {
+        let mut table = [resource_missing_unknown as *const () as usize; 32];
+        table[0] = resource_query as *const () as usize;
+        table[1] = resource_add_ref as *const () as usize;
+        table[2] = resource_release as *const () as usize;
+        table[7] = resource_parent_device as *const () as usize;
+        table[8] = resource_map as *const () as usize;
+        table[9] = resource_unmap as *const () as usize;
+        table[10] = resource_desc as *const () as usize;
+        table[11] = resource_gpu_address as *const () as usize;
+        table[14] = resource_heap_properties as *const () as usize;
+        ResourceVTable(table)
+    })
+}
+
+fn refuse_placement(address: u64, desc: &ResourceDesc, reason: &str) -> i32 {
+    let from = describe_caller();
+    RESOURCES_REFUSED.fetch_add(1, Ordering::Relaxed);
+    eprintln!(
+        "RESOURCE-PLACEMENT {reason} va={address:#x} dimension={} width={} height={} format={} flags={:#x} from {from} -> E_NOTIMPL",
+        desc.dimension, desc.width, desc.height, desc.format, desc.flags
+    );
+    tracing::error!(
+        address = format_args!("{address:#x}"),
+        reason,
+        from = %from,
+        "RESOURCE-PLACEMENT"
+    );
+    E_NOTIMPL
+}
+
+/// Device method `CreatePlacedResourceX` (slot 133): a real resource placed
+/// over the title's pages for the read-occasionally class; a named failure for
+/// write-heavy targets; never a silent committed copy.
+extern "system" fn create_placed_resource_x(
+    this: *mut DeviceObject,
+    address: u64,
+    desc: *const ResourceDesc,
+    layout: u32,
+    clear: *const c_void,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    eprintln!(
+        "D3D12-RESOURCE request va={address:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x} console_layout=0x{:x} initial_layout=0x{layout:x}",
+        requested.dimension,
+        requested.width,
+        requested.height,
+        requested.depth_or_array_size,
+        requested.mip_levels,
+        requested.format,
+        requested.flags,
+        requested.layout
+    );
+    let (class, reason) = resource_class(&requested);
+    eprintln!("D3D12-RESOURCE class va={address:#x} class={class:?} reason={reason}");
+    if class != ResourceClass::ReadOccasionally {
+        return refuse_placement(address, &requested, reason);
+    }
+    if address == 0 {
+        return refuse_placement(address, &requested, "title address is zero");
+    }
+    let page = crate::hle::xmem::query_page(address);
+    eprintln!("D3D12-RESOURCE page va={address:#x} state={page:?}");
+    if !matches!(
+        page,
+        riptide_mem::PageState::Committed { .. } | riptide_mem::PageState::Mapped { .. }
+    ) {
+        return refuse_placement(
+            address,
+            &requested,
+            "title address is not committed or mapped",
+        );
+    }
+
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreatePlacedResourceX");
+        return E_NOTIMPL;
+    }
+
+    let host_desc = host_resource_desc(&requested);
+    if host_desc.flags != requested.flags {
+        eprintln!(
+            "D3D12-RESOURCE flags 0x{:x} -> host 0x{:x} (console-only bits dropped)",
+            requested.flags, host_desc.flags
+        );
+    }
+    if host_desc.format != requested.format {
+        eprintln!(
+            "D3D12-RESOURCE format {} -> host {} (console stand-in)",
+            requested.format, host_desc.format
+        );
+    }
+
+    // The host's size and alignment for this description.
+    let allocation = unsafe { host_method::<HostAllocationInfo>(device.host, 25) };
+    let mut info = ResourceAllocationInfo::default();
+    // SAFETY: a host device, one description and our out struct.
+    unsafe { allocation(&mut info, device.host, 0, 1, &host_desc) };
+    if info.size == 0 || info.size == u64::MAX {
+        return refuse_placement(address, &requested, "host refused the resource description");
+    }
+
+    // The committed range the title gave us.
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out structure and its size.
+    let queried = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut mbi,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if queried == 0 {
+        return refuse_placement(address, &requested, "VirtualQuery failed");
+    }
+    RESOURCE_MBI_LOGGED.get_or_init(|| {
+        eprintln!(
+            "D3D12-RESOURCE MBI base={:#x} allocation_base={:#x} region_size={:#x} state={:#x} protect={:#x} type={:#x} va_64k_aligned={}",
+            mbi.BaseAddress as usize,
+            mbi.AllocationBase as usize,
+            mbi.RegionSize,
+            mbi.State,
+            mbi.Protect,
+            mbi.Type,
+            address.is_multiple_of(65_536)
+        );
+    });
+    if mbi.State != 0x1000 {
+        return refuse_placement(address, &requested, "title range is not MEM_COMMIT");
+    }
+
+    // Open a host heap over the committed pages: the part first, then the whole
+    // allocation. The host decides whether the pages can be imported.
+    let query_interface = unsafe { host_method::<HostQueryInterface>(device.host, 0) };
+    let mut heap: *mut c_void = std::ptr::null_mut();
+    let mut hr1 = -1i32;
+    let mut device13: *mut c_void = std::ptr::null_mut();
+    // SAFETY: QI on the host device.
+    if unsafe { query_interface(device.host, &IID_ID3D12_DEVICE13, &mut device13) } >= 0
+        && !device13.is_null()
+    {
+        let open = unsafe { host_method::<HostOpenExistingHeap1>(device13, 81) };
+        let size = (info.size as usize).max(1);
+        // SAFETY: the host device, the title's committed range and its size.
+        hr1 = unsafe {
+            open(
+                device13,
+                address as *const c_void,
+                size,
+                &IID_ID3D12_HEAP,
+                &mut heap,
+            )
+        };
+        unsafe { host_release(device13) };
+    }
+    let mut hr3 = -1i32;
+    if heap.is_null() {
+        let mut device3: *mut c_void = std::ptr::null_mut();
+        // SAFETY: QI on the host device.
+        if unsafe { query_interface(device.host, &IID_ID3D12_DEVICE3, &mut device3) } >= 0
+            && !device3.is_null()
+        {
+            let open = unsafe { host_method::<HostOpenExistingHeap>(device3, 48) };
+            // SAFETY: the host device and the title's allocation base.
+            hr3 = unsafe {
+                open(
+                    device3,
+                    address as *const c_void,
+                    &IID_ID3D12_HEAP,
+                    &mut heap,
+                )
+            };
+            unsafe { host_release(device3) };
+        }
+    }
+    eprintln!(
+        "D3D12-RESOURCE heap va={address:#x} size={:#x} open_part_hr={hr1:#x} open_allocation_hr={hr3:#x} heap={heap:p}",
+        info.size
+    );
+    if heap.is_null() {
+        return refuse_placement(
+            address,
+            &requested,
+            "OpenExistingHeapFromAddress/1 refused the title range",
+        );
+    }
+
+    let create = unsafe { host_method::<HostCreatePlacedResource>(device.host, 29) };
+    let mut host_resource: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host heap, one description and the title's clear value.
+    let hr = unsafe {
+        create(
+            device.host,
+            heap,
+            0,
+            &host_desc,
+            legacy_state(layout),
+            clear,
+            &IID_ID3D12_RESOURCE,
+            &mut host_resource,
+        )
+    };
+    // The resource holds its own reference to the heap.
+    unsafe { host_release(heap) };
+    if hr < 0 || host_resource.is_null() {
+        eprintln!("D3D12-RESOURCE host create failed hr={hr:#x}");
+        return refuse_placement(address, &requested, "host CreatePlacedResource failed");
+    }
+    let gpu = unsafe { host_method::<HostResourceGpuAddress>(host_resource, 11) };
+    // SAFETY: a host resource.
+    let gpu_address = unsafe { gpu(host_resource) };
+    let resource = Box::new(ResourceObject {
+        vtable: resource_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        desc: requested,
+        host: host_resource,
+        device: this,
+        title_address: address,
+        gpu_address,
+    });
+    let pointer = Box::into_raw(resource);
+    let placed = RESOURCES_PLACED.fetch_add(1, Ordering::Relaxed) + 1;
+    RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
+    // SAFETY: checked non-null.
+    unsafe { out.write(pointer as *mut c_void) };
+    eprintln!(
+        "D3D12-RESOURCE placed va={address:#x} host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} class=read-occasionally placed_total={placed} refused={} bytes={} debug_copies={}",
+        info.size,
+        info.alignment,
+        RESOURCES_REFUSED.load(Ordering::Relaxed),
+        RESOURCE_BYTES.load(Ordering::Relaxed),
+        DEBUG_COPIES.load(Ordering::Relaxed)
+    );
+    S_OK
+}
+
 // ---- console frame pacing -------------------------------------------------
 
 const FRAME_ORIGIN: u32 = 0;
@@ -2884,6 +3472,92 @@ mod tests {
             E_NOTIMPL
         );
         assert!(heap.is_null());
+    }
+
+    #[test]
+    fn the_console_resource_description_is_fifty_six_bytes() {
+        assert_eq!(std::mem::size_of::<ResourceDesc>(), 56);
+        assert_eq!(std::mem::offset_of!(ResourceDesc, alignment), 8);
+        assert_eq!(std::mem::offset_of!(ResourceDesc, width), 16);
+        assert_eq!(std::mem::offset_of!(ResourceDesc, height), 24);
+        assert_eq!(std::mem::offset_of!(ResourceDesc, layout), 44);
+        assert_eq!(std::mem::offset_of!(ResourceDesc, flags), 48);
+    }
+
+    #[test]
+    fn resource_flags_decide_the_placement_class() {
+        let mut desc = ResourceDesc {
+            dimension: 1,
+            width: 4096,
+            height: 1,
+            mip_levels: 1,
+            ..ResourceDesc::default()
+        };
+        assert_eq!(resource_class(&desc).0, ResourceClass::ReadOccasionally);
+        desc.dimension = 3;
+        assert_eq!(resource_class(&desc).0, ResourceClass::ReadOccasionally);
+        for flag in [0x1, 0x2, 0x4] {
+            desc.flags = flag;
+            assert_eq!(resource_class(&desc).0, ResourceClass::WriteHeavy);
+        }
+        desc.flags = 0;
+        desc.dimension = 0;
+        assert_eq!(resource_class(&desc).0, ResourceClass::Unclassified);
+    }
+
+    #[test]
+    fn host_descriptions_clean_the_console_layout_and_flags() {
+        let console = ResourceDesc {
+            dimension: 1,
+            width: 4096,
+            height: 1,
+            mip_levels: 1,
+            layout: 0x101,
+            flags: 0x8000_0001,
+            format: 118,
+            ..ResourceDesc::default()
+        };
+        let host = host_resource_desc(&console);
+        assert_eq!(host.layout, 1, "a buffer is ROW_MAJOR");
+        assert_eq!(host.flags, 0x1, "console-only flag bits dropped");
+        assert_eq!(host.format, 45, "console 118 has a host stand-in");
+        let texture = ResourceDesc {
+            dimension: 3,
+            layout: 0x101,
+            ..console
+        };
+        assert_eq!(
+            host_resource_desc(&texture).layout,
+            0,
+            "a texture is UNKNOWN"
+        );
+    }
+
+    #[test]
+    fn the_instrument_placed_resource_is_not_faked() {
+        let desc = ResourceDesc {
+            dimension: 1,
+            width: 64,
+            height: 1,
+            mip_levels: 1,
+            ..ResourceDesc::default()
+        };
+        let device = std::ptr::from_ref(device()).cast_mut();
+        let mut resource: *mut c_void = std::ptr::null_mut();
+        // A zero address is refused before the host is asked.
+        assert_eq!(
+            create_placed_resource_x(
+                device,
+                0,
+                &desc,
+                0xffff_ffff,
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut resource
+            ),
+            E_NOTIMPL
+        );
+        assert!(resource.is_null());
     }
 
     #[test]

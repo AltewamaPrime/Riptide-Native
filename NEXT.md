@@ -43,26 +43,36 @@ Run 18 (`docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`) accepted the ho
 increment size (32 for CBV/SRV/UAV), then named the first GPU-memory resource:
 `CreatePlacedResourceX` (device slot 133) at a title VA, state UNDEFINED, before any
 descriptor heap. The resource policy is written before wrapping it:
-`docs/plans/N3-resource-policy.md` and ADR 0015. No GPU-memory resource exists yet.
+`docs/plans/N3-resource-policy.md` and ADR 0015.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 68.
+Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) ran the slot-133 slice.
+The first resource is a **174 MiB write-heavy buffer** at VA `0x162f0000`
+(`flags=0x20004`, UAV, format 0, layout 1). The classifier returned `WriteHeavy` and the
+named `RESOURCE-PLACEMENT` failure; no host resource or copy was created, and the title
+asserted at `+0x19f4f58`. That is the read/write policy working on its first concrete
+case.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 72.
 
 ## One next action
 
-**Implement the first resource (`CreatePlacedResourceX`, slot 133) under the policy,
-then request run 19.** In order:
+**Design and implement the write-heavy backing, then request run 20.** The first buffer
+cannot use title-memory placement. Decide from its first use:
 
-1. Decode the console 56-byte resource description from the title's call.
-2. Map the title VA through `riptide-mem`; create a real **placed** host resource over
-   the title's pages. Descriptor heaps stay real host heaps; copy nothing.
-3. If placement is unavailable, return the named `RESOURCE-PLACEMENT` failure and count
-   it. No silent committed copy. A debug stand-in is opt-in
-   (`RIPTIDE_DEBUG_RESOURCE_COPY=1`), labelled `DEBUG-COPY`, counted, never evidence.
-4. The next call after the resource is expected to be descriptor heap creation or
-   `SetDescriptorHeaps`; read the stream counters before forwarding a recording call.
+1. If the title only uses it from the GPU: a real host **GPU-local** resource
+   (committed/default or placed in a host heap), title VA as a key, host GPU address for
+   views/commands, no copy.
+2. If the title maps or writes it from the CPU: a real host **CPU-writable GPU-local**
+   resource (GPU_UPLOAD / mapped VRAM), with the PCIe write cost recorded; no silent
+   copy.
+3. If neither can be established: the named failure stays. The debug copy switch remains
+   a label only, never evidence.
 
-Do not launch run 19 until the resource slice is testable; then request it with cache
-`riptide-live-19` (and `-RealDevice`).
+After the resource, the expected order is descriptor heap creation or `SetDescriptorHeaps`,
+then the first recording call; read the counters before forwarding it.
+
+Do not launch run 20 until the write-heavy backing is testable; then request it with
+cache `riptide-live-20` (and `-RealDevice`).
 
 ## Acceptance
 
@@ -76,9 +86,9 @@ Do not launch run 19 until the resource slice is testable; then request it with 
 
 | result | number | evidence |
 |---|---|---|
-| Live run 18 + first resource | increment size 32 accepted; `CreatePlacedResourceX` (slot 133, VA, UNDEFINED) named; resource policy written; no resource created | `docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`; `docs/plans/N3-resource-policy.md`; ADR 0015 |
-| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next descriptor increment size (slot 15) | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; ADR 0014 |
-| Live run 16 + command lists | 581 lists created/closed; first list SyncBottom/SyncTop/Close; 591 calls, 0 draws/dispatches/copies | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md` |
+| Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`; class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015 |
+| Live run 18 + first resource | increment size 32 accepted; `CreatePlacedResourceX` (slot 133) named; resource policy written | `docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`; `docs/plans/N3-resource-policy.md` |
+| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next descriptor increment size | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; ADR 0014 |
 
 ## Rules for this session
 

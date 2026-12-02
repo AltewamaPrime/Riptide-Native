@@ -1073,3 +1073,29 @@ call. The first recording call is still ahead, after the resource path.
 
 Tests: 68, clippy clean. No run 19 until the first-resource slice exists under the
 policy.
+
+## 2026-12-02 - Run 19: the first resource is a write-heavy 174 MiB buffer
+
+**The first resource.** Slot 133 was called with a buffer at title VA `0x162f0000`:
+dimension 1, width 182,452,224 bytes (174 MiB), height 1, mips 1, format 0,
+`flags=0x20004` (ALLOW_UNORDERED_ACCESS plus a console bit), console layout 1,
+initial layout `0xffffffff` (UNDEFINED). The classifier assigned **write-heavy**: the
+GPU writes this buffer, exactly the class ADR 0015 says must not live over system
+memory.
+
+**The policy held.** The call returned the named `RESOURCE-PLACEMENT` failure with the
+VA, description and caller RVA; no host resource, committed copy or debug copy was
+created; the title asserted at `+0x19f4f58`. This is the translator's 185 MB in-place
+lesson made concrete: the first big resource is a UAV destination, not a constants
+buffer.
+
+**The next decision.** Where a write-heavy buffer lives: a real host GPU-local resource
+(no copy; title VA as a key, host GPU address for views) if the title only uses it from
+the GPU, or a real host CPU-writable GPU-local resource (GPU_UPLOAD / mapped VRAM) if the
+title maps/writes it on the CPU. The first use decides; if neither is available, the
+named failure stays. No silent copy either way.
+
+The 581-list loading phase, the host increment size 32 and the pacing calls are
+unchanged; the stream counts are still lists=581, calls=591, draws=0, dispatches=0,
+copies=0. Tests: 72, clippy clean. No run 20 until the write-heavy backing is designed
+and testable.
