@@ -133,9 +133,9 @@ pub const CLAIMS: &[SignatureClaim] = &[
     },
     SignatureClaim {
         function: "D3D12SerializeVersionedRootSignature",
-        arity: 2,
+        arity: 3,
         convention: Convention::System,
-        checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); host d3d12.dll export checked 2026-12-02; pure serializer, no device or handle",
+        checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); three arguments observed at the run 87 throw (XboxBvhBuilder -> console d3d12_xs export bound to host d3d12.dll); host export checked 2026-12-02",
     },
     SignatureClaim {
         function: "D3D12ConfigureVirtualMemoryX",

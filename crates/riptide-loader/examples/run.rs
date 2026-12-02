@@ -20,7 +20,7 @@ use riptide_loader::boot::BootResolver;
 use riptide_loader::{UnimplementedPolicy, prepare, win};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
-    EXCEPTION_POINTERS, RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
+    EXCEPTION_POINTERS, EXCEPTION_RECORD, RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
 };
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE,
@@ -271,6 +271,114 @@ fn dump_context_paths(context: &windows_sys::Win32::System::Diagnostics::Debug::
     }
 }
 
+/// A title's `OutputDebugString` arrives as a debug-print exception. Its text is
+/// the cheapest clue for why the next call failed, so print it before the C++
+/// throw that follows.
+unsafe fn log_debug_string(code: i32, record: *const EXCEPTION_RECORD) {
+    static SEEN: AtomicUsize = AtomicUsize::new(0);
+    if SEEN.fetch_add(1, Ordering::Relaxed) >= 256 {
+        return;
+    }
+    let count = unsafe { (*record).NumberParameters } as usize;
+    if count < 2 {
+        return;
+    }
+    let length = unsafe { (*record).ExceptionInformation[0] };
+    let address = unsafe { (*record).ExceptionInformation[1] };
+    if address == 0 {
+        return;
+    }
+    let text = if code as u32 == 0x4001_000a {
+        riptide_loader::eh::read_wide(address, length.min(1024))
+    } else {
+        riptide_loader::eh::read_ansi(address, length.min(1024))
+    };
+    if let Some(text) = text {
+        eprintln!("DEBUG-STRING code={code:#010x} {text:?}");
+    }
+}
+
+/// A C++ throw names its type through the `_ThrowInfo`; the object itself often
+/// carries an HRESULT or the `system_error` text. Print both plus the stack, and
+/// leave the exception untouched so the title still handles it.
+unsafe fn log_cpp_throw(record: *const EXCEPTION_RECORD) {
+    static SEEN: AtomicUsize = AtomicUsize::new(0);
+    let index = SEEN.fetch_add(1, Ordering::Relaxed);
+    if index >= 8 {
+        return;
+    }
+    let count = unsafe { (*record).NumberParameters } as usize;
+    let at = unsafe { (*record).ExceptionAddress as usize };
+    let argument = |slot: usize| -> usize {
+        if slot < count && slot < 15 {
+            unsafe { (*record).ExceptionInformation[slot] }
+        } else {
+            0
+        }
+    };
+    let magic = argument(0);
+    let object = argument(1);
+    let throw_info = argument(2);
+    let at_text = riptide_loader::eh::module_of(at)
+        .map(|module| module.describe())
+        .unwrap_or_else(|| format!("{at:#x}"));
+    eprintln!(
+        "CPP-THROW #{index} at={at_text} magic={magic:#x} object={object:#x} throw_info={throw_info:#x}"
+    );
+    let Some(decoded) = riptide_loader::eh::decode(object, throw_info) else {
+        return;
+    };
+    eprintln!(
+        "CPP-THROW type={:?} pretty={:?} image={:?}",
+        decoded.type_name, decoded.pretty_type, decoded.image
+    );
+    let words: Vec<String> = decoded
+        .words
+        .iter()
+        .map(|word| format!("{word:#x}"))
+        .collect();
+    eprintln!(
+        "CPP-THROW words=[{}] first_module={:?}",
+        words.join(", "),
+        decoded.first_word_module
+    );
+    match &decoded.payload {
+        riptide_loader::eh::Payload::ComError { hresult } => {
+            eprintln!("CPP-THROW com_error hr={hresult:#010x}");
+        }
+        riptide_loader::eh::Payload::SystemError {
+            message,
+            code,
+            category,
+        } => {
+            eprintln!(
+                "CPP-THROW system_error message={message:?} code={code:?} category={category:?}"
+            );
+        }
+        riptide_loader::eh::Payload::Scalar(value) => {
+            eprintln!("CPP-THROW scalar={value:#x}");
+        }
+        riptide_loader::eh::Payload::None => {}
+    }
+    let mut frames = [std::ptr::null_mut(); 16];
+    // SAFETY: sixteen frames into our own stack; the array has room.
+    let captured = unsafe {
+        RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    for (frame, address) in frames.iter().take(captured as usize).enumerate() {
+        let address = *address as usize;
+        let text = riptide_loader::eh::module_of(address)
+            .map(|module| module.describe())
+            .unwrap_or_else(|| format!("{address:#x}"));
+        eprintln!("CPP-THROW frame {frame} {text}");
+    }
+}
+
 /// Logs the first frames and registers at a title breakpoint. The title installs its
 /// own handler, so the unhandled-exception filter never sees these; a vectored handler
 /// runs first, records the context, and passes the exception on unchanged.
@@ -360,6 +468,15 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
             }
         }
         return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if code == 0x4001_0006 || code == 0x4001_000a {
+        // SAFETY: the record is valid for this dispatch; the readers validate
+        // every address before touching it.
+        unsafe { log_debug_string(code, record) };
+    }
+    if code as u32 == riptide_loader::eh::CPP_EXCEPTION {
+        // SAFETY: as above; this only reads the thrown object and stack.
+        unsafe { log_cpp_throw(record) };
     }
     if code != STATUS_BREAKPOINT
         && code != STATUS_ACCESS_VIOLATION

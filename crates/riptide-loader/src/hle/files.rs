@@ -17,6 +17,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileAttributesExW as HostGetFileAttributesExW, GetFileAttributesW as HostGetFileAttributesW,
     MoveFileExW as HostMoveFileExW,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
 use super::{HleExport, HleModule};
 
@@ -50,6 +51,28 @@ fn note(api: &'static str, path: &str) {
     }
 }
 
+/// A crash dump opens once, right after the title catches a fatal throw. The
+/// stack under it names the catch handler, which the throw alone cannot.
+fn dump_backtrace(tag: &str) {
+    let mut frames = [std::ptr::null_mut(); 20];
+    // SAFETY: twenty frames into our own stack; the array has room.
+    let captured = unsafe {
+        RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    for (index, frame) in frames.iter().take(captured as usize).enumerate() {
+        let address = *frame as usize;
+        let text = crate::eh::module_of(address)
+            .map(|module| module.describe())
+            .unwrap_or_else(|| format!("{address:#x}"));
+        eprintln!("{tag} frame {index} {text}");
+    }
+}
+
 extern "system" fn create_file_w(
     name: *const u16,
     access: u32,
@@ -60,7 +83,11 @@ extern "system" fn create_file_w(
     template: *mut c_void,
 ) -> *mut c_void {
     if !name.is_null() {
-        note("CreateFileW", &wide_text(name));
+        let path = wide_text(name);
+        if path.to_ascii_lowercase().ends_with(".dmp") {
+            dump_backtrace("DUMP-WRITE");
+        }
+        note("CreateFileW", &path);
     }
     // SAFETY: the title's own arguments, forwarded unchanged.
     unsafe {

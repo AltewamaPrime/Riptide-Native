@@ -1778,3 +1778,21 @@ descriptors/views (581 lists, 0 draws) and throws a caught C++ exception (0xe06d
 writing a dump, followed by the known missing QAPI providers. SyncBottom/Top are not
 HRESULT-tested; they stay named. The 0x5c8f990 int3 bridge is recorded as a temporary
 deviation in ADR 0023; a follow-up claim removes it.
+
+
+## 2026-12-02 - #51: the caught throw is a fatal root-signature E_INVALIDARG
+
+Added a tested MSVC C++ exception decoder (`src/eh.rs`) and wired it into the runner's
+VEH, plus an OutputDebugString reader and a backtrace at the `.dmp` write. Run 87 threw
+`0xe06d7363` with the EH magic `0x19930520`, type `.J` (an `int`) and value `0x80070057`
+(`E_INVALIDARG`). The title's debug strings name the call:
+`D3D12SerializeVersionedRootSignature(&desc, &pRootSignatureBlob, nullptr)`. The import
+is from console `d3d12_xs.dll`, bound to the host `d3d12.dll` export; the call site is
+`XboxBvhBuilder.dll+0x213a1` from `game_scarlett_master.exe+0x2479455`. Breakpad catches
+the throw, writes and uploads a 21.8 MB minidump (HTTP 200), and the process exits
+(`timeout=False`, 0 draws). The three missing QAPI providers `973a344e`/`e349bd1a`/
+`b884675d` are crash context queried after the throw, not the cause. Fixed the
+`D3D12SerializeVersionedRootSignature` claim arity from 2 to 3. The next wall is the
+desc the host serializer rejects; it also blocks the first `ExecuteCommandLists`. The
+submit slice is split: @Quat3rnion owns the recorder, we keep the `d3d12_xs.rs` wiring
+and live verification (claim #56). 122 tests, clippy clean.

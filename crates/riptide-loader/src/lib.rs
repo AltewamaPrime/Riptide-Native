@@ -14,6 +14,8 @@ pub mod bind;
 #[cfg(windows)]
 pub mod boot;
 #[cfg(windows)]
+pub mod eh;
+#[cfg(windows)]
 pub mod hle;
 #[cfg(windows)]
 pub mod mounts;
