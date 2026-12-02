@@ -18,7 +18,7 @@ Read `PROCESS.md` and this file at the start of every turn.
   (or `gh issue list --state open --json number,title,labels`) and inspect every
   issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
   by someone else; open a claim issue before a new slice and keep its status current.
-  The protocol is pinned in #12; our current claim is **#13 Trace buffer base**. The
+  The protocol is pinned in #12; our current claim is **#45 console device IDXGIDevice QI**. The
   contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner self-AV** and
   **#19 DStorage (#4)**; do not take them.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
@@ -115,7 +115,7 @@ MISSING-D3D12 Device.QueryInterface IDXGIDevice from game_scarlett_master.exe+0x
 
 The run continued to the 60 s bound with 0 draws. The next slice is the console
 `IDXGIDevice` QI (a device HLE path), **not** #31's host-only swapchain layer, not #34 and
-not #37. #13 closes after this default-on run; the claim for the QI is opened separately.
+not #37. #13 is closed; the QI is **claim #45**.
 
 No fake block, no hand-written global. No slot 41, no storage (#19/#24/#25), no
 #31/#34/#37; no fake session, no 2 MiB split, no renderer change, no blind resume. Keep
