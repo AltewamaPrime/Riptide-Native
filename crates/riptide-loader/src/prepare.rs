@@ -1,5 +1,9 @@
 ﻿//! Turns a title's image into something the Windows loader maps but does
 //! not run. Pure byte manipulation, so it is testable on any host.
+//!
+//! The on-disk entry RVA is zeroed so Windows calls nothing. The original
+//! entry RVA survives in [`PreparedImage::info`]; the loader starts
+//! `base + info.entry_rva` itself after binding and after the TLS callbacks.
 
 use riptide_pe::layout::{self, dir, dll_flags, file_flags};
 use riptide_pe::{ImageInfo, PeError};

@@ -21,11 +21,13 @@ Add **map, bind, TLS callbacks and entry** to `crates/riptide-loader`:
 - bind all 68 modules / 587 imports with provenance (`ours`/`host`/`title`/`stub`);
 - resolve the 24 ordinals from the **loaded module's export table at run time**
   (ADR 0006), never a hardcoded table;
-- run the two TLS callbacks, then start the entry point on a thread with the image's
-  stack size.
+- record a `SignatureClaim` for every HLE route (name, arity, convention, checked_by);
+  no claim means no HLE route, host or failure;
+- run the two TLS callbacks, then start the entry point at
+  `base + PreparedImage.info.entry_rva` on a thread with the image's stack size.
 
-The first live report stays three sections: **what parsed, what bound, what failed**,
-failure list first.
+The first live report follows `docs/BOOT_REPORT.md`: failure first, then parsed, then
+bound.
 
 ## Acceptance
 
@@ -33,10 +35,13 @@ failure list first.
 - The title's 68 import modules bind with a provenance; the 23 `WS2_32` ordinals and
   `GameInput.dll #1` resolve to names/addresses from the loaded modules; any missing
   export is a listed failure, not a guess.
+- Every HLE bind record carries a signature claim (arity, convention, checked_by); a
+  name without a claim does not route to HLE.
 - The four title DLLs are mapped as modules from the user's folder, not shimmed.
-- TLS callbacks run once, then entry starts.
-- The live report lists every unresolved import, ordinal, missing DLL and fault; the
-  failure list is first.
+- TLS callbacks run once, then entry starts at `base + info.entry_rva`.
+- The live report follows `docs/BOOT_REPORT.md`: first failure first (module, import,
+  ordinal/name, address tried, provenance), then parsed, then bound. An entry fault
+  names RIP, module, RVA and the last five imports bound.
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`
   are clean.
 
@@ -59,6 +64,8 @@ failure list first.
   read/write trace.
 - **HLE reuse is deliberate.** ADR 0005: port the seven console modules with
   attribution; keep the behavior and tests; redo the translator's copy/renderer path.
+- **A name is not a contract.** HLE routing requires a `SignatureClaim`
+  (`bind.rs`); no claim means host or failure, never a guessed route.
 - **N4 must not depend on translator replay.** Issue #25 replay work is
   translator-only; our frame source is our runtime's IR.
 - No game data in the repo; the dump and exe paths are runtime arguments, never

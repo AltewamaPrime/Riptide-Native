@@ -329,3 +329,31 @@ No title launch. Next is map/bind/TLS/entry, then the first live report.
 Correction, same day: the dry-run report now counts `GameInput.dll` as **ours**
 (8 ours / 56 host / 4 title / 0 stub), because ADR 0006 binds its `#1` to our HLE.
 The "7 ours / 57 host" in the entry above is the pre-classification count.
+
+## 2026-12-02 - Signature claims, entry sentence, failure-first report
+
+**A name is not a contract.** `crates/riptide-loader/src/bind.rs` now defines
+`SignatureClaim { function, arity, convention, checked_by }` and `BindRecord { module,
+symbol, address, provenance, signature, note }`. HLE routing requires a claim; the
+first table has `bind` (3), `connect` (3), `sendto` (6), `gethostbyname` (1) and
+`GameInputCreate` (1), each with a hand-checked source note. `accept` has no claim, so
+it does not route to HLE; it goes to the host export or the failure list. Host and
+title records carry `signature: None` with a note. Four unit tests.
+
+**Entry sentence.** `prepare()` zeroes the on-disk entry so Windows maps and runs
+nothing; the original RVA survives in `PreparedImage.info.entry_rva`, and the loader
+starts `base + info.entry_rva` itself after binding and after the two TLS callbacks.
+Recorded in ADR 0006, `lib.rs` and `prepare.rs`.
+
+**Report first line.** The parse report now starts with
+`summary: parse ok; 8 ours / 56 host / 4 title / 0 stub; 24 ordinals; GameInput is ours
+(#1)`. GameInput is on the first line because it changes what "0 stub" means.
+
+**Boot report format.** `docs/BOOT_REPORT.md` fixes the live report: first line is the
+first failure (`FAIL <stage> <module>!<symbol> [ordinal/name] -> <address-tried>
+(<provenance>) : <reason>`), not a summary. An entry fault names RIP, module, RVA and
+the last five imports bound. The parse-only report keeps a summary first because no
+bind was attempted.
+
+No title launch. The machine is free; I will ask before the live run and take
+`tools/game.lock`. Next is map/bind/TLS/entry.

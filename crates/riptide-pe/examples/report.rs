@@ -53,10 +53,46 @@ fn classify(dll: &str) -> Class {
     }
 }
 
+fn class_counts(image: &ImageInfo) -> BTreeMap<Class, (usize, usize)> {
+    let mut counts = BTreeMap::new();
+    for module in &image.imports {
+        let entry = counts.entry(classify(&module.dll)).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += module.entries.len();
+    }
+    counts
+}
+
+fn ordinal_count(image: &ImageInfo) -> usize {
+    image
+        .imports
+        .iter()
+        .flat_map(|module| &module.entries)
+        .filter(|entry| matches!(entry.symbol, ImportSymbol::Ordinal(_)))
+        .count()
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args().nth(1).ok_or("usage: report <exe>")?;
     let bytes = std::fs::read(&path)?;
     let image = ImageInfo::parse(&bytes)?;
+    let counts = class_counts(&image);
+    let ordinals = ordinal_count(&image);
+    let modules = |class| counts.get(&class).map_or(0, |entry| entry.0);
+    let symbols = |class| counts.get(&class).map_or(0, |entry| entry.1);
+
+    println!(
+        "summary: parse ok; {} ours / {} host / {} title / {} stub; \
+         symbols {} / {} / {} / {}; {ordinals} ordinals; GameInput is ours (#1)",
+        modules(Class::Ours),
+        modules(Class::Host),
+        modules(Class::Title),
+        modules(Class::Stub),
+        symbols(Class::Ours),
+        symbols(Class::Host),
+        symbols(Class::Title),
+        symbols(Class::Stub)
+    );
 
     println!("== parsed ==");
     println!("file: {path}");
@@ -124,7 +160,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
 
     println!("\n== bound (dry-run classification; no IAT writes) ==");
-    let mut by_class: BTreeMap<Class, (usize, usize)> = BTreeMap::new();
+    let by_class = counts;
     let mut by_dll: Vec<_> = image
         .imports
         .iter()
@@ -138,9 +174,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect();
     by_dll.sort();
     for (class, dll, count) in &by_dll {
-        let entry = by_class.entry(*class).or_insert((0, 0));
-        entry.0 += 1;
-        entry.1 += count;
         println!("  {:5} {dll}: {count}", class.name());
     }
     for (class, (modules, symbols)) in &by_class {

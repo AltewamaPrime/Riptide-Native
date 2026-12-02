@@ -93,6 +93,28 @@ The loader report must say which imports are `title modules` and which are
 `ours`/`host`; "the title's own DLL needs our loader to map it" is a mapping problem,
 not an API implementation problem.
 
+## Signature claims
+
+A name is not a contract. Every HLE bind record carries `SignatureClaim { function,
+arity, convention, checked_by }` (`crates/riptide-loader/src/bind.rs`). The PE carries
+the name or ordinal, not the arity, so the claim is a hand-checked statement about the
+implementation, with its source (the documented prototype and the date checked). HLE
+routing is allowed only when `claim(name)` returns a claim; no claim means the import
+passes through to the host export or is a failure. Host and title records carry
+`signature: None` with a note.
+
+The table starts with `bind`, `connect`, `sendto`, `gethostbyname` and
+`GameInputCreate`. `accept` has no claim yet, so it does **not** route to HLE; it goes
+to the host export or the failure list. This is deliberate: a name match is not
+enough.
+
+## Entry point
+
+`prepare()` zeroes the on-disk entry RVA so Windows maps the image and runs nothing.
+The original entry RVA survives in `PreparedImage.info.entry_rva`; the loader starts
+`base + info.entry_rva` itself, after binding and after the two TLS callbacks. The
+entry does not "not run"; it runs when we call it.
+
 ## Consequences
 
 - The first live bind report lists each ordinal with the name taken from the loaded

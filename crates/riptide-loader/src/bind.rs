@@ -1,0 +1,185 @@
+//! Binding records and signature claims.
+//!
+//! A name is not a contract. An import routed to our implementation must carry
+//! the signature the implementation was checked against. The PE carries the
+//! name/ordinal, not the arity, so the claim is a hand-checked statement about
+//! the implementation, with its source. No claim means no HLE route: the
+//! loader falls through to the host export or records a failure.
+
+/// The symbol as the image names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Symbol {
+    Name(String),
+    Ordinal(u16),
+}
+
+impl std::fmt::Display for Symbol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Symbol::Name(name) => f.write_str(name),
+            Symbol::Ordinal(ordinal) => write!(f, "#{ordinal}"),
+        }
+    }
+}
+
+/// Who provides the address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    Ours,
+    Host,
+    Title,
+    Stub,
+}
+
+/// The calling convention of the implementation. Windows x64 has one system
+/// convention; the field is explicit so a later port cannot silently claim a
+/// different one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Convention {
+    System,
+}
+
+/// The signature an HLE implementation was checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignatureClaim {
+    pub function: &'static str,
+    pub arity: u8,
+    pub convention: Convention,
+    /// Where the check is written down, e.g. the Microsoft/Winsock prototype
+    /// and the date it was compared by hand.
+    pub checked_by: &'static str,
+}
+
+/// The claims we have checked so far. Extend one entry at a time; an import
+/// with no entry is not routed to HLE.
+pub const CLAIMS: &[SignatureClaim] = &[
+    SignatureClaim {
+        function: "bind",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "Winsock bind(SOCKET, const sockaddr*, int) -> int; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "connect",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "Winsock connect(SOCKET, const sockaddr*, int) -> int; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "sendto",
+        arity: 6,
+        convention: Convention::System,
+        checked_by: "Winsock sendto(SOCKET, const char*, int, int, const sockaddr*, int) -> int; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "gethostbyname",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "Winsock gethostbyname(const char*) -> hostent*; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "GameInputCreate",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "GameInputCreate(IGameInput**) -> HRESULT; hand-checked 2026-12-02",
+    },
+];
+
+/// The claim for `name`, case-insensitively. `None` means the import must not
+/// be routed to HLE.
+pub fn claim(name: &str) -> Option<&'static SignatureClaim> {
+    CLAIMS
+        .iter()
+        .find(|claim| claim.function.eq_ignore_ascii_case(name))
+}
+
+/// One bound import, ready for the report.
+#[derive(Clone, Debug)]
+pub struct BindRecord {
+    pub module: String,
+    pub symbol: Symbol,
+    /// Address the resolver tried, or 0 for a failure.
+    pub address: usize,
+    pub provenance: Provenance,
+    /// `Some` only for an HLE route; host and title exports carry `None`.
+    pub signature: Option<&'static SignatureClaim>,
+    pub note: &'static str,
+}
+
+impl BindRecord {
+    pub fn ours(
+        module: impl Into<String>,
+        symbol: Symbol,
+        address: usize,
+        signature: &'static SignatureClaim,
+    ) -> Self {
+        Self {
+            module: module.into(),
+            symbol,
+            address,
+            provenance: Provenance::Ours,
+            signature: Some(signature),
+            note: "HLE signature claim",
+        }
+    }
+
+    pub fn host(module: impl Into<String>, symbol: Symbol, address: usize) -> Self {
+        Self {
+            module: module.into(),
+            symbol,
+            address,
+            provenance: Provenance::Host,
+            signature: None,
+            note: "host export; no HLE signature",
+        }
+    }
+
+    pub fn title(module: impl Into<String>, symbol: Symbol, address: usize) -> Self {
+        Self {
+            module: module.into(),
+            symbol,
+            address,
+            provenance: Provenance::Title,
+            signature: None,
+            note: "title export; no HLE signature",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_known_name_has_a_claim() {
+        let claim = claim("connect").expect("connect is claimed");
+        assert_eq!(claim.arity, 3);
+        assert_eq!(claim.convention, Convention::System);
+        assert!(claim.checked_by.contains("Winsock"));
+    }
+
+    #[test]
+    fn names_are_case_insensitive() {
+        assert!(claim("GameInputCreate").is_some());
+        assert!(claim("gameinputcreate").is_some());
+    }
+
+    #[test]
+    fn an_unknown_name_has_no_claim() {
+        assert!(
+            claim("accept").is_none(),
+            "not claimed yet; do not route to HLE"
+        );
+        assert!(claim("not_a_winsock_function").is_none());
+    }
+
+    #[test]
+    fn host_and_title_records_carry_no_hle_signature() {
+        let host = BindRecord::host("WS2_32.dll", Symbol::Ordinal(1), 0x1000);
+        assert_eq!(host.provenance, Provenance::Host);
+        assert!(host.signature.is_none());
+        let title = BindRecord::title("Bink2Scarlett.dll", Symbol::Name("BinkOpen".into()), 0x2000);
+        assert_eq!(title.provenance, Provenance::Title);
+        assert!(title.signature.is_none());
+    }
+}
