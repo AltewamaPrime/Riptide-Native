@@ -428,3 +428,28 @@ clean. The title has **not** been launched; the run waits for the maintainer's
 confirmation and `tools/game.lock`. The first live report follows
 `docs/BOOT_REPORT.md`, failure first. If the first line is `accept`, it is a result
 about the title and names the caller, not a loader bug.
+
+## 2026-12-02 - No blocking questions; bind-only report; live request queued
+
+**Process rule.** No blocking question dialogs. Access, a long run or a direction
+change goes into `docs/REQUESTS.md` (what, why, cost, if refused, exact command), then
+the turn ends and the coordinator answers in the next prompt. The title launcher is
+mechanical: take `public-v082\tools\game.lock` with `CreateNew`, launch one bounded
+instance, release the lock in `finally`, and report the first failure line. The lock
+was held by an RT probe at this session's end, so nothing launched.
+
+**Bind-only run.** `--no-entry` maps the prepared image and four title DLLs, redirects
+static TLS (index 2, **53,246 loads patched**), and binds without running title code:
+main **1 HLE / 476 host / 72 title / 38 missing**, first missing
+`xmem.dll!XMemAlloc`; XboxBvhBuilder 55 host/2 missing (`d3d12_xs!`
+`D3D12SerializeVersionedRootSignature`, `xmem!XMemVirtualQuery`), amd_fidelityfx 22
+host, libHttpClient 198 host, Bink 58 host/2 missing (`xmem!XMemFree`,
+`xmem!XMemAlloc`). Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`.
+
+**Live entry request.** `docs/REQUESTS.md` has the exact lock-aware command, bounded to
+120 s, and what it will teach: first called missing import (module/symbol/address/
+provenance), whether `accept` is called and by whom, and whether TLS/entry work. If
+refused, the fallback is offline `xmem` implementation, not a launch.
+
+No title launch.

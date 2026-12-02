@@ -1,0 +1,63 @@
+# Requests
+
+Append-only. One block per request. Do **not** use a blocking question dialog for
+access, a long run, or a direction change: append here, end the turn, and the
+coordinator answers in the next prompt.
+
+## 2026-12-02 - Live N0 boot run (first entry)
+
+**What.** Run the title once through the new loader to get the first live report:
+TLS callbacks, entry, and the first failure line.
+
+**Why.** Bind-only already proves mapping and binding (1 HLE, 476 host, 72 title,
+38 missing; first missing `xmem.dll!XMemAlloc`). The live run answers the next
+question: which missing surface is actually called first, whether `accept` is called
+(and by whom), and whether entry/TLS work. It is the first live result, not a
+performance measurement.
+
+**Cost.** One title process, bounded to 120 s, one cache directory outside the repo,
+no frame measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. I will implement the first called HLE surface offline
+(most likely `xmem`) and re-request; no other path needs the title yet.
+
+**Exact command.** Run in PowerShell. It creates the lock with `CreateNew`; if the
+lock is held, it prints `LOCK HELD` and does not launch. It releases the lock in
+`finally`, even on failure.
+
+```powershell
+$lock = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+$cache = 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-1'
+try { $lockStream = [IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }
+catch { Write-Output "LOCK HELD: $lock"; exit 5 }
+try {
+    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+    $p = Start-Process -FilePath 'cargo' -ArgumentList @(
+        'run', '--release', '--quiet', '-p', 'riptide-loader', '--example', 'run', '--',
+        '--exe', 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe',
+        '--cache', $cache
+    ) -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$cache\stdout.log" -RedirectStandardError "$cache\stderr.log"
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMEOUT 120 s' }
+    Write-Output "EXIT $($p.ExitCode)"
+    Write-Output '--- stderr (tail) ---'
+    Get-Content "$cache\stderr.log" -Tail 200 -ErrorAction SilentlyContinue
+    Write-Output '--- loader-report.txt ---'
+    Get-Content "$cache\loader-report.txt" -ErrorAction SilentlyContinue
+} finally {
+    $lockStream.Dispose()
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+```
+
+**What it will teach.**
+
+- First line: the first called missing import (module, symbol/ordinal, address tried,
+  provenance) or the first entry fault (`rip`, module+RVA, last five imports).
+- Whether `WS2_32!accept` is called; the stub names the caller's module+RVA.
+- Whether the two TLS callbacks run and entry starts.
+- The bind-only baseline is `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`.
+
+**Do not launch while another run holds the lock.** The lock is the only arbiter.

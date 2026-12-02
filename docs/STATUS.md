@@ -34,6 +34,8 @@ Last updated: 2026-12-02.
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
 | Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; 11 loader tests; **not yet run on the title** |
+| Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; 1 HLE / 476 host / 72 title / 38 missing; first missing `xmem.dll!XMemAlloc`; TLS index 2, 53,246 loads patched |
+| Live entry run request | `docs/REQUESTS.md`; lock held by RT probe at request time |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -42,7 +44,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started; `LowMemory` profile is a design input (ADR 0007) | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md`; ADR 0007 |
-| N0: loader port | map/bind/TLS/entry path built; waiting for the maintainer's launch confirmation; first live report not yet produced | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; `NEXT.md` |
+| N0: loader port | map/bind/TLS/entry built; bind-only report done; live entry run requested in `docs/REQUESTS.md`, waiting for the lock | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
@@ -79,6 +81,8 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | HLE signature claims | 5 claims (bind, connect, sendto, gethostbyname, GameInputCreate); 5 tests | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
 | Loader tests | 11 (3 prepare, 5 bind, 2 plan, 1 TLS) | `cargo test -p riptide-loader` |
+| Bind-only main | 1 HLE / 476 host / 72 title / 38 missing | `2026-12-02-loader-bind-only.md` |
+| TLS redirect | index 2, 53,246 loads patched | same |
 | Whiplash table | self-reported, UNVERIFIED; M0-M2 100%, M3 75%, M4 10%, M6 10% | maintainer message, 2026-12-02; ADR 0007 |
 | XMem trace | 189,914 lines / 37,142 calls; frames 0..5790; 37 frame-0 calls | `2026-12-02-xmem-trace-analysis.md` |
 | `D3D12ConfigureVirtualMemoryX` | flags 0, page_table_pages 4, preserved 0, range `0x10000..0x7ffffffeffff` | same |

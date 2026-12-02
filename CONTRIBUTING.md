@@ -76,3 +76,13 @@ docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 
 Do not open a public issue for a legal takedown notice or a copy-protection concern.
 Contact the maintainer directly.
+
+## Asking for access or a long run
+
+Do not use a blocking question dialog. Append a block to `docs/REQUESTS.md` saying
+what you want to do, why, what it costs, what you will do if refused, and the exact
+command. End the turn normally; the coordinator reads completed turns and answers in
+the next prompt. The title launcher is mechanical: take
+`public-v082\tools\game.lock` with `CreateNew`, launch one bounded instance, release
+the lock in `finally`, and report the first failure line. If the lock is held, do not
+launch.

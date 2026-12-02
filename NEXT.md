@@ -7,55 +7,54 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader is built and not yet run.** `crates/riptide-loader` has the Windows path:
-map the prepared image, map the four title DLLs as modules, bind 68 modules / 587
-imports, run TLS callbacks, start entry. Ours surfaces bind to loud stubs; host
-exports come from `LoadLibrary`/`GetProcAddress`; title exports from the mapped DLLs;
-`accept` is a caller-naming stub. 11 loader tests pass; clippy clean.
+**N0 loader: bind-only passes; live entry awaiting the lock.** The loader maps the
+prepared image and four title DLLs, redirects static TLS (index 2, 53,246 loads
+patched), and binds the imports: **1 HLE / 476 host / 72 title / 38 missing**. The
+first missing is `xmem.dll!XMemAlloc`. The title's entry point has not run.
 
-The first live run is waiting for the maintainer's confirmation. The GPU is free, but
-launching the title needs `tools/game.lock` and a confirmed quiet machine.
+The live entry run is requested in `docs/REQUESTS.md`; the lock is held by an RT probe
+at request time. Do not launch in this turn.
 
 ## One next action
 
-When confirmed: take `tools/game.lock`, then run
+If `public-v082\tools\game.lock` is free and the coordinator answers the request: run
+the exact command in `docs/REQUESTS.md`, bounded to 120 s, release the lock in
+`finally`, and write `docs/evidence/2026-12-02/2026-12-02-loader-live-1.md` with the
+first failure line first.
 
-```powershell
-cargo run --release -p riptide-loader --example run -- `
-  --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe `
-  --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-loader
-```
-
-Capture stderr and `C:\Users\Nix\AppData\Local\Temp\opencode\riptide-loader\loader-report.txt`.
-Then write `docs/evidence/2026-12-02/2026-12-02-loader-live-1.md` with the report and
-the command. The report's first line is the first failure: module, import,
-ordinal/name, address tried, provenance; an entry fault names RIP/module/RVA and the
-last five imports bound.
+If the lock is still held: continue offline. The first called missing surface is
+almost certainly `xmem`; implement it against `riptide-mem` (ADR 0002) and re-request.
+Do not launch, and do not use a blocking question.
 
 ## Acceptance
 
-- The live report exists, with the parsed/bound/failed sections and the failure first.
-- Every unresolved import, ordinal, missing DLL and fault is named; no "boot failed"
-  summary without the line.
-- The `accept` stub, if hit, names the caller's module+RVA.
-- No game data enters the repository; the cache and log paths are outside it.
+- Live report exists, with the first failure line first: module, import,
+  ordinal/name, address tried, provenance; entry fault includes RIP, module, RVA and
+  the last five imports bound.
+- `accept`, if called, names the caller's module+RVA.
+- No game data enters the repository; cache/log paths are outside it.
+- Bind-only baseline remains `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
-| Windows loader path | map/bind/TLS/entry, 11 loader tests, clippy clean, not yet run | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs` |
-| Binding plan | `Resolver`/`Resolution`/`BindReport`; first failure in image order; 2 tests | `crates/riptide-loader/src/plan.rs` |
+| Bind-only run | 1 HLE / 476 host / 72 title / 38 missing; first missing `xmem.dll!XMemAlloc`; TLS index 2, 53,246 loads | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md` |
+| Windows loader path | map/bind/TLS/entry; 11 loader tests; clippy clean | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs` |
 | N0.2 `prepare()` | DLL true, entry 0, imports 0, TLS callback 0; 3 tests; BLAKE3 `b99f876b…` | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md` |
 
 ## Rules for this session
 
-- **Ask before launching.** The machine is free, but take `tools/game.lock` and confirm
-  nothing else is measuring. Do not launch for N2.
+- **No blocking question dialogs.** For access, a long run, or a direction change,
+  append to `docs/REQUESTS.md` and end the turn; the coordinator answers in the next
+  prompt.
+- **The lock is the arbiter.** Take `public-v082\tools\game.lock` with `CreateNew`,
+  launch one bounded instance, release it in `finally`, even on failure. If it is
+  held, do not launch.
 - **The first failure is the result.** If the first line is `accept`, that is a title
   result (name the caller), not a loader bug.
-- **N2 is core and has no copy fallback.** The placement contract is known; the
-  temporal ring question is parked until N4/N5 or a read/write trace.
+- **N2 is core and has no copy fallback.** Placement contract known; temporal ring
+  question parked until N4/N5 or a read/write trace.
 - **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).**
 - No game data in the repo; the dump, exe and cache paths are runtime arguments.
 - Every claim gets a log path. Update `docs/STATUS.md` and `docs/journal.md` before

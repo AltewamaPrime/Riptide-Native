@@ -43,20 +43,22 @@ fn main() -> Result<()> {
 
     let mut exe = None;
     let mut cache = None;
+    let mut no_entry = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--exe" => exe = args.next().map(PathBuf::from),
             "--cache" => cache = args.next().map(PathBuf::from),
+            "--no-entry" => no_entry = true,
             other => bail!("unknown argument {other}; usage: --exe <path> --cache <dir>"),
         }
     }
     let exe = exe.ok_or_else(|| anyhow::anyhow!("missing --exe"))?;
     let cache = cache.ok_or_else(|| anyhow::anyhow!("missing --cache"))?;
-    run(&exe, &cache)
+    run(&exe, &cache, no_entry)
 }
 
-fn run(exe: &Path, cache: &Path) -> Result<()> {
+fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
     std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = prepare(&bytes)?;
@@ -102,6 +104,14 @@ fn run(exe: &Path, cache: &Path) -> Result<()> {
     let mut report = File::create(&report_path)?;
     writeln!(
         report,
+        "mode: {}",
+        if no_entry { "bind-only" } else { "entry" }
+    )?;
+    if no_entry && let Some(missing) = main_report.missing.first() {
+        writeln!(report, "first missing: {}!{}", missing.dll, missing.symbol)?;
+    }
+    writeln!(
+        report,
         "parsed: base={:#x} entry={:#x} imports={} sections={} tls={}",
         main.base(),
         main.info().entry_rva,
@@ -129,6 +139,9 @@ fn run(exe: &Path, cache: &Path) -> Result<()> {
             title_report.title,
             title_report.missing.len()
         )?;
+        for missing in &title_report.missing {
+            writeln!(report, "missing: {name}!{}!{}", missing.dll, missing.symbol)?;
+        }
     }
     for missing in &main_report.missing {
         writeln!(report, "missing: {}!{}", missing.dll, missing.symbol)?;
@@ -142,6 +155,13 @@ fn run(exe: &Path, cache: &Path) -> Result<()> {
         main_report.title,
         main_report.missing.len()
     );
+    if let Some(missing) = main_report.missing.first() {
+        println!("first missing: {}!{}", missing.dll, missing.symbol);
+    }
+    if no_entry {
+        println!("bind-only: entry not started");
+        return Ok(());
+    }
 
     let main = Arc::new(main);
     // SAFETY: imports are bound, the image is mapped, and this is the one
