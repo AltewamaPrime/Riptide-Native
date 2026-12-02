@@ -1629,3 +1629,26 @@ imports `SetUnhandledExceptionFilter`/`UnhandledExceptionFilter`/`_seh_filter_ex
 no renderer change. The lock path in the request
 (`C:\Users\Nix\Desktop\public-v082\tools\game.lock`) does not exist; the actual lock
 under `VIctory-research\public-v082\tools` was used.
+
+
+## 2026-12-02 - The VEH order is not the cause; the translator does not execute the int3
+
+`entry_fault` (unhandled filter) and `breakpoint_context` (diagnostic VEH) both return
+`EXCEPTION_CONTINUE_SEARCH` for `STATUS_BREAKPOINT` and never terminate. Run 72 moved the
+diagnostic VEH from first to last, keeping the logging; the title still stopped at
+`game_scarlett_master.exe+0x247af2d` with `span=0x4000000`, `global=0`, limit
+`0x1fffff`. There was no `ENTRY FAULT` line, so the title's SEH consumed the assert after
+our VEH and exited. The first-VEH interference is ruled out.
+
+The translator's VEH is also last, and its run 71 log has no breakpoint. A VEH runs before
+SEH, so a reached int3 would have been logged. The translator's title therefore does not
+execute the int3: it either never reaches the trace registration or its runtime global was
+written nonzero by the translator's HLE. The cached image is stock at `0x247af2d` and its
+`.data` BSS at `0x75e6ff0` is zero, so a reached trace registration would fail the check.
+
+The divergence is earlier in the initialiser/HLE response, not the port's VEH and not the
+memory model. Do not blind-resume at `0x247af2e`; the reference does not prove the assert
+is benign, it proves the working run does not reach it. The next diagnostic is a second
+translator run with a diagnostics watch or a hardware watchpoint on `0x75e6ff0`/`0x247ad10`,
+and a comparison of the pre-`0x247942b` HLE responses. VEH restored to first for the
+first-chance view. Tests 83, clippy clean. No bind copy; 0 draws.

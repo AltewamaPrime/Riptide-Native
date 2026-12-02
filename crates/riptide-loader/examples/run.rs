@@ -409,6 +409,9 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
     // SAFETY: installs process-wide filters; they only read and log. The vectored
     // handler runs before the title's own and does not change the exception.
     unsafe {
+        // First-chance instrumentation: the experiment with this handler last
+        // (run 72) still stopped at the same int3, so the order is not the
+        // cause; keep the first-chance view for other faults.
         AddVectoredExceptionHandler(1, Some(breakpoint_context));
         SetUnhandledExceptionFilter(Some(entry_fault));
     }

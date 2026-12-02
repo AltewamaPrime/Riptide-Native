@@ -94,31 +94,32 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The trace word is zero and the assert is non-fatal in the working run: investigate the
-title's assert handler and the port's VEH.** One bounded translator run
-(`victory-v082ours.exe`, profile `v082ours`, lock held) reached 2048 frames in ~69 s with
-no `0x247af2d`, first-chance, breakpoint, `int3` or crash line. The translator maps the
-cached image whose `.data` BSS at RVA `0x75e6ff0` is zero; `prepare` does not patch it.
-The `VICTORY_WATCH` diagnostics are not in that build, so the zero is the mapped image's
-BSS, not a live watch read; the frames with that zero are the evidence that the assert is
-non-fatal.
+**The port's VEH is not the cause; find the earlier HLE response that routes the title
+into the trace registration.** `entry_fault` and `breakpoint_context` both return
+`EXCEPTION_CONTINUE_SEARCH` for `STATUS_BREAKPOINT` and never terminate. Run 72 moved the
+diagnostic VEH from first to last; the title still stopped at `+0x247af2d` with
+`span=0x4000000`, `global=0`, limit `0x1fffff`. The title's SEH consumed the assert after
+our VEH (no `ENTRY FAULT`). The first-VEH interference is ruled out.
 
-Branch: **reaches, zero**. The `int3` is a debug assert a working run does not stop on.
-The port stops at it. The next work is the title's handler/continuation and the port's
-VEH, not the trace word.
+The translator's VEH is also last, and its run 71 log has no breakpoint. Since a VEH runs
+before SEH, the translator's title **does not execute the int3**: it either never reaches
+the trace registration or its runtime global was written nonzero by the translator's HLE.
+The cached image is stock at `0x247af2d` and its `.data` BSS at `0x75e6ff0` is zero, so a
+reached trace registration would fail the check. The divergence is earlier in the
+initialiser/HLE response, not the port's VEH and not the memory model.
 
-1. Inspect the title's handler for `int3`: it imports `SetUnhandledExceptionFilter`,
-   `UnhandledExceptionFilter` and `_seh_filter_exe`, but not
-   `AddVectoredExceptionHandler`. Compare the translator's handler chain
-   (`AddVectoredExceptionHandler(0)` + `report_unhandled`) with ours
-   (`AddVectoredExceptionHandler(1)` + `entry_fault`) and the title's filter.
-2. Find why the translator's title continues at `0x247af2e` while ours terminates. If the
-   title's handler resumes, let it; if our VEH/filter interferes, adjust the VEH order or
-   filter behavior. Do not blindly resume at `0x247af2e` without the handler evidence.
-3. Do not create a session object and do not split the memory model. No renderer change
-   for this assert.
-4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. No bind copy; 0 draws, 0 executed
-   binds, 0 descriptors copied.
+1. Read the translator's runtime global/reach with a second bounded translator run using
+   a diagnostics build (`VICTORY_WATCH=0x75e6ff0`) or a hardware watchpoint on
+   `title_base + 0x75e6ff0`/`0x247ad10`. Request approval; no run is approved here.
+2. In parallel, compare the HLE responses in the initialiser before `0x247942b`
+   (`D3D12XboxCreateDevice`, queues/fences/allocators, the early XMem/device calls) with
+   the translator's. Find the response that skips the trace registration. The `0x75140`
+   check is inside `0x247ad10` and cannot be the gate if the function is not reached.
+3. Do not blind-resume at `0x247af2e`; the reference does not prove the assert is benign,
+   it proves the working run does not reach it. No session object, no 2 MiB split, no
+   renderer change.
+4. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
+   copy; 0 draws, 0 executed binds, 0 descriptors copied.
 
 No run is approved by this file; request one with the lock free.
 
@@ -134,9 +135,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Translator reference: reaches, zero | `victory-v082ours.exe` ran 2048 frames with no `0x247af2d`/breakpoint/crash; cached image `.data` BSS at `0x75e6ff0` is zero; no `prepare` patch; branch is assert handling, not a session object or memory split | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
-| Trace word: wider scan negative | Exe + all 16 sibling DLLs have no `0x75e6ff0` immediate/absolute/data offset; only HTTP tracing; `chad`/`xmem` absent; translator loader no BSS patch; QAPI providers do not write it; PE/`.xbld` no fixup | same evidence; ADR 0021 |
-| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; two 3840x2160 back buffers, views accepted, back-buffer SRV `equal=true`; raw pointer fixed by wrapping | same evidence; ADRs 0019/0020 |
+| VEH experiment negative | `entry_fault`/`breakpoint_context` return `CONTINUE_SEARCH`, never terminate; VEH last still stops at `+0x247af2d`; title's SEH consumed it; translator's last VEH saw no breakpoint, so its title does not execute the int3. Divergence is earlier/HLE, not the VEH or memory model | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| Translator reference | `victory-v082ours.exe` ran 2048 frames; cached image `.data` BSS at `0x75e6ff0` zero; no `prepare` patch; the run does not reach the int3 | same evidence; ADR 0021 |
+| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; back buffers/views, SRV `equal=true`; raw pointer wrapping | same evidence; ADRs 0019/0020 |
 
 ## Rules for this session
 

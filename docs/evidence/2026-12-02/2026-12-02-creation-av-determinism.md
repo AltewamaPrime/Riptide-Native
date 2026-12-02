@@ -707,3 +707,46 @@ Branch: **reaches, zero** - the `int3` is a debug assert a working run does not 
 The next investigation is the title's handler/continuation and the port's VEH: should the
 port resume at `0x247af2e` instead of halting? Do not create a session object; do not split
 the memory model.
+
+
+## VEH order experiment (run 72): the instrument is not the cause
+
+`entry_fault` is the `SetUnhandledExceptionFilter` filter. For every exception it logs
+`ENTRY FAULT` and returns `EXCEPTION_CONTINUE_SEARCH`; it never terminates.
+
+`breakpoint_context` is the diagnostic VEH. For `STATUS_BREAKPOINT` it logs the context
+and returns `EXCEPTION_CONTINUE_SEARCH`; for the other first-chance codes it logs and
+also returns `EXCEPTION_CONTINUE_SEARCH`. It never terminates. Before run 72 it was
+registered first (`AddVectoredExceptionHandler(1, ...)`).
+
+Run 72 made the one-variable change: register it **last** (`0`, as the translator's
+`report_crashes` does), keep the logging. The title still stopped at
+`game_scarlett_master.exe+0x247af2d` with the same span:
+
+```text
+BREAKPOINT span low=0x0 high=0x4000000 span=0x4000000 global=0x0
+span_plus_global=0x4000000 limit=0x1fffff
+```
+
+There was no `ENTRY FAULT` line, so the breakpoint never reached the unhandled filter:
+the title's SEH/handler consumed it after our VEH, and the process exited. The
+first-VEH interference hypothesis is **ruled out**: moving the diagnostic VEH last does
+not let the title resume.
+
+The translator's VEH is also last. Its run 71 log has **no** `0x247af2d`, `first-chance`
+or `breakpoint` line. A VEH runs before SEH, so a reached `int3` would have been logged by
+the translator's last VEH even if the title's SEH handled it. Since it was not logged,
+the translator's title **does not execute the `int3`**. The cached image is stock at
+`0x247af2d` (`cc`) and the `.data` BSS at `0x75e6ff0` is zero, so if the trace
+registration were reached the check would fail and the `int3` would run. Therefore the
+translator's title either **never reaches** the trace registration or its runtime global
+was written nonzero by the translator's HLE; the cached-image/loader value is zero.
+
+The port reaches the trace registration and the title's SEH consumes the assert but does
+not resume. The remaining divergence is **earlier in the initialiser / HLE response**,
+not the port's VEH and not the memory model. Do not blind-resume at `0x247af2e`; the
+reference does not prove the assert is benign, it proves the working run does not reach it.
+
+The next diagnostic must read the translator's runtime global and/or watch the trace
+registration: a diagnostics build with `VICTORY_WATCH=0x75e6ff0` or a hardware watchpoint
+on `title_base + 0x75e6ff0`/`0x247ad10`. That is a second translator run and needs approval.

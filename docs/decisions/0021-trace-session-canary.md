@@ -117,8 +117,22 @@ does not patch it. The diagnostics watch is not in this build, so the value is t
 image's BSS, not a live watch read; the 2048 frames with that zero are the evidence that
 the assert is non-fatal.
 
-**Branch: reaches, zero.** The `int3` is a debug assert the working run does not stop on.
-The next work is the title's handler/continuation and the port's VEH: whether the port
-should resume at `0x247af2e` instead of halting, and why our VEH sees the breakpoint while
-the translator's run continues. This is still loader/assert-handling scope, not the
-renderer; no session object and no memory split.
+**VEH experiment (run 72): the instrument is not the cause.** `entry_fault` and
+`breakpoint_context` both return `EXCEPTION_CONTINUE_SEARCH` for `STATUS_BREAKPOINT` and
+never terminate. Moving the diagnostic VEH from first to last still stopped at
+`+0x247af2d`; the title's SEH consumed the assert after our VEH (no `ENTRY FAULT`). The
+first-VEH interference is ruled out.
+
+The translator's VEH is last too, and its run 71 log has no breakpoint. A VEH runs before
+SEH, so a reached `int3` would have been logged. The translator's title therefore **does
+not execute the `int3`**: it either never reaches the trace registration or its runtime
+global was written nonzero by the translator's HLE. The cached image is stock at
+`0x247af2d` and its BSS at `0x75e6ff0` is zero, so a reached trace registration would
+fail the check.
+
+Remaining divergence: **earlier in the initialiser or an HLE response**, not the port's
+VEH and not the memory model. Do not blind-resume at `0x247af2e`; the reference does not
+prove the assert is benign, it proves the working run does not reach it. The next
+diagnostic is a second translator run with a diagnostics watch or a hardware watchpoint
+on `title_base + 0x75e6ff0`/`0x247ad10`; it needs approval. No session object, no memory
+split, no renderer change.
