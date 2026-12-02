@@ -589,6 +589,15 @@ mod tests {
     }
 
     #[test]
+    fn accepts_tls_callback_inside_the_image() {
+        let data = synthetic_tls_image(0x1_8000_1040);
+        let info = ImageInfo::parse(&data).expect("a callback inside the image is valid");
+        let tls = info.tls.expect("TLS directory is present");
+        assert_eq!(tls.directory_rva, 0x1000);
+        assert_eq!(tls.callback_rvas, [0x1040]);
+    }
+
+    #[test]
     fn rejects_tls_callback_outside_the_image() {
         // RVA 0x2000 equals SizeOfImage in the synthetic image.
         let data = synthetic_tls_image(0x1_8000_2000);
