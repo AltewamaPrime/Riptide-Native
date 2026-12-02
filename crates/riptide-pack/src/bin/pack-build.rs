@@ -1,22 +1,24 @@
 use std::{
     env,
     error::Error,
+    fmt::Write as FmtWrite,
     fs,
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
 };
 
-use riptide_pack::{Census, report::build_pack};
+use riptide_pack::{Census, Manifest, report::build_pack};
 
-const USAGE: &str =
-    "Usage: pack-build --census <file> --blobs <dir> --out <pack.hsh> [--report <file>]";
+const USAGE: &str = "Usage: pack-build --census <file> --blobs <dir> --out <pack.hsh> \
+                     [--report <file>] [--manifest <file.json>]";
 
 struct Args {
     census: PathBuf,
     blobs: PathBuf,
     out: PathBuf,
     report: Option<PathBuf>,
+    manifest: Option<PathBuf>,
 }
 
 impl Args {
@@ -25,6 +27,7 @@ impl Args {
         let mut blobs = None;
         let mut out = None;
         let mut report = None;
+        let mut manifest = None;
         let mut args = env::args_os().skip(1);
         while let Some(option) = args.next() {
             let slot = match option.to_str() {
@@ -32,6 +35,7 @@ impl Args {
                 Some("--blobs") => &mut blobs,
                 Some("--out") => &mut out,
                 Some("--report") => &mut report,
+                Some("--manifest") => &mut manifest,
                 _ => return Err(format!("unknown option {option:?}")),
             };
             if slot.is_some() {
@@ -46,18 +50,27 @@ impl Args {
         let census = census.ok_or("missing --census")?;
         let blobs = blobs.ok_or("missing --blobs")?;
         let out = out.ok_or("missing --out")?;
+        let conflicts = |path: &PathBuf, other: &PathBuf| path == other;
         if out == census
             || report
                 .as_ref()
-                .is_some_and(|path| *path == out || *path == census)
+                .is_some_and(|path| conflicts(path, &out) || conflicts(path, &census))
+            || manifest.as_ref().is_some_and(|path| {
+                conflicts(path, &out)
+                    || conflicts(path, &census)
+                    || report
+                        .as_ref()
+                        .is_some_and(|report| conflicts(path, report))
+            })
         {
-            return Err("the census, pack, and report paths must be distinct".to_owned());
+            return Err("the census, pack, report, and manifest paths must be distinct".to_owned());
         }
         Ok(Self {
             census,
             blobs,
             out,
             report,
+            manifest,
         })
     }
 }
@@ -66,7 +79,11 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(&args.census)
         .map_err(|error| format!("cannot read census {:?}: {error}", args.census))?;
     let census = Census::parse(&text)?;
-    let report = build_pack(&census, &args.blobs, &args.out)?.render();
+    let built = build_pack(&census, &args.blobs, &args.out)?;
+    if let Some(path) = args.manifest {
+        write_manifest(&path, &built.manifest)?;
+    }
+    let report = built.render();
     if let Some(path) = args.report {
         fs::write(&path, report)
             .map_err(|error| format!("cannot write report {path:?}: {error}"))?;
@@ -74,6 +91,37 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         io::stdout().lock().write_all(report.as_bytes())?;
     }
     Ok(())
+}
+
+fn write_manifest(path: &std::path::Path, manifest: &Manifest) -> Result<(), Box<dyn Error>> {
+    let mut text = format!(
+        "{{\n  \"version\": 1,\n  \"root_hash\": \"{}\",\n  \"entries\": [",
+        hex(&manifest.root_hash)
+    );
+    for (index, entry) in manifest.pipelines.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        write!(
+            text,
+            "\n    {{\"key\": \"{}\", \"stage\": \"{}\", \"length\": {}, \"hash\": \"{}\"}}",
+            hex(&entry.key.hash),
+            entry.key.stage.name(),
+            entry.blob_len,
+            hex(&entry.blob_hash)
+        )?;
+    }
+    text.push_str("\n  ]\n}\n");
+    fs::write(path, text).map_err(|error| format!("cannot write manifest {path:?}: {error}"))?;
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut out, "{byte:02x}").expect("writing to a String is infallible");
+    }
+    out
 }
 
 fn main() -> ExitCode {
