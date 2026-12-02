@@ -1563,7 +1563,7 @@ fn dump_root_signature(handle: usize) {
             // SAFETY: Version (u32) + padding, then D3D12_ROOT_SIGNATURE_DESC(1)
             // at offset 8 for the 1.0/1.1 versioned layout.
             let version = unsafe { *(desc as *const u32) };
-            let desc = unsafe { &*((desc as *const u8).add(8) as *const HostRootSignatureDesc) };
+            let desc = unsafe { &*(desc.add(8) as *const HostRootSignatureDesc) };
             eprintln!("ROOT-SIG-DUMP object={handle:#x} version={version}");
             print_root_signature_desc(handle, desc);
         }
