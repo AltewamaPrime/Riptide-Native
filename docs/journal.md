@@ -1,4 +1,4 @@
-# Journal
+﻿# Journal
 
 Append-only. New entries at the bottom. Never rewrite an entry; append a correction
 with the date and the reason.
@@ -113,5 +113,50 @@ the budgets. The ADR has a 14-row split and a boot-fault checklist. Still missin
 call trace of the title's XMem calls, official GDK headers, the
 `D3D12ConfigureVirtualMemoryX` inputs, and the title's hook policy. The first is an N0
 artifact.
+
+No title launch this session.
+
+## 2026-12-02 - Page table green; N2 capture protocol corrected
+
+**N1.2 page table.** `crates/riptide-mem` now implements the device-free model from
+ADR 0002: `reserve`, `commit`, `decommit`, `release`, `allocate_physical`,
+`free_physical`, `map`, `unmap`, `alias`, `query`, plus cross-page `read`/`write`.
+The tests are 3 unit + 17 integration + 1 doc, clippy clean; commit `8705af9`;
+evidence `docs/evidence/2026-12-02/2026-12-02-riptide-mem-tests.md`.
+
+What the code settles:
+
+- Reservations are page-aligned and explicit; commit zeroes; decommit keeps the
+  reservation and the next commit reads zero.
+- Physical page numbers are 4 KiB frame numbers, multiples of 16, with `number >> 4`
+  in 21 bits; numbers are recycled only after the refcount reaches zero.
+- `map` replaces a mapping and increments refcounts; `unmap` decrements; `free` of a
+  mapped physical page fails loudly; `alias` snapshots the source and supports an
+  overlapping target.
+- The 36,025-page capture count is representable in one reservation.
+
+What is still not in the crate, and therefore not claimed: the XMem export layer and
+the title's `__XMemAllocationHooks__`, the Windows section/placeholder provider, the
+shader directory and its 2^37 ceiling, `D3D12ConfigureVirtualMemoryX`, the working-set
+and transfer policies, and the reference's run coalescing for consecutive section
+slices. Those are N0/runtime work, not page-table work.
+
+**N2 capture protocol corrected by the maintainer.** The arena dump is one-shot per
+process: `memory.rs:1290` sets `self.dump.done = true`, and the trigger is read only
+while it is false. So the capture is three separate runs, each its own folder: A at
+~20 s after the world is drawn, B at ~35 s, C after a ~180-degree camera rotation.
+Standing still still streams (90-1,100 write-watched pages a frame with no copy ready,
+textures arriving), so A-vs-B is noise; the discriminator is a page set that changes
+with the camera (C) and not with time (A/B). If the result is ambiguous, reject it;
+do not fit a stride to noise. ADR 0003 is rewritten with this protocol and with the
+**leading hypothesis** that the 185 MB reservation at `0x34310000` is the ring heap
+(`NATIVE_RING_ORDER`), while the constants ring at `0x34e10000` is a different,
+smaller object inside it. N2 stays blocked.
+
+**One-line N0 risk.** The untested failure is the title's boot-time
+`D3D12ConfigureVirtualMemoryX` / `XMemVirtualAlloc` sequence: we have the model and
+the import names, but not one call's arguments or the range the title expects back.
+The first loader artifact must log that sequence before any rendering work is called
+done.
 
 No title launch this session.

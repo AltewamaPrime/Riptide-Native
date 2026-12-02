@@ -1,4 +1,4 @@
-# Status
+﻿# Status
 
 The scoreboard. Every line has evidence: a commit hash, a log path with its command,
 or a primary source. If it has none, it is not done.
@@ -19,20 +19,21 @@ Last updated: 2026-12-02.
 | Dump map and gate scan independently reproduced | `aaacf87`; 36,025/36,025 pages; 2,682 headers; marks 4/251/1,395/762/270 |
 | Import/export census of the user-supplied exe | `docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`; `tools/pe_census.py` |
 | ADR 0002: page table and XMem ABI split | `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
-| ADR 0003: ring heap evidence gate | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| ADR 0003: ring heap evidence gate (A/B/C capture) | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| N1.2: device-free page table (`riptide-mem`) | `8705af9`; `docs/evidence/2026-12-02/2026-12-02-riptide-mem-tests.md`; 3 unit + 17 integration + 1 doc test; clippy clean |
 
 ## In progress
 
 | item | state | evidence |
 |---|---|---|
-| N1: `riptide-mem` page table and XMem state machine | ADR 0002 accepted; code not started | `NEXT.md`; `docs/PLAN.md` N1 |
-| N0: boot with our loader | loader map and import census done; no code ported; waits for the GPU benchmark to finish | `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:13-63`; `docs/journal.md` entry 2026-12-02 |
+| N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
+| N0: loader port | loader map and import census done; no Rust port; waits for the GPU benchmark to finish | `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:13-63`; `NEXT.md` |
 
 ## Blocked
 
 | item | blocked on | evidence |
 |---|---|---|
-| N2: ring heap placement | a second capture showing the rotation; no implementation exists in the reference tree | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| N2: ring heap placement | three captures (A/B/C) showing camera-only rotation; no implementation exists in the reference tree | `docs/decisions/0003-ring-heap-evidence-gate.md` |
 | N4: zero-error replay | our runtime's command IR; translator captures are post-translation host D3D12 and must not be a dependency | `docs/decisions/0001-reuse-or-rewrite.md` (hard constraint); `docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38` |
 
 ## Not started
@@ -54,5 +55,6 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | version-6 headers | 2,682 (4 / 251 / 1,395 / 762 / 270) | `rt-m0-gate.md:86-96`; verified `2026-12-02-page-directory-verify.md` |
 | page entries round-tripped | 36,025 / 36,025 | `2026-12-02-page-directory-verify.md` |
 | `riptide-dump` tests | 15 unit + 1 integration + 1 doc | `2026-12-02-page-directory-verify.md` |
+| `riptide-mem` tests | 3 unit + 17 integration + 1 doc | `2026-12-02-riptide-mem-tests.md` |
 | title imports | 68 DLLs, 587 symbols, all 12 `XMem*` | `2026-12-02-exe-import-census.md` |
 | `__XMemAllocationHooks__` | RVA `0x6844380` | `2026-12-02-exe-import-census.md` |

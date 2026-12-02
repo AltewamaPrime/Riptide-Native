@@ -26,6 +26,7 @@ fn commit_zeroes_and_recommit_reads_zero() {
     let mut space = AddressSpace::new();
     space.reserve(A..B).unwrap();
     space.commit(A..B).unwrap();
+    assert!(matches!(space.query(A), PageState::Committed { .. }));
     space.write(A, &[0xaa; 8]).unwrap();
     let mut bytes = [0u8; 8];
     space.read(A, &mut bytes).unwrap();
@@ -37,6 +38,31 @@ fn commit_zeroes_and_recommit_reads_zero() {
     let mut bytes = [0u8; 8];
     space.read(A, &mut bytes).unwrap();
     assert_eq!(bytes, [0u8; 8]);
+}
+
+#[test]
+fn continued_physical_pages_preserve_every_byte() {
+    let mut space = AddressSpace::new();
+    let end = A + 3 * PAGE_SIZE;
+    space.reserve(A..end).unwrap();
+    let pages = space.allocate_physical(3).unwrap();
+    space.map(A, &pages).unwrap();
+
+    let len = (3 * PAGE_SIZE) as usize;
+    let pattern: Vec<u8> = (0..len).map(|index| (index % 251) as u8).collect();
+    space.write(A, &pattern).unwrap();
+    let mut bytes = vec![0u8; len];
+    space.read(A, &mut bytes).unwrap();
+    assert_eq!(bytes, pattern);
+
+    for page in &pages {
+        assert_eq!(space.physical_refcount(*page), Some(1));
+    }
+    space.unmap(A, 3).unwrap();
+    space.free_physical(&pages).unwrap();
+    for page in &pages {
+        assert_eq!(space.physical_refcount(*page), None);
+    }
 }
 
 #[test]

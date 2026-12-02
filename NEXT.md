@@ -1,4 +1,4 @@
-# NEXT
+﻿# NEXT
 
 Read this first. It answers "what do I do next" in under a minute. Rewritten at the
 end of every work session.
@@ -7,50 +7,49 @@ end of every work session.
 
 ## Current milestone
 
-**N1 - native continuing page allocator.** ADR 0002 is accepted; the offline reader
-(N1.1) is done. N0 waits for the GPU benchmark to finish; N2 is blocked on a second
-capture (ADR 0003). N1 is the right offline place to be.
+**N1 page table is green; N0 loader is next.** `crates/riptide-mem` implements the
+device-free model from ADR 0002 and its tests pass (commit `8705af9`). N2 stays
+blocked on the A/B/C capture (ADR 0003). The GPU benchmark is still running, so do
+not launch the title.
 
 ## One next action
 
-Scaffold **`crates/riptide-mem`** from ADR 0002: the sparse page table, the
-physical-page pool, and the ten operations (`reserve`, `commit`, `decommit`,
-`release`, `allocate_physical`, `free_physical`, `map`, `unmap`, `alias`, `query`),
-with synthetic tests and no device dependency.
+Start the loader port with **`crates/riptide-pe`**: port the PE32+ reader from the
+reference `victory-pe` (DOS/PE headers, sections, imports, TLS, entry, image base,
+stack sizes), with synthetic fixtures and an opt-in test against the user-supplied exe.
 
-Use ADR 0002's invariants as the test list. Do not port
-`victory-gpu/src/memory.rs`; it is a mirror/cache. The Windows section/placeholder
-provider comes later, behind the arena trait, when `riptide-runtime` needs it.
+This is the foundation N0 needs. The `riptide-loader` crate (`prepare()`, map, bind,
+TLS redirect, entry) follows; the XMem export layer over `riptide-mem` comes after
+that, before the first boot attempt.
 
 ## Acceptance
 
-- `cargo test -p riptide-mem` passes with no Windows/D3D12 feature enabled.
-- The table maps, commits, decommits, releases, continues, aliases and queries a
-  synthetic 40-bit range.
-- No two live pages alias unless mapped; a continued allocation preserves every byte;
-  decommit then recommit reads zero; freeing a mapped physical page fails loudly.
-- Physical page numbers are 4 KiB-frame numbers, multiples of 16; the title's 21-bit
-  `number >> 4` is representable.
-- The table can represent all 36,025 page-directory entries from the 2026-12-02 dump
-  (the reader that proves the mapping is `riptide-dump`).
+- `cargo test -p riptide-pe` passes with a synthetic PE fixture.
+- `ImageInfo::parse` accepts PE32+/AMD64 only, captures sections, imports, TLS,
+  `image_base`, `size_of_image`, `entry_rva`, stack reserve/commit and the exception
+  table, and rejects malformed bounds with a typed error.
+- An opt-in test parses the user-supplied exe when `RIPTIDE_TITLE_EXE` is set; it does
+  not launch it and copies no bytes into the repo.
+- `cargo clippy --workspace --all-targets -- -D warnings` is clean.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
-| N1.1 dump reader and independent gate scan | 36,025/36,025 pages; 2,682 headers, marks 4/251/1,395/762/270; 15+1+1 tests; clippy clean | `docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`; commit `aaacf87` |
+| N1.2 device-free page table | 3 unit + 17 integration + 1 doc test; clippy clean; ten operations; 36,025-page reservation representable | `docs/evidence/2026-12-02/2026-12-02-riptide-mem-tests.md`; commit `8705af9` |
 | Import census and ADR 0002 | 68 DLLs, 587 symbols, all 12 `XMem*`; hooks at RVA `0x6844380`; 14-row ABI/invention split | `docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
-| N2 evidence gate | constants ring at `0x34e10000`; 185 MB pool at `0x34310000`; no submission-ring spec; N2 blocked | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| N2 evidence gate corrected | dump is one-shot per process; three runs A/B/C; camera rotation is the discriminator; 185 MB at `0x34310000` is the leading ring hypothesis | `docs/decisions/0003-ring-heap-evidence-gate.md` |
 
 ## Rules for this session
 
-- **Do not launch the title.** A GPU traversal microbenchmark is running; the
+- **Do not launch the title.** The GPU traversal benchmark is in flight; the
   maintainer will say when it is done. Then take `tools/game.lock` from the riptide
   tools folder before launching, and never during another measurement.
-- **N2 is blocked.** Do not invent a ring address layout from the 185 MB figure; ADR
-  0003 says what second capture is needed.
+- **N2 is blocked.** Do not invent a ring address layout; ADR 0003 defines the A/B/C
+  capture and rejects an ambiguous result.
 - **N4 must not depend on translator replay.** Issue #25 replay work is
   translator-only; our frame source is our runtime's IR.
-- No game data in the repo; the dump path is a runtime argument, never a fixture.
+- No game data in the repo; the dump and exe paths are runtime arguments, never
+  fixtures.
 - Every claim gets a log path. Update `docs/STATUS.md` and `docs/journal.md` before
   ending the session.

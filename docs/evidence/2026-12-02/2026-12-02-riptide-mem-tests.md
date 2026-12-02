@@ -1,7 +1,7 @@
 ﻿command: cargo test -p riptide-mem --quiet ; cargo clippy -p riptide-mem --all-targets -- -D warnings
 date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, rustc 1.98.1
-result: the device-free page table implements reserve/commit/decommit/release/allocate/free/map/unmap/alias/query; 3 unit + 16 integration + 1 doc test pass (exit 0); clippy is clean (exit 0). The XMem ABI layer, Windows section provider and shader directory are not in this crate yet.
+result: the device-free page table implements reserve/commit/decommit/release/allocate/free/map/unmap/alias/query; 3 unit + 17 integration + 1 doc test pass (exit 0); clippy is clean (exit 0). The XMem ABI layer, Windows section provider and shader directory are not in this crate yet.
 
 == tests ==
 
@@ -10,16 +10,16 @@ running 3 tests
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 
-running 16 tests
-................
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 17 tests
+.................
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 
 running 1 test
 .
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-all doctests ran in 0.23s; merged doctests compilation took 0.18s
+all doctests ran in 0.22s; merged doctests compilation took 0.17s
 
 == clippy ==
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
