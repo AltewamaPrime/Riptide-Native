@@ -88,6 +88,8 @@ class RenderTest(unittest.TestCase):
         self.assertIn("1 done, 3 partial, 3 not started", svg)
         self.assertIn("font-size: 52px", svg)
         self.assertIn("Snapshot 2026-12-03", svg)
+        self.assertIn('class="chip done"', svg)
+        self.assertNotIn('width="430"', svg)
 
     def test_empty_state_renders_zero_without_hiding_caveat(self):
         text = SAMPLE
@@ -110,6 +112,11 @@ class RenderTest(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             _mod.update_readme("no markers", "x")
         self.assertIn("no progress block", str(caught.exception))
+
+    def test_snapshot_date_override(self):
+        self.assertEqual(_mod.parse_snapshot_date("2026-11-30"), dt.date(2026, 11, 30))
+        with self.assertRaises(ValueError):
+            _mod.parse_snapshot_date("not-a-date")
 
 
 if __name__ == "__main__":

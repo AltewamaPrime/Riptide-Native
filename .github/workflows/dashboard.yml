@@ -17,13 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Refresh the generated README blocks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 tools/dashboard.py --readme README.md
-          python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md
+          SNAPSHOT_DATE=$(git log -1 --format=%cs -- docs/STATUS.md)
+          python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
 
       - name: Commit if changed
         run: |

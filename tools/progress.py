@@ -73,7 +73,16 @@ def normalize(raw) -> dict:
 
 
 def snapshot_date(today: dt.date | None = None) -> dt.date:
-    return today or dt.datetime.now(dt.timezone.utc).date()
+    return today or dt.date.today()
+
+
+def parse_snapshot_date(value: str | None) -> dt.date:
+    if value is None:
+        return dt.date.today()
+    try:
+        return dt.date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"snapshot date must be YYYY-MM-DD: {value!r}") from exc
 
 
 def counts(progress: dict) -> tuple[int, int, int]:
@@ -91,10 +100,10 @@ def render_svg(progress: dict, today: dt.date | None = None) -> str:
         y = 176 + index * 34
         rows.append(f'<text x="24" y="{y + 5}" class="label">{name}</text>')
         rows.append(
-            f'<rect x="92" y="{y - 13}" width="430" height="20" rx="4" '
-            f'class="bar {state}"/>'
+            f'<rect x="92" y="{y - 13}" width="24" height="24" rx="4" '
+            f'class="chip {state}"/>'
         )
-        rows.append(f'<text x="510" y="{y + 5}" class="state">{state}</text>')
+        rows.append(f'<text x="128" y="{y + 5}" class="state">{state}</text>')
     tests = html.escape(str(progress["tests"]))
     caveat = f"{done} done, {partial} partial, {not_started} not started"
     description = (
@@ -171,15 +180,19 @@ def main() -> int:
     parser.add_argument("--svg", default=str(DEFAULT_SVG))
     parser.add_argument("--readme", default=str(DEFAULT_README))
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--snapshot-date",
+        default=None,
+        help="YYYY-MM-DD; defaults to today locally, the workflow passes the STATUS commit date",
+    )
     args = parser.parse_args()
 
     try:
         progress = load_status(Path(args.status))
+        today = parse_snapshot_date(args.snapshot_date)
     except (OSError, ValueError) as exc:
         print(f"progress: {exc}", file=sys.stderr)
         return 2
-
-    today = snapshot_date()
     svg = render_svg(progress, today)
     block = render_readme(progress, today)
     svg_path = Path(args.svg)
