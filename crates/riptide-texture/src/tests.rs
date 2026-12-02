@@ -107,7 +107,7 @@ fn linear_layouts_require_one_sample() {
 
 #[test]
 fn console_formats_have_layouts() {
-    for (dxgi, bytes) in [(189, 4), (190, 1), (191, 4)] {
+    for (dxgi, bytes) in [(189, 4), (190, 1), (191, 2)] {
         assert_eq!(
             format(dxgi),
             Ok(Format {
