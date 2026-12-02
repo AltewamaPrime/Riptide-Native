@@ -42,65 +42,65 @@ def validate(regressions, captures_root=None):
     """Validate a list of regression dicts.
 
     Returns a list of error strings.  An empty list means all checks passed.
+    Non-string fields are named errors; later checks never assume a type.
     """
     errors = []
     seen_ids = {}
 
     for idx, entry in enumerate(regressions):
-        # Determine a display label before we validate the id.
+        if not isinstance(entry, dict):
+            errors.append(f"[entry #{idx + 1}] expected a table, got {type(entry).__name__}")
+            continue
+
         raw_id = entry.get("id")
         label = repr(raw_id) if raw_id is not None else f"entry #{idx + 1}"
 
-        # Required fields.
+        strings = {}
         for field in ("id", "title", "owner", "status", "expected", "actual"):
             if field not in entry:
                 errors.append(f"[{label}] missing required field: {field!r}")
-
-        # Duplicate id.
-        if raw_id is not None:
-            if raw_id in seen_ids:
+                continue
+            value = entry[field]
+            if isinstance(value, str):
+                strings[field] = value
+            else:
                 errors.append(
-                    f"[{label}] duplicate id; first seen at entry #{seen_ids[raw_id] + 1}"
+                    f"[{label}] {field}: expected a string, got {type(value).__name__}"
+                )
+
+        validated_id = strings.get("id")
+        if validated_id is not None:
+            if validated_id in seen_ids:
+                errors.append(
+                    f"[{label}] duplicate id; first seen at entry #{seen_ids[validated_id] + 1}"
                 )
             else:
-                seen_ids[raw_id] = idx
+                seen_ids[validated_id] = idx
 
-        # Non-empty owner.
-        owner = entry.get("owner")
-        if owner is not None and not str(owner).strip():
+        owner = strings.get("owner")
+        if owner is not None and not owner.strip():
             errors.append(f"[{label}] owner is empty")
 
-        # Valid status.
-        status = entry.get("status")
+        status = strings.get("status")
         if status is not None and status not in VALID_STATUSES:
             errors.append(
                 f"[{label}] unknown status {status!r}; "
                 f"expected one of: {', '.join(sorted(VALID_STATUSES))}"
             )
 
-        # Path safety (checked even without --captures).
-        for field in ("expected", "actual"):
-            path = entry.get(field)
-            if path is not None:
-                err = _check_path(str(path), field, label)
-                if err:
-                    errors.append(err)
-
-        # File existence (only with --captures).
-        # Collect the set of fields whose path already failed the safety check
-        # so we do not double-report them as missing files.
         unsafe_fields = set()
         for field in ("expected", "actual"):
-            path = entry.get(field)
-            if path is not None and _check_path(str(path), field, label) is not None:
-                unsafe_fields.add(field)
+            path = strings.get(field)
+            if path is not None:
+                err = _check_path(path, field, label)
+                if err:
+                    errors.append(err)
+                    unsafe_fields.add(field)
 
         if captures_root is not None:
             for field in ("expected", "actual"):
-                if field in unsafe_fields:
-                    continue
-                path = entry.get(field)
-                if path is not None:
+                path = strings.get(field)
+                if path is not None and field not in unsafe_fields:
                     full = os.path.join(captures_root, path)
                     if not os.path.exists(full):
                         errors.append(
