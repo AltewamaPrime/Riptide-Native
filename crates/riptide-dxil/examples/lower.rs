@@ -1,0 +1,99 @@
+//! Re-emits a console DXIL 3.7 module through the writer and reads it back.
+//!
+//! ```text
+//! cargo run -p riptide-dxil --example lower -- <in.bitcode> [out.bitcode]
+//! ```
+
+use std::{env, process::ExitCode};
+
+use riptide_dxil::{Module, Op};
+
+fn main() -> ExitCode {
+    let Some(path) = env::args().nth(1) else {
+        eprintln!("usage: lower <in.bitcode> [out.bitcode]");
+        return ExitCode::FAILURE;
+    };
+    let output = env::args().nth(2);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("read {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let module = match Module::parse(&bytes) {
+        Ok(module) => module,
+        Err(error) => {
+            eprintln!("read {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let lowered = match riptide_dxil::lower(&module) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("lower {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let magic: Vec<String> = lowered
+        .iter()
+        .take(6)
+        .map(|byte| format!("{byte:02X}"))
+        .collect();
+    println!("magic={}", magic.join(" "));
+    println!("bytes={} (input {})", lowered.len(), bytes.len());
+    if let Some(output) = &output {
+        if let Err(error) = std::fs::write(output, &lowered) {
+            eprintln!("write {output}: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!("wrote {output}");
+    }
+
+    let read = match Module::parse(&lowered) {
+        Ok(module) => module,
+        Err(error) => {
+            eprintln!("read back: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "triple={:?} values={} constants={} metadata={} named={}",
+        read.triple,
+        read.values.len(),
+        read.constants.defs.len(),
+        read.metadata.defs.len(),
+        read.metadata.named.len()
+    );
+    for function in read.functions.iter().filter(|f| f.body.is_some()) {
+        let body = function.body.as_ref().unwrap();
+        let calls = body
+            .insts
+            .iter()
+            .filter(|inst| matches!(inst.op, Op::Call { .. }))
+            .count();
+        let typed = body
+            .insts
+            .iter()
+            .filter(|inst| {
+                let Op::Call { callee, .. } = &inst.op else {
+                    return false;
+                };
+                matches!(
+                    read.values.get(callee.id as usize),
+                    Some(riptide_dxil::module::Value {
+                        kind: riptide_dxil::module::ValueKind::Function(f),
+                        ..
+                    }) if read.functions[*f as usize].name.contains("TypedLoad")
+                )
+            })
+            .count();
+        println!(
+            "{:?}: blocks={} insts={} calls={calls} typed_loads={typed}",
+            function.name,
+            body.block_count,
+            body.insts.len()
+        );
+    }
+    ExitCode::SUCCESS
+}

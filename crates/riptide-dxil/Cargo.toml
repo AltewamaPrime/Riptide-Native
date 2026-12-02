@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+riptide-dxil-writer = { path = "../riptide-dxil-writer" }
 thiserror.workspace = true
 
 [lints]

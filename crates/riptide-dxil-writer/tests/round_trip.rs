@@ -1,5 +1,5 @@
 use riptide_dxil::module::MODULE_BLOCK;
-use riptide_dxil::{Module as ReadModule, Operand, Record};
+use riptide_dxil::{Module as ReadModule, Op, Operand, Record, Term as ReadTerm};
 use riptide_dxil_writer::{Module, Target, Term};
 
 const FUNCTION_BLOCK: u64 = 12;
@@ -94,4 +94,51 @@ fn insertvalue_writes_relative_operands_and_literal_indices() {
     );
     assert_eq!(function.records[5].operands, [1, 4, 0].map(Operand::Value));
     assert_eq!(function.records[6].operands, [1, 0].map(Operand::Value));
+}
+
+#[test]
+fn switch_alloca_and_gep_round_trip_through_the_reader() {
+    let mut module = new_module();
+    let i32_ty = module.int(32);
+    let three = module.i32(3);
+    let one = module.i32(1);
+    let zero = module.i32(0);
+    let (entry, join, exit) = (module.new_block(), module.new_block(), module.new_block());
+    module.terminate(
+        entry,
+        Term::Switch {
+            cond: three,
+            default: join,
+            cases: vec![(one, exit)],
+        },
+    );
+    let slot = module.alloca(join, i32_ty, one);
+    let element = module.gep(join, i32_ty, slot, vec![zero]);
+    module.store(join, element, one);
+    module.terminate(join, Term::Br(exit));
+    module.terminate(exit, Term::Ret);
+
+    let bytes = module.write(Target::host());
+    let decoded = ReadModule::parse(&bytes).expect("reader parses the full module");
+    let body = decoded.functions[0].body.as_ref().expect("main has a body");
+    assert_eq!(body.block_count, 3);
+    assert_eq!(body.blocks.len(), 3);
+    let alloca = body
+        .insts
+        .iter()
+        .find(|inst| matches!(inst.op, Op::Alloca { .. }))
+        .expect("alloca");
+    assert!(alloca.value.is_some());
+    assert!(matches!(alloca.op, Op::Alloca { align_log2: 2, .. }));
+    assert!(
+        body.insts
+            .iter()
+            .any(|inst| matches!(inst.op, Op::Gep { .. }))
+    );
+    assert!(
+        body.insts
+            .iter()
+            .any(|inst| matches!(inst.op, Op::Store { .. }))
+    );
+    assert!(matches!(body.blocks[0].term, Some(ReadTerm::Switch { .. })));
 }

@@ -50,6 +50,7 @@ enum TypeDef {
     Ptr(Ty, u32),
     Struct(Option<String>, Vec<Ty>),
     Array(u32, Ty),
+    Vector(u32, Ty),
     Func(Ty, Vec<Ty>),
 }
 
@@ -91,6 +92,7 @@ pub enum Bin {
     UDiv = 3,
     SDiv = 4,
     URem = 5,
+    SRem = 6,
     Shl = 7,
     LShr = 8,
     AShr = 9,
@@ -123,7 +125,12 @@ pub enum Cast {
     FpToSi = 4,
     UiToFp = 5,
     SiToFp = 6,
+    FpTrunc = 7,
+    FpExt = 8,
+    PtrToInt = 9,
+    IntToPtr = 10,
     Bitcast = 11,
+    AddrSpaceCast = 12,
 }
 
 /// Compare predicates: floats 0-15, integers 32-41.
@@ -172,6 +179,8 @@ enum Op {
     Load(V),
     /// Pointer, value.
     Store(V, V),
+    /// Allocated type and element count.
+    Alloca(Ty, V),
     AtomicRmw(Rmw, V, V),
     /// Pointer, expected, new; returns `{i32, i1}`.
     CmpXchg(V, V, V),
@@ -183,10 +192,15 @@ struct Inst {
     op: Op,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Term {
     Br(usize),
     CondBr(V, usize, usize),
+    Switch {
+        cond: V,
+        default: usize,
+        cases: Vec<(V, usize)>,
+    },
     Ret,
 }
 
@@ -273,6 +287,12 @@ impl Module {
     }
     pub fn named_struct(&mut self, name: &str, fields: Vec<Ty>) -> Ty {
         self.ty(TypeDef::Struct(Some(name.into()), fields))
+    }
+    pub fn struct_ty(&mut self, fields: Vec<Ty>) -> Ty {
+        self.ty(TypeDef::Struct(None, fields))
+    }
+    pub fn vector(&mut self, n: u32, of: Ty) -> Ty {
+        self.ty(TypeDef::Vector(n, of))
     }
     pub fn func_ty(&mut self, ret: Ty, params: Vec<Ty>) -> Ty {
         self.ty(TypeDef::Func(ret, params))
@@ -464,6 +484,16 @@ impl Module {
         self.blocks[block].phis.push(i);
         V::Inst(i)
     }
+    /// Allocate `size` elements of `ty` on the stack; returns the pointer.
+    pub fn alloca(&mut self, block: usize, ty: Ty, size: V) -> V {
+        let ptr = self.ptr(ty);
+        self.push(block, ptr, Op::Alloca(ty, size))
+    }
+    /// `getelementptr` over `source`, the pointee type of `base`.
+    pub fn gep(&mut self, block: usize, source: Ty, base: V, indices: Vec<V>) -> V {
+        let ty = self.ptr(source);
+        self.push(block, ty, Op::Gep(source, base, indices))
+    }
     /// The address of element `index` of the array `ptr` points to.
     pub fn element(&mut self, block: usize, ptr: V, index: V) -> V {
         let TypeDef::Ptr(arr, space) = self.types[self.type_of(ptr).0 as usize] else {
@@ -542,8 +572,11 @@ impl Module {
             for &i in &b.body {
                 mark(&mut live, &mut work, V::Inst(i));
             }
-            if let Some(Term::CondBr(c, ..)) = b.term {
-                mark(&mut live, &mut work, c);
+            if let Some(Term::CondBr(c, ..)) = &b.term {
+                mark(&mut live, &mut work, *c);
+            }
+            if let Some(Term::Switch { cond, .. }) = &b.term {
+                mark(&mut live, &mut work, *cond);
             }
         }
         while let Some(i) = work.pop() {
@@ -598,6 +631,7 @@ impl Module {
                 TypeDef::Int(b) => w.record(7, &[u64::from(*b)]),
                 TypeDef::Ptr(p, space) => w.record(8, &[u64::from(p.0), u64::from(*space)]),
                 TypeDef::Array(n, e) => w.record(11, &[u64::from(*n), u64::from(e.0)]),
+                TypeDef::Vector(n, e) => w.record(12, &[u64::from(*n), u64::from(e.0)]),
                 TypeDef::Struct(name, fields) => {
                     let mut r = vec![0];
                     r.extend(fields.iter().map(|f| u64::from(f.0)));
@@ -695,7 +729,7 @@ impl Module {
         // Blocks are laid out in reverse postorder, so every block follows
         // its forward predecessors (drivers take a branch to an earlier
         // block for a loop's back edge).
-        let succs = |b: usize| successors(self.blocks[b].term);
+        let succs = |b: usize| successors(self.blocks[b].term.as_ref());
         let mut seen = vec![false; self.blocks.len()];
         let mut post = Vec::new();
         let mut stack = vec![(0usize, 0usize)];
@@ -733,13 +767,13 @@ impl Module {
         for &b in &post {
             let blk = &self.blocks[b];
             if let (Some(Term::Br(h)), true, [p]) = (
-                blk.term,
+                &blk.term,
                 blk.phis.iter().all(|&i| !live[i as usize]) && blk.body.is_empty(),
                 &preds[b][..],
-            ) && pos[h] < pos[b]
-                && !succs(*p).contains(&h)
+            ) && pos[*h] < pos[b]
+                && !succs(*p).contains(h)
             {
-                fold[b] = Some((*p, h));
+                fold[b] = Some((*p, *h));
             }
         }
         let layout: Vec<usize> = post.into_iter().filter(|&b| fold[b].is_none()).collect();
@@ -882,6 +916,16 @@ impl Module {
                     // Alignment 4 (log2 + 1), not volatile.
                     Op::Load(p) => w.record(20, &[rel(*p), u64::from(inst.ty.0), 3, 0]),
                     Op::Store(p, v) => w.record(44, &[rel(*p), rel(*v), 3, 0]),
+                    Op::Alloca(ty, size) => {
+                        r.clear();
+                        r.extend([
+                            u64::from(ty.0),
+                            u64::from(self.type_of(*size).0),
+                            u64::from(abs(*size)),
+                            3 | (1 << 6), // alignment 4, explicit allocated type
+                        ]);
+                        w.record(19, &r);
+                    }
                     // Sequentially consistent, across threads.
                     Op::AtomicRmw(op, p, v) => {
                         w.record(38, &[rel(*p), rel(*v), *op as u64, 0, 6, 1])
@@ -894,13 +938,30 @@ impl Module {
                     inst_id += 1;
                 }
             }
-            match b.term.expect("unterminated block") {
+            match b.term.as_ref().expect("unterminated block") {
                 Term::Ret => w.record(10, &[]),
-                Term::Br(t) => w.record(11, &[target(t)]),
+                Term::Br(t) => w.record(11, &[target(*t)]),
                 Term::CondBr(c, t, f) => {
-                    let a = abs(c);
+                    let a = abs(*c);
                     assert!(a < inst_id);
-                    w.record(11, &[target(t), target(f), u64::from(inst_id - a)]);
+                    w.record(11, &[target(*t), target(*f), u64::from(inst_id - a)]);
+                }
+                Term::Switch {
+                    cond,
+                    default,
+                    cases,
+                } => {
+                    let a = abs(*cond);
+                    assert!(a < inst_id);
+                    r.clear();
+                    r.push(u64::from(self.type_of(*cond).0));
+                    r.push(u64::from(inst_id - a));
+                    r.push(target(*default));
+                    for (value, block) in cases {
+                        r.push(u64::from(abs(*value)));
+                        r.push(target(*block));
+                    }
+                    w.record(12, &r);
                 }
             }
         }
@@ -932,7 +993,7 @@ fn for_each_operand(op: &Op, mut f: impl FnMut(V)) {
             f(*a);
             f(*b);
         }
-        Op::Cast(_, v) | Op::Extract(v, _) | Op::Load(v) => f(*v),
+        Op::Cast(_, v) | Op::Extract(v, _) | Op::Load(v) | Op::Alloca(_, v) => f(*v),
         Op::Select(a, b, c) | Op::CmpXchg(a, b, c) => {
             f(*a);
             f(*b);
@@ -947,24 +1008,16 @@ fn for_each_operand(op: &Op, mut f: impl FnMut(V)) {
     }
 }
 
-/// A block's successors (at most two), without allocating.
-struct Succs {
-    to: [usize; 2],
-    len: usize,
-}
-
-impl std::ops::Deref for Succs {
-    type Target = [usize];
-    fn deref(&self) -> &[usize] {
-        &self.to[..self.len]
-    }
-}
-
-fn successors(term: Option<Term>) -> Succs {
+fn successors(term: Option<&Term>) -> Vec<usize> {
     match term {
-        Some(Term::Br(t)) => Succs { to: [t, 0], len: 1 },
-        Some(Term::CondBr(_, t, f)) => Succs { to: [t, f], len: 2 },
-        _ => Succs { to: [0, 0], len: 0 },
+        Some(Term::Br(t)) => vec![*t],
+        Some(Term::CondBr(_, t, f)) => vec![*t, *f],
+        Some(Term::Switch { default, cases, .. }) => {
+            let mut out = vec![*default];
+            out.extend(cases.iter().map(|&(_, block)| block));
+            out
+        }
+        _ => Vec::new(),
     }
 }
 

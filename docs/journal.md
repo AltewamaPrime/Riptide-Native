@@ -1955,3 +1955,15 @@ definitions, 7 named nodes and 18 kinds: xbox.compiler.options, llvm.ident,
 dx.version 1.5, dx.valver, dx.shaderModel cs 6.5, dx.resources and dx.entryPoints
 (which points at @main through its pointer-to-function type). 21 reader tests,
 clippy clean. Next: the mapping to riptide-dxil-writer.
+
+
+## 2026-12-02 - #77: the console module maps onto the writer
+
+Added riptide-dxil::lower: module values, constants (module then function-local),
+blocks and instructions with deferred phi operands, terminators and metadata replayed
+through riptide-dxil-writer. The real 24,804-byte blob re-emits as 27,868 bytes with
+BC C0 DE 21 0C and reads back with the same 21 values, 93 constants, 48 metadata
+definitions, 7 named nodes, 275 blocks, 3,218 instructions, 556 calls and two
+typed-load sites. The writer grew switch (12), alloca (19), general gep (43), vector
+and anonymous-struct types for this body. Remaining: lower the two xbox.TypedLoad.i32
+calls and validate on the host. 24 reader tests; clippy clean.

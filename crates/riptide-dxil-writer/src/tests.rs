@@ -190,9 +190,17 @@ fn empty_latch_with_dead_phis_is_folded() {
 #[test]
 fn successors_of_each_terminator() {
     assert!(successors(None).is_empty());
-    assert!(successors(Some(Term::Ret)).is_empty());
-    assert_eq!(&*successors(Some(Term::Br(7))), &[7]);
-    assert_eq!(&*successors(Some(Term::CondBr(V::Const(0), 3, 5))), &[3, 5]);
+    assert!(successors(Some(&Term::Ret)).is_empty());
+    assert_eq!(successors(Some(&Term::Br(7))), [7]);
+    assert_eq!(successors(Some(&Term::CondBr(V::Const(0), 3, 5))), [3, 5]);
+    assert_eq!(
+        successors(Some(&Term::Switch {
+            cond: V::Const(0),
+            default: 9,
+            cases: vec![(V::Const(1), 4), (V::Const(2), 6)],
+        })),
+        [9, 4, 6]
+    );
 }
 
 /// The written bytes are pinned to what the writer produced before the

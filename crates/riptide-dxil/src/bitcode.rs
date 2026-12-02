@@ -47,6 +47,10 @@ pub enum Error {
     NoModule,
     #[error("unknown instruction record code {0}")]
     UnknownInstruction(u64),
+    #[error("converter does not support {0}")]
+    Unsupported(String),
+    #[error("unknown value id {0}")]
+    UnknownValue(u32),
 }
 
 /// One operand of a decoded record.
