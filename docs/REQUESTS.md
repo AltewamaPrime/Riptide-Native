@@ -523,3 +523,38 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 assert. A `CreateCommandQueue`/`CreateCommandAllocator`/`CheckFeatureSupport` result
 moves work into N3; no renderer is claimed here. Baseline: `31 HLE / 463 host / 72 title
 / 21 missing`, 21 traps, 48 loader tests.
+
+## 2026-12-02 - Live N3 run 13 (real host device and one queue)
+
+**What.** Run the title with `RIPTIDE_D3D12_REAL=1` (launcher `-RealDevice`) so
+`D3D12XboxCreateDevice` creates a real host `ID3D12Device`, `GetCustomHeapProperties`
+answers with real defaults, and `CreateCommandQueue` returns a queue backed by a real
+host `ID3D12CommandQueue`.
+
+**Why.** Run 12 named `Device.GetCustomHeapProperties` (slot 26) then
+`Device.CreateCommandQueue` (slot 8), both `E_NOTIMPL`
+(`2026-12-02-loader-live-12.md`). The N3 entry (`docs/plans/N3-entry.md`) makes those the
+first real requirements. The instrument remains the default and every method not yet
+real still fails by name, so the run cannot pass a wrapper off as a renderer. Run 13 is
+the first run that can name the first **real** resource need: a descriptor heap, an
+allocator or a swapchain, whichever the title calls first.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the N3 entry requirement list; do
+not create a resource, heap or swapchain before the title names it.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-13' `
+  -RealDevice
+```
+
+**What it will teach.** Whether the host device and queue are accepted, the logged
+`D3D12-DEVICE`/`D3D12-HEAP`/`D3D12-QUEUE` lines, and the next `MISSING-D3D12` method —
+the first real resource need. Baseline: `31 HLE / 463 host / 72 title / 21 missing`,
+21 traps, 52 loader tests.

@@ -19,7 +19,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Cache,
-    [int]$TimeoutSeconds = 120
+    [int]$TimeoutSeconds = 120,
+    # Run the real host device/queue path (`RIPTIDE_D3D12_REAL=1`). The boot
+    # instrument stays the default so runs remain comparable.
+    [switch]$RealDevice
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +85,10 @@ try {
         throw 'HASH MISMATCH AT LAUNCH: refusing to start the stale runner'
     }
 
+    $realWas = $env:RIPTIDE_D3D12_REAL
+    if ($RealDevice) { $env:RIPTIDE_D3D12_REAL = '1' } else { Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue }
+    Write-Output "real-device=$([bool]$RealDevice)"
+
     $process = Start-Process -FilePath $runner -ArgumentList @(
         '--exe', $Exe,
         '--cache', $cacheFull,
@@ -98,7 +105,7 @@ try {
 
     Write-Output '--- MISSING-* and BREAKPOINT in order ---'
     Select-String -Path (Join-Path $cacheFull 'stderr.log') `
-        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|BREAKPOINT|TITLE-PATH' `
+        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|D3D12-|BREAKPOINT|TITLE-PATH' `
         -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Line }
 
@@ -112,6 +119,11 @@ try {
 } finally {
     $lockStream.Dispose()
     Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+    if ($null -eq $realWas) {
+        Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue
+    } else {
+        $env:RIPTIDE_D3D12_REAL = $realWas
+    }
     # The title can call ExitProcess, so the runner's drop guard may not run. Remove
     # the fixed DOS devices the loader owns. Flags 3 = REMOVE_DEFINITION | RAW_TARGET_PATH.
     try {

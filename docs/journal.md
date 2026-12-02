@@ -883,3 +883,30 @@ No placeholder resources; no frame is claimed.
 
 Tests: 48, clippy clean. No further loader run requested; the next step is the N3 entry
 design, not another wrapper.
+
+## 2026-12-02 - Run 13: the real device and queue; N0 is done
+
+**N3 first slice.** `RIPTIDE_D3D12_REAL=1` (launcher `-RealDevice`) now sits behind the
+instrument; the boot path remains the default for comparison (ADR 0013). The real path
+creates a host `ID3D12Device` with `D3D12CreateDevice` (12_0, the adapter the host
+picks), answers `GetCustomHeapProperties` for heap kinds 1/2/3 with
+`kind=4/cpu_pages=3/pool=0` (custom, CPU-visible, no L0), and creates a real direct
+`ID3D12CommandQueue` from `{kind=0, priority=0, flags=0, node_mask=1}`. Every method not
+yet real still fails by name on the same 160-slot console table. No resource, heap,
+descriptor or swapchain was created.
+
+**Run 13.** The title accepted the host device and the direct queue, then asked for two
+more device objects: `CreateFence` (slot 36, `[rax+0x120]`, caller `+0x1d0b300`) and
+`CreateCommandQueueX` (slot 48, `[rax+0x180]`, caller `+0x2478819`, console descriptor
+`{kind=2, flags=0, engine=1, queue=0}`). Both returned `E_NOTIMPL`; the assert moved to
+`+0x2478826` (`rsi=0x80004001`), the slot-48 failure. Slot 48 is now named in the boot
+table instead of logging `Device.Unknown`. The crash fallback wrote its dump on `T:`; no
+`D:\LocalDumps` directory was created and `+0xc` was not written.
+
+**The loader is done when the title creates its own device and queue.** Run 13 is that
+point: the title creates a real host device and a real direct queue. Everything after
+that is the renderer. The next two real objects are `CreateFence` (slot 36) and
+`CreateCommandQueueX` (slot 48); `docs/plans/N3-entry.md` records both. No run 14 is
+requested until that slice is testable.
+
+Tests: 52, clippy clean.

@@ -7,45 +7,51 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader: seven live runs. The assert at `+0x2237178` is a title lookup miss, not an
-HLE object.** Run 7's VEH found `rsi=0xd01539b00` in **private/heap**, `[rsi]=0`,
-`+0xc=0`; the creation site is title code at `0x2236d85` (a zeroed 0x28-byte
-allocation). It is passed to `0x2236e00`, whose lookup at `0x56eb10` fails, leaving the
-output field zero and reaching `int3`. No GameInput/DStorage/QAPI object is involved.
+**N0 is done: the title creates its own real device and queue.** Run 13
+(`docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`) used the real path
+(`RIPTIDE_D3D12_REAL=1`) and created a host `ID3D12Device` (12_0), answered
+`GetCustomHeapProperties` for heap kinds 1/2/3, and created a real direct
+`ID3D12CommandQueue` (`kind=0`). The title then asked for two more device objects:
 
-Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps, title DLLs 0.
-Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
+- `CreateFence` (slot 36, `[rax+0x120]`, caller `+0x1d0b300`);
+- `CreateCommandQueueX` (slot 48, `[rax+0x180]`, caller `+0x2478819`, console desc
+  `{kind=2, flags=0, engine=1, queue=0}`).
+
+Both returned `E_NOTIMPL`; the assert is now `+0x2478826` (`rsi=0x80004001`), the
+slot-48 failure. Everything after the device/queue is the renderer.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 52.
 
 ## One next action
 
-**Start the N3 entry, not another loader wrapper.** Run 12 named
-`GetCustomHeapProperties` (slot 26) then `CreateCommandQueue` (slot 8); the design is
-`docs/plans/N3-entry.md`. Implement, in order:
+**Implement the two named device objects, then request run 14.** Per
+`docs/plans/N3-entry.md`:
 
-1. a real host `ID3D12Device` replacing the ADR 0012 boot table;
-2. real `GetCustomHeapProperties`;
-3. a real `CreateCommandQueue`;
-4. the first real resource method the title names.
+1. `CreateFence` (slot 36): a real host `ID3D12Fence` behind a console-headed fence
+   object; real `IUnknown`, completed value, event/CPU wait and CPU signal.
+2. `CreateCommandQueueX` (slot 48): map the console descriptor
+   (`kind/flags/engine_or_pipe/queue`) to a real host queue, same object shape as
+   slot 8.
 
-No placeholder resources, no fabricated completion, no frame claims. No run 13 until
-that slice is testable; then request it through `tools/run-bounded.ps1` (cache
-`riptide-live-13`).
+No resource, heap, descriptor or swapchain until the title names one. Do not launch
+run 14 until that slice is testable; then request it with cache `riptide-live-14`
+(and `-RealDevice`).
 
 ## Acceptance
 
-- The lookup key/table is named from code, not guessed.
+- The first live failure is named from code, not guessed.
 - Any change fixes the producer, never the symptom field.
 - The live report is first failure, then parsed, then bound, with caller module+RVA.
-- Missing count falls only for real implementations with claims (22 now).
+- Missing count falls only for real implementations with claims (21 now).
 - No game data enters the repository; cache/log paths are outside it.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
+| Live run 13 + real device/queue | real host device; heap kinds 1/2/3 answered; direct queue accepted; next `CreateFence` + `CreateCommandQueueX`; assert `+0x2478826` | `docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`; ADR 0013 |
 | Live run 12 + N3 entry | device created; `GetCustomHeapProperties` then `CreateCommandQueue` named; same assert; N3 entry written | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; `docs/plans/N3-entry.md` |
 | Live run 11 + device boot instrument | OpenFile opened all RPFs; device named; 31 HLE / 21 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; ADR 0012 |
-| Live run 10 + OpenFile | `G:\appdata0.rpf` resolves; OpenFile was the blocker; now real | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; ADR 0010 |
 
 ## Rules for this session
 
@@ -60,6 +66,8 @@ that slice is testable; then request it through `tools/run-bounded.ps1` (cache
   producer.
 - **A static import census is a lower bound (ADR 0008).**
 - **Input and storage objects are instruments (ADRs 0009, 0010).**
+- **The device is real behind `RIPTIDE_D3D12_REAL=1`; the instrument stays for
+  comparison (ADR 0013).**
 - **N2 is core and has no copy fallback.** Temporal ring question parked until N4/N5 or
   a read/write trace.
 - **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).**
