@@ -175,6 +175,32 @@ const IID_IDXGI_DEVICE: Guid = Guid {
     data3: 0x44e6,
     data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
 };
+const IID_IUNKNOWN: Guid = Guid {
+    data1: 0,
+    data2: 0,
+    data3: 0,
+    data4: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+const IID_IDXGI_ADAPTER: Guid = Guid {
+    data1: 0x2411_e7e1,
+    data2: 0x12ac,
+    data3: 0x4ccf,
+    data4: [0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0],
+};
+const IID_IDXGI_OUTPUT: Guid = Guid {
+    data1: 0xae02_eedb,
+    data2: 0xc735,
+    data3: 0x4690,
+    data4: [0x8d, 0x52, 0x5a, 0x8d, 0xc2, 0x02, 0x13, 0xaa],
+};
+const IID_IDXGI_FACTORY1: Guid = Guid {
+    data1: 0x770a_ae78,
+    data2: 0xf26f,
+    data3: 0x4dba,
+    data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
+};
+const E_POINTER: i32 = 0x8000_4003_u32 as i32;
+
 const IID_ID3D12_DEVICE10: Guid = Guid {
     data1: 0x517f_8718,
     data2: 0xaa66,
@@ -644,6 +670,447 @@ fn iid_text(iid: &[u8; 16]) -> String {
     )
 }
 
+type HostAddRef = unsafe extern "system" fn(*mut c_void) -> u32;
+type HostGetAdapterLuid = unsafe extern "system" fn(*mut c_void, *mut u64) -> u64;
+type HostCreateDXGIFactory1 = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32;
+type HostEnumAdapters1 = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
+type HostGetDesc1 = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
+type HostEnumOutputs = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
+type HostGetDisplayModeList =
+    unsafe extern "system" fn(*mut c_void, u32, u32, *mut u32, *mut c_void) -> i32;
+
+/// The console `IDXGIDevice` the title gets from the D3D12 device. The host
+/// D3D12 device does not implement it, so this is a thin wrapper over the real
+/// host adapter for the device's LUID.
+#[repr(C)]
+struct DxgiDeviceObject {
+    vtable: *const usize,
+    refs: AtomicU32,
+    adapter: *mut c_void,
+}
+
+/// A console `IDXGIAdapter` wrapper around the real host adapter. The title
+/// calls console slot 7 (`EnumOutputs`), which is PC slot 7 too.
+#[repr(C)]
+struct DxgiAdapterObject {
+    vtable: *const usize,
+    refs: AtomicU32,
+    host: *mut c_void,
+}
+
+/// A console `IDXGIOutput` wrapper. The title calls console slot 21, which is
+/// the display-mode list: 32-byte `DXGI_MODE_DESC` entries and a 120 Hz test at
+/// `+8`. It maps to the host's PC slot 8 (`GetDisplayModeList`).
+#[repr(C)]
+struct DxgiOutputObject {
+    vtable: *const usize,
+    refs: AtomicU32,
+    host: *mut c_void,
+}
+
+struct DxgiDeviceVTable([usize; 16]);
+struct DxgiAdapterVTable([usize; 16]);
+struct DxgiOutputVTable([usize; 32]);
+// SAFETY: function addresses only.
+unsafe impl Sync for DxgiDeviceVTable {}
+unsafe impl Sync for DxgiAdapterVTable {}
+unsafe impl Sync for DxgiOutputVTable {}
+
+static DXGI_DEVICE_TABLE: OnceLock<DxgiDeviceVTable> = OnceLock::new();
+static DXGI_ADAPTER_TABLE: OnceLock<DxgiAdapterVTable> = OnceLock::new();
+static DXGI_OUTPUT_TABLE: OnceLock<DxgiOutputVTable> = OnceLock::new();
+static DXGI_SLOTS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+
+fn dxgi_device_table() -> &'static DxgiDeviceVTable {
+    DXGI_DEVICE_TABLE.get_or_init(|| {
+        let mut table = [dxgi_missing as *const () as usize; 16];
+        table[0] = dxgi_device_query as *const () as usize;
+        table[1] = dxgi_add_ref as *const () as usize;
+        table[2] = dxgi_device_release as *const () as usize;
+        // Console slot 7: GetAdapter.
+        table[7] = dxgi_device_get_adapter as *const () as usize;
+        DxgiDeviceVTable(table)
+    })
+}
+
+fn dxgi_adapter_table() -> &'static DxgiAdapterVTable {
+    DXGI_ADAPTER_TABLE.get_or_init(|| {
+        let mut table = [dxgi_missing as *const () as usize; 16];
+        table[0] = dxgi_adapter_query as *const () as usize;
+        table[1] = dxgi_add_ref as *const () as usize;
+        table[2] = dxgi_adapter_release as *const () as usize;
+        // Console slot 7: EnumOutputs (same as PC IDXGIAdapter slot 7).
+        table[7] = dxgi_adapter_enum_outputs as *const () as usize;
+        DxgiAdapterVTable(table)
+    })
+}
+
+fn dxgi_output_table() -> &'static DxgiOutputVTable {
+    DXGI_OUTPUT_TABLE.get_or_init(|| {
+        let mut table = [dxgi_missing as *const () as usize; 32];
+        table[0] = dxgi_output_query as *const () as usize;
+        table[1] = dxgi_add_ref as *const () as usize;
+        table[2] = dxgi_output_release as *const () as usize;
+        // Console output slot 21: GetDisplayModeList.
+        table[21] = dxgi_output_get_display_mode_list as *const () as usize;
+        DxgiOutputVTable(table)
+    })
+}
+
+fn log_dxgi_slot(slot: &'static str) {
+    let mut set = DXGI_SLOTS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if set.insert(slot) {
+        eprintln!("DXGI-SLOT {slot}");
+    }
+}
+
+fn iid_bytes(iid: &Guid) -> [u8; 16] {
+    // SAFETY: Guid is a C-layout 16-byte value with no padding.
+    unsafe { *std::ptr::from_ref(iid).cast::<[u8; 16]>() }
+}
+
+extern "system" fn dxgi_missing(_this: *mut c_void) -> i32 {
+    log_dxgi_slot("DXGI wrapper: unimplemented method");
+    E_NOTIMPL
+}
+
+extern "system" fn dxgi_add_ref(this: *mut DxgiDeviceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: every wrapper starts with the same refcount field.
+    unsafe { (*this).refs.fetch_add(1, Ordering::AcqRel) + 1 }
+}
+
+extern "system" fn dxgi_device_query(
+    this: *mut DxgiDeviceObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    if this.is_null() || iid.is_null() {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: the title passes a 16-byte IID.
+    let bytes = unsafe { *iid };
+    if bytes == iid_bytes(&IID_IUNKNOWN) || bytes == iid_bytes(&IID_IDXGI_DEVICE) {
+        // SAFETY: checked non-null; the wrapper lives for the call.
+        unsafe {
+            (*this).refs.fetch_add(1, Ordering::AcqRel);
+            out.write(this.cast());
+        }
+        log_dxgi_slot("IDXGIDevice.QueryInterface(IID_IDXGIDevice)");
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn dxgi_device_release(this: *mut DxgiDeviceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the wrapper lives for the call.
+    let object = unsafe { &*this };
+    let refs = object.refs.fetch_sub(1, Ordering::AcqRel);
+    if refs == 1 {
+        if !object.adapter.is_null() {
+            // SAFETY: the host adapter is a live COM object we own.
+            unsafe { host_method::<HostRelease>(object.adapter, 2)(object.adapter) };
+        }
+        // SAFETY: the last reference; the box was made in `dxgi_device_new`.
+        unsafe { drop(Box::from_raw(this)) };
+        return 0;
+    }
+    refs.saturating_sub(1)
+}
+
+extern "system" fn dxgi_device_get_adapter(
+    this: *mut DxgiDeviceObject,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    if this.is_null() {
+        return E_POINTER;
+    }
+    log_dxgi_slot("IDXGIDevice.GetAdapter (console slot 7)");
+    // SAFETY: checked non-null; the wrapper lives for the call.
+    let adapter = unsafe { (*this).adapter };
+    let wrapper = dxgi_adapter_new(adapter);
+    if wrapper.is_null() {
+        return E_FAIL;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(wrapper) };
+    S_OK
+}
+
+extern "system" fn dxgi_adapter_query(
+    this: *mut DxgiAdapterObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    if this.is_null() || iid.is_null() {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: the caller passes a 16-byte IID.
+    let bytes = unsafe { *iid };
+    if bytes == iid_bytes(&IID_IUNKNOWN) || bytes == iid_bytes(&IID_IDXGI_ADAPTER) {
+        // SAFETY: checked non-null.
+        unsafe {
+            (*this).refs.fetch_add(1, Ordering::AcqRel);
+            out.write(this.cast());
+        }
+        log_dxgi_slot("IDXGIAdapter.QueryInterface(IID_IDXGIAdapter)");
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn dxgi_adapter_release(this: *mut DxgiAdapterObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let object = unsafe { &*this };
+    let refs = object.refs.fetch_sub(1, Ordering::AcqRel);
+    if refs == 1 {
+        if !object.host.is_null() {
+            // SAFETY: the host adapter is a live COM object we own.
+            unsafe { host_method::<HostRelease>(object.host, 2)(object.host) };
+        }
+        // SAFETY: the last reference; the box was made in `dxgi_adapter_new`.
+        unsafe { drop(Box::from_raw(this)) };
+        return 0;
+    }
+    refs.saturating_sub(1)
+}
+
+extern "system" fn dxgi_adapter_enum_outputs(
+    this: *mut DxgiAdapterObject,
+    index: u32,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    if this.is_null() {
+        return E_POINTER;
+    }
+    log_dxgi_slot("IDXGIAdapter.EnumOutputs (console slot 7)");
+    // SAFETY: checked non-null; the wrapper lives for the call.
+    let host = unsafe { (*this).host };
+    let call = unsafe { host_method::<HostEnumOutputs>(host, 7) };
+    let mut output: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host adapter, its method and our out pointer.
+    let hr = unsafe { call(host, index, &mut output) };
+    if hr < 0 || output.is_null() {
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let wrapper = Box::new(DxgiOutputObject {
+        vtable: dxgi_output_table().0.as_ptr(),
+        refs: AtomicU32::new(1),
+        host: output,
+    });
+    // SAFETY: the box is new; the title gets the raw pointer.
+    unsafe { out.write(Box::into_raw(wrapper).cast()) };
+    S_OK
+}
+
+extern "system" fn dxgi_output_query(
+    this: *mut DxgiOutputObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    if this.is_null() || iid.is_null() {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: the caller passes a 16-byte IID.
+    let bytes = unsafe { *iid };
+    if bytes == iid_bytes(&IID_IUNKNOWN) || bytes == iid_bytes(&IID_IDXGI_OUTPUT) {
+        // SAFETY: checked non-null.
+        unsafe {
+            (*this).refs.fetch_add(1, Ordering::AcqRel);
+            out.write(this.cast());
+        }
+        log_dxgi_slot("IDXGIOutput.QueryInterface(IID_IDXGIOutput)");
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn dxgi_output_release(this: *mut DxgiOutputObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let object = unsafe { &*this };
+    let refs = object.refs.fetch_sub(1, Ordering::AcqRel);
+    if refs == 1 {
+        if !object.host.is_null() {
+            // SAFETY: the host output is a live COM object we own.
+            unsafe { host_method::<HostRelease>(object.host, 2)(object.host) };
+        }
+        // SAFETY: the last reference; the box was made in `EnumOutputs`.
+        unsafe { drop(Box::from_raw(this)) };
+        return 0;
+    }
+    refs.saturating_sub(1)
+}
+
+extern "system" fn dxgi_output_get_display_mode_list(
+    this: *mut DxgiOutputObject,
+    format: u32,
+    flags: u32,
+    count: *mut u32,
+    desc: *mut c_void,
+) -> i32 {
+    if this.is_null() || count.is_null() {
+        return E_POINTER;
+    }
+    log_dxgi_slot("IDXGIOutput.GetDisplayModeList (console slot 21 -> host PC slot 8)");
+    // SAFETY: checked non-null; the wrapper lives for the call.
+    let host = unsafe { (*this).host };
+    let call = unsafe { host_method::<HostGetDisplayModeList>(host, 8) };
+    // SAFETY: the host output, its method and the title's buffers.
+    unsafe { call(host, format, flags, count, desc) }
+}
+
+fn dxgi_adapter_new(host: *mut c_void) -> *mut c_void {
+    if host.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the host adapter is a live COM object.
+    let add_ref = unsafe { host_method::<HostAddRef>(host, 1) };
+    unsafe { add_ref(host) };
+    let object = Box::new(DxgiAdapterObject {
+        vtable: dxgi_adapter_table().0.as_ptr(),
+        refs: AtomicU32::new(1),
+        host,
+    });
+    Box::into_raw(object).cast()
+}
+
+fn dxgi_device_new(adapter: *mut c_void) -> *mut c_void {
+    if adapter.is_null() {
+        return std::ptr::null_mut();
+    }
+    let object = Box::new(DxgiDeviceObject {
+        vtable: dxgi_device_table().0.as_ptr(),
+        refs: AtomicU32::new(1),
+        adapter,
+    });
+    Box::into_raw(object).cast()
+}
+
+fn dxgi_factory() -> Option<*mut c_void> {
+    let wide: Vec<u16> = "dxgi.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated module name.
+    let mut module = unsafe { GetModuleHandleW(wide.as_ptr()) };
+    if module.is_null() {
+        // SAFETY: as above.
+        module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    }
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: the DXGI export, loaded by name.
+    let create = unsafe { GetProcAddress(module, c"CreateDXGIFactory1".as_ptr().cast()) }?;
+    let create: HostCreateDXGIFactory1 = unsafe { std::mem::transmute(create) };
+    let mut factory: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the factory IID and our out pointer.
+    let hr = unsafe { create(&IID_IDXGI_FACTORY1, &mut factory) };
+    (hr >= 0 && !factory.is_null()).then_some(factory)
+}
+
+fn create_dxgi_device(device: *mut c_void) -> *mut c_void {
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    eprintln!("DXGI-PROBE device={device:p}");
+    // SAFETY: the host device is live. `LUID` is 8 bytes; pass an out slot as
+    // well as taking the return, so either host ABI shape works.
+    let mut luid_out = 0u64;
+    let luid = unsafe {
+        host_method::<HostGetAdapterLuid>(device, pc::device::GET_ADAPTER_LUID)(
+            device,
+            &mut luid_out,
+        )
+    };
+    // The host build writes the LUID through the out slot; the return is
+    // not the LUID. Fall back to the return for the value-ABI shape.
+    let luid = if luid_out != 0 { luid_out } else { luid };
+    eprintln!("DXGI-PROBE luid={luid:#x} out={luid_out:#x}");
+    let Some(factory) = dxgi_factory() else {
+        eprintln!("DXGI-SLOT no host DXGI factory for adapter LUID {luid:#x}");
+        return std::ptr::null_mut();
+    };
+    eprintln!("DXGI-PROBE factory={factory:p}");
+    // SAFETY: the factory is a live COM object.
+    let enum_adapters = unsafe { host_method::<HostEnumAdapters1>(factory, 12) };
+    let release = unsafe { host_method::<HostRelease>(factory, 2) };
+    let mut found: *mut c_void = std::ptr::null_mut();
+    for index in 0..16u32 {
+        let mut adapter: *mut c_void = std::ptr::null_mut();
+        // SAFETY: the factory, its method and our out pointer.
+        let hr = unsafe { enum_adapters(factory, index, &mut adapter) };
+        eprintln!("DXGI-PROBE enum index={index} hr={hr:#x} adapter={adapter:p}");
+        if hr < 0 || adapter.is_null() {
+            break;
+        }
+        // SAFETY: the adapter is a live COM object.
+        let get_desc = unsafe { host_method::<HostGetDesc1>(adapter, 10) };
+        let mut desc = [0u8; 0x138];
+        // SAFETY: the adapter, its method and our description buffer.
+        let hr = unsafe { get_desc(adapter, desc.as_mut_ptr().cast()) };
+        eprintln!(
+            "DXGI-PROBE desc index={index} hr={hr:#x} first={:02x?}",
+            &desc[0x128..0x130]
+        );
+        if hr >= 0 {
+            let mut bytes = [0u8; 8];
+            bytes.copy_from_slice(&desc[0x128..0x130]);
+            if u64::from_le_bytes(bytes) == luid {
+                found = adapter;
+                break;
+            }
+        }
+        // SAFETY: the host adapter is a live COM object we own.
+        unsafe { host_method::<HostRelease>(adapter, 2)(adapter) };
+    }
+    // SAFETY: the factory is a live COM object we own.
+    unsafe { release(factory) };
+    if found.is_null() {
+        eprintln!("DXGI-SLOT no host adapter for LUID {luid:#x}");
+        return std::ptr::null_mut();
+    }
+    log_dxgi_slot("D3D12 device -> real host adapter by LUID");
+    eprintln!("DXGI-PROBE found={found:p}");
+    dxgi_device_new(found)
+}
+
 extern "system" fn device_query(
     this: *const DeviceObject,
     iid: *const [u8; 16],
@@ -663,37 +1130,29 @@ extern "system" fn device_query(
     // SAFETY: Guid is a C-layout 16-byte value with no padding.
     let dxgi_device = unsafe { *std::ptr::from_ref(&IID_IDXGI_DEVICE).cast::<[u8; 16]>() };
     if bytes == dxgi_device {
-        if this.is_null() {
+        if this.is_null() || out.is_null() {
             return E_NOINTERFACE;
         }
         // SAFETY: checked non-null; the device lives for the call.
         let device = unsafe { &*this };
-        if !device.host.is_null() && !out.is_null() {
-            let query = unsafe {
-                host_method::<HostQueryInterface>(device.host, pc::device::QUERY_INTERFACE)
-            };
-            let mut host_interface: *mut c_void = std::ptr::null_mut();
-            // SAFETY: the host device, the standard IID and our out pointer.
-            let hr = unsafe { query(device.host, &IID_IDXGI_DEVICE, &mut host_interface) };
-            if hr >= 0 && !host_interface.is_null() {
-                // SAFETY: checked non-null; the title receives the host interface.
-                unsafe { out.write(host_interface) };
-                record_call(
-                    "Device.QueryInterface",
-                    hr as i64,
-                    format!("IDXGIDevice {text} host"),
-                );
-                return hr;
-            }
-            let hr = if hr < 0 { hr } else { E_NOINTERFACE };
-            note_missing_hr("Device.QueryInterface IDXGIDevice", hr);
+        let pointer = create_dxgi_device(device.host);
+        if pointer.is_null() {
+            note_missing_hr("Device.QueryInterface IDXGIDevice", E_NOINTERFACE);
             record_call(
                 "Device.QueryInterface",
-                hr as i64,
-                format!("IDXGIDevice {text} host-failed"),
+                E_NOINTERFACE as i64,
+                format!("IDXGIDevice {text} adapter-backed failed"),
             );
-            return hr;
+            return E_NOINTERFACE;
         }
+        // SAFETY: checked non-null; the title receives the wrapper.
+        unsafe { out.write(pointer) };
+        record_call(
+            "Device.QueryInterface",
+            S_OK as i64,
+            format!("IDXGIDevice {text} adapter-backed"),
+        );
+        return S_OK;
     }
     record_call("Device.QueryInterface", E_NOINTERFACE as i64, text);
     note_missing("Device.QueryInterface");
@@ -6813,5 +7272,61 @@ mod tests {
         assert_eq!(pc::device::CREATE_COMMAND_SIGNATURE, 41);
         assert_eq!(pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS, 48);
         assert_eq!(pc::device::OPEN_EXISTING_HEAP_FROM_ADDRESS_1, 81);
+    }
+    #[test]
+    fn console_output_slot_21_maps_to_host_display_modes() {
+        static CALLED: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn host_get(
+            _this: *mut c_void,
+            format: u32,
+            flags: u32,
+            count: *mut u32,
+            desc: *mut c_void,
+        ) -> i32 {
+            CALLED.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(format, 0);
+            assert_eq!(flags, 0);
+            if count.is_null() {
+                return E_POINTER;
+            }
+            // SAFETY: the title passes room for the count and, on the second
+            // call, a 32-byte DXGI_MODE_DESC.
+            unsafe {
+                *count = 1;
+                if !desc.is_null() {
+                    std::ptr::write_bytes(desc as *mut u8, 0, 32);
+                    (desc as *mut u8).add(8).cast::<u32>().write(0x78);
+                }
+            }
+            S_OK
+        }
+        let mut vtable = [0usize; 9];
+        vtable[8] = host_get as *const () as usize;
+        let mut host = [0usize; 1];
+        host[0] = vtable.as_ptr() as usize;
+        let mut output = DxgiOutputObject {
+            vtable: dxgi_output_table().0.as_ptr(),
+            refs: AtomicU32::new(1),
+            host: host.as_mut_ptr().cast(),
+        };
+        let mut count = 0u32;
+        assert_eq!(
+            dxgi_output_get_display_mode_list(&mut output, 0, 0, &mut count, std::ptr::null_mut()),
+            S_OK
+        );
+        assert_eq!(count, 1);
+        let mut mode = [0u8; 32];
+        assert_eq!(
+            dxgi_output_get_display_mode_list(
+                &mut output,
+                0,
+                0,
+                &mut count,
+                mode.as_mut_ptr().cast()
+            ),
+            S_OK
+        );
+        assert_eq!(u32::from_le_bytes(mode[8..12].try_into().unwrap()), 0x78);
+        assert!(CALLED.load(Ordering::Relaxed) >= 2);
     }
 }

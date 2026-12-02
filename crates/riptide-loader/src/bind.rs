@@ -515,6 +515,30 @@ pub const CLAIMS: &[SignatureClaim] = &[
         convention: Convention::System,
         checked_by: "XThreadAssertNotTimeSensitive(); victory-hle xasync.rs; hand-checked 2026-12-02",
     },
+    SignatureClaim {
+        function: "IDXGIDevice::GetAdapter",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "IDXGIDevice::GetAdapter(IDXGIAdapter**) -> HRESULT; console slot 7; title +0x2481d08; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "IDXGIAdapter::EnumOutputs",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "IDXGIAdapter::EnumOutputs(UINT, IDXGIOutput**) -> HRESULT; console slot 7; title +0x2481d40; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "IDXGIOutput::GetDisplayModeList",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "IDXGIOutput::GetDisplayModeList(DXGI_FORMAT, UINT, UINT*, DXGI_MODE_DESC*) -> HRESULT; console slot 21 -> host PC slot 8; title +0x2481d97; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "CreateDXGIFactory1",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "CreateDXGIFactory1(REFIID, void**) -> HRESULT; dxgi.dll; hand-checked 2026-12-02",
+    },
 ];
 
 /// The claim for `name`, case-insensitively. `None` means the import must not

@@ -101,26 +101,25 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The default-on run passed the trace wall.** Run 82 used no `RIPTIDE_POOL_DISPATCH` and
-no `RIPTIDE_HOOK_TRACE`: the registration bridge is default, `xmem::map_pool_range`
-dispatched 1024 callbacks, the callback wrote `title+0x75e6ff0 = 0xd4b410000`, the final
-cursor is `0xd4f410000`, the summary is `ranges=1 calls=1024`, and there is no
-`+0x247af2d`. See `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
+**#45 is in: the console `IDXGIDevice` QI returns a real host-adapter wrapper.** Run 86
+shows `GetAdapter` (console slot 7), `EnumOutputs` (slot 7) and the output's
+`GetDisplayModeList` (console slot 21 -> host PC slot 8) all firing once; the trace wall
+still passes (`calls=1024`, global `0xd4b410000`, final cursor `0xd4f410000`). See
+`docs/evidence/2026-12-02/2026-12-02-dxgi-qi.md`.
 
-The next named wall is the console device query:
+The next stop is after the DXGI path: at 17:38:29.494 the title throws a **caught C++
+exception** (`0xe06d7363`) and writes a dump, then queries the known missing QAPI
+providers `973a344e`, `e349bd1a`, `b884675d`. No first-chance access violation, no
+`+0x247af2d`, no fatal stop; 581 lists, **0 draws**, 60 s bound. The next slice is the
+throw site / post-exception path.
 
-```text
-MISSING-D3D12 Device.QueryInterface IDXGIDevice from game_scarlett_master.exe+0x2481cd5 -> 0x80004002
-```
+Process: the `0x5c8f990` `int3` bridge is a **named temporary deviation** (ADR 0023);
+a follow-up claim removes it. It is not the permanent design. `SyncBottomOfPipeX`/
+`SyncTopOfPipeX` are not HRESULT-tested by the title; they stay named misses.
 
-The run continued to the 60 s bound with 0 draws. The next slice is the console
-`IDXGIDevice` QI (a device HLE path), **not** #31's host-only swapchain layer, not #34 and
-not #37. #13 is closed; the QI is **claim #45**.
-
-No fake block, no hand-written global. No slot 41, no storage (#19/#24/#25), no
-#31/#34/#37; no fake session, no 2 MiB split, no renderer change, no blind resume. Keep
-the first-chance VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy,
-0 draws.
+No slot 41, no storage (#19/#24/#25), no #31/#34/#37; no fake session, no 2 MiB split,
+no renderer change, no blind resume. Keep the first-chance VEH first and
+`RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
 
 ## Acceptance
 

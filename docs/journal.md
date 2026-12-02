@@ -1762,3 +1762,19 @@ With the trace wall passed, the next named unsupported call is
 `Device.QueryInterface IDXGIDevice` at `+0x2481cd5` (`E_NOINTERFACE`); the run continued
 to the 60 s bound with 0 draws. #31/#34/#37 stay untouched; the console QI is a separate
 HLE slice.
+
+
+## 2026-12-02 - #45: the console IDXGIDevice QI now uses the real host adapter
+
+The title's QI at +0x2481cd5 asks for IDXGIDevice (54ec77fa-...). The host D3D12 device
+does not implement it, so the loader gets the device's LUID, creates a real DXGIFactory1,
+finds the adapter with that LUID, and returns a thin wrapper. The console slots are not PC
+slots: IDXGIDevice slot 7 = GetAdapter, adapter slot 7 = EnumOutputs, output slot 21 =
+GetDisplayModeList (32-byte modes, 120 Hz at +8), mapped to host PC slot 8. Run 86 logs
+each slot once, the QI no longer returns E_NOINTERFACE, and the trace wall still passes
+(1024 callbacks, global 0xd4b410000). Host detail: GetAdapterLuid writes the LUID through
+the out slot (0xdace), not the return. The title then reaches frame pacing/resources/
+descriptors/views (581 lists, 0 draws) and throws a caught C++ exception (0xe06d7363),
+writing a dump, followed by the known missing QAPI providers. SyncBottom/Top are not
+HRESULT-tested; they stay named. The 0x5c8f990 int3 bridge is recorded as a temporary
+deviation in ADR 0023; a follow-up claim removes it.
