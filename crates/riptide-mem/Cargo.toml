@@ -1,0 +1,11 @@
+[package]
+name = "riptide-mem"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Title address space, page table and physical-page model"
+
+[lints]
+workspace = true
