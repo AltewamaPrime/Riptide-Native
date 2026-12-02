@@ -1044,3 +1044,45 @@ covers it.
 Counts: **49 default; 50 with the call-#49 probe.** The 50th is not a default
 PSO until `xbox.V_PK_MIN_F16`/`xbox.V_PK_MAX_F16` are lowered and the default
 path reaches it.
+
+
+## The 50th and 51st are default: 53 host PSOs
+
+### The packed half min/max lowering
+
+The 50th's intrinsic signature is `{half,half} (i32, {half,half}, {half,half})`,
+not a packed i32. The accepted DXC reference proves the host mapping:
+`dx.op.binary.f16` with `FMin = 36` and `FMax = 35`, per half lane.
+
+The converter now:
+
+- writer: `TypeDef::Half` (LLVM type record 10), `half()`, `half_const()`;
+- reader: `Module.globals` from `MODULE_GLOBAL` (pointee type and address space);
+- lowerer: maps globals and `Half`, lowers `xbox.V_PK_MIN_F16`/`MAX` to two
+  `dx.op.binary.f16` calls (36/35) with `extractvalue`/`insertvalue`, and drops
+  both console declarations;
+- loader: both names are in `UNSUPPORTED_XBOX_INTRINSICS` with a lowering.
+
+The lowered 50th is 7,520 B, `dxc -dumpbin` clean, no `xbox.*` declarations,
+`dx.op.binary.f16` retained. Tests cover the packed-half lowering, the
+pre-pass names and the writer's half type.
+
+### Default run (no `RIPTIDE_SHADER_PROBE*`)
+
+```text
+call #48  38248 -> rebuilt 31956  digest 97db9185...  object
+call #49  11840 -> rebuilt 10572  digest f4e45424...  object
+call #50  11052 -> rebuilt 10100  digest 2c60c318...  object
+call #51   4404 -> object (no rebuild)
+call #52   5284 -> object (no rebuild)
+objects=53 failed=0 rebuilds=3 verify_ok=3 prepare_fail=0 console_only=0
+draws=0 dispatches=0 copies=0
+```
+
+The 50th and 51st rebuilt containers are the full console containers (9 parts)
+with the lowered DXIL part and fresh retail digests; the host creates them. The
+52nd and 53rd containers pass the pre-pass unchanged. The title then crashes;
+the breakpad upload is refused and the dump removed, as designed.
+
+Counts: **53 default host PSOs, 0 draws**. The 50th/51st are no longer
+probe-only; the DXC reference remains a path probe, not the delivery.

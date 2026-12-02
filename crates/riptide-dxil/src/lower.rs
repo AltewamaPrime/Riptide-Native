@@ -19,6 +19,12 @@ use crate::types::{TyId, TypeDef};
 /// The console typed load, the structured load it becomes, and the SRV's
 /// element stride from `!dx.resources` (`!{i32 1, i32 48}`).
 const CONSOLE_TYPED_LOAD: &str = "xbox.TypedLoad.i32";
+const CONSOLE_PACKED_MIN: &str = "xbox.V_PK_MIN_F16";
+const CONSOLE_PACKED_MAX: &str = "xbox.V_PK_MAX_F16";
+/// `dx.op.binary.f16` opcodes from the accepted DXC half2 min/max reference.
+const DXIL_FMIN: u32 = 36;
+const DXIL_FMAX: u32 = 35;
+const HOST_HALF_BINARY: &str = "dx.op.binary.f16";
 const HOST_RAW_LOAD: &str = "dx.op.rawBufferLoad.i32";
 const RAW_BUFFER_LOAD_I32: u32 = 139;
 const STRUCTURED_STRIDE: u32 = 48;
@@ -111,7 +117,12 @@ impl Lowerer<'_> {
             let mapped = match value.kind {
                 ValueKind::Function(index) => {
                     let function = &source.functions[index as usize];
-                    if self.lower_typed_load && function.name == CONSOLE_TYPED_LOAD {
+                    if self.lower_typed_load
+                        && matches!(
+                            function.name.as_str(),
+                            CONSOLE_TYPED_LOAD | CONSOLE_PACKED_MIN | CONSOLE_PACKED_MAX
+                        )
+                    {
                         // Lowered away below; keeping the declaration would
                         // leave the console-only name in the module.
                         continue;
@@ -130,8 +141,17 @@ impl Lowerer<'_> {
                         !function.declaration,
                     )
                 }
-                ValueKind::Global(_) => {
-                    return Err(Error::Unsupported("global variables".into()));
+                ValueKind::Global(index) => {
+                    // The record carries the global's address space; the value
+                    // type is the pointee type.
+                    let (ty, space) = self
+                        .source
+                        .globals
+                        .get(index as usize)
+                        .map(|global| (global.ty, global.space))
+                        .ok_or(Error::BadRecord)?;
+                    let pointee = self.ty(ty)?;
+                    self.target.global(&format!("g{id}"), pointee, space)
                 }
                 ValueKind::Alias => {
                     return Err(Error::Unsupported("aliases".into()));
@@ -173,6 +193,7 @@ impl Lowerer<'_> {
             ConstKind::Integer(value) => self.target.int_const(ty, *value),
             ConstKind::Float(bits) => match def {
                 Some(TypeDef::Float) => self.target.f32(*bits as u32),
+                Some(TypeDef::Half) => self.target.half_const(*bits as u16),
                 _ => return Err(Error::Unsupported("non-float floating constant".into())),
             },
             ConstKind::Aggregate(ids) => {
@@ -248,10 +269,15 @@ impl Lowerer<'_> {
     fn instruction(&mut self, block: usize, inst: &Inst) -> Result<Option<w::V>, Error> {
         if let Op::Call { callee, args, .. } = &inst.op
             && self.lower_typed_load
-            && self.is_typed_load(callee.id)
         {
-            let result = inst.ty.ok_or(Error::BadRecord)?;
-            return Ok(Some(self.typed_load(block, args, result)?));
+            if self.is_typed_load(callee.id) {
+                let result = inst.ty.ok_or(Error::BadRecord)?;
+                return Ok(Some(self.typed_load(block, args, result)?));
+            }
+            if let Some(opcode) = self.packed_half_opcode(callee.id) {
+                let result = inst.ty.ok_or(Error::BadRecord)?;
+                return Ok(Some(self.packed_half(block, opcode, args, result)?));
+            }
         }
         let mapped = match &inst.op {
             Op::Bin { op, lhs, rhs } => {
@@ -413,6 +439,52 @@ impl Lowerer<'_> {
         )
     }
 
+    fn packed_half_opcode(&self, id: u32) -> Option<u32> {
+        let index = match self.source.values.get(id as usize).map(|value| value.kind) {
+            Some(ValueKind::Function(index)) => index,
+            _ => return None,
+        };
+        match self.source.functions[index as usize].name.as_str() {
+            CONSOLE_PACKED_MIN => Some(DXIL_FMIN),
+            CONSOLE_PACKED_MAX => Some(DXIL_FMAX),
+            _ => None,
+        }
+    }
+
+    /// `xbox.V_PK_MIN_F16`/`MAX` take an id and two `{half, half}` values and
+    /// return the same pair. Each lane is one `dx.op.binary.f16` (FMin 36 /
+    /// FMax 35), the mapping the accepted DXC reference proves.
+    fn packed_half(
+        &mut self,
+        block: usize,
+        opcode: u32,
+        args: &[ValueRef],
+        result: TyId,
+    ) -> Result<w::V, Error> {
+        if args.len() != 3 {
+            return Err(Error::Unsupported(
+                "a packed-half call without three operands".into(),
+            ));
+        }
+        let binary = self.existing(HOST_HALF_BINARY).ok_or_else(|| {
+            Error::Unsupported("a packed-half call without dx.op.binary.f16".into())
+        })?;
+        let lhs = self.value(&args[1])?;
+        let rhs = self.value(&args[2])?;
+        let ty = self.ty(result)?;
+        let mut aggregate = self.target.undef(ty);
+        for lane in 0..2u32 {
+            let a = self.target.extract(block, lhs, lane);
+            let b = self.target.extract(block, rhs, lane);
+            let op = self.target.i32(opcode);
+            let value = self.target.try_call(block, binary, vec![op, a, b])?;
+            aggregate = self
+                .target
+                .insert_value(block, aggregate, value, vec![lane]);
+        }
+        Ok(aggregate)
+    }
+
     /// `xbox.TypedLoad.i32` reads a structured element by index. The SRV is a
     /// `StructuredBuffer` of stride 48, so the host load is
     /// `dx.op.rawBufferLoad.i32` at byte address `index * 48`: two dwords with
@@ -505,6 +577,7 @@ impl Lowerer<'_> {
             TypeDef::Void => self.target.void(),
             TypeDef::Float => self.target.float(),
             TypeDef::Double => self.target.double(),
+            TypeDef::Half => self.target.half(),
             TypeDef::Integer(width) => self.target.int(width),
             TypeDef::Pointer(to, space) => {
                 let to = self.ty(to)?;
@@ -731,5 +804,52 @@ mod tests {
         assert_eq!(calls, 1, "one rawBufferLoad.i32 call");
         assert_eq!(extracts, 5, "two words and a status from each load");
         assert_eq!(inserts, 5, "four fields and the status");
+    }
+
+    #[test]
+    fn lowers_the_console_packed_half_minmax() {
+        let mut module = w::Module::default();
+        let half = module.half();
+        let pair = module.struct_ty(vec![half, half]);
+        let i32_ty = module.int(32);
+        let void = module.void();
+        let main_ty = module.func_ty(void, vec![]);
+        module.function("main", main_ty, None, true);
+        let min_ty = module.func_ty(pair, vec![i32_ty, pair, pair]);
+        let min = module.function("xbox.V_PK_MIN_F16", min_ty, None, false);
+        let binary_ty = module.func_ty(half, vec![i32_ty, half, half]);
+        let binary = module.function("dx.op.binary.f16", binary_ty, None, false);
+        let zero = module.i32(0);
+        let lhs = module.undef(pair);
+        let rhs = module.undef(pair);
+        let h = module.undef(half);
+        let entry = module.new_block();
+        module.call(entry, binary, vec![zero, h, h]);
+        module.call(entry, min, vec![zero, lhs, rhs]);
+        module.terminate(entry, w::Term::Ret);
+
+        let bytes = module.write(w::Target::host());
+        let source = Module::parse(&bytes).expect("read the console module");
+        let lowered = lower(&source).expect("lower");
+        let read = Module::parse(&lowered).expect("read the lowered module");
+        assert!(
+            read.functions
+                .iter()
+                .all(|function| function.name != "xbox.V_PK_MIN_F16"),
+            "the console declaration must be gone"
+        );
+        assert!(
+            read.functions
+                .iter()
+                .any(|function| function.name == "dx.op.binary.f16"),
+            "the host half op must remain"
+        );
+        let body = read.functions[0].body.as_ref().expect("main body");
+        let calls = body
+            .insts
+            .iter()
+            .filter(|inst| matches!(inst.op, Op::Call { .. }))
+            .count();
+        assert_eq!(calls, 3, "one source half call plus one per lane");
     }
 }

@@ -2223,3 +2223,14 @@ that does half2 min/max on an i32 split into two 16-bit lanes (asfloat16/asuint1
 -enable-16bit-types -HV 2021; bit_cast is unavailable in this dxc) is accepted at call #49
 with the 50th's SFI0/PSV0: 50 host PSOs, 0 failed. The next shader (28918b71, 11,052 B) uses
 the same intrinsics. Counts: 49 default, 50 with the call-#49 probe.
+
+
+## 2026-12-02 - #77: packed half min/max lowered; 53 default PSOs
+
+The 50th intrinsic is {half,half} (i32, {half,half}, {half,half}); the accepted DXC reference
+proves dx.op.binary.f16 FMin=36/FMax=35 per lane. Added writer Half (record 10) and
+half_const, reader Module.globals from MODULE_GLOBAL (pointee + address space), the lowerer's
+global/Half mapping and per-lane packed-half lowering, and the loader's two names. Default
+run: the 49th/50th/51st rebuild (digests 97db9185/f4e45424/2c60c318), the 52nd/53rd pass;
+53 host PSOs, 0 failed, 0 draws. The title then crashes (breakpad); the next slice is the
+first failure after the PSOs or the draw path.

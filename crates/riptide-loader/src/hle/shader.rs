@@ -55,8 +55,11 @@ pub const SUPPORTED_XBOX_INTRINSICS: &[&str] = &[
 /// standard DXIL name that keeps the same operands. The 49th compute PSO calls
 /// `xbox.TypedLoad.i32` twice; both calls are `(i32 138, %handle, i32, i32)`,
 /// the same shape as `dx.op.bufferLoad.i32`.
-pub const UNSUPPORTED_XBOX_INTRINSICS: &[(&str, &str)] =
-    &[("xbox.TypedLoad.i32", "dx.op.bufferLoad.i32")];
+pub const UNSUPPORTED_XBOX_INTRINSICS: &[(&str, &str)] = &[
+    ("xbox.TypedLoad.i32", "dx.op.bufferLoad.i32"),
+    ("xbox.V_PK_MIN_F16", "dx.op.binary.f16 FMin"),
+    ("xbox.V_PK_MAX_F16", "dx.op.binary.f16 FMax"),
+];
 
 const CHAR6: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._";
 const PREFIX: &str = "xbox.";
@@ -275,6 +278,18 @@ mod tests {
         let error = pre_pass(&blob("xbox.TypedLoad.i32", 0)).unwrap_err();
         assert_eq!(error.intrinsic, "xbox.TypedLoad.i32");
         assert_eq!(error.lowering, Some("dx.op.bufferLoad.i32"));
+    }
+
+    #[test]
+    fn fails_named_on_packed_half_minmax() {
+        for (name, lowering) in [
+            ("xbox.V_PK_MIN_F16", "dx.op.binary.f16 FMin"),
+            ("xbox.V_PK_MAX_F16", "dx.op.binary.f16 FMax"),
+        ] {
+            let error = pre_pass(&blob(name, 0)).unwrap_err();
+            assert_eq!(error.intrinsic, name);
+            assert_eq!(error.lowering, Some(lowering));
+        }
     }
 
     #[test]

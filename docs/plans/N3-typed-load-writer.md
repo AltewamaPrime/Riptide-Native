@@ -357,3 +357,14 @@ into two 16-bit lanes (`asfloat16`/`asuint16`, `-enable-16bit-types -HV 2021`) i
 call #49 with the 50th's SFI0/PSV0 (ref50-min-psv0.dxbc, 1,904 B, digest bbbb0a11...): 50
 host PSOs, 0 failed. Next: lower the two intrinsics to bitcast <2 x half>, fmin/fmax, bitcast
 back, and probe the default path.
+
+
+### Packed half min/max lowering + 53 default PSOs (2026-12-02)
+
+The 50th intrinsic is `{half,half} (i32, {half,half}, {half,half})`; the accepted DXC
+reference proves `dx.op.binary.f16` FMin=36/FMax=35 per lane. The converter now supports
+`Half` (writer record 10), module globals with their address space, half constants and the
+two packed-half intrinsics (two per-lane `dx.op.binary.f16` calls). Default run: 49th, 50th,
+51st rebuilt (97db9185/f4e45424/2c60c318), 52nd/53rd pass; **53 host PSOs, 0 failed, 0
+draws**. The title then crashes (breakpad). Next: the first failure after the PSOs / the
+draw slice.

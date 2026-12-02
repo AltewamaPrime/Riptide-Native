@@ -42,6 +42,13 @@ pub struct Function {
     pub body: Option<FunctionBody>,
 }
 
+/// A module global's pointee type and `MODULE_GLOBAL` address space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Global {
+    pub ty: TyId,
+    pub space: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
     pub triple: String,
@@ -49,6 +56,8 @@ pub struct Module {
     pub types: TypeTable,
     /// Module-level values by ID (globals, functions, aliases).
     pub values: Vec<Value>,
+    /// Globals in value-ID order, with the `MODULE_GLOBAL` address space.
+    pub globals: Vec<Global>,
     pub functions: Vec<Function>,
     /// Module constants, at value IDs `values.len()..`.
     pub constants: ConstantTable,
@@ -92,15 +101,22 @@ impl Module {
 
         let names = symbol_names(module)?;
         let mut values = Vec::new();
+        let mut globals = Vec::new();
         let mut functions = Vec::new();
         for record in &module.records {
             let operands = record_values(record);
             match record.code {
                 MODULE_GLOBAL => {
                     let ty = *operands.first().ok_or(Error::BadRecord)? as u32;
+                    // [type, address space << 2 | explicit type | constant, ...]
+                    let space = (operands.get(1).copied().unwrap_or(0) >> 2) as u32;
                     values.push(Value {
                         ty: TyId(ty),
                         kind: ValueKind::Global(values.len() as u32),
+                    });
+                    globals.push(Global {
+                        ty: TyId(ty),
+                        space,
                     });
                 }
                 MODULE_FUNCTION => {
@@ -173,6 +189,7 @@ impl Module {
             data_layout,
             types,
             values,
+            globals,
             functions,
             constants,
             metadata,

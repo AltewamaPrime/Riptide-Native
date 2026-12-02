@@ -8,7 +8,10 @@ use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     let console = env::args().any(|argument| argument == "--console");
-    let mut paths: Vec<String> = env::args().skip(1).filter(|arg| arg != "--console").collect();
+    let mut paths: Vec<String> = env::args()
+        .skip(1)
+        .filter(|arg| arg != "--console")
+        .collect();
     let Some(path) = paths.pop() else {
         eprintln!("usage: show [--console] <container>");
         return ExitCode::FAILURE;
