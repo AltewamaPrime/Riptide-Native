@@ -128,7 +128,7 @@ fn switch_alloca_and_gep_round_trip_through_the_reader() {
         .iter()
         .find(|inst| matches!(inst.op, Op::Alloca { .. }))
         .expect("alloca");
-    assert_eq!(alloca.value.is_some(), true);
+    assert!(alloca.value.is_some());
     assert!(matches!(alloca.op, Op::Alloca { align_log2: 2, .. }));
     assert!(
         body.insts
