@@ -1876,3 +1876,17 @@ it with synthetic round-trip tests and we own the first integration. Because it 
 using it needs the full module IR (or a new patcher for the original abbreviated bitcode);
 the writer is the bigger slice and was not started. Pre-pass/allow list unchanged; 48 PSOs;
 0 draws.
+
+
+## 2026-12-02 - #77: LLVM 7.0.1 control; the target is the DXIL-fixed 3.7 format
+
+Obtained the official LLVM 7.0.1 Linux tarball and ran llvm-dis/llvm-as in an Ubuntu 20.04
+container. llvm-dis gave typed-pointer IR; we replaced both xbox.TypedLoad.i32 calls with
+bufferLoad.f32 (68) + fmul 65535/fptoui and reassembled with llvm-as 7.0.1. The emitted
+header is BC C0 DE 35 14, not the original BC C0 DE 21 0C. The host parses it but returns
+E_FAIL (run 98). So 21 0C is not LLVM 7.0.1's bitcode version; it is the DXIL-fixed LLVM
+3.7 format the translator's writer doc names. LLVM 7.0.1 llvm-as cannot emit it. The writer
+port is proven necessary and must target LLVM 3.7/DXIL with unabbreviated records
+(translator bitcode.rs, 1,279 lines). The writer is a discrete module with tests; a
+contributor could port it with synthetic round-trip tests, and we do the first
+integration. Pre-pass/allow list unchanged; 48 PSOs; 0 draws; 0 dumps.

@@ -92,3 +92,33 @@ Consequence: using this writer requires the full module IR (or a new patcher tha
 the original abbreviated bitcode); the translator has no patcher. The writer is the
 bigger slice, so it is **not started** here. The pre-pass keeps denying the original blob
 until a host-valid lowered blob exists; the allow list is unchanged.
+
+
+## LLVM 7.0.1 control (2026-12-02, #77)
+
+Obtained the official LLVM 7.0.1 Linux tarball and ran its tools in an Ubuntu 20.04
+container (`llvm-dis --version` = 7.0.1). `llvm-dis` disassembled the original DXIL
+bitcode to typed-pointer IR; the two `xbox.TypedLoad.i32` calls were replaced with the
+translator's `bufferLoad.f32` (68) + `fmul 65535`/`fptoui` conversion, and `llvm-as`
+reassembled the module.
+
+The emitted header is:
+
+```text
+original:     42 43 c0 de 21 0c 00 00    (DXIL-fixed LLVM 3.7 format)
+llvm-as 7.0.1: 42 43 c0 de 35 14 00 00   (LLVM 7 bitcode format)
+```
+
+The host parses the 7.0.1 output but `CreateComputePipelineState` returns `E_FAIL`
+(`0x80004005`) again (run 98).
+
+So `21 0C` is **not** LLVM 7.0.1's bitcode version; it is the **DXIL-fixed LLVM 3.7**
+format, as `victory-shader/src/emit/bitcode.rs` says ("A DXIL module and its LLVM 3.7
+bitcode, written with unabbreviated records only"). LLVM 7.0.1's `llvm-as` cannot emit
+the host-required format. The writer port is therefore **proven necessary**, and its
+target is the LLVM 3.7/DXIL format with unabbreviated records (the translator's writer,
+1,279 lines), not an LLVM 7.0.1 tool.
+
+The writer is a discrete module with unit tests; a contributor could port it with
+synthetic round-trip tests, and we do the first integration. The pre-pass/allow list
+stays unchanged; 48 PSOs, 0 draws, 0 dumps.

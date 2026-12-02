@@ -139,6 +139,11 @@ full module IR or a new patcher, so it is the bigger slice and is **not started*
 contributor could port `bitcode.rs` with synthetic round-trip tests; we own the first
 integration. This is **not** the GFX10 path and does not need the 36,096-byte native
 program. Scope is 2 call sites of 1 intrinsic; the other 29 `xbox.*` names are accepted.
+
+The missing control is now run: LLVM 7.0.1's `llvm-as` emits `BC C0 DE 35 14`, not the
+original `BC C0 DE 21 0C`, and the host returns `E_FAIL` again (run 98). So `21 0C` is the
+**DXIL-fixed LLVM 3.7** format, not LLVM 7.0.1's; no stock `llvm-as` emits it. The writer
+port is **proven necessary** and must target LLVM 3.7/DXIL with unabbreviated records.
 #56 stays blocked by this and #60; #52 stays blocked.
 Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-97).
 
