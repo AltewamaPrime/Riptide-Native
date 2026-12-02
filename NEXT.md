@@ -1,4 +1,4 @@
-﻿# NEXT
+# NEXT
 
 Read this first. It answers "what do I do next" in under a minute. Rewritten at the
 end of every work session.
@@ -44,7 +44,7 @@ console-only hints, not the known `ENABLE_IB_CHAINING=0x1`.
 Run 16 (`docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`) accepted the slice:
 581 lists created/closed, DIRECT and COMPUTE, with the kind pairing held. The first
 list's calls were `SyncBottomOfPipeX` (131/132), `SyncTopOfPipeX`, `Close`; there was no
-`Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** — no
+`Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** � no
 recording call has arrived.
 
 Run 17 (`docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`) accepted frame pacing
@@ -68,31 +68,44 @@ slice 1 and created a real 174 MiB GPU-local resource: VA `0x239c0000`, host
 `0x2f2c29be260`, GPU `0x12000000`, size `0xae00000`, alignment `0x10000`. The page watch
 is pending because the title creates the resource before mapping its pages (`MEM_RESERVE`);
 it arms on `XMemMapPhysicalPages` and requires the whole range. No CPU touch was reached.
-The next wall is the first descriptor heap: **1,245,184** shader-visible CBV/SRV/UAV
-descriptors; the host caps at 1,000,000 and returns `E_INVALIDARG`.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 74.
+Runs 24-29 (`docs/evidence/2026-12-02/2026-12-02-loader-live-29.md`) hit the first
+descriptor heap. The title asks for **1,245,184** shader-visible CBV/SRV/UAV descriptors;
+the host accepts a **1,000,000**-slot heap (`DESC-HEAP-CAP`), and the host GPU handle is
+valid. The console description carries a **placement** `{address, size}`: run 29's is
+`0x37e70000`, `39,845,888` bytes. The title requires the CPU handle to be that placement
+(run 24's wrapper asserts at `+0x1cf336c` when given a host pointer). The placement is
+only `MEM_RESERVE`; the first descriptor write (index 0) faults. `VirtualAlloc2(MEM_COMMIT)`
+and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` at the whole range, 10 MiB and 64 KiB all
+fail with `ERROR_INVALID_ADDRESS` (487). The code now returns a named
+`DESC-HEAP-BACKING` failure instead of an access violation (added after run 29).
+
+Two host ABI fixes from this slice: `GetResourceAllocationInfo` is `(this, out, ...)`,
+and `GetCPUDescriptorHandleForHeapStart` / `GetGPUDescriptorHandleForHeapStart` are
+`(this, out)` with a hidden result pointer. Both were found from dumps.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 75.
 
 ## One next action
 
-**Resolve the descriptor-heap capacity, then request run 23.** The decision block is in
-`docs/REQUESTS.md`:
+**Run the descriptor placement-shape probe, then request run 30.** ADR 0017
+(`docs/decisions/0017-descriptor-heap.md`) proposes the virtual heap: a committed CPU
+shadow at the title's placement, a 1,000,000-slot host heap, and descriptor copies only
+for the ranges a bind names. The backing method is unresolved. The cheap default in
+`docs/REQUESTS.md` is:
 
-1. **Probe the cap (recommended, labelled):** create the host heap at 1,000,000, keep the
-   console count, log `DESC-HEAP-CAP`, and let indices past the cap read the null tail.
-   This is cheap and reversible; it is only safe if the title does not write past 1M.
-2. **Virtual heap (correct if the tail is used):** a CPU shadow of the full 1,245,184
-   descriptors plus a 1,000,000-slot host heap, copying only the descriptors a bind names
-   (`descriptor.rs:2053-2103`, `descriptor/host.rs:2162-2378`). This reintroduces
-   descriptor copies and is a larger slice.
-3. **Leave it failing** and work elsewhere.
+1. Probe `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` at **1 MiB** and **2 MiB** over the
+   placement; the console reservation may be a placeholder of one of those sizes.
+2. If one replaces, the placement is backed; continue the virtual heap, and the tail watch
+   reports `tail_write_pages` at `placement + 1,000,000*32`.
+3. If none replaces, do not guess further: the ADR's replace-reservation path needs a
+   reviewed way to release/re-reserve the console reservation.
 
-Take option 1 as the default, labelled. After the heap is accepted, the title should map
-the buffer; the pending watch arms and reports CPU read/write pages separately from GPU
-writes, with `uploads=0 upload_bytes=0 copybacks=0` until `ExecuteCommandLists` exists.
-Run 23 measures that and the next call; no frame claim.
+Do not build the full virtual heap (shadow + bind copies) until the backing method is
+known; that milestone must measure copies/frame and ms/frame. Run 30 is the probe only;
+no frame claim.
 
-Check the lock first; then request run 23 with cache `riptide-live-23` (and
+Check the lock first; then request run 30 with cache `riptide-live-30` (and
 `-RealDevice`).
 
 ## Acceptance
@@ -107,8 +120,8 @@ Check the lock first; then request run 23 with cache `riptide-live-23` (and
 
 | result | number | evidence |
 |---|---|---|
-| Live run 22 + first GPU-local resource | 174 MiB DEFAULT resource at VA `0x239c0000`, host `0x2f2c29be260`, GPU `0x12000000`; watch pending (`MEM_RESERVE`, arms on map); next heap request 1,245,184 descriptors fails `E_INVALIDARG` | `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`; ADR 0016 |
-| Live runs 20-21 + allocation ABI | host `GetResourceAllocationInfo` is `(this, out, ...)`; the swapped call crashed in `D3D12Core`; fixed, resource created; watch armed on `XMemMapPhysicalPages` | `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md` |
+| Live runs 24-29 + descriptor heap | 1,245,184 slots, host 1,000,000 cap accepted; CPU handle must be the 32-bit placement `0x37e70000`/39,845,888; placement is `MEM_RESERVE`; `VirtualAlloc2`/`MapViewOfFile3` fail 487; first descriptor write AVs; `DESC-HEAP-BACKING` named; no tail answer | `docs/evidence/2026-12-02/2026-12-02-loader-live-29.md`; ADR 0017 |
+| Live runs 20-24 + ABI fixes | `GetResourceAllocationInfo` is `(this, out, ...)`; `GetCPU/GPUDescriptorHandleForHeapStart` are `(this, out)`; both crashed D3D12Core before the fix | `docs/evidence/2026-12-02/2026-12-02-loader-live-29.md` |
 | Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`, identified as the translator's constants/skinning span (`0xAE00000`, routine `+0x1e86440`); class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015; ADR 0016 |
 
 ## Rules for this session

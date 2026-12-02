@@ -611,3 +611,37 @@ corrupt descriptor names the index), switch to option 2.
 **Cost.** One bounded run (120 s, lock held) for 1. The virtual heap is a larger slice.
 
 **If no answer.** Option 1, labelled `DECISION-DEFAULT` and `DESC-HEAP-CAP`.
+## 2026-12-02 - Descriptor heap virtual backing (open, design in ADR 0017)
+
+**Question.** The console's first CBV/SRV/UAV heap is 1,245,184 descriptors
+(39,845,888 bytes). The title requires its CPU handle to be its 32-bit placement address
+(`0x37e70000` in run 29), but the host range is `MEM_RESERVE`; the first descriptor write
+faults. `VirtualAlloc2(MEM_COMMIT)` and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)` fail
+with `ERROR_INVALID_ADDRESS` at the whole range, at 10 MiB and at 64 KiB. How is the
+placement backed?
+
+**Options.**
+
+1. **Back the placement in place.** Release/re-reserve the console reservation and commit
+   private or section memory at the same address; keep the 1,000,000-slot host heap and
+   copy descriptors on bind. Exact for the title's CPU handle; the cost is the shadow
+   memory plus bind copies.
+2. **Find the placeholder shape.** Probe 1 MiB and 2 MiB `MapViewOfFile3` sizes; the
+   reservation may be a placeholder of one of those. If one replaces, the same host heap
+   and bind copies follow. Cheap next probe.
+3. **Loader-owned CPU shadow at another VA.** The run-24 assert shows the title compares
+   the CPU handle with its placement; a different VA fails before any descriptor write.
+   Reject.
+4. **Leave the heap failing.** No descriptor path.
+
+**Recommendation.** Option 2 as a one-run probe of 1 MiB and 2 MiB views; if one works,
+continue the virtual heap CPU shadow (shadow at the placement + 1M host heap + bind
+copies). If none works, option 1 needs a reviewed way to replace the console reservation.
+
+**Cost.** One bounded run for the probe. The virtual heap is its own milestone: 39.8 MB
+shadow, 32 MB host heap, and descriptor copies at bind. The ADR must measure copies and
+ms per frame before it is called a win.
+
+**If no answer.** Take the 1 MiB/2 MiB probe (labelled `DESC-HEAP-BACKING`), because it
+is cheap and reversible; do not build the full virtual heap until the backing method is
+known.

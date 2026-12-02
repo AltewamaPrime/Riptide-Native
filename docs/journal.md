@@ -1164,3 +1164,39 @@ The 581-list loading phase, the host increment size 32 and the pacing calls are
 unchanged; the stream counts are still lists=581, calls=591, draws=0, dispatches=0,
 copies=0. Tests: 74, clippy clean. Next is the descriptor heap capacity; the watch is
 ready for the first run that maps the buffer.
+
+## 2026-12-02 - Runs 24-29: the descriptor heap is a 1,245,184-slot placement, not a host heap
+
+**The cap worked.** The title asks for a shader-visible CBV/SRV/UAV heap of **1,245,184**
+descriptors (39,845,888 bytes at 32). The host accepts a **1,000,000**-slot heap
+(`DESC-HEAP-CAP`); its host GPU handle is valid. The cap is not the failure.
+
+**The heap is placed.** The console description is followed by a placement
+`{address, size}`; run 29's is `0x37e70000`, `39,845,888` bytes. The title requires the
+CPU handle to equal that placement. Run 24's wrapper asserted at
+`game_scarlett_master.exe+0x1cf336c` when the host returned a 64-bit pointer: `r14` was
+the host handle, `rbx` the placement.
+
+**The placement is not backed.** The host reports `MEM_RESERVE`, `protect=0`; the xmem
+model says `Mapped` (soft pages). The first descriptor write (index 0) faults with a
+write AV at the placement (run 25: `ExceptionInformation [1, 0x2e600000]`,
+`+0x555e3b1`). `VirtualAlloc2(MEM_COMMIT)` and `MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)`
+at the whole range, at the 10 MiB host region, and at 64 KiB each all return
+`ERROR_INVALID_ADDRESS` (487). The reservation is neither a committable private range nor
+a replaceable placeholder of those sizes. The run now returns the named
+`DESC-HEAP-BACKING` failure instead of an AV.
+
+**Two host ABI fixes.** `GetResourceAllocationInfo` is `(this, result, mask, count,
+descs)`; the swapped call crashed `D3D12Core` in run 20. `GetCPUDescriptorHandleForHeapStart`
+and `GetGPUDescriptorHandleForHeapStart` are `(this, result)` with a hidden result
+pointer; the missing argument crashed `D3D12Core` in run 23. Both were found from dumps.
+
+**What is not answered.** No descriptor above 1,000,000 has been observed, because index 0
+faults before the placement is backed. The tail watch is armed on the placement
+(`start + 1,000,000*32`); it will report `tail_write_pages` once the shadow exists.
+ADR 0017 proposes the virtual heap: a committed CPU shadow at the placement, a 1M host
+heap, and descriptor copies only for the ranges a bind names. The backing method is the
+open question; the cheap next probe is 1 MiB/2 MiB placeholder views.
+
+Stream counts: `lists=581 calls=591 draws=0 dispatches=0 copies=0`. Tests: 75, clippy
+clean. `docs/REQUESTS.md` has the virtual-heap decision block.

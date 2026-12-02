@@ -12,7 +12,7 @@
 //! data.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Duration;
 
@@ -34,6 +34,7 @@ struct Watch {
     base: AtomicU64,
     len: AtomicU64,
     original: AtomicU32,
+    kind: AtomicU8,
     active: AtomicBool,
     read_pages: AtomicU64,
     write_pages: AtomicU64,
@@ -46,6 +47,7 @@ impl Watch {
             base: AtomicU64::new(0),
             len: AtomicU64::new(0),
             original: AtomicU32::new(0),
+            kind: AtomicU8::new(0),
             active: AtomicBool::new(false),
             read_pages: AtomicU64::new(0),
             write_pages: AtomicU64::new(0),
@@ -89,10 +91,21 @@ fn protect(address: u64, len: u64, protection: u32) -> bool {
     unsafe { VirtualProtect(address as *const c_void, len as usize, protection, &mut old) != 0 }
 }
 
-/// Observe the first CPU touch of every page in `[address, address + len)`.
-/// Returns false when no page could be guarded; the resource is still real and
-/// the caller logs the unavailable watch.
+/// Observe the first CPU touch of every page in `[address, address + len)` for
+/// a resource. Returns false when no page could be guarded; the resource is
+/// still real and the caller logs the unavailable watch.
 pub fn watch(address: u64, len: u64) -> bool {
+    watch_kind(address, len, 0)
+}
+
+/// Observe a descriptor heap's tail (the slots past the host cap). It uses the
+/// same guard machinery; the line reports `tail_read_pages` / `tail_write_pages`
+/// separately from the resource watch.
+pub fn watch_tail(address: u64, len: u64) -> bool {
+    watch_kind(address, len, 1)
+}
+
+fn watch_kind(address: u64, len: u64, kind: u8) -> bool {
     if address == 0 || len == 0 {
         return false;
     }
@@ -125,6 +138,7 @@ pub fn watch(address: u64, len: u64) -> bool {
     slot.base.store(base, Ordering::Release);
     slot.len.store(end - base, Ordering::Release);
     slot.original.store(original, Ordering::Release);
+    slot.kind.store(kind, Ordering::Release);
     slot.read_pages.store(0, Ordering::Relaxed);
     slot.write_pages.store(0, Ordering::Relaxed);
     slot.failures.store(0, Ordering::Relaxed);
@@ -445,11 +459,25 @@ pub fn counts() -> (u64, u64) {
     (reads, writes)
 }
 
+/// The descriptor-tail pages touched past the host cap.
+pub fn tail_counts() -> (u64, u64) {
+    let mut reads = 0;
+    let mut writes = 0;
+    for slot in &WATCHES {
+        if slot.active.load(Ordering::Acquire) && slot.kind.load(Ordering::Acquire) == 1 {
+            reads += slot.read_pages.load(Ordering::Relaxed);
+            writes += slot.write_pages.load(Ordering::Relaxed);
+        }
+    }
+    (reads, writes)
+}
+
 /// One line per frame (when the frame marker exists) and per second before it.
 /// `uploads` and `copybacks` are real counters; slice 1 has no execution, so
 /// they stay zero and the reason says why.
 pub fn log_line(context: &str) {
     let (reads, writes) = counts();
+    let (tail_reads, tail_writes) = tail_counts();
     let watched = WATCHES
         .iter()
         .filter(|slot| slot.active.load(Ordering::Acquire))
@@ -473,7 +501,7 @@ pub fn log_line(context: &str) {
         "no-read-observed"
     };
     eprintln!(
-        "RESOURCE-WATCH {context} watched={watched} cpu_read_pages={reads} cpu_write_pages={writes} read_bytes={} write_bytes={} uploads={uploads} upload_bytes={upload_bytes} copybacks={copybacks} copyback_bytes={copyback_bytes} copyback_reason={reason} maps={maps} gpu_writes={gpu_writes} failures={failures} page=4096 first_touch=per-page",
+        "RESOURCE-WATCH {context} watched={watched} cpu_read_pages={reads} cpu_write_pages={writes} read_bytes={} write_bytes={} tail_read_pages={tail_reads} tail_write_pages={tail_writes} uploads={uploads} upload_bytes={upload_bytes} copybacks={copybacks} copyback_bytes={copyback_bytes} copyback_reason={reason} maps={maps} gpu_writes={gpu_writes} failures={failures} page=4096 first_touch=per-page",
         reads * PAGE,
         writes * PAGE
     );

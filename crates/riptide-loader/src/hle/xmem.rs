@@ -1,4 +1,4 @@
-﻿//! `xmem.dll`: the console memory ABI over host memory.
+//! `xmem.dll`: the console memory ABI over host memory.
 //!
 //! This is the first HLE export layer. The address space is `riptide_mem`'s
 //! `AddressSpace` (ADR 0002): reservations, commits, physical-page allocation,
@@ -464,6 +464,104 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     }
     super::resource_watch::on_mapped(address as usize as u64, (n * PAGE) as u64);
     address
+}
+
+/// Commit the title's placement range for a descriptor heap. The console
+/// backs a placed heap with graphics memory; on the host the reservation must
+/// be committed before the title's first descriptor write. Try a plain commit
+/// first, then a pagefile-backed section over a placeholder.
+pub fn commit_range(address: u64, size: u64) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, MEM_REPLACE_PLACEHOLDER, MapViewOfFile3,
+    };
+    fn host_mbi(address: usize) -> Option<(usize, usize, u32, u32)> {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out structure and its size.
+        let read = unsafe {
+            VirtualQueryEx(
+                GetCurrentProcess(),
+                address as *const c_void,
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        (read != 0).then_some((
+            info.BaseAddress as usize,
+            info.RegionSize,
+            info.State,
+            info.Protect,
+        ))
+    }
+    let start = address as usize;
+    let size = (size as usize).div_ceil(PAGE) * PAGE;
+    if start == 0 || size == 0 || start >= MAX_ADDRESS as usize {
+        return false;
+    }
+    // The placement is a run of console placeholders (the host reports them as
+    // MEM_RESERVE regions). A section view must replace each placeholder at its
+    // own size; a single view over the whole range is rejected.
+    let section = unsafe {
+        CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            std::ptr::null(),
+            PAGE_READWRITE,
+            (size >> 32) as u32,
+            size as u32,
+            std::ptr::null(),
+        )
+    };
+    if section.is_null() {
+        eprintln!(
+            "D3D12-DESC placement section failed address={start:#x} size={size} error={:?}",
+            std::io::Error::last_os_error().raw_os_error()
+        );
+        return false;
+    }
+    let mut at = start;
+    let mut mapped = 0usize;
+    // The console placeholders are 64 KiB pages; each view must replace one
+    // placeholder at that size. A larger view is rejected with
+    // ERROR_INVALID_ADDRESS.
+    while at < start + size {
+        let Some((_base, _region, state, _protect)) = host_mbi(at) else {
+            break;
+        };
+        if state == 0x1000 {
+            mapped += PAGE;
+        } else if state == 0x2000 {
+            // SAFETY: the section and the title's 64 KiB placeholder.
+            let view = unsafe {
+                MapViewOfFile3(
+                    section,
+                    GetCurrentProcess(),
+                    at as *const c_void,
+                    (at - start) as u64,
+                    PAGE,
+                    MEM_REPLACE_PLACEHOLDER,
+                    PAGE_READWRITE,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if view.Value.is_null() {
+                eprintln!(
+                    "D3D12-DESC placement view failed address={at:#x} size={PAGE:#x} offset={:#x} error={:?}",
+                    at - start,
+                    std::io::Error::last_os_error().raw_os_error()
+                );
+                break;
+            }
+            mapped += PAGE;
+        }
+        at += PAGE;
+    }
+    unsafe { CloseHandle(section) };
+    if mapped < size {
+        eprintln!("D3D12-DESC placement incomplete address={start:#x} size={size} mapped={mapped}");
+        return false;
+    }
+    model_commit(start, size);
+    true
 }
 
 extern "system" fn xmem_map_physical_pages(

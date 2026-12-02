@@ -1949,6 +1949,18 @@ pub struct DescriptorHeapDesc {
 
 const _: () = assert!(std::mem::size_of::<DescriptorHeapDesc>() == 16);
 
+/// The console extension after the 16-byte heap description: where the title
+/// put the heap in its own 32-bit graphics memory. The CPU handle must be this
+/// address, not a host pointer.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct DescriptorHeapPlacement {
+    address: u64,
+    size: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<DescriptorHeapPlacement>() == 16);
+
 const DESCRIPTOR_HEAP_SHADER_VISIBLE: u32 = 0x1;
 
 /// The console heap object: header, the console description at `+0x10`, and
@@ -1964,6 +1976,7 @@ struct DescriptorHeapObject {
     start: u64,
     host: *mut c_void,
     device: *mut DeviceObject,
+    host_count: u32,
 }
 
 const _: () = assert!(std::mem::offset_of!(DescriptorHeapObject, desc) == 0x10);
@@ -1975,6 +1988,7 @@ unsafe impl Sync for DescriptorHeapVTable {}
 
 static DESCRIPTOR_HEAP_VTABLE: OnceLock<DescriptorHeapVTable> = OnceLock::new();
 static DESCRIPTOR_HEAPS: AtomicU64 = AtomicU64::new(0);
+static DESCRIPTOR_HEAP_CAPPED: AtomicU64 = AtomicU64::new(0);
 static DESCRIPTOR_CPU_HANDLES: AtomicU64 = AtomicU64::new(0);
 static DESCRIPTOR_GPU_HANDLES: AtomicU64 = AtomicU64::new(0);
 static DESCRIPTOR_INCREMENT_LOGGED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
@@ -1986,7 +2000,7 @@ type HostCreateDescriptorHeap = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> i32;
 type HostDescriptorIncrement = unsafe extern "system" fn(*mut c_void, u32) -> u32;
-type HostHeapHandle = unsafe extern "system" fn(*mut c_void) -> u64;
+type HostHeapHandle = unsafe extern "system" fn(*mut c_void, *mut u64);
 
 fn descriptor_kind_name(kind: u32) -> &'static str {
     match kind {
@@ -2065,26 +2079,21 @@ extern "system" fn heap_cpu_start(this: *mut DescriptorHeapObject) -> u64 {
         return 0;
     }
     // SAFETY: checked non-null.
-    let host = unsafe { (*this).host };
-    if host.is_null() {
+    let (desc, start, host_count) = unsafe { ((*this).desc, (*this).start, (*this).host_count) };
+    if start == 0 {
         note_missing("DescriptorHeap.GetCPUDescriptorHandleForHeapStart");
         return 0;
     }
-    let get = unsafe { host_method::<HostHeapHandle>(host, 9) };
-    // SAFETY: a host descriptor heap.
-    let handle = unsafe { get(host) };
     let n = DESCRIPTOR_CPU_HANDLES.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 5 {
-        // SAFETY: checked non-null.
-        let desc = unsafe { (*this).desc };
         eprintln!(
-            "D3D12-DESC cpu_handle n={n} kind={} ({}) count={} handle={handle:#x} (host handle; no copy)",
+            "D3D12-DESC cpu_handle n={n} kind={} ({}) count={} host_count={host_count} handle={start:#x} (console placement VA, or the host handle when not placed)",
             desc.kind,
             descriptor_kind_name(desc.kind),
             desc.count
         );
     }
-    handle
+    start
 }
 
 extern "system" fn heap_gpu_start(this: *mut DescriptorHeapObject) -> u64 {
@@ -2098,17 +2107,20 @@ extern "system" fn heap_gpu_start(this: *mut DescriptorHeapObject) -> u64 {
         return 0;
     }
     let get = unsafe { host_method::<HostHeapHandle>(host, 10) };
-    // SAFETY: a host descriptor heap.
-    let handle = unsafe { get(host) };
+    // SAFETY: a host descriptor heap; the 8-byte handle comes back through the
+    // hidden result pointer (the host thunk is `(this, out)`).
+    let mut handle = 0u64;
+    unsafe { get(host, &mut handle) };
     let n = DESCRIPTOR_GPU_HANDLES.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 5 {
         // SAFETY: checked non-null.
         let desc = unsafe { (*this).desc };
         eprintln!(
-            "D3D12-DESC gpu_handle n={n} kind={} ({}) count={} handle={handle:#x} (host GPU handle; the CPU handle may differ)",
+            "D3D12-DESC gpu_handle n={n} kind={} ({}) count={} host_count={} handle={handle:#x} (host GPU handle; the CPU handle may differ)",
             desc.kind,
             descriptor_kind_name(desc.kind),
-            desc.count
+            desc.count,
+            unsafe { (*this).host_count }
         );
     }
     handle
@@ -2171,6 +2183,20 @@ extern "system" fn get_descriptor_handle_increment_size(this: *mut DeviceObject,
     size
 }
 
+/// The host's shader-visible CBV/SRV/UAV heap maximum. The console heap can be
+/// larger (1,245,184 in the retail title); cap the host heap and count every
+/// touch past the cap. This is a probe, not a silent truncation.
+const HOST_VIEW_HEAP_CAP: u32 = 1_000_000;
+
+fn descriptor_host_count(requested: &DescriptorHeapDesc) -> (u32, bool) {
+    let shader_visible = requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0;
+    if requested.kind == 0 && shader_visible && requested.count > HOST_VIEW_HEAP_CAP {
+        (HOST_VIEW_HEAP_CAP, true)
+    } else {
+        (requested.count, false)
+    }
+}
+
 /// Device method `CreateDescriptorHeap`: a real host heap. The title populates
 /// it through the host CPU handle; we copy nothing and rebuild nothing. The
 /// console description (kind, count, flags, nodes) is kept on the object, and
@@ -2188,26 +2214,63 @@ extern "system" fn create_descriptor_heap(
     unsafe { out.write(std::ptr::null_mut()) };
     // SAFETY: checked non-null; the description is copied out.
     let requested = unsafe { *desc };
-    let host_flags = requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE;
-    let dropped_flags = requested.flags & !DESCRIPTOR_HEAP_SHADER_VISIBLE;
-    eprintln!(
-        "D3D12-DESC heap request kind={} ({}) count={} flags={:#x} nodes={} shader_visible={} dropped_flags={dropped_flags:#x}",
-        requested.kind,
-        descriptor_kind_name(requested.kind),
-        requested.count,
-        requested.flags,
-        requested.nodes,
-        host_flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0
-    );
     // SAFETY: checked non-null; the device lives for the call.
     let device = unsafe { &*this };
     if device.host.is_null() {
         note_missing("Device.CreateDescriptorHeap");
         return E_NOTIMPL;
     }
+    let host_flags = requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE;
+    let dropped_flags = requested.flags & !DESCRIPTOR_HEAP_SHADER_VISIBLE;
+    // The host's shader-visible CBV/SRV/UAV heap maximum. The console heap is
+    // larger (1,245,184 in the retail title); cap the host heap and count every
+    // touch past the cap. This is a probe, not a silent truncation.
+    let (host_count, capped) = descriptor_host_count(&requested);
+    // The console description is followed by a placement: the title's own
+    // 32-bit address for the descriptor memory. The CPU handle must be that
+    // address; the host heap is the shader-visible side and is not where the
+    // title writes.
+    // SAFETY: the title passes the extended console description; the placement
+    // is read unaligned because it follows the 16-byte desc on its stack.
+    let placement = unsafe {
+        desc.add(1)
+            .cast::<DescriptorHeapPlacement>()
+            .read_unaligned()
+    };
+    let get_increment = unsafe { host_method::<HostDescriptorIncrement>(device.host, 15) };
+    // SAFETY: a host device and a host heap type.
+    let stride = unsafe { get_increment(device.host, requested.kind) };
+    let size = u64::from(stride) * u64::from(requested.count.max(1));
+    let placed = placement.address != 0 && placement.size == size;
+    eprintln!(
+        "D3D12-DESC heap request kind={} ({}) count={} flags={:#x} nodes={} shader_visible={} dropped_flags={dropped_flags:#x}{}",
+        requested.kind,
+        descriptor_kind_name(requested.kind),
+        requested.count,
+        requested.flags,
+        requested.nodes,
+        host_flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0,
+        if capped {
+            format!(
+                " DESC-HEAP-CAP host={host_count} tail={}",
+                requested.count - host_count
+            )
+        } else {
+            String::new()
+        }
+    );
+    if capped {
+        DESCRIPTOR_HEAP_CAPPED.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "DESC-HEAP-CAP kind=0 requested={} host={host_count} tail={} (host shader-visible maximum; tail touches are counted)",
+            requested.count,
+            requested.count - host_count
+        );
+    }
+    // SAFETY: checked non-null; the device lives for the call.
     let host_desc = DescriptorHeapDesc {
         kind: requested.kind,
-        count: requested.count,
+        count: host_count,
         flags: host_flags,
         nodes: requested.nodes,
     };
@@ -2229,32 +2292,114 @@ extern "system" fn create_descriptor_heap(
         );
         return if hr < 0 { hr } else { E_FAIL };
     }
+    if placed {
+        // The console backs the placement with graphics memory; commit the
+        // host reservation before the title writes its first descriptor.
+        let page = crate::hle::xmem::query_page(placement.address);
+        eprintln!(
+            "D3D12-DESC placement page={page:?} address={:#x} size={size}",
+            placement.address
+        );
+        let committed = crate::hle::xmem::commit_range(placement.address, size);
+        eprintln!(
+            "D3D12-DESC placement commit address={:#x} size={size} committed={committed}",
+            placement.address
+        );
+        if !committed {
+            // The title writes descriptors at this CPU address. Handing it an
+            // unbacked placement produces an access violation; fail by name.
+            // SAFETY: a host descriptor heap we still own.
+            unsafe { host_release(host) };
+            eprintln!(
+                "DESC-HEAP-BACKING unavailable address={:#x} size={size} reason=console placement is not committed (virtual heap required)",
+                placement.address
+            );
+            return E_NOTIMPL;
+        }
+    }
     let get_cpu = unsafe { host_method::<HostHeapHandle>(host, 9) };
-    // SAFETY: a host descriptor heap.
-    let start = unsafe { get_cpu(host) };
+    // SAFETY: a host descriptor heap; the 8-byte handle comes back through the
+    // hidden result pointer (the host thunk is `(this, out)`).
+    let mut host_start = 0u64;
+    unsafe { get_cpu(host, &mut host_start) };
+    // A placed heap's CPU handle is the title's own 32-bit address; the host
+    // heap stays the shader-visible side. This is the virtual-heap storage
+    // split, not a copy at creation.
+    let start = if placed {
+        placement.address
+    } else {
+        host_start
+    };
+    eprintln!(
+        "D3D12-DESC placement address={:#x} size={} expected={size} placed={placed} host_start={host_start:#x} start={start:#x}",
+        placement.address, placement.size
+    );
     let heap = Box::new(DescriptorHeapObject {
         vtable: heap_vtable().0.as_ptr(),
         bits: 0,
         refs: AtomicU32::new(1),
         desc: requested,
+        host_count,
         start,
         host,
         device: this,
     });
     let pointer = Box::into_raw(heap);
     let total = DESCRIPTOR_HEAPS.fetch_add(1, Ordering::Relaxed) + 1;
+    // The tail the console uses past the host cap. The title writes descriptors
+    // at `start`; watch the tail so a write above the cap is counted.
+    if capped {
+        let tail = start + u64::from(host_count) * u64::from(stride);
+        let tail_len = u64::from(requested.count - host_count) * u64::from(stride);
+        let start_info = query_mbi(start);
+        let tail_info = query_mbi(tail);
+        eprintln!(
+            "D3D12-DESC tail start={start:#x} host_count={host_count} stride={stride} tail={tail:#x} tail_bytes={tail_len} start_mbi={start_info:?} tail_mbi={tail_info:?}"
+        );
+        let tail_committed = matches!(tail_info, Some((_, _, _, 0x1000, _)));
+        if tail_committed {
+            let watched = crate::hle::resource_watch::watch_tail(tail, tail_len);
+            eprintln!(
+                "DESC-HEAP-TAIL watch va={tail:#x} bytes={tail_len} watched={watched} (write pages past the cap are counted)"
+            );
+        } else {
+            eprintln!(
+                "DESC-HEAP-TAIL unguardable va={tail:#x} bytes={tail_len} (the tail is not committed; a write past the cap is counted only by the next probe)"
+            );
+        }
+    }
     // SAFETY: checked non-null.
     unsafe { out.write(pointer as *mut c_void) };
     eprintln!(
-        "D3D12-DESC heap created host={host:p} kind={} ({}) count={} flags={:#x} nodes={} shader_visible={} start={start:#x} heaps_total={total} copies=0",
+        "D3D12-DESC heap created host={host:p} kind={} ({}) count={} host_count={host_count} flags={:#x} nodes={} shader_visible={} start={start:#x} heaps_total={total} capped={} copies=0",
         requested.kind,
         descriptor_kind_name(requested.kind),
         requested.count,
         requested.flags,
         requested.nodes,
-        requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0
+        requested.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0,
+        capped
     );
     S_OK
+}
+
+fn query_mbi(address: u64) -> Option<(usize, usize, usize, u32, u32)> {
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out structure and its size.
+    let read = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut mbi,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    (read != 0).then_some((
+        mbi.BaseAddress as usize,
+        mbi.AllocationBase as usize,
+        mbi.RegionSize,
+        mbi.State,
+        mbi.Protect,
+    ))
 }
 
 // ---- the first GPU resource ------------------------------------------------
@@ -3652,6 +3797,25 @@ mod tests {
             E_NOTIMPL
         );
         assert!(heap.is_null());
+    }
+
+    #[test]
+    fn the_host_view_heap_caps_at_one_million() {
+        let mut desc = DescriptorHeapDesc {
+            kind: 0,
+            count: 1_245_184,
+            flags: DESCRIPTOR_HEAP_SHADER_VISIBLE,
+            nodes: 1,
+        };
+        assert_eq!(descriptor_host_count(&desc), (1_000_000, true));
+        desc.flags = 0;
+        assert_eq!(descriptor_host_count(&desc), (1_245_184, false));
+        desc.flags = DESCRIPTOR_HEAP_SHADER_VISIBLE;
+        desc.kind = 1;
+        assert_eq!(descriptor_host_count(&desc), (1_245_184, false));
+        desc.kind = 0;
+        desc.count = 64;
+        assert_eq!(descriptor_host_count(&desc), (64, false));
     }
 
     #[test]
