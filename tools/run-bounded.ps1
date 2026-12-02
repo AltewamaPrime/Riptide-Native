@@ -22,7 +22,10 @@ param(
     [int]$TimeoutSeconds = 120,
     # Run the real host device/queue path (`RIPTIDE_D3D12_REAL=1`). The boot
     # instrument stays the default so runs remain comparable.
-    [switch]$RealDevice
+    [switch]$RealDevice,
+    # Keep the breakpad minidump for offline analysis. Default: delete it after
+    # the run; the crash handler writes ~21.8 MB per fatal throw and uploads it.
+    [switch]$KeepDump
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,7 +117,7 @@ try {
 
     Write-Output '--- MISSING-* and BREAKPOINT in order ---'
     Select-String -Path (Join-Path $cacheFull 'stderr.log') `
-        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|RESOURCE-|DESC-|D3D12-|EXCEPTION|BEHAVIOR|BREAKPOINT|TITLE-PATH' `
+        -Pattern 'MISSING-CALL|MISSING-EXPORT|MISSING-QAPI|MISSING-GAMEINPUT|MISSING-DSTORAGE|MISSING-D3D12|RESOURCE-|DESC-|D3D12-|EXCEPTION|BEHAVIOR|BREAKPOINT|TITLE-PATH|NET-REFUSE|DUMPS|CPP-THROW|DEBUG-STRING' `
         -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Line }
 
@@ -142,5 +145,23 @@ try {
         }
     } catch {
         Write-Output "mount cleanup failed: $($_.Exception.Message)"
+    }
+    # The crash handler writes a ~21.8 MB minidump per fatal throw into the T:
+    # cache and uploads it. Do not retain it by default; -KeepDump is for a
+    # deliberate offline analysis.
+    $tempDir = Join-Path $cacheFull 'temp'
+    $dumps = @(Get-ChildItem -LiteralPath $tempDir -Filter *.dmp -File -ErrorAction SilentlyContinue)
+    $crashLogs = @(Get-ChildItem -LiteralPath $tempDir -Filter *.crash.log -File -ErrorAction SilentlyContinue)
+    $dumpBytes = 0
+    if ($dumps.Count -gt 0) {
+        $dumpBytes = [int64]($dumps | Measure-Object Length -Sum).Sum
+    }
+    if ($KeepDump) {
+        Write-Output "DUMPS kept=$($dumps.Count) bytes=$dumpBytes dir=$tempDir"
+    } else {
+        foreach ($file in @($dumps) + @($crashLogs)) {
+            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+        }
+        Write-Output "DUMPS removed=$($dumps.Count) bytes=$dumpBytes crash_logs=$($crashLogs.Count) dir=$tempDir"
     }
 }

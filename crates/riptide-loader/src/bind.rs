@@ -135,7 +135,13 @@ pub const CLAIMS: &[SignatureClaim] = &[
         function: "D3D12SerializeVersionedRootSignature",
         arity: 3,
         convention: Convention::System,
-        checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); three arguments observed at the run 87 throw (XboxBvhBuilder -> console d3d12_xs export bound to host d3d12.dll); host export checked 2026-12-02",
+        checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); three arguments observed at the run 87 throw; our d3d12_xs export drops the console flags in 0xff00_0000 (translator victory-gpu/src/root.rs CONSOLE_FLAGS) and forwards to host d3d12.dll; host export checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "WinHttpConnect",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "HINTERNET WinHttpConnect(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD); winhttp.h; the loader replaces only this import to refuse submit.backtrace.io and forwards every other host to WINHTTP.dll; host export checked 2026-12-02",
     },
     SignatureClaim {
         function: "D3D12ConfigureVirtualMemoryX",

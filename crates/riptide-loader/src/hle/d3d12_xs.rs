@@ -26,7 +26,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 
 use super::{HleExport, HleModule};
@@ -5887,6 +5889,113 @@ extern "system" fn create_device(
     create_device_with(real_device_enabled(), parameters, iid, out)
 }
 
+// ---- console root-signature flags -----------------------------------------
+
+/// The console's own `D3D12_ROOT_SIGNATURE_FLAGS` bits (24 and up). The host PC
+/// serializer rejects them with `E_INVALIDARG`; the translator drops them too
+/// (`victory-gpu/src/root.rs`: `CONSOLE_FLAGS = 0xff00_0000`).
+pub const CONSOLE_ROOT_SIGNATURE_FLAGS: u32 = 0xff00_0000;
+
+static ROOT_SIG_LOGGED: AtomicUsize = AtomicUsize::new(0);
+static ROOT_SIG_CONSOLE_FLAGS: AtomicUsize = AtomicUsize::new(0);
+
+/// The flags the host accepts.
+pub fn mask_root_signature_flags(flags: u32) -> u32 {
+    flags & !CONSOLE_ROOT_SIGNATURE_FLAGS
+}
+
+type HostSerializeVersionedRootSignature =
+    unsafe extern "system" fn(*const c_void, *mut *mut c_void, *mut *mut c_void) -> i32;
+
+fn host_serialize_versioned_root_signature() -> Option<HostSerializeVersionedRootSignature> {
+    static HOST: OnceLock<Option<usize>> = OnceLock::new();
+    let address = *HOST.get_or_init(|| {
+        let wide: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated module name. The loader already asked for the
+        // host d3d12 device, so the module is normally already loaded.
+        let mut module = unsafe { GetModuleHandleW(wide.as_ptr()) };
+        if module.is_null() {
+            // SAFETY: as above.
+            module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        }
+        if module.is_null() {
+            return None;
+        }
+        // SAFETY: a valid module and a NUL-terminated export name.
+        unsafe {
+            GetProcAddress(
+                module,
+                c"D3D12SerializeVersionedRootSignature".as_ptr().cast(),
+            )
+        }
+        .map(|address| address as usize)
+    });
+    // SAFETY: the host export has this exact signature.
+    address.map(|address| unsafe {
+        std::mem::transmute::<usize, HostSerializeVersionedRootSignature>(address)
+    })
+}
+
+fn desc_readable(address: usize, len: usize) -> bool {
+    let Some((base, _, region, state, protect)) = query_mbi(address as u64) else {
+        return false;
+    };
+    let end = address.saturating_add(len);
+    let region_end = base.saturating_add(region);
+    state == MEM_COMMIT
+        && protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+        && address >= base
+        && end <= region_end
+}
+
+/// `d3d12_xs!D3D12SerializeVersionedRootSignature`: the description is the
+/// host's layout, but the console flags in bits 24 and up must be dropped
+/// before the host serializer sees them.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "system" fn serialize_versioned_root_signature(
+    desc: *const c_void,
+    blob: *mut *mut c_void,
+    error: *mut *mut c_void,
+) -> i32 {
+    if desc.is_null() {
+        return E_INVALIDARG;
+    }
+    // `D3D12_VERSIONED_ROOT_SIGNATURE_DESC`: Version, then the 40-byte union.
+    const HEADER: usize = 48;
+    const FLAGS_AT: usize = 40;
+    if !desc_readable(desc as usize, HEADER) {
+        eprintln!("ROOT-SIG desc={desc:p} unreadable -> E_INVALIDARG");
+        return E_INVALIDARG;
+    }
+    let mut copy = [0u8; HEADER];
+    // SAFETY: desc_readable checked the 48-byte header.
+    unsafe { std::ptr::copy_nonoverlapping(desc as *const u8, copy.as_mut_ptr(), HEADER) };
+    let version = u32::from_ne_bytes(copy[0..4].try_into().unwrap());
+    let parameters = u32::from_ne_bytes(copy[8..12].try_into().unwrap());
+    let samplers = u32::from_ne_bytes(copy[24..28].try_into().unwrap());
+    let flags = u32::from_ne_bytes(copy[FLAGS_AT..FLAGS_AT + 4].try_into().unwrap());
+    let masked = mask_root_signature_flags(flags);
+    let seen = ROOT_SIG_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if seen < 64 {
+        eprintln!(
+            "ROOT-SIG version={version:#x} params={parameters} samplers={samplers} flags={flags:#x} -> {masked:#x}"
+        );
+    }
+    if masked != flags {
+        let count = ROOT_SIG_CONSOLE_FLAGS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "ROOT-SIG console flags dropped {flags:#x} & !{CONSOLE_ROOT_SIGNATURE_FLAGS:#x} = {masked:#x} count={count}"
+        );
+        copy[FLAGS_AT..FLAGS_AT + 4].copy_from_slice(&masked.to_ne_bytes());
+    }
+    let Some(host) = host_serialize_versioned_root_signature() else {
+        eprintln!("ROOT-SIG host d3d12.dll export missing -> E_FAIL");
+        return E_FAIL;
+    };
+    // SAFETY: the host export has this signature; the copy has the same layout.
+    unsafe { host(copy.as_ptr().cast(), blob, error) }
+}
+
 pub fn module() -> HleModule {
     HleModule {
         dlls: &["d3d12_xs.dll"],
@@ -5899,6 +6008,10 @@ pub fn module() -> HleModule {
                 name: "D3D12XboxCreateDevice",
                 address: create_device as *const () as usize,
             },
+            HleExport {
+                name: "D3D12SerializeVersionedRootSignature",
+                address: serialize_versioned_root_signature as *const () as usize,
+            },
         ],
     }
 }
@@ -5906,6 +6019,14 @@ pub fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_root_signature_flags_are_dropped() {
+        assert_eq!(mask_root_signature_flags(0x0000_0001), 0x0000_0001);
+        assert_eq!(mask_root_signature_flags(0x0100_0001), 0x0000_0001);
+        assert_eq!(mask_root_signature_flags(0xff00_0000), 0);
+        assert_eq!(mask_root_signature_flags(0xffff_ffff), 0x00ff_ffff);
+    }
 
     #[repr(C)]
     struct SignatureTestDesc {
@@ -6116,7 +6237,13 @@ mod tests {
     #[test]
     fn the_exports_have_claims() {
         let module = module();
-        assert_eq!(module.exports.len(), 2);
+        assert_eq!(module.exports.len(), 3);
+        assert!(
+            module
+                .exports
+                .iter()
+                .any(|export| export.name == "D3D12SerializeVersionedRootSignature")
+        );
         for export in &module.exports {
             assert!(
                 crate::bind::claim(export.name).is_some(),

@@ -700,3 +700,14 @@ wiring are settled. Re-audit before any run that is not a short bounded probe.
 
 **Recommendation.** (a), as a separate claim after #56: it is narrow, names the URL, and
 keeps ordinary host HTTP working. Do not bundle it with the submit recorder.
+
+
+## 2026-12-02 - Resolution: the breakpad upload is refused and the dump is not retained
+
+The answer is yes, and it is no longer a question. The maintainer found 80+ dumps across
+the `riptide-live-8..87`, `det*` and `pre-e679*` caches and deleted the older ones; run 87
+reached HTTP 200 on the 21.8 MB upload. ADR 0024 replaces `WINHTTP.dll!WinHttpConnect`
+with a named, counted refusal for `submit.backtrace.io` only (every other host forwards),
+and `tools/run-bounded.ps1` now deletes `*.dmp`/`*.crash.log` after each run unless
+`-KeepDump`. Run 87's dump is kept for the root-signature analysis. No further decision
+is needed.
