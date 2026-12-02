@@ -1451,3 +1451,21 @@ The vtable dump is behind `RIPTIDE_VTABLE_DUMP=1`; normal runs are quiet. The ra
 AV is left unexplained; runner/PDB preservation is in the launcher. Bind stays gated.
 Tests 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.
+
+
+## 2026-12-02 - Queue-kind and Device11 hypotheses ruled out
+
+The translator's `queue::create_x` copies `x.kind` into the host description and does not
+map `engine_or_pipe` to a kind. The title passes `kind=2` for all four queues, including
+engine 0/queue 1; our HLE does the same. The queue-kind hypothesis is not supported.
+
+The Device11 QI at `+0x2481cd3` is in a separate title function (`+0x2481ca0`), not in the
+assert stack (`+0x19f4f54` <- `+0x580437e`). Forwarding it to the real host device removed
+the `MISSING-D3D12` line but did not move `+0x19f4f58`; it is not the false.
+
+One-shot probes at the continuation's later `test eax,eax` checks re-triggered the slot-48
+probe AV before those checks, so they are not a valid trace. The non-patching call ring
+now records each queue create (`engine`, `queue`, `out`, kind), but the remaining false is
+in title code after the HLE calls and needs a non-patching instrument. No bind copy;
+tests 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.

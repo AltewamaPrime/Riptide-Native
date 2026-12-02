@@ -2262,14 +2262,29 @@ extern "system" fn create_command_queue_x(
         flags: requested.flags,
         node_mask: 1,
     };
-    create_queue_object(
+    let hr = create_queue_object(
         this,
         &host_desc,
         Some(requested),
         "Device.CreateCommandQueueX",
         "CreateCommandQueueX",
         out,
-    )
+    );
+    let handle = if out.is_null() {
+        0
+    } else {
+        // SAFETY: create_queue_object wrote the out pointer.
+        unsafe { *out as usize }
+    };
+    record_call(
+        "Device.CreateCommandQueueX",
+        hr as i64,
+        format!(
+            "engine={} queue={} out={handle:#x} kind={}",
+            requested.engine_or_pipe, requested.queue, requested.kind
+        ),
+    );
+    hr
 }
 
 // ---- the console command list ---------------------------------------------

@@ -250,3 +250,23 @@ trace of the continuation after these calls.
 
 The 160-slot vtable dump is now behind `RIPTIDE_VTABLE_DUMP=1`; normal runs (run 60/61)
 are quiet.
+
+
+## The two queue hypotheses, checked
+
+**Engine -> kind.** The translator's `queue::create_x` copies `x.kind` into the host
+`QueueDesc` and does not map `engine_or_pipe` to a kind. The title passes `kind=2`
+(COMPUTE) for all four queues, including engine 0/queue 1, and our HLE does the same.
+There is no translator evidence that engine 0 should be DIRECT here. The queue-kind
+hypothesis is not supported.
+
+**Device11 QI path.** The QI at `+0x2481cd3` belongs to a separate title function at
+`+0x2481ca0`, not to the assert stack (`+0x19f4f54` <- `+0x580437e`). Forwarding the QI
+to the host made the `MISSING-D3D12 Device.QueryInterface` line disappear, but the assert
+remained. The QI path is real but is not the false.
+
+**Later checks with probes.** One-shot probes at the continuation's later
+`test eax,eax` checks re-triggered the slot-48 probe AV at `+0x2478813` before those
+checks. The probes are not a valid trace for this tail; the probe AV is an instrumentation
+artifact. The non-patching call ring records the queue creates now (`engine`, `queue`,
+`out`, kind), but the remaining false is in title code after the HLE calls.

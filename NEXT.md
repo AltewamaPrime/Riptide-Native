@@ -94,20 +94,22 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Trace the continuation after the four queues and the Device11 QI.** The queues are
-healthy: engines 1/2/3 queue 0 and engine 0 queue 1, distinct out handles, all S_OK.
-`0x4e9b660` is an HRESULT pass-through; the loop tests the queue HRESULT, not the helper.
-The tail queries `ID3D12Device11`, and that QI now succeeds from the real host device,
-but `+0x19f4f58` remains. The false is later than all of these; classify it as a
-count/coverage, feature, or null check by tracing the remaining calls.
+**Trace the remaining tail without patching title code.** The queues, `0x4e9b660`, the
+queue-kind mapping, and the Device11 QI are ruled out: the translator copies `x.kind`
+directly, the title passes `kind=2` for all four queues, and the host QI succeeds without
+moving `+0x19f4f58`. The one-shot probes after the queues re-trigger the slot-48 probe AV,
+so they cannot trace this tail.
 
-1. Trace the continuation after the QI and name the later check. Do not change the queue
-   return or the console descriptor; both are now correct.
-2. The vtable dump stays behind `RIPTIDE_VTABLE_DUMP=1`; normal runs are quiet.
-3. The rare run 49/50 AV stays unexplained; the runner/PDB are preserved beside every
-   dump. Do not spend runs on it.
-4. No bind copy until the continuation false is named. The bind remains unproven (0 draws,
-   0 executed binds, 0 descriptors copied).
+1. Use a non-patching instrument for the continuation after the four queues/Device11:
+   e.g., an ETW/provider trace, a debugger breakpoint on the title's own check, or a
+   host-D3D12 call trace. Record the QI return and the next ~10 calls and the instruction
+   that leaves `AL=0`.
+2. Classify the false as a count/coverage, feature/capability, or null check. If it is a
+   console-only capability the PC GPU does not expose, record the real host value and the
+   limitation; do not fabricate a capability to pass the assert.
+3. Do not change queue kind/return or the Device11 QI; both are correct on the evidence.
+4. No bind copy until the tail false is named. The bind remains unproven (0 draws, 0
+   executed binds, 0 descriptors copied).
 
 No run is approved by this file; request one with the lock free.
 
@@ -123,9 +125,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Queues + helper + Device11 | four queues engines 1/2/3 queue 0, engine 0 queue 1, distinct out handles; `0x4e9b660` HRESULT pass-through; Device11 host QI succeeds, assert remains; false is later | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md` |
-| Slot 48 plain read | slot 48 = `create_command_queue_x` at `run.exe+0x2dcc0`, expected == actual; probe AV retired | same evidence; ADR 0018 |
-| AV fault context + rare AV | run 49: host handle `0x232046c0220`, shadow `0x8e40000`, host_start `0x232046c0000`, destination `run.exe+0xa6303`; 0/50; runner/PDB preserved | same evidence |
+| Queue hypotheses + QI | translator copies `x.kind` (no engine mapping); title passes kind=2 for all four; Device11 QI is a separate function and host QI succeeds; assert remains; probes invalid for the tail | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018 |
+| Queues + helper | four queues engines 1/2/3 queue 0, engine 0 queue 1, distinct out handles; `0x4e9b660` HRESULT pass-through | same evidence |
+| Slot 48 plain read | slot 48 = `create_command_queue_x` at `run.exe+0x2dcc0`, expected == actual; probe AV retired | same evidence |
 
 ## Rules for this session
 

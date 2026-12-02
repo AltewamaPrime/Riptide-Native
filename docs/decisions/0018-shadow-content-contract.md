@@ -115,6 +115,12 @@ behaviour/continuation, not in a host-object or descriptor-format check.
   handles. `0x4e9b660` is an HRESULT pass-through, not a tail value. The tail's Device11
   QI now succeeds from the real host device, but the assert remains. The false is later
   than the queues and the QI; it is not a queue-count/null check on these four.
+- The translator's `queue::create_x` copies `x.kind` and does not map engine to kind; the
+  title passes `kind=2` for all four, including engine 0/queue 1. The queue-kind
+  hypothesis is not supported. The Device11 QI lives in a separate title function
+  (`+0x2481ca0`), not in the assert stack; it is real but not the false. One-shot probes
+  after the queues re-trigger the slot-48 probe AV, so the later tail needs a
+  non-patching trace.
 - A bind that reads a zeroed `DESC-NULL-WRITTEN` slot and complains is the named revisit
   point for the null encoding.
 

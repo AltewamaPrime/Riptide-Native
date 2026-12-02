@@ -63,6 +63,13 @@ const TRACE_PROBES: &[(usize, &str)] = &[
     (0x2478974, "cont 5a86180 a4"),
     (0x247898a, "cont 4f97130 a4"),
     (0x2478995, "cont 2472560 a4"),
+    (0x2478b30, "check b30"),
+    (0x2478b77, "check b77"),
+    (0x2478bd0, "check bd0"),
+    (0x2478c3e, "check c3e"),
+    (0x2478c76, "check c76"),
+    (0x2478cc5, "check cc5"),
+    (0x2478dea, "check dea"),
 ];
 
 #[derive(Clone, Copy)]
