@@ -548,7 +548,7 @@ BREAKPOINT span low=0x0 high=0x4000000 span=0x4000000 global=0x0
 global_next=0x0 span_plus_global=0x4000000 limit=0x1fffff
 ```
 
-The global at `run.exe+0x75e6ff0` is **zero** at the assert. The range is the title's
+The global at `game_scarlett_master.exe+0x75e6ff0` is **zero** at the assert. The range is the title's
 constant `0..64 MiB` (`0x4000000`; `0x5200000` when the `0x75140` feature check is true).
 The check is therefore `64 MiB <= 2 MiB`, and it fails on the range itself, not on a
 nonzero base.
@@ -583,12 +583,54 @@ at `0x56a2afd`.
 check `0x75140` decides 64 vs 82 MiB. This is the title's GPU trace/telemetry buffer
 registration, not a D3D12 device method.
 
+### First reading (superseded)
+
+The first reading treated the 64/82 MiB span against a 2 MiB limit as a **VA/page-table
+block model** question: `D3D12ConfigureVirtualMemoryX` returns host user space,
+`XMemVirtualAlloc` reserves one `VirtualAlloc2` block, and the 2 MiB alignment is only a
+host requirement for `PAGES_2M`. That reading is not supported by the ownership evidence
+below; do not code a 2 MiB split from it.
+
+### Module ownership, and the canary reading
+
+`main_base()` in this loader is the **title** image, not the runner: the module list is
+built as `[("game_scarlett_master.exe", main.base(), ...), ...]` (`examples/run.rs`), and
+`run.exe` is not in `MODULES`. In run 68 the assert RIP is
+`0x7ff8cc01af2d = game_scarlett_master.exe+0x247af2d`, so the title base is
+`0x7ff8c9ba4000` and the global is at `0x7ff8d10fcff0`.
+
+- Module: `game_scarlett_master.exe`
+- Section: `.data` (RVA `0x67e2000`, virtual size `0x43ec398`; RVA `0x75e6ff0` is inside)
+- File: the `.data` raw size ends at RVA `0x6e04e00`, so this word is **BSS**, zero at load
+
+Static ownership scan of the whole `.text`:
+
+- five direct references to the global: the assert load at `0x247af1e`, the shutdown
+  comparisons at `0x248d859`/`0x248d92b`, the shutdown zero at `0x248d944`, and the
+  callback compare at `0x248d98e`;
+- **no** `lea` to the global anywhere (raw REX/LEA scan of all `.text`);
+- **no** immediate `0x75e6ff0`/`0x14075e6ff0`, and **no** data pointer to it in the image;
+- the only store is the shutdown zero.
+
+The title image therefore cannot set the global nonzero: there is no direct store, no
+address load and no data pointer to pass to a DLL. It is a runtime/loader-provided
+**trace-session pointer**: on the console the session is established before this call and
+the range is small; the 64/82 MiB constants are the **not-yet-configured** case, and
+`span + global <= 2 MiB` is a **canary**, not a size policy.
+
+### Import census and the QAPI providers
+
+The full import list has no trace/telemetry entry point; the only `HC*` trace symbols are
+libHttpClient's HTTP tracing. The title's missing QAPI providers are the GDK COM classes:
+`XDisplayImpl`, `XThreadingImpl`, `XGameImpl`, `XSystemAnalyticsImpl`, `XSystemImpl`,
+`XUserImpl`, `XPackageImpl`, `XNetworkingImpl`, `XPersistentLocalStorageImpl`. The only
+analytics one, `XSystemAnalyticsImpl` (`b884675d-...`), is stubbed with `NOT_SUPPORTED`;
+its method is `XSystemGetAnalyticsInfo` (OS/device diagnostics), not a trace session.
+
 ### Scope
 
-The 64/82 MiB span against a 2 MiB limit is a **VA/page-table block model** question.
-The HLE's `D3D12ConfigureVirtualMemoryX` returns the host's whole user space (ADR 0002's
-open question), and `XMemVirtualAlloc` reserves the requested size as one `VirtualAlloc2`
-block; the 2 MiB alignment is only a host requirement for `PAGES_2M`, not a 2 MiB unit
-reservation. The console contract the title expects is not modeled. This belongs to
-ADR 0002/0003/0004 (N1/N2), not to the D3D12 resource or descriptor path. Do not change
-the renderer for it.
+The assertion is a canary for a missing **console loader/runtime trace session** (a boot
+instrument like storage/input), not a 2 MiB page-table split and not a D3D12 resource or
+descriptor issue. Do not change the memory model or the renderer for it. The next step is
+to identify and provide the runtime session/fixup; if a runtime write watchpoint is used,
+it is only to confirm that the title never writes the word itself.

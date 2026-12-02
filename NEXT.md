@@ -94,33 +94,28 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Treat `+0x247af2d` as the virtual-memory/page-table model (N1/N2), not a D3D12 slot.**
-Run 68 read the values: `low=0x0 high=0x4000000 span=0x4000000 global=0x0
-span_plus_global=0x4000000 limit=0x1fffff`. The global is zero; the range is the title's
-64 MiB constant. The check is `64 MiB <= 2 MiB`.
+**The `+0x247af2d` span check is a trace-session canary, not a size policy.** Run 68 read
+`low=0`, `high=0x4000000`, `span=0x4000000`, `global=0`, limit `0x1fffff`. The global is
+in `game_scarlett_master.exe` `.data` at RVA `0x75e6ff0` (BSS). `main_base()` is the
+title image, not `run.exe`: the module list starts with `game_scarlett_master.exe`; the
+title base in run 68 is `0x7ff8c9ba4000`, so the global is `0x7ff8d10fcff0`.
 
-Static scan of the title image: the global at `run.exe+0x75e6ff0` has five direct
-references; the only store is the shutdown's zero at `0x248d944`. There is no direct
-nonzero store in `.text`; the global is a trace-session pointer, zero because the session
-was never established. `0x5c8f990` only registers `(callback 0x56a2a60, range, object)`;
-it does not modify the range. `0x247ad10` is the title's GPU trace/telemetry buffer
-registration, called from the initialiser and the shutdown.
+The whole `.text` scan found five direct references to the global; the only store is the
+shutdown zero at `0x248d944`. There is no `lea`, no immediate and no data pointer to it.
+The title image cannot set it nonzero. This is a runtime/loader-provided **trace-session
+pointer**: the console establishes the session and uses a small range; `0x4000000`/
+`0x5200000` are the not-yet-configured defaults. The check is a canary.
 
-The HLE's `D3D12ConfigureVirtualMemoryX` returns host user space; `XMemVirtualAlloc`
-reserves one `VirtualAlloc2` block and only aligns to 2 MiB for `PAGES_2M`. The 2 MiB
-limit is a console page-table block, and the title's trace buffer expects that model.
-
-1. Settle the console page-table block contract (2 MiB vs 4 MiB) and make
-   `D3D12ConfigureVirtualMemoryX` return the range `riptide-mem` owns, not host user
-   space (ADR 0002, open question).
-2. Check the trace-buffer reservation path for a 2 MiB unit; if the title reserves one
-   big block, split/align it in the XMem/page-table model, not in the renderer.
-3. If the nonzero writer of `0x75e6ff0` must be named, use an opt-in hardware write
-   watchpoint; the static scan says it is not a direct title store.
-4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. Do not change the resource or
-   descriptor path for this assert.
-5. No bind copy. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors
-   copied).
+1. Identify the runtime trace session/fixup that writes this word on the console. Check
+   the loader/fixup path and the boot instruments (trace/telemetry), not the page table.
+   The QAPI analytics provider `XSystemAnalyticsImpl` is stubbed (`XSystemGetAnalyticsInfo`
+   is OS/device diagnostics); do not assume it is the session.
+2. If the writer must be named, use an opt-in hardware write watchpoint on the title
+   global at `title_base + 0x75e6ff0`. If it never fires, the title never reached the
+   writer - the same canary conclusion, cheaper.
+3. Do not code a 2 MiB split or change the memory model/renderer for this assert.
+4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. No bind copy; the bind remains
+   unproven (0 draws, 0 executed binds, 0 descriptors copied).
 
 No run is approved by this file; request one with the lock free.
 
@@ -136,8 +131,8 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Span assert scoped to N1/N2 | `low=0 high=0x4000000 span=0x4000000 global=0`; the only direct store is the shutdown zero at `0x248d944`; `0x5c8f990` registers a callback and does not touch the range; this is the trace/telemetry + page-table model, not a D3D12 slot | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADRs 0002/0003/0004 |
-| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; two 3840x2160 back buffers created, views accepted, back-buffer SRV `equal=true`; raw pointer fixed by wrapping | same evidence; ADRs 0019/0020 |
+| Span assert = trace canary | Title `.data` BSS at `game_scarlett_master.exe+0x75e6ff0`, base `0x7ff8c9ba4000`; five direct refs, only the shutdown zero; no `lea`/immediate/data pointer, so the title cannot set it; the check is a canary for a runtime trace-session prerequisite, not a 2 MiB split | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; two 3840x2160 back buffers, views accepted, back-buffer SRV `equal=true`; raw pointer fixed by wrapping | same evidence; ADRs 0019/0020 |
 | Slot audit + equality + slot 25 | `mod pc` named host slots; placed SRV/UAV equality true; slot 25 real size clears `0x344196` | same evidence; ADR 0019 |
 
 ## Rules for this session

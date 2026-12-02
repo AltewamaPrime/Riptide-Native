@@ -1541,7 +1541,7 @@ copy; 0 draws; 0 executed binds; 0 descriptors copied.
 
 Run 68 dumped the exact values at `+0x247af2d`: `low=0`, `high=0x4000000`,
 `span=0x4000000`, `global=0`, `span_plus_global=0x4000000`, limit `0x1fffff`. The global
-at `run.exe+0x75e6ff0` is zero; the range is the title's 64 MiB constant (82 MiB when
+at `game_scarlett_master.exe+0x75e6ff0` is zero; the range is the title's 64 MiB constant (82 MiB when
 `0x75140` is true). The check fails on the span, not on a nonzero base.
 
 The title image has five direct references to the global; the only store is the shutdown
@@ -1556,3 +1556,28 @@ The 2 MiB limit is a console page-table block. The HLE still returns host user s
 N1/N2), not the renderer. The resource and descriptor paths were not changed. The
 equality checker remains gated on. Tests 83, clippy clean. No bind copy; 0 draws; 0
 executed binds; 0 descriptors copied.
+
+
+## 2026-12-02 - The span global is title BSS with no title writer; it is a trace canary
+
+The global at `game_scarlett_master.exe+0x75e6ff0` is not in `run.exe`: the loader's
+`main_base()` is the title image, and the module list starts with
+`game_scarlett_master.exe` (`examples/run.rs`). Run 68's title base is `0x7ff8c9ba4000`,
+so the global is `0x7ff8d10fcff0`, inside `.data`; the word is BSS.
+
+A full `.text` scan found five direct references: the assert load at `0x247af1e`, the
+shutdown comparisons at `0x248d859`/`0x248d92b`, the shutdown zero at `0x248d944`, and
+the callback compare at `0x248d98e`. There is no `lea` to the global, no immediate
+address, and no data pointer to it; the only store is the zero. The title image cannot set
+it nonzero.
+
+That fits the canary reading: the console establishes a trace session before this call
+and uses a small range; the 64/82 MiB constants are the not-yet-configured defaults. The
+global is a runtime/loader-provided session pointer, not a 2 MiB allocation policy. The
+import census has no trace/telemetry entry point; the QAPI providers are the GDK COM
+classes, and the only analytics one (`XSystemAnalyticsImpl`) is stubbed with
+`XSystemGetAnalyticsInfo` (OS/device diagnostics), not a trace session.
+
+Scope: a boot instrument/loader fixup, not N1/N2 and not the renderer. ADR 0021 records
+it. No 2 MiB split was coded. Tests 83, clippy clean. No bind copy; 0 draws; 0 executed
+binds; 0 descriptors copied.
