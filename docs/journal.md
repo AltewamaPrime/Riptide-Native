@@ -2188,3 +2188,16 @@ one drops parts the runtime appears to require. So the writer's encoding is neit
 exonerated nor proven; the next confound is generating DXC-consistent parts for a
 re-emitted module, or preserving the original bitstream entirely. 48 real PSOs + 1
 stand-in.
+
+
+## 2026-12-02 - #77: the digest and PSV0 were the wall; the 49th PSO is created
+
+The container rebuilds had kept the reference's DXBC header digest while changing bytes; the host
+checks DXC's retail hash (modified MD5 over `container[20..]`) and returned E_INVALIDARG. With the
+digest recomputed, a minimal+PSV0 container with the re-emitted reference is accepted (2,204 B);
+PSV0 is required at #48 (minimal parts alone E_FAIL even with DXC's own module), while STAT/HASH are
+optional. The title's lowered 49th module (flags 0x100010, 28,024 B) in the title's SFI0/PSV0 plus a
+DXC-shaped DXIL part (28,340 B, digest 421b97ed) creates the 49th host PSO: 49 created, 0 failed,
+0 draws. The writer/converter are host-consumable and the raw UAV formats are accepted. The next
+call (#49, the 50th PSO, 11,840 B, blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 /
+xbox.V_PK_MIN_F16 with E_NOTIMPL. Added examples/checksum for the retail digest.

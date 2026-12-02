@@ -764,5 +764,154 @@ confound is generating DXC-consistent `HASH`/`PSV0`/`STAT` parts for a re-emitte
 module (or preserving the original bitstream). Per the rule, stop here and record
 rather than try another numbering.
 
-Counts: 48 real title PSOs + 1 accepted stand-in (the bind-0 DXC reference, a
-path probe, never counted as 49 real PSOs).
+Counts at that point: 48 real title PSOs + 1 accepted stand-in (the bind-0 DXC
+reference, a path probe). The section below supersedes the verdict.
+
+## Correction: the DXBC digest and PSV0 were the wall; the 49th PSO is created
+
+The round-trip verdict above is superseded. Every rebuilt container carried the
+reference's **DXBC header digest** (`bytes[4..20]`) while its contents changed,
+and the host validates that digest. Separately, every probe without a **PSV0**
+part returned `E_FAIL`; the PSV0 is required at this call. With both fixed, the
+writer's re-emission is accepted, and then the title's own lowered 49th module
+is accepted.
+
+### The six DXIL part-header words (verified)
+
+`fix-l2-min-psv0-reemit.dxbc` (2,204 B):
+
+| word | value | meaning |
+|---|---|---|
+| 0 | `0x00050065` | ProgramVersion: type 5 (compute), shader model `0x65` (6.5) |
+| 1 | `0x000001DE` | part size in 4-byte words: 478 x 4 = 1,912 = 24 + 1,888 |
+| 2 | `"DXIL"` | part magic |
+| 3 | `0x00000105` | DXIL version 1.5 |
+| 4 | `0x10` | bitcode offset field, as DXC writes it |
+| 5 | `0x00000760` | bitcode size 1,888 |
+
+```text
+cargo run -p riptide-dxbc --example show -- fix-l2-min-psv0-reemit.dxbc
+size=2204 version=(1, 0) program=0x50065 dxil=0x105 bitcode=316..2204
+part DXIL header=284 data=292..2204
+```
+
+The parser reports part length 1,912 = 24 + bitcode length (1,888); no part
+header word was stale.
+
+### The digest is DXC's retail hash, not MD5
+
+The host checks the container digest. Probes on the accepted container:
+
+| container | digest | call #48 |
+|---|---|---|
+| `stride48-bind0-cs_6_5.dxbc` untouched | `ffafbeeb...` | object created (49) |
+| same, `digest[0] ^= 0xFF` | `00afbeeb...` | `E_INVALIDARG` (48) |
+| same, digest zeroed | `0000...` | `E_INVALIDARG` (48) |
+
+The digest is DXC's `ComputeHashRetail` over `container[20..]`
+(`DirectXShaderCompiler/lib/DxilHash/DxilHash.cpp`; port at
+`crates/riptide-dxbc/src/checksum.rs:5`, verified by
+`crates/riptide-dxbc/src/lib.rs:241`). It is a modified MD5: the final block
+puts the bit length first (`x[0] = len << 3`) and sets
+`x[15] = 1 | (len << 1)`, so a standard MD5/SHA of the same range does not
+match. `crates/riptide-dxbc/src/repack.rs:46` already writes this digest on
+repack; the ad-hoc probe builder did not.
+
+```text
+cargo run -p riptide-dxbc --example checksum -- stride48-bind0-cs_6_5.dxbc
+  checksum ok digest=[ff,af,be,eb,56,16,3f,64,8a,c9,83,78,50,77,ef,af]
+cargo run ... -- fix-l2-min-psv0-reemit.dxbc
+  checksum ok digest=[dc,f3,6b,65,05,04,45,79,70,5c,36,25,8e,73,d0,51]
+```
+
+`fix-c4-full-orig.dxbc` (full rebuild from DXC's original bitcode) is
+**byte-identical** to the accepted container (sha256 `16a7113d...`) and has the
+same digest. Report order observed: a module/part failure returns `E_FAIL` and
+the digest is not reached; a compilable module with a stale digest returns
+`E_INVALIDARG`. That is why the first ladder and the minimal control with DXC's
+own module all returned `E_INVALIDARG`.
+
+### The corrected ladder (fresh digest on every container)
+
+| rung | parts | module | size | digest | call #48 |
+|---|---|---|---|---|---|
+| L1 | SFI0 ISG1 OSG1 DXIL | re-emitted reference | 2,016 | `c558e49a...` | `E_FAIL` (48) |
+| L2 | SFI0 ISG1 OSG1 PSV0 DXIL | re-emitted reference | 2,204 | `dcf36b65...` | **object created (49)** |
+| L3 | + STAT | re-emitted reference | 4,060 | `05da31cf...` | not run (stopped at L2) |
+| L4 | + STAT HASH | re-emitted reference | 4,092 | `16117038...` | not run |
+
+Controls with DXC's original bitcode, same builder:
+
+| control | parts | size | digest | call #48 |
+|---|---|---|---|---|
+| C1 | SFI0 ISG1 OSG1 DXIL | 1,864 | `d2e66361...` | `E_FAIL` (48) |
+| C2 | + PSV0 | 2,052 | `3cf58b09...` | object created (49) |
+| C3 | + PSV0 STAT | 3,908 | `60ccc161...` | object created (49) |
+| C4 | + PSV0 STAT HASH | 3,940 | `ffafbeeb...` | object created (49), byte-identical to the accepted container |
+
+So at call #48 **PSV0 is required**; STAT and HASH are optional. The ladder
+stops at rung 2 with the re-emitted reference accepted. The earlier record
+"PSV0/HASH/STAT are not required; minimal parts work" is superseded: the
+`E_FAIL` seen for minimal parts (C2c, category A/B) was the missing PSV0, not
+the module.
+
+### The 49th PSO is created with the title's lowered module
+
+The console container's own `SFI0`/`ISG1`/`OSG1`/`PSV0` were combined with the
+lowered 49th module (`shader-49-flags-a.bin`, 28,024 B, flags `0x100010`,
+triple `dxil-ms-dx`) in a DXC-shaped `DXIL` part and a fresh digest:
+
+```text
+pso49-console-parts-flags-a.dxbc  28,340 B
+parts SFI0 ISG1 OSG1 PSV0 DXIL
+digest 421b97ed6b21f259a1ca96ca55b91c28
+sha256 14823b6ba7e4e8c3abc6367f758a64a77fd27aa6d81025ddfce19a88a86735ff
+DXIL part: program 0x50065, size 0x1B64 (7,012 words = 24 + 28,024), "DXIL",
+           DXIL version 0x105, offset 0x10, bitcode 0x6D78
+SFI0/PSV0: the title's parts (PSV0 = raw UAVs 11/0, CBV 76, SRV 0/48)
+```
+
+Submitted at call #48 through `RIPTIDE_SHADER_PROBE` (the production loader
+still forwards the console container):
+
+```text
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6 bytes=38248
+SHADER-PROBE lowered=28340 original=38248 path="...pso49-console-parts-flags-a.dxbc"
+D3D12-PSO compute object=0x1e5f963d3d0 root=0x1e529006820 cs=0x7ff93d31c1b0 ... -> created
+```
+
+Run totals: **49 host PSOs created, 0 failed, 0 draws**. The 49th is the
+title's own lowered module, not a DXC reference; only its container was
+supplied by the probe. The production path (no probe) still needs the loader to
+build this container.
+
+### The next shader (call #49, the 50th PSO)
+
+The title continues to the next compute PSO:
+
+```text
+D3D12-PSO compute call #49 cs=... from=riptide-image-...+0x29370 bytes=11840
+  magic=[44,58,42,43] blake3=caa78b8ca62bc3d6
+SHADER-CONSOLE-ONLY intrinsic="xbox.V_PK_MAX_F16Marxbox.V_PK_MIN_F16" lowering=None
+  ... blake3=caa78b8ca62bc3d6 -> E_NOTIMPL
+```
+
+So the 49th slice is closed by the probe; the next stopping point is the 50th
+shader's console intrinsics `xbox.V_PK_MAX_F16` / `xbox.V_PK_MIN_F16` (the
+pre-pass reports the concatenated name). The title then crashes (breakpad); the
+launcher refuses the upload and removes the dump, as designed.
+
+### Verdict
+
+- The writer's encoding is host-consumable: the re-emitted DXC reference
+  (1,888 B) and the title's lowered 49th module (28,024 B) are both accepted.
+- The container is the contract: a DXC-shaped `DXIL` part (24-byte header +
+  bitcode), the title's `SFI0`/`PSV0`, and DXC's retail digest over
+  `container[20..]`. The raw UAV formats and CBV 76 are accepted with the
+  title's PSV0.
+- The next work is (1) the loader-side container rebuild for the lowered 49th
+  module, then (2) the 50th shader's `xbox.V_PK_MAX_F16`/`xbox.V_PK_MIN_F16`
+  intrinsics. The recompile is not required by this evidence.
+
+Counts for this run: 49 real host PSOs (the 49th delivered by the probe
+container), 0 draws. The earlier bind-0 DXC reference remains a path probe.

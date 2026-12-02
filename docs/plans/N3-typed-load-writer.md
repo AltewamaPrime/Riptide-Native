@@ -319,3 +319,20 @@ one carries the original HASH/PSV0/STAT (stale for the new bytes) and the minima
 drops them (also rejected). The writer's encoding is neither exonerated nor proven; the
 next confound is generating DXC-consistent parts for a re-emitted module, or preserving
 the bitstream.
+
+
+### Correction + 49th PSO (2026-12-02)
+
+The round-trip "container-blocked" result was the DXBC header digest, not the writer. The host
+checks DXC's `ComputeHashRetail` over `container[20..]` (port `crates/riptide-dxbc/src/checksum.rs:5`;
+`repack.rs:46` writes it); the ad-hoc probe builder left the reference digest on changed bytes,
+so every rebuilt container returned `E_INVALIDARG`. With a fresh digest, the ladder shows PSV0 is
+required at call #48 (minimal parts alone `E_FAIL` even with DXC's own module) and STAT/HASH are
+optional; the re-emitted reference is accepted at rung 2 (2,204 B). The title's lowered 49th
+module (flags `0x100010`, 28,024 B) with the title's SFI0/PSV0 and a DXC-shaped DXIL part
+(28,340 B, digest `421b97ed...`) creates the 49th host PSO (run: 49 created, 0 failed, 0 draws).
+The writer/converter are host-consumable; raw UAV 11/0 + CBV 76 are accepted with the title's
+PSV0. Call #49 (the 50th PSO, 11,840 B, blake3 `caa78b8c`) stops at
+`xbox.V_PK_MAX_F16`/`xbox.V_PK_MIN_F16` (`E_NOTIMPL`). Next: loader-side container rebuild for the
+lowered module, then the 50th shader's intrinsics. The recompile is not required by this
+evidence.

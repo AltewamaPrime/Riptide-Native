@@ -171,13 +171,16 @@ unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on ca
 PSO-context check done: the original 38,248-byte container, submitted unchanged to call
 #48, aborts the host's LLVM 7.0.1 reader with "Invalid record". The context and shader
 model match accepted call #1 (cs 6.5, DXIL 1.5, node mask 0, flags 0, same root family),
-so no editor will help. The contract is dumped, the bind-0 reference is accepted (48 real + 1 stand-in), and our
-resource binds already match (0/0/1/0, space 0). Round-tripping the accepted reference
-through our writer gives a dxc-clean module with identical metadata, but both the
-same-parts and minimal containers return E_INVALIDARG (stale HASH/PSV0/STAT vs parts the
-runtime wants). The writer encoding is not yet isolated. Next: generate DXC-consistent
-parts for a re-emitted module, or preserve the bitstream; then the recompile. Writer port #91
-proceeds in parallel; the pre-pass/allow list stay unchanged.
+so no editor will help. The contract is dumped, the bind-0 reference is accepted, and the rebuilt-container
+E_INVALIDARG was the DXBC header digest (DXC's retail modified MD5 over `container[20..]`),
+not the writer. With a fresh digest, PSV0 is required at call #48 (minimal parts alone
+E_FAIL even with DXC's own module); the re-emitted reference is accepted at 2,204 B. The
+title's lowered 49th module with the title's SFI0/PSV0 and a DXC-shaped DXIL part creates
+the 49th host PSO (49 created, 0 failed, 0 draws; probe-delivered container, real module).
+Next: (1) build this container in the loader's lowering path, no probe; (2) the 50th PSO
+(call #49, 11,840 B, blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 / xbox.V_PK_MIN_F16.
+Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow list stay
+unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
