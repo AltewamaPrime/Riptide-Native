@@ -94,28 +94,30 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The `+0x247af2d` span check is a trace-session canary, not a size policy.** Run 68 read
-`low=0`, `high=0x4000000`, `span=0x4000000`, `global=0`, limit `0x1fffff`. The global is
-in `game_scarlett_master.exe` `.data` at RVA `0x75e6ff0` (BSS). `main_base()` is the
-title image, not `run.exe`: the module list starts with `game_scarlett_master.exe`; the
-title base in run 68 is `0x7ff8c9ba4000`, so the global is `0x7ff8d10fcff0`.
+**The writer of the trace-session word is still unidentified; do not fake it.** The exe
+and all 16 sibling DLLs were scanned for the `0x75e6ff0` immediate, the absolute
+`0x14075e6ff0` and the `.data`-relative `0xdf4ff0`: no hits. The six mapped modules have no
+trace/telemetry API beyond HTTP tracing (XCurl ETW, libHttpClient HCTrace). `chad.dll`/
+`xmem.dll` are not in the title directory; their imports are audio/XMem, not trace.
 
-The whole `.text` scan found five direct references to the global; the only store is the
-shutdown zero at `0x248d944`. There is no `lea`, no immediate and no data pointer to it.
-The title image cannot set it nonzero. This is a runtime/loader-provided **trace-session
-pointer**: the console establishes the session and uses a small range; `0x4000000`/
-`0x5200000` are the not-yet-configured defaults. The check is a canary.
+The translator's loader does not patch title BSS/runtime pointers (`prepare.rs` only
+touches headers, imports, TLS and relocations), and `victory-hle` implements the QAPI
+providers (task queue `073b7dcb`, analytics `b884675d`, game events `bbfbdcc7`) without
+writing the title BSS. The PE has no load config, no relocation at the word, and no BSS
+fixup in `.xbld`/`.retplne`/`.voltbl`; the `.x` files are edition/retpoline/volatile
+metadata. `MicrosoftGame.Config`, `appxmanifest.xml` and `microsoft_gameconfig.bin` have no
+trace/session entry.
 
-1. Identify the runtime trace session/fixup that writes this word on the console. Check
-   the loader/fixup path and the boot instruments (trace/telemetry), not the page table.
-   The QAPI analytics provider `XSystemAnalyticsImpl` is stubbed (`XSystemGetAnalyticsInfo`
-   is OS/device diagnostics); do not assume it is the session.
-2. If the writer must be named, use an opt-in hardware write watchpoint on the title
-   global at `title_base + 0x75e6ff0`. If it never fires, the title never reached the
-   writer - the same canary conclusion, cheaper.
-3. Do not code a 2 MiB split or change the memory model/renderer for this assert.
-4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. No bind copy; the bind remains
-   unproven (0 draws, 0 executed binds, 0 descriptors copied).
+1. Inspect the console package/runtime loader metadata outside the PE (the title's
+   `Catalog000.bin`/`gameos.xvd`/package manifests, or the translator's runtime state and
+   assert handling). The word is title `.data` BSS at RVA `0x75e6ff0`; the writer must
+   have the title base + that RVA or a loader fixup.
+2. Do not create a fake session object and do not split the memory model. The canary
+   reading stands; the reference does not name a value.
+3. If a concrete writer candidate surfaces, a hardware write watchpoint on
+   `title_base + 0x75e6ff0` confirms it cheaply. No watchpoint without a candidate.
+4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. No bind copy; 0 draws, 0 executed
+   binds, 0 descriptors copied.
 
 No run is approved by this file; request one with the lock free.
 
@@ -131,9 +133,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Span assert = trace canary | Title `.data` BSS at `game_scarlett_master.exe+0x75e6ff0`, base `0x7ff8c9ba4000`; five direct refs, only the shutdown zero; no `lea`/immediate/data pointer, so the title cannot set it; the check is a canary for a runtime trace-session prerequisite, not a 2 MiB split | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| Trace word: wider scan negative | Exe + all 16 sibling DLLs have no `0x75e6ff0` immediate/absolute/data offset; only HTTP tracing in XCurl/libHttpClient; `chad`/`xmem` absent and audio/XMem; translator loader has no BSS patch; QAPI providers do not write it; PE/load-config/`.xbld` have no fixup. Writer still unidentified; no fake session, no split | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| Span assert = trace canary | Title `.data` BSS at `game_scarlett_master.exe+0x75e6ff0`, title base `0x7ff8c9ba4000`; five direct refs, only the shutdown zero; no `lea`/immediate/data pointer in the exe | same evidence; ADR 0021 |
 | Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; two 3840x2160 back buffers, views accepted, back-buffer SRV `equal=true`; raw pointer fixed by wrapping | same evidence; ADRs 0019/0020 |
-| Slot audit + equality + slot 25 | `mod pc` named host slots; placed SRV/UAV equality true; slot 25 real size clears `0x344196` | same evidence; ADR 0019 |
 
 ## Rules for this session
 

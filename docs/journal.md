@@ -1581,3 +1581,25 @@ classes, and the only analytics one (`XSystemAnalyticsImpl`) is stubbed with
 Scope: a boot instrument/loader fixup, not N1/N2 and not the renderer. ADR 0021 records
 it. No 2 MiB split was coded. Tests 83, clippy clean. No bind copy; 0 draws; 0 executed
 binds; 0 descriptors copied.
+
+
+## 2026-12-02 - The wider trace-word scan is negative; the writer is still unidentified
+
+The module-ownership correction said the global is title `.data` BSS, not `run.exe`. The
+wider scan now covers every loaded title module: the exe and the 16 sibling DLLs present
+were searched for the `0x75e6ff0` immediate, the absolute `0x14075e6ff0` and the
+`.data`-relative `0xdf4ff0`; there are no hits. The six mapped modules have no trace or
+telemetry API beyond HTTP tracing (XCurl ETW, libHttpClient HCTrace). `chad.dll` and
+`xmem.dll` are not in the title directory; their imports are XDsp audio and XMem.
+
+The translator's loader does not patch title BSS or runtime pointers (`prepare.rs` only
+patches headers, imports, TLS callbacks and relocations), and its QAPI providers (task
+queue `073b7dcb`, analytics `b884675d`, game events `bbfbdcc7`) do not write the title
+BSS. The PE has no load config, no base relocation at `0x75e6ff0`, and `.xbld`/`.retplne`/
+`.voltbl` are edition/retpoline/volatile metadata, not BSS fixups. `MicrosoftGame.Config`,
+`appxmanifest.xml` and `microsoft_gameconfig.bin` have no trace/session entry.
+
+The writer remains unidentified. The canary reading stands, but "console loader only" is
+not proven; the console package/runtime loader or a module not present remains. No fake
+session object and no 2 MiB split. No watchpoint without a candidate. Tests 83, clippy
+clean. No bind copy; 0 draws; 0 executed binds; 0 descriptors copied.

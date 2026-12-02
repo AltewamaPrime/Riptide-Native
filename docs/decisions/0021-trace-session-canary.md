@@ -52,3 +52,55 @@ descriptor path for this assert.
 - N1/N2 (page table, ring heap) is not implicated by this assert; do not code a page-table
   split from it.
 - No renderer change, no bind copy.
+
+
+## Scan scope and negative results (2026-12-02, after the module correction)
+
+The "cannot write it" result is scoped to the executable only; this amendment records the
+wider scan.
+
+**Modules scanned.** The title directory has 16 DLLs. The runner maps six modules:
+`game_scarlett_master.exe`, `Bink2Scarlett.dll`, `XboxBvhBuilder.dll`,
+`amd_fidelityfx_loader_xbox.dll`, `libHttpClient.GDK.dll`, `XCurl.dll`. The other ten
+siblings (CRT, AMD upscaler) are copied but not mapped by the runner. `chad.dll`,
+`xmem.dll`, `xg_xs.dll`, `XCRDAPI.dll`, `GameInput.dll`, `xapu.dll` and `AcpHal.dll` are
+not in the title directory; their imports are audio (XDsp/APU), XMem, DirectStorage and
+GameInput, not trace.
+
+**Reference scan.** All 16 sibling files and the executable were searched for the
+little-endian immediate `0x75e6ff0`, the absolute `0x14075e6ff0` and the `.data`-relative
+`0xdf4ff0`. There are **no hits in any module**. The search is a raw byte search of every
+section, so it covers an immediate and a base+disp form; a constant split across
+instructions or a base plus a different offset is not covered and would need a watchpoint.
+A DLL would need one of those constants, or a title-provided pointer to the word; no
+module forms the address and the executable has no `lea`, immediate or data pointer to it.
+
+**Imports.** The only trace-shaped imports are HTTP tracing: `XCurl.dll` registers ETW
+classic providers (`RegisterTraceGuidsW`, `TraceMessage`, ...) and `libHttpClient.GDK.dll`
+uses `HCTrace*`. Neither can reach the title's BSS. No loaded module imports a GPU
+trace/telemetry API.
+
+**Translator loader.** `victory-loader::prepare` patches only the file header, entry
+point, import descriptor, bound-import directory, TLS callbacks and base relocations. It
+does not patch title BSS or runtime pointers, and it has no reference to `0x75e6ff0`.
+`victory-hle` implements the QAPI providers the title asks for: the task queue
+(`073b7dcb`, `XTaskQueue*`), analytics (`b884675d`, `XSystemGetAnalyticsInfo`), game
+events (`bbfbdcc7`, register/unregister/write_event), plus user/package/networking/
+persistent storage. None writes the title BSS. The reference therefore does **not** name a
+value for `0x75e6ff0`; do not fabricate a session object.
+
+**PE loader metadata.** The image has no load config and no base relocation at
+`0x75e6ff0`. `.xbld` is GRDK edition text (`_xbld_edition_*`), `.retplne` is retpoline
+metadata and `.voltbl` is volatile metadata; none is a BSS fixup table. If the console
+loader patches this word, the patch is outside the PE (package/runtime).
+
+## Remaining candidates
+
+The writer is still unidentified. The canary reading stands, but "console loader only" is
+not proven: the console package/runtime loader, or a module not present in the title
+directory, remains. The task queue is the likely **boot instrument** for the callback path
+(`0x5c8f990` registration), but it does not write the BSS.
+
+No watchpoint is spent yet: the DLL scan surfaced no writer. The next step is the console
+package/runtime loader metadata or the translator's runtime state/assert handling, not a
+memory-model split or a fake session.

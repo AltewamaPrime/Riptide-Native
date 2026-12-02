@@ -634,3 +634,40 @@ instrument like storage/input), not a 2 MiB page-table split and not a D3D12 res
 descriptor issue. Do not change the memory model or the renderer for it. The next step is
 to identify and provide the runtime session/fixup; if a runtime write watchpoint is used,
 it is only to confirm that the title never writes the word itself.
+
+
+## Follow-up scan: every loaded module, the translator, and the PE metadata
+
+**Modules.** The title directory has 16 DLLs. The runner maps six:
+`game_scarlett_master.exe`, `Bink2Scarlett.dll`, `XboxBvhBuilder.dll`,
+`amd_fidelityfx_loader_xbox.dll`, `libHttpClient.GDK.dll`, `XCurl.dll`. `chad.dll`,
+`xmem.dll`, `xg_xs.dll`, `XCRDAPI.dll`, `GameInput.dll`, `xapu.dll` and `AcpHal.dll` are
+not in the title directory; their imports are XDsp/APU audio, XMem, DirectStorage and
+GameInput, not trace.
+
+**Reference scan.** All 16 sibling files and the executable were searched for the
+little-endian immediate `0x75e6ff0`, the absolute `0x14075e6ff0` and the `.data`-relative
+`0xdf4ff0`. There are **no hits**. No module forms the address, and the executable has no
+`lea`, immediate or data pointer to it. The only trace-shaped imports are HTTP tracing:
+`XCurl.dll` (ETW classic provider, `RegisterTraceGuidsW`/`TraceMessage`) and
+`libHttpClient.GDK.dll` (`HCTrace*`), neither of which can reach the title BSS.
+
+**Translator loader.** `victory-loader::prepare` patches only the file header, entry
+point, import descriptor, bound-import directory, TLS callbacks and base relocations. It
+does not patch title BSS or runtime pointers, and it has no reference to `0x75e6ff0`.
+`victory-hle` implements the QAPI providers the title asks for: the task queue
+(`073b7dcb`, `XTaskQueue*`), analytics (`b884675d`, `XSystemGetAnalyticsInfo`), game
+events (`bbfbdcc7`, register/unregister/write_event), plus user/package/networking/
+persistent storage. None writes the title BSS. The reference does not name a value.
+
+**PE metadata.** The image has no load config and no base relocation at `0x75e6ff0`.
+`.xbld` is GRDK edition text (`_xbld_edition_*`), `.retplne` is retpoline metadata and
+`.voltbl` is volatile metadata; none is a BSS fixup table. `MicrosoftGame.Config`,
+`appxmanifest.xml` and `microsoft_gameconfig.bin` (a registry hive) contain no trace or
+session entry.
+
+**Result.** The writer remains unidentified. The canary reading stands, but "console
+loader only" is not proven: the console package/runtime loader, or a module not present in
+the title directory, remains. The task queue is the likely boot instrument for the
+callback path (`0x5c8f990` registration), but it does not write the BSS. Do not fabricate
+a session object and do not split the memory model.
