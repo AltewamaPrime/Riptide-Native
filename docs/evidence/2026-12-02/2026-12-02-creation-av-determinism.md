@@ -538,3 +538,57 @@ check (`span + global <= 2 MiB`), not a D3D12 call: the HLE log has no missing m
 failed D3D12 call after the second back buffer. The next step is to name the range and
 the global, then decide whether the HLE reservation/mapping is wrong. No resource or
 descriptor change is justified from the current evidence.
+
+## Run 68: the span check values, and why this is a memory-model question
+
+The fault-time dump reads the exact values the assert used:
+
+```text
+BREAKPOINT span low=0x0 high=0x4000000 span=0x4000000 global=0x0
+global_next=0x0 span_plus_global=0x4000000 limit=0x1fffff
+```
+
+The global at `run.exe+0x75e6ff0` is **zero** at the assert. The range is the title's
+constant `0..64 MiB` (`0x4000000`; `0x5200000` when the `0x75140` feature check is true).
+The check is therefore `64 MiB <= 2 MiB`, and it fails on the range itself, not on a
+nonzero base.
+
+### Who touches the global
+
+A capstone pass over the title `.text` found five direct references to `0x75e6ff0`:
+
+```text
+0x247af1e add  rax, qword ptr [global]   ; the assert
+0x248d859 cmp  qword ptr [global], 0     ; shutdown
+0x248d92b cmp  qword ptr [global], 0     ; shutdown
+0x248d944 mov  qword ptr [global], 0     ; shutdown
+0x248d98e cmp  qword ptr [global], rcx   ; callback dispatch
+```
+
+The only direct store is the shutdown's zeroing. There is **no direct nonzero store in
+`.text`**; the global is read as a trace-session pointer by `0x248d810`, which unregisters
+it, zeroes it, and then calls `0x247ad10`. The HLE's `D3D12ConfigureVirtualMemoryX`
+returns `lowest`/`highest` in the config struct but does not write this static. At the
+fault the trace session was never established, so the base stayed zero.
+
+### What `0x5c8f990` is
+
+It is not a reservation. It stores `(callback 0x56a2a60, range &[rsp+0x70], object)` in a
+global list and jumps to `0x4deb500`; it does not modify the range. The range stays
+`0..64 MiB`. The callback `0x56a2a60` is a deferred work item with its own bounds assert
+at `0x56a2afd`.
+
+`0x247ad10` is called from the initialiser at `0x247942b` and from the shutdown at
+`0x248d94f`; its first call is `0x4de8620` (the per-thread trace object) and its feature
+check `0x75140` decides 64 vs 82 MiB. This is the title's GPU trace/telemetry buffer
+registration, not a D3D12 device method.
+
+### Scope
+
+The 64/82 MiB span against a 2 MiB limit is a **VA/page-table block model** question.
+The HLE's `D3D12ConfigureVirtualMemoryX` returns the host's whole user space (ADR 0002's
+open question), and `XMemVirtualAlloc` reserves the requested size as one `VirtualAlloc2`
+block; the 2 MiB alignment is only a host requirement for `PAGES_2M`, not a 2 MiB unit
+reservation. The console contract the title expects is not modeled. This belongs to
+ADR 0002/0003/0004 (N1/N2), not to the D3D12 resource or descriptor path. Do not change
+the renderer for it.

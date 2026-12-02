@@ -283,6 +283,26 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         "BREAKPOINT rip={rip:#x} {}",
         riptide_loader::boot::describe(rip)
     );
+    if let Some(base) = riptide_loader::boot::main_base()
+        && rip == base + 0x247af2d
+        && !context.is_null()
+    {
+        // SAFETY: the fault-time stack frame and the title's .data are
+        // readable; the values are the ones the assert used.
+        unsafe {
+            let rsp = (*context).Rsp as usize;
+            let low = std::ptr::read_unaligned((rsp + 0x70) as *const u64);
+            let high = std::ptr::read_unaligned((rsp + 0x78) as *const u64);
+            let global = std::ptr::read_unaligned((base + 0x75e6ff0) as *const u64);
+            let global_next = std::ptr::read_unaligned((base + 0x75e6ff0 + 8) as *const u64);
+            let span = high.wrapping_sub(low);
+            eprintln!(
+                "BREAKPOINT span low={low:#x} high={high:#x} span={span:#x} global={global:#x} global_next={global_next:#x} span_plus_global={:#x} limit={:#x}",
+                span.wrapping_add(global),
+                0x1fffff
+            );
+        }
+    }
     riptide_loader::hle::d3d12_xs::dump_behavior();
     if !context.is_null() {
         let rsi = unsafe { (*context).Rsi as usize };

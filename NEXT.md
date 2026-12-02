@@ -94,31 +94,32 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Name the span assert at `0x247af2d` before changing anything.** Console slot 127 is
-implemented and correct: the translator's `create_committed3` is a plain committed
-allocation (heap, not a title address); the host is QI'd for `ID3D12Device10` and called
-at PC slot 76 with the 72-byte `D3D12_RESOURCE_DESC1`; no fallback was needed in run 67.
-Both 3840x2160 back buffers are created (`flags=0x300005`, format 28, layout 3), their
-SRV/RTV/UAV views are accepted, and the first back-buffer SRV is byte-equal to a direct
-host call. The raw-host-pointer rejection from run 66 is fixed by wrapping the resource
-in the console `ResourceObject` (ADR 0020).
+**Treat `+0x247af2d` as the virtual-memory/page-table model (N1/N2), not a D3D12 slot.**
+Run 68 read the values: `low=0x0 high=0x4000000 span=0x4000000 global=0x0
+span_plus_global=0x4000000 limit=0x1fffff`. The global is zero; the range is the title's
+64 MiB constant. The check is `64 MiB <= 2 MiB`.
 
-The boot stops at:
+Static scan of the title image: the global at `run.exe+0x75e6ff0` has five direct
+references; the only store is the shutdown's zero at `0x248d944`. There is no direct
+nonzero store in `.text`; the global is a trace-session pointer, zero because the session
+was never established. `0x5c8f990` only registers `(callback 0x56a2a60, range, object)`;
+it does not modify the range. `0x247ad10` is the title's GPU trace/telemetry buffer
+registration, called from the initialiser and the shutdown.
 
-```text
-BREAKPOINT rip=... game_scarlett_master.exe+0x247af2d
-```
+The HLE's `D3D12ConfigureVirtualMemoryX` returns host user space; `XMemVirtualAlloc`
+reserves one `VirtualAlloc2` block and only aligns to 2 MiB for `PAGES_2M`. The 2 MiB
+limit is a console page-table block, and the title's trace buffer expects that model.
 
-`0x247ad10` sets `[rsp+0x70]=0`, `[rsp+0x78]=0x4000000` or `0x5200000`, calls `0x5c8f990`
-with that range, and ends with `span + [rip+0x516c0cb] <= 0x1fffff`. The assert is after
-the two back buffers; there is no missing D3D12 call in front of it.
-
-1. Read `0x247ad10` and `0x5c8f990`: what range is `[rsp+0x70..0x78]`, what is the global
-   at `0x516c0cb`, and is the range a title-side allocation or an HLE reservation?
-2. Compare with the translator's swapchain/back-buffer path; if the HLE returns a range
-   that is too large, fix the producer, not the assert.
-3. Keep `RIPTIDE_VIEW_EQUALITY=1` on for any new view path.
-4. No bind copy. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors
+1. Settle the console page-table block contract (2 MiB vs 4 MiB) and make
+   `D3D12ConfigureVirtualMemoryX` return the range `riptide-mem` owns, not host user
+   space (ADR 0002, open question).
+2. Check the trace-buffer reservation path for a 2 MiB unit; if the title reserves one
+   big block, split/align it in the XMem/page-table model, not in the renderer.
+3. If the nonzero writer of `0x75e6ff0` must be named, use an opt-in hardware write
+   watchpoint; the static scan says it is not a direct title store.
+4. Keep `RIPTIDE_VIEW_EQUALITY=1` for any new view path. Do not change the resource or
+   descriptor path for this assert.
+5. No bind copy. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors
    copied).
 
 No run is approved by this file; request one with the lock free.
@@ -135,9 +136,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Console slot 127 + resource wrapper | translator `create_committed3` is committed, host Device10 slot 76, two 3840x2160 back buffers created, views accepted, back-buffer SRV `equal=true`; raw host pointer fixed by wrapping; next stop `+0x247af2d` span assert | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADRs 0019/0020 |
-| Slot audit + equality + slot 25 | `mod pc` named host slots; every `host_method` index named; placed SRV/UAV equality true; slot 25 real `size=33423360 alignment=65536` clears `0x344196` | same evidence; ADR 0019 |
-| False named + host view slots | `0x247934c je 0x24787a9` with `ESI=0`; allocator `hr=0x887a0005` reason `0x887a0001`; host view slots fixed | same evidence; ADR 0019 |
+| Span assert scoped to N1/N2 | `low=0 high=0x4000000 span=0x4000000 global=0`; the only direct store is the shutdown zero at `0x248d944`; `0x5c8f990` registers a callback and does not touch the range; this is the trace/telemetry + page-table model, not a D3D12 slot | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADRs 0002/0003/0004 |
+| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; two 3840x2160 back buffers created, views accepted, back-buffer SRV `equal=true`; raw pointer fixed by wrapping | same evidence; ADRs 0019/0020 |
+| Slot audit + equality + slot 25 | `mod pc` named host slots; placed SRV/UAV equality true; slot 25 real size clears `0x344196` | same evidence; ADR 0019 |
 
 ## Rules for this session
 

@@ -122,3 +122,17 @@ reuse, and until then the object is a static aliased pool, not a proven ring.
   values.
 - A scatter trace that turns out to feed the same ring; the current trace keeps the
   two paths separate.
+
+
+## Scope note (2026-12-02, run 68)
+
+The `+0x247af2d` assert is not a D3D12 slot. Run 68 read `low=0`, `high=0x4000000`,
+`span=0x4000000`, `global=0`; the check is `64 MiB <= 2 MiB`. The global at
+`run.exe+0x75e6ff0` is a trace-session pointer, zero at the fault; the only direct title
+store is the shutdown zero at `0x248d944`. `0x5c8f990` only registers a callback and a
+range; `0x247ad10` is the title's trace/telemetry buffer registration. The 2 MiB limit is
+a page-table block, and the HLE still returns host user space from
+`D3D12ConfigureVirtualMemoryX` and reserves one `VirtualAlloc2` block.
+
+Resolution belongs to the page-table/ring model (ADR 0002 and this ADR, N1/N2), not to
+the D3D12 resource or descriptor path. Do not force it through the renderer.

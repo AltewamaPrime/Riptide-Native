@@ -1535,3 +1535,24 @@ The boot stops at `+0x247af2d`: `0x247ad10` sets a 64/82 MiB range at `[rsp+0x70
 calls `0x5c8f990`, and asserts `span + [rip+0x516c0cb] <= 0x1fffff`. No D3D12 call before
 it is missing. Next is to name the range and the global. Tests 83, clippy clean. No bind
 copy; 0 draws; 0 executed binds; 0 descriptors copied.
+
+
+## 2026-12-02 - The span assert is the page-table/trace model, not a D3D12 slot
+
+Run 68 dumped the exact values at `+0x247af2d`: `low=0`, `high=0x4000000`,
+`span=0x4000000`, `global=0`, `span_plus_global=0x4000000`, limit `0x1fffff`. The global
+at `run.exe+0x75e6ff0` is zero; the range is the title's 64 MiB constant (82 MiB when
+`0x75140` is true). The check fails on the span, not on a nonzero base.
+
+The title image has five direct references to the global; the only store is the shutdown
+zero at `0x248d944`. No direct nonzero store exists in `.text`. `0x5c8f990` only
+registers `(callback 0x56a2a60, range, object)` and does not modify the range.
+`0x247ad10` is the title's GPU trace/telemetry buffer registration, called from the
+initialiser at `0x247942b` and the shutdown at `0x248d94f`.
+
+The 2 MiB limit is a console page-table block. The HLE still returns host user space from
+`D3D12ConfigureVirtualMemoryX` and `XMemVirtualAlloc` reserves one `VirtualAlloc2` block
+(2 MiB alignment only for `PAGES_2M`). This is the page-table/ring model (ADR 0002/0003,
+N1/N2), not the renderer. The resource and descriptor paths were not changed. The
+equality checker remains gated on. Tests 83, clippy clean. No bind copy; 0 draws; 0
+executed binds; 0 descriptors copied.
