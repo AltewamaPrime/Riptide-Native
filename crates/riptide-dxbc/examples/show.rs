@@ -7,8 +7,10 @@
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
-    let Some(path) = env::args().nth(1) else {
-        eprintln!("usage: show <container>");
+    let console = env::args().any(|argument| argument == "--console");
+    let mut paths: Vec<String> = env::args().skip(1).filter(|arg| arg != "--console").collect();
+    let Some(path) = paths.pop() else {
+        eprintln!("usage: show [--console] <container>");
         return ExitCode::FAILURE;
     };
     let bytes = match std::fs::read(&path) {
@@ -18,7 +20,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let container = match riptide_dxbc::Container::parse(&bytes) {
+    let parsed = if console {
+        riptide_dxbc::Container::parse_console(&bytes)
+    } else {
+        riptide_dxbc::Container::parse(&bytes)
+    };
+    let container = match parsed {
         Ok(container) => container,
         Err(error) => {
             eprintln!("parse {path}: {error}");

@@ -971,3 +971,76 @@ SHADER-CONSOLE-ONLY intrinsic="xbox.V_PK_MAX_F16Marxbox.V_PK_MIN_F16" lowering=N
 
 Counts: **49 real host PSOs, 0 draws, 49 default**. The 49th is no longer
 probe-delivered; the bind-0 DXC reference remains a path probe only.
+
+
+## The 50th shader: DXC half2 min/max reference accepted at call #49
+
+The 50th module (call #49, 11,840 B, blake3 `caa78b8ca62bc3d6`) is `dxil-ms-xb2`,
+DXIL 1.5, cs 6.5, **numthreads 64**, entry flags `0x880030`. Its resources are
+**no SRV**, raw UAVs 0/1 (format 11), CBV 0 (format 16). It calls
+`xbox.V_PK_MIN_F16` and `xbox.V_PK_MAX_F16`.
+
+### Reference (DXC 1.8.2502.11)
+
+`bit_cast` is not available in this `dxc`; `asfloat16`/`asuint16` carry the
+16-bit reinterpret. The reference does packed half2 min and max on an i32 split
+into two 16-bit lanes:
+
+```hlsl
+RWByteAddressBuffer U0 : register(u0);
+RWByteAddressBuffer U1 : register(u1);
+cbuffer CB0 : register(b0) { uint4 Count; };
+
+[numthreads(64,1,1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint addr = id.x * 4;
+    int a = (int)U0.Load(addr) + (int)Count.x;
+    int b = (int)U1.Load(addr);
+    uint16_t2 ah = uint16_t2((uint16_t)a, (uint16_t)(a >> 16));
+    uint16_t2 bh = uint16_t2((uint16_t)b, (uint16_t)(b >> 16));
+    half2 ha = asfloat16(ah);
+    half2 hb = asfloat16(bh);
+    half2 lo = min(ha, hb);
+    half2 hi = max(ha, hb);
+    uint16_t2 l = asuint16(lo);
+    uint16_t2 h = asuint16(hi);
+    U0.Store(addr, ((uint)l.x | ((uint)l.y << 16)) ^ ((uint)h.x | ((uint)h.y << 16)));
+}
+```
+
+```text
+dxc -T cs_6_5 -E main -enable-16bit-types -HV 2021 -Fo half2-ref.dxbc half2-ref.hlsl
+```
+
+The reference is `dxil-ms-dx`, DXIL 1.5, cs 6.5, 64 threads, UAVs 0/1 raw,
+CBV 0 16 B, and **0 xbox declarations**; it declares `dx.op.binary.f16`.
+
+Reference container (the 50th's SFI0/ISG1/OSG1/PSV0 + the reference DXIL,
+DXC-shaped, fresh retail digest):
+
+```text
+ref50-min-psv0.dxbc  1,904 B
+parts SFI0 ISG1 OSG1 PSV0(152 B) DXIL
+digest bbbb0a117b5fb47817f3fbf0bef5e755
+riptide-verify: ok, 5 parts, dxil-ms-dx, cs 6.5
+```
+
+### Probe at call #49
+
+The 49th is rebuilt natively; the reference is the hash-scoped debug probe
+(`RIPTIDE_SHADER_PROBE_HASH=caa78b8ca62bc3d6`):
+
+```text
+SHADER-PROBE lowered=1904 original=11840
+D3D12-PSO compute object=0x279f95c5a70 ... -> created
+objects=50 failed=0 rebuilds=1 console_only=1
+```
+
+So the host accepts the packed half2 min/max mapping with the 50th's
+PSV0/root signature. The next shader (blake3 `28918b7150a7aad5`, 11,052 B) uses
+the same two intrinsics and still stops at `E_NOTIMPL`; the same lowering
+covers it.
+
+Counts: **49 default; 50 with the call-#49 probe.** The 50th is not a default
+PSO until `xbox.V_PK_MIN_F16`/`xbox.V_PK_MAX_F16` are lowered and the default
+path reaches it.

@@ -347,3 +347,13 @@ container (SFI0 ISG1 OSG1 PSV0 RTS0 STAT ILDN HASH DXIL) is submitted. Default r
 PSOs, 0 failed, 0 draws; rebuilt 31,956 B, digest 97db9185..., original flags 0x900010. The
 50th PSO (call #49, 11,840 B, blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 /
 xbox.V_PK_MIN_F16; next is the DXC half2 min/max reference.
+
+
+### 50th reference accepted (2026-12-02)
+
+The 50th module is cs 6.5, 64 threads, no SRV, raw UAVs 0/1, CBV 0 16 B, and calls
+xbox.V_PK_MIN_F16 / xbox.V_PK_MAX_F16. A DXC reference doing half2 min/max on an i32 split
+into two 16-bit lanes (`asfloat16`/`asuint16`, `-enable-16bit-types -HV 2021`) is accepted at
+call #49 with the 50th's SFI0/PSV0 (ref50-min-psv0.dxbc, 1,904 B, digest bbbb0a11...): 50
+host PSOs, 0 failed. Next: lower the two intrinsics to bitcast <2 x half>, fmin/fmax, bitcast
+back, and probe the default path.

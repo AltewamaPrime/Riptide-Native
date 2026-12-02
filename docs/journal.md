@@ -2213,3 +2213,13 @@ container (SFI0 ISG1 OSG1 PSV0 RTS0 STAT ILDN HASH DXIL). The default run, with 
 31,956 B, digest 97db9185..., original flags 0x900010. The 50th PSO (call #49, 11,840 B,
 blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 / xbox.V_PK_MIN_F16. Next: a DXC half2 min/max
 reference with -enable-16bit-types.
+
+
+## 2026-12-02 - #77: the 50th shader's half2 min/max reference is accepted
+
+The 50th module (call #49, 11,840 B, blake3 caa78b8c) is cs 6.5 with 64 threads, no SRV, raw
+UAVs 0/1 and CBV 0 16 B, and calls xbox.V_PK_MIN_F16 / xbox.V_PK_MAX_F16. A DXC reference
+that does half2 min/max on an i32 split into two 16-bit lanes (asfloat16/asuint16,
+-enable-16bit-types -HV 2021; bit_cast is unavailable in this dxc) is accepted at call #49
+with the 50th's SFI0/PSV0: 50 host PSOs, 0 failed. The next shader (28918b71, 11,052 B) uses
+the same intrinsics. Counts: 49 default, 50 with the call-#49 probe.

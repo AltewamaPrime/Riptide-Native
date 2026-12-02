@@ -177,13 +177,15 @@ not the writer. With a fresh digest, PSV0 is required at call #48 (minimal parts
 E_FAIL even with DXC's own module); the re-emitted reference is accepted at 2,204 B. The
 title's lowered 49th module with the title's SFI0/PSV0 and a DXC-shaped DXIL part creates
 the 49th host PSO (49 created, 0 failed, 0 draws; probe-delivered container, real module).
-The loader now builds the container in `hle/shader.rs::prepare` with
+The loader builds the container in `hle/shader.rs::prepare` with
 `Container::parse_console` + `replace_part` + `riptide-verify`, and the default path (no
-probe env) creates the 49th host PSO: **49 created, 0 failed, 0 draws**. Next: the 50th
-shader (call #49, 11,840 B, blake3 caa78b8c) needs a DXC reference for
-xbox.V_PK_MAX_F16 / xbox.V_PK_MIN_F16 (`-enable-16bit-types`, packed half2 min/max on an
-i32 bitcast to <2 x half>), then the same lowering. Recompile not required. Writer port
-#91 proceeds in parallel; the pre-pass/allow list stay unchanged.
+probe env) creates the 49th host PSO: **49 default, 0 failed, 0 draws**. The 50th shader's
+DXC half2 min/max reference (64 threads, no SRV, raw UAVs 0/1, CBV 0 16 B) is **accepted at
+call #49** with the 50th's PSV0: **50 with the probe**. Next: lower
+xbox.V_PK_MIN_F16 / xbox.V_PK_MAX_F16 to bitcast <2 x half>, fmin/fmax, bitcast back (the
+reference mapping), then probe the default path; the next shader (28918b71, 11,052 B) uses
+the same two. Recompile not required. Writer port #91 proceeds in parallel; the
+pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
