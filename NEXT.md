@@ -14,6 +14,12 @@ Read `PROCESS.md` and this file at the start of every turn.
   options, recommendation, cost and default.
 - **Take reversible, cheap recommendations** and label them (`DECISION-DEFAULT`). The
   maintainer overrides later; they do not unblock the work at 4am.
+- **Public claim before work.** At the start of every turn run `tools/claims.ps1`
+  (or `gh issue list --state open --json number,title,labels`) and inspect every
+  issue labelled `claim`. Do not start a sliced/file claimed by someone else; open
+  a claim issue before a new slice and keep its status current. The protocol is
+  pinned in #12; our current claim is **#13 Trace buffer base**. The contributor's
+  **#14 Slot 41** is theirs - do not take it.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
   `tools/run-bounded.ps1`. No game data in the repository.
 

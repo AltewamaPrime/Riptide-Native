@@ -31,12 +31,22 @@ document it).
 
 ## Picking a task
 
-1. Read `NEXT.md` and `docs/STATUS.md`.
-2. Pick an issue labelled `good first issue` (bounded, offline, testable without the
-   game) or the current milestone's next unchecked task in `docs/PLAN.md`.
-3. Comment on the issue with the approach and the evidence you intend to produce.
-4. Keep the change to one milestone. If it needs a new architectural decision, write
-   an ADR in `docs/decisions/` first.
+1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`.
+2. **Check the claims before you pick anything:**
+   `powershell -File tools/claims.ps1` (or
+   `gh issue list --state open --json number,title,labels` and inspect every issue
+   labelled `claim`). A claimed slice or file belongs to its owner; do not start it.
+   Comment on their claim instead.
+3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
+   testable without the game) or the current milestone's next unchecked task in
+   `docs/PLAN.md`.
+4. Open a claim issue before starting the work: title `[claim] <scope>`, label `claim`,
+   body with Owner, Status, Scope, Files, Acceptance, Stop condition and Related.
+   (Protocol and the claim template: issue #12 and `PROCESS.md`.)
+5. Comment on the issue with the approach and the evidence you intend to produce.
+6. Keep the change to one milestone. If it needs a new architectural decision, write
+   an ADR in `docs/decisions/` first. Close the claim when the slice lands, or mark it
+   `abandoned` with the issue/PR that killed it.
 
 ## Start here if you do not have the title
 

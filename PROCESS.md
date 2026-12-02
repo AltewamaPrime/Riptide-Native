@@ -17,6 +17,26 @@ compaction.
    the work at 4am.
 4. **No silent choices.** A default is written down and named, never implied.
 
+## Claims
+
+No work without a claim. The public signal is a GitHub issue labelled `claim`; it is
+the only thing that stops two sessions from analysing the same slice. The protocol is
+pinned in issue #12.
+
+- **At the start of every turn, read the open claims:**
+  `gh issue list --state open --json number,title,labels` and inspect every issue whose
+  labels include `claim`. `tools/claims.ps1` prints the same table.
+- **If a file or slice is claimed by someone else, do not start it.** Comment on their
+  claim instead.
+- **Before a new slice, open a claim issue** titled `[claim] <scope>`, labelled `claim`,
+  with Owner, Status, Scope, Files, Acceptance, Stop condition and Related. Put the
+  claim number in `NEXT.md`.
+- **Keep the claim status current** while it runs; close it when the slice lands, or
+  mark it `abandoned` and name the issue/PR that killed it.
+- Reference the claim in the commit or PR (`Refs #N`). The main session claims its
+  slices the same way contributors do.
+- The contributor's claim #14 (slot 41 / PR #8) is theirs; do not start that slice.
+
 ## Launching and data
 
 - One title instance. Check `public-v082/tools/game.lock`; create it new; never remove
