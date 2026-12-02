@@ -94,20 +94,20 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Reverse the console UAV/CBV wrappers.** Run 44 proves the SRV path: four null SRVs are
-created as real host descriptors in the host heap and copied to the title's shadow at the
-same index. The next calls are console slot 19 (`[rax+0x98]`, wrapper at `+0x16475f0`)
-and console slot 17 (CBV), and their arguments do not match `(resource, desc, handle)`:
+**Name console device slot 70, then reach a bind.** The cap and typed-creation path are
+answered; the **bind path is unproven** (0 draws, 0 executed binds, 0 descriptors copied
+at bind). Run 47 completed four null SRVs, a CBV and a UAV with the standard signatures
+and no first-chance fault. The next unmapped call is console slot **70**
+(`call [rax+0x230]`, wrapper `+0x4ecc800`), after which the title asserts at
+`+0x19f4f58`.
 
-- UAV: the wrapper calls `(arg1, NULL, arg2)` and keeps `arg3` for a post-call cleanup;
-  the title passes a stack pointer in `arg2`.
-- CBV: the title passes a stack pointer where the standard ABI has the resource.
-
-Do not guess another signature. Disassemble the two wrappers and their call sites, name
-the real argument order and the structure at the stack pointer, then implement the host
-call and the identity-slot copy. The handlers currently reject safely; the title then
-reaches its own breakpoint and dumps. The descriptor shadow, stream counts and device
-query are stable.
+1. Identify slot 70 from the wrapper's caller chain and the title's call site. Do not
+   guess a signature; the wrapper passes four arguments.
+2. Implement the real host call (or a named refusal) and run again.
+3. When the title names `SetDescriptorHeaps` / `SetGraphicsRootDescriptorTable`, implement
+   the bind copy and record **descriptors/frame, bytes/frame and microseconds/frame**.
+4. The shadow bounds are fixed: 10,485,760 bytes / 327,680 slots; `DESC-SHADOW-BOUNDS`
+   refuses anything outside. The virtual tail heap is rejected by measurement.
 
 No run is approved by this file; request one with the lock free.
 
@@ -123,9 +123,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Live runs 36-44 + view creation | console slot 18 = standard SRV; four null SRVs become real host descriptors (host heap + copy to shadow); slot 19/17 ABI is the next wall; device query `54ec77fa?` tolerated | `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md` |
-| Live run 35 + first-chance probe | zero first-chance AV/illegal/stack/divide faults; one breakpoint at `+0xcc2834` after three QAPI misses; shadow repeats 10 MiB / 327,680 slots / max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-35.md` |
-| Live run 34 + descriptor shadow | logical heap 1,245,184 slots; CPU shadow **10,485,760 bytes** / 327,680 slots; title wrote all of it, max index **327,679**; free-list samples; no tail write; no boundary AV; identity slots + copy-on-bind | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
+| Live run 47 + typed creation | four null SRVs, CBV and UAV complete with the standard signatures; no first-chance fault; next wall console slot 70; shadow max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-47.md` |
+| Live run 34 + descriptor shadow | CPU shadow **10,485,760 bytes** / 327,680 slots; max index **327,679**; free-list samples; no tail write; virtual tail heap rejected by measurement | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
+| Live runs 36-44 + SRV path | console slot 18 = SRV; placed-heap handle translation; host descriptor copied to the shadow; bind still unproven | `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md` |
 
 ## Rules for this session
 

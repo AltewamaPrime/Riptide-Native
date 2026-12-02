@@ -1291,3 +1291,25 @@ not probe the descriptor heap again.
 The descriptor shadow is unchanged: 10 MiB, 327,680 slots, max 327,679, no tail write.
 Stream counts: `lists=581 calls=591 draws=0 dispatches=0 copies=0`. Tests: 77, clippy
 clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md`.
+
+
+## 2026-12-02 - Run 47: standard CBV/UAV signatures work; bind still unproven
+
+The three corrections from the review are in. `DESC-SHADOW-BOUNDS` now refuses any
+descriptor handle whose offset is outside the 10 MiB / 327,680-slot shadow, before a host
+call or a copy; the next committed region is the 174 MiB resource, so this is the guard
+that makes a bad index a named error. The virtual tail heap is recorded in ADR 0017 as
+**rejected by measurement** (10,485,760 bytes, 327,680 slots, max 327,679, no tail writes).
+
+The view ABI now follows the standard signatures: CBV is `(desc, handle)`; UAV is
+`(resource, counter, desc, handle)` with the handle on the stack. Null resources write a
+zeroed 32-byte descriptor to both heaps without calling D3D12Core; the null-SRV host call
+was the run-45/46 write AV. Unit tests use a fake host vtable to assert the CBV/UAV
+argument order and the 32-byte shadow copy.
+
+Run 47 completed four null SRVs, a CBV and a UAV, with **no first-chance exception**. The
+title then called unmapped console device slot **70** (`call [rax+0x230]`, wrapper
+`+0x4ecc800`) and asserted at `+0x19f4f58`. The descriptor cap and typed-creation path are
+answered; the **bind path remains unproven** (0 draws, 0 executed binds, 0 descriptors
+copied at bind). Tests: 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-47.md`.

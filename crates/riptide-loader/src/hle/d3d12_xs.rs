@@ -361,16 +361,147 @@ missing_device!(create_heap, "Device.CreateHeap");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
 
 type HostCreateView = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64);
+type HostCreateCbv = unsafe extern "system" fn(*mut c_void, *const c_void, u64);
+type HostCreateUav =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const c_void, u64);
 static VIEWS_CREATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_LOGGED: AtomicU64 = AtomicU64::new(0);
 
-/// A console device view method (`CreateShaderResourceView`,
-/// `CreateRenderTargetView`, ...). The console table is the standard D3D12 table
-/// with the view methods shifted by two slots; the title calls the console slot,
-/// and the host call uses the standard slot. The resource wrapper is real, the
-/// description is forwarded unchanged, and the destination CPU handle is the
-/// host heap's own handle for an unplaced view heap, so the host writes the real
-/// descriptor exactly where the title named it.
+fn log_view_function(fp: usize, slot: usize, device: *mut c_void) {
+    static VIEW_FP: AtomicU64 = AtomicU64::new(0);
+    let fp = fp as u64;
+    if VIEW_FP.swap(fp, Ordering::Relaxed) != fp {
+        eprintln!("D3D12-VIEW host fp={fp:#x} slot={slot} device={device:p}");
+    }
+}
+
+static VIEW_CALLS_LOGGED: AtomicU64 = AtomicU64::new(0);
+
+fn log_view_call(label: &'static str, handle: u64, host_handle: u64, host_desc: *const c_void) {
+    let n = VIEW_CALLS_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if n < 8 {
+        eprintln!(
+            "D3D12-VIEW {label} call handle={handle:#x} host_handle={host_handle:#x} host_desc={host_desc:p}"
+        );
+    }
+}
+
+fn host_view_resource(label: &'static str, resource: *mut ResourceObject) -> Option<*mut c_void> {
+    if resource.is_null() {
+        return Some(std::ptr::null_mut());
+    }
+    // SAFETY: the title owns the wrapper for the call.
+    let object = unsafe { &*resource };
+    let expected = resource_vtable().0.as_ptr();
+    if object.vtable != expected || object.host.is_null() {
+        eprintln!(
+            "D3D12-VIEW {label} reject resource={resource:p} vtable={:p} expected={expected:p} host={:#x}",
+            object.vtable, object.host as usize
+        );
+        return None;
+    }
+    Some(object.host)
+}
+
+/// Translate a title CPU handle to the host heap and enforce the **shadow**
+/// bounds. The shadow is what the title owns; the logical heap can be much
+/// larger, and its next committed region can be an unrelated resource. A
+/// handle outside the shadow therefore fails by name instead of reading or
+/// writing the neighbour.
+fn view_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
+    let Some(record) = heap_for_handle(handle) else {
+        eprintln!("D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)");
+        return None;
+    };
+    let stride = u64::from(record.stride.max(1));
+    let offset = handle - record.start;
+    if !offset.is_multiple_of(stride) {
+        eprintln!(
+            "DESC-SHADOW-BOUNDS {label} handle={handle:#x} offset={offset:#x} stride={stride} (unaligned)"
+        );
+        return None;
+    }
+    let index = offset / stride;
+    if index >= u64::from(record.shadow_count) {
+        eprintln!(
+            "DESC-SHADOW-BOUNDS {label} handle={handle:#x} index={index} shadow_slots={} logical_slots={} host_slots={} stride={stride}",
+            record.shadow_count, record.logical_count, record.host_count
+        );
+        return None;
+    }
+    if index >= u64::from(record.host_count) {
+        eprintln!(
+            "D3D12-VIEW {label} reject handle={handle:#x} index={index} host_slots={} (past the host heap)",
+            record.host_count
+        );
+        return None;
+    }
+    let host_handle = if record.start == record.host_start {
+        handle
+    } else {
+        record.host_start + offset
+    };
+    Some((host_handle, record))
+}
+
+/// A null view is a zeroed descriptor slot: no resource, no host call. The
+/// title's heap initialisation creates many of these; calling D3D12Core for
+/// each one was unnecessary and was the source of the run-45/46 write AV.
+fn write_null_view(record: HeapRecord, host_handle: u64, handle: u64) {
+    let stride = record.stride as usize;
+    // SAFETY: the host heap slot and the title's shadow are committed CPU
+    // memory, `stride` bytes each.
+    unsafe {
+        std::ptr::write_bytes(host_handle as *mut u8, 0, stride);
+        if record.start != record.host_start {
+            std::ptr::write_bytes(handle as *mut u8, 0, stride);
+        }
+    }
+}
+
+fn copy_view_to_shadow(record: HeapRecord, host_handle: u64, handle: u64) {
+    if record.start == record.host_start {
+        return;
+    }
+    // SAFETY: the host heap slot and the title's shadow are both committed
+    // CPU memory, `stride` bytes each.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            host_handle as *const u8,
+            handle as *mut u8,
+            record.stride as usize,
+        )
+    };
+}
+
+fn log_view(
+    label: &'static str,
+    total: u64,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    host_resource: *mut c_void,
+    handle: u64,
+    host_handle: u64,
+) {
+    let seen = VIEW_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if seen >= 4 && !total.is_multiple_of(1024) {
+        return;
+    }
+    let dwords = if desc.is_null() {
+        [0u32; 4]
+    } else {
+        // SAFETY: the title passes at least the standard view description.
+        unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) }
+    };
+    eprintln!(
+        "D3D12-VIEW {label} n={total} resource={resource:p} host={host_resource:p} desc={desc:p} handle={handle:#x} host_handle={host_handle:#x} d0={:#x} d1={:#x} d2={:#x} d3={:#x}",
+        dwords[0], dwords[1], dwords[2], dwords[3]
+    );
+}
+
+/// A console device view method with the standard `(resource, desc, handle)`
+/// shape (`SRV`, `RTV`, `DSV`). The console table is the standard D3D12 table
+/// shifted by two slots; the host call uses the standard slot.
 fn create_view_impl(
     this: *mut DeviceObject,
     resource: *mut ResourceObject,
@@ -383,7 +514,6 @@ fn create_view_impl(
         eprintln!(
             "D3D12-VIEW {label} reject this={this:p} resource={resource:p} handle={handle:#x} (null argument)"
         );
-        note_missing(label);
         return E_INVALIDARG as u32 as u64;
     }
     // SAFETY: checked non-null; the title owns the wrapper for the call.
@@ -392,118 +522,87 @@ fn create_view_impl(
         note_missing(label);
         return E_INVALIDARG as u32 as u64;
     }
-    // A null resource is a valid null descriptor. A non-null one must be our
-    // wrapper with a real host resource.
-    let host_resource = if resource.is_null() {
-        std::ptr::null_mut()
-    } else {
-        // SAFETY: the title owns the wrapper for the call.
-        let object = unsafe { &*resource };
-        let expected = resource_vtable().0.as_ptr();
-        if object.vtable != expected || object.host.is_null() {
-            eprintln!(
-                "D3D12-VIEW {label} reject this={this:p} resource={resource:p} vtable={:p} expected={expected:p} resource_host={:#x} handle={handle:#x}",
-                object.vtable, object.host as usize
-            );
-            note_missing(label);
-            return E_INVALIDARG as u32 as u64;
-        }
-        object.host
-    };
-    // The title's CPU handle names a descriptor in its shadow. A placed heap
-    // has a separate host heap; the host must write to the host start, then the
-    // real descriptor is copied to the shadow at the same index. An unplaced
-    // heap's handle already is the host handle.
-    let record = heap_for_handle(handle);
-    let Some(record) = record else {
-        eprintln!("D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)");
-        note_missing(label);
+    let Some(host_resource) = host_view_resource(label, resource) else {
         return E_INVALIDARG as u32 as u64;
     };
-    let offset = handle - record.start;
-    let index = offset / u64::from(record.stride.max(1));
-    if record.start != record.host_start && index >= u64::from(record.host_count) {
-        eprintln!(
-            "D3D12-VIEW {label} reject handle={handle:#x} index={index} host_count={} (past the host heap)",
-            record.host_count
-        );
-        note_missing(label);
+    let Some((host_handle, record)) = view_handle(label, handle) else {
         return E_INVALIDARG as u32 as u64;
-    }
-    let host_handle = if record.start == record.host_start {
-        handle
-    } else {
-        record.host_start + index * u64::from(record.stride)
     };
-    // A null resource is a null descriptor; the host does not need the title's
-    // console description (and a non-null console description with a null
-    // resource made D3D12Core write through a bad pointer in run 42).
-    let host_desc = if host_resource.is_null() {
-        std::ptr::null()
-    } else {
-        desc
-    };
-    if index < 8 {
-        eprintln!(
-            "D3D12-VIEW {label} before index={index} host_handle={host_handle:#x} desc={desc:p} host_desc={host_desc:p} resource={host_resource:p}"
+    // A null resource is a null descriptor; write zeroes, not a host call.
+    if host_resource.is_null() {
+        write_null_view(record, host_handle, handle);
+        let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+        log_view(
+            label,
+            total,
+            resource,
+            desc,
+            host_resource,
+            handle,
+            host_handle,
         );
+        return 0;
     }
+    log_view_call(label, handle, host_handle, desc);
     let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
-    static VIEW_FP: AtomicU64 = AtomicU64::new(0);
-    let fp = create as usize as u64;
-    if VIEW_FP.swap(fp, Ordering::Relaxed) != fp {
-        eprintln!(
-            "D3D12-VIEW host fp={fp:#x} slot={host_slot} device={:p}",
-            device.host
-        );
-    }
-    // SAFETY: a host device, a host (or null) resource, the host description
-    // (null for a null descriptor) and a host descriptor handle. The host
-    // method returns void.
-    unsafe { create(device.host, host_resource, host_desc, host_handle) };
-    if record.start != record.host_start {
-        // SAFETY: the host heap slot and the title's shadow are both committed
-        // CPU memory, `stride` bytes each.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                host_handle as *const u8,
-                handle as *mut u8,
-                record.stride as usize,
-            )
-        };
-    }
+    log_view_function(create as usize, host_slot, device.host);
+    // SAFETY: a host device, a host resource, the title's description and a
+    // host descriptor handle. The host method returns void.
+    unsafe { create(device.host, host_resource, desc, host_handle) };
+    copy_view_to_shadow(record, host_handle, handle);
     let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
-    let seen = VIEW_LOGGED.fetch_add(1, Ordering::Relaxed);
-    if seen < 4 || total.is_multiple_of(1024) {
-        let dwords = if desc.is_null() {
-            [0u32; 4]
-        } else {
-            // SAFETY: the title passes at least the standard view description.
-            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) }
-        };
-        eprintln!(
-            "D3D12-VIEW {label} n={total} resource={resource:p} host={host_resource:p} desc={desc:p} handle={handle:#x} d0={:#x} d1={:#x} d2={:#x} d3={:#x}",
-            dwords[0], dwords[1], dwords[2], dwords[3]
-        );
-    }
+    log_view(
+        label,
+        total,
+        resource,
+        desc,
+        host_resource,
+        handle,
+        host_handle,
+    );
     0
 }
 
-/// Console slot 17 = standard `CreateConstantBufferView`.
+/// Console slot 17 = standard `CreateConstantBufferView`. The standard method
+/// has **no resource argument**: the GPU address is inside the description.
 extern "system" fn create_constant_buffer_view(
     this: *mut DeviceObject,
-    resource: *mut ResourceObject,
     desc: *const c_void,
     handle: u64,
 ) -> u64 {
-    create_view_impl(
-        this,
-        resource,
-        desc,
-        handle,
-        15,
+    if this.is_null() || handle == 0 {
+        eprintln!(
+            "D3D12-VIEW Device.CreateConstantBufferView reject this={this:p} desc={desc:p} handle={handle:#x} (null argument)"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the title owns the wrapper for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateConstantBufferView");
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some((host_handle, record)) = view_handle("Device.CreateConstantBufferView", handle) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    log_view_call("Device.CreateConstantBufferView", handle, host_handle, desc);
+    let create = unsafe { host_method::<HostCreateCbv>(device.host, 15) };
+    log_view_function(create as usize, 15, device.host);
+    // SAFETY: a host device, the title's CBV description and a host descriptor
+    // handle. The host method returns void.
+    unsafe { create(device.host, desc, host_handle) };
+    copy_view_to_shadow(record, host_handle, handle);
+    let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+    log_view(
         "Device.CreateConstantBufferView",
-    )
+        total,
+        std::ptr::null_mut(),
+        desc,
+        std::ptr::null_mut(),
+        handle,
+        host_handle,
+    );
+    0
 }
 
 /// Console slot 18 = standard `CreateShaderResourceView`.
@@ -523,21 +622,77 @@ extern "system" fn create_shader_resource_view(
     )
 }
 
-/// Console slot 19 = standard `CreateUnorderedAccessView`.
+/// Console slot 19 = standard `CreateUnorderedAccessView`. The standard method
+/// is `(resource, counter, desc, handle)`, so the handle is the fifth argument
+/// and arrives on the stack; the console wrapper at `+0x16475f0` sets the
+/// counter to null and passes the title's handle in that slot.
 extern "system" fn create_unordered_access_view(
     this: *mut DeviceObject,
     resource: *mut ResourceObject,
+    counter: *mut ResourceObject,
     desc: *const c_void,
     handle: u64,
 ) -> u64 {
-    create_view_impl(
-        this,
+    if this.is_null() || handle == 0 {
+        eprintln!(
+            "D3D12-VIEW Device.CreateUnorderedAccessView reject this={this:p} resource={resource:p} counter={counter:p} desc={desc:p} handle={handle:#x} (null argument)"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the title owns the wrapper for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateUnorderedAccessView");
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some(host_resource) = host_view_resource("Device.CreateUnorderedAccessView", resource)
+    else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some(host_counter) = host_view_resource("Device.CreateUnorderedAccessView", counter) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some((host_handle, record)) = view_handle("Device.CreateUnorderedAccessView", handle)
+    else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    if host_resource.is_null() {
+        write_null_view(record, host_handle, handle);
+        let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+        log_view(
+            "Device.CreateUnorderedAccessView",
+            total,
+            resource,
+            desc,
+            host_resource,
+            handle,
+            host_handle,
+        );
+        return 0;
+    }
+    log_view_call(
+        "Device.CreateUnorderedAccessView",
+        handle,
+        host_handle,
+        desc,
+    );
+    let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
+    log_view_function(create as usize, 17, device.host);
+    // SAFETY: a host device, a host resource and counter, the title's
+    // description and a host descriptor handle. The host method returns void.
+    unsafe { create(device.host, host_resource, host_counter, desc, host_handle) };
+    copy_view_to_shadow(record, host_handle, handle);
+    let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+    log_view(
+        "Device.CreateUnorderedAccessView",
+        total,
         resource,
         desc,
+        host_resource,
         handle,
-        17,
-        "Device.CreateUnorderedAccessView",
-    )
+        host_handle,
+    );
+    0
 }
 
 /// Console slot 20 = standard `CreateRenderTargetView`.
@@ -2217,6 +2372,12 @@ struct HeapRecord {
     start: u64,
     host_start: u64,
     host_count: u32,
+    /// Slots the title's CPU shadow actually owns. A placed heap is usually
+    /// smaller than the logical console heap; a handle past this is
+    /// `DESC-SHADOW-BOUNDS`, not another allocation.
+    shadow_count: u32,
+    /// Slots in the console's logical heap (the placement.size range).
+    logical_count: u32,
     stride: u32,
 }
 
@@ -2245,7 +2406,7 @@ fn heap_for_handle(handle: u64) -> Option<HeapRecord> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     registry.iter().copied().find(|record| {
-        let len = u64::from(record.host_count) * u64::from(record.stride);
+        let len = u64::from(record.logical_count) * u64::from(record.stride);
         handle >= record.start && handle < record.start.saturating_add(len)
     })
 }
@@ -2620,10 +2781,17 @@ extern "system" fn create_descriptor_heap(
         "D3D12-DESC placement address={:#x} size={} expected={size} placed={placed} host_start={host_start:#x} start={start:#x}",
         placement.address, placement.size
     );
+    let shadow_count = if placed {
+        (shadow.backed / u64::from(stride)).min(u64::from(host_count)) as u32
+    } else {
+        host_count
+    };
     register_heap(HeapRecord {
         start,
         host_start,
         host_count,
+        shadow_count,
+        logical_count: requested.count,
         stride,
     });
     let heap = Box::new(DescriptorHeapObject {
@@ -4082,16 +4250,171 @@ mod tests {
         let record = HeapRecord {
             start: 0x1000_0000,
             host_start: 0x2000_0000,
-            host_count: 16,
+            host_count: 8,
+            shadow_count: 4,
+            logical_count: 16,
             stride: 32,
         };
         register_heap(record);
-        let found = heap_for_handle(0x1000_0000 + 5 * 32).expect("owned handle");
+        let (host, found) = view_handle("test", 0x1000_0000 + 3 * 32).expect("owned handle");
         assert_eq!(found.host_start, 0x2000_0000);
         assert_eq!(found.stride, 32);
+        assert_eq!(host, 0x2000_0000 + 3 * 32);
+        assert!(view_handle("test", 0x1000_0000 + 4 * 32).is_none());
+        assert!(view_handle("test", 0x1000_0000 + 15 * 32).is_none());
         assert!(heap_for_handle(0x1000_0000 + 16 * 32).is_none());
         unregister_heap(0x1000_0000, 0x2000_0000);
         assert!(heap_for_handle(0x1000_0000).is_none());
+    }
+
+    #[test]
+    fn a_placed_view_copy_writes_only_the_32_byte_slot() {
+        let mut host = [0u8; 64];
+        let shadow = [0u8; 64];
+        host[..32].fill(0x5a);
+        let record = HeapRecord {
+            start: shadow.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+        };
+        copy_view_to_shadow(record, host.as_ptr() as u64, shadow.as_ptr() as u64);
+        assert_eq!(&shadow[..32], &[0x5a; 32]);
+        assert_eq!(&shadow[32..], &[0u8; 32]);
+    }
+
+    #[repr(C)]
+    struct FakeHost {
+        vtable: *const usize,
+        storage: [usize; 20],
+    }
+
+    static FAKE_CBV_DESC: AtomicU64 = AtomicU64::new(0);
+    static FAKE_CBV_HANDLE: AtomicU64 = AtomicU64::new(0);
+    static FAKE_UAV_RESOURCE: AtomicU64 = AtomicU64::new(0);
+    static FAKE_UAV_COUNTER: AtomicU64 = AtomicU64::new(0);
+    static FAKE_UAV_DESC: AtomicU64 = AtomicU64::new(0);
+    static FAKE_UAV_HANDLE: AtomicU64 = AtomicU64::new(0);
+
+    extern "system" fn fake_cbv(_this: *mut c_void, desc: *const c_void, handle: u64) {
+        FAKE_CBV_DESC.store(desc as usize as u64, Ordering::Relaxed);
+        FAKE_CBV_HANDLE.store(handle, Ordering::Relaxed);
+        let pattern = [0xCBu8; 32];
+        // SAFETY: the test passes a 32-byte shadow slot.
+        unsafe { std::ptr::copy_nonoverlapping(pattern.as_ptr(), handle as *mut u8, 32) };
+    }
+
+    extern "system" fn fake_uav(
+        _this: *mut c_void,
+        resource: *mut c_void,
+        counter: *mut c_void,
+        desc: *const c_void,
+        handle: u64,
+    ) {
+        FAKE_UAV_RESOURCE.store(resource as usize as u64, Ordering::Relaxed);
+        FAKE_UAV_COUNTER.store(counter as usize as u64, Ordering::Relaxed);
+        FAKE_UAV_DESC.store(desc as usize as u64, Ordering::Relaxed);
+        FAKE_UAV_HANDLE.store(handle, Ordering::Relaxed);
+        let pattern = [0xAAu8; 32];
+        // SAFETY: the test passes a 32-byte shadow slot.
+        unsafe { std::ptr::copy_nonoverlapping(pattern.as_ptr(), handle as *mut u8, 32) };
+    }
+
+    fn fake_device() -> (DeviceObject, Box<FakeHost>) {
+        let mut fake_host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 20],
+        });
+        fake_host.storage[15] = fake_cbv as *const () as usize;
+        fake_host.storage[17] = fake_uav as *const () as usize;
+        fake_host.vtable = fake_host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: std::ptr::null_mut(),
+            refs: AtomicUsize::new(1),
+        };
+        device.host = &*fake_host as *const FakeHost as *mut c_void;
+        (device, fake_host)
+    }
+
+    #[test]
+    fn a_cbv_call_passes_desc_then_handle_and_writes_the_shadow() {
+        let (mut device, _host) = fake_device();
+        let shadow = [0u8; 64];
+        let start = shadow.as_ptr() as u64;
+        let record = HeapRecord {
+            start,
+            host_start: start,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+        };
+        register_heap(record);
+        let desc_words = [0x11u32; 4];
+        let desc = desc_words.as_ptr() as *const c_void;
+        let handle = start + 32;
+        let result = create_constant_buffer_view(&mut device, desc, handle);
+        assert_eq!(result, 0);
+        assert_eq!(FAKE_CBV_DESC.load(Ordering::Relaxed), desc as usize as u64);
+        assert_eq!(FAKE_CBV_HANDLE.load(Ordering::Relaxed), handle);
+        assert_eq!(&shadow[32..64], &[0xCBu8; 32]);
+        assert_eq!(&shadow[..32], &[0u8; 32]);
+        unregister_heap(start, start);
+    }
+
+    #[test]
+    fn a_uav_call_passes_resource_counter_desc_then_handle_and_writes_the_shadow() {
+        let (mut device, _host) = fake_device();
+        let shadow = [0u8; 64];
+        let start = shadow.as_ptr() as u64;
+        let record = HeapRecord {
+            start,
+            host_start: start,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+        };
+        register_heap(record);
+        let desc_words = [0x22u32; 4];
+        let desc = desc_words.as_ptr() as *const c_void;
+        let handle = start;
+        let host_marker = 0u8;
+        let host_marker_ptr = &host_marker as *const u8 as *mut c_void;
+        let mut resource = ResourceObject {
+            vtable: resource_vtable().0.as_ptr(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            desc: ResourceDesc::default(),
+            host: host_marker_ptr,
+            device: std::ptr::null_mut(),
+            title_address: 0,
+            gpu_address: 0,
+        };
+        let result = create_unordered_access_view(
+            &mut device,
+            &mut resource,
+            std::ptr::null_mut(),
+            desc,
+            handle,
+        );
+        assert_eq!(result, 0);
+        assert_eq!(
+            FAKE_UAV_RESOURCE.load(Ordering::Relaxed),
+            host_marker_ptr as usize as u64
+        );
+        assert_eq!(FAKE_UAV_COUNTER.load(Ordering::Relaxed), 0);
+        assert_eq!(FAKE_UAV_DESC.load(Ordering::Relaxed), desc as usize as u64);
+        assert_eq!(FAKE_UAV_HANDLE.load(Ordering::Relaxed), handle);
+        assert_eq!(&shadow[..32], &[0xAAu8; 32]);
+        assert_eq!(&shadow[32..], &[0u8; 32]);
+        unregister_heap(start, start);
     }
 
     #[test]

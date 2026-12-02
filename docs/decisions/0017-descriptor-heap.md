@@ -76,6 +76,26 @@ placed one), and the shader-visible host heap is fed separately.
    host heap is 1,000,000 slots; the title's shadow has 327,680 slots. Indices above
    327,680 are outside the title's own allocation and are a bug to copy, not a reason to
    build a virtual tail heap. `tail_write_pages=0` in run 34.
+5. **A handle outside the shadow fails by name.** `DESC-SHADOW-BOUNDS` is the API-boundary
+   refusal for any descriptor handle whose byte offset is outside the contiguous,
+   allocation-owned shadow. It is the lower end of the tail policy; the upper end is the
+   existing tail watch (unbacked in run 34). A bad index must not silently touch the next
+   committed region, which in runs 33-34 was the 174 MiB resource at `placement + 11 MiB`.
+
+## Rejected: virtual tail heap (by measurement)
+
+The virtual tail heap is **rejected by measurement**, not by preference. Run 34 wrote
+the whole shadow and nothing above it:
+
+- shadow: **10,485,760 bytes** = **327,680** slots at 32 bytes;
+- slots written: **327,680** (`nonzero=327680`), max index **327,679**;
+- `tail_write_pages=0`; the logical tail at `placement + 32,000,000` is unbacked and was
+  never written;
+- the next committed region is the 174 MiB resource at `placement + 11 MiB`, so a write
+  above the shadow would be corruption of another allocation, not a tail descriptor.
+
+A virtual tail heap would therefore be a large mechanism for a range the title never
+writes. The identity-slot model plus `DESC-SHADOW-BOUNDS` is the measured answer.
 
 ## Cost and risk
 
