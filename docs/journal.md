@@ -2135,3 +2135,16 @@ including console intrinsics, two UAVs 11/0 plus a CBV 76, and console entry att
 {0,9437200,4,[1024,1,1]}. The next writer increment is to match the reference. Recorded
 the container invariant: a DXIL part header with 6.0/1.0 carrying a 6.5/1.5 module
 produces E_INVALIDARG before the module is compiled.
+
+
+## 2026-12-02 - #77: the widened DXC reference hits the interface wall
+
+Rebuilt the DXC reference with the real interface: SRV t12 stride 48, UAVs u11/u12, CBV
+b76, numthreads [1024,1,1], same two-dword/four-field operation. It compiles (3,968 B,
+bitcode 1,752; DXIL 1.5, cs 6.5) but call #48 returns E_INVALIDARG 0x80070057. The
+trivial and narrow references (no resources / t0+u0, one thread) are accepted, so the
+interface is the wall. Noted the nuance: the console module records the same resources at
+0-based DXIL binds (0/0/1/0, space 0), while DXC maps the source registers to binds
+12/11/12/76; the passing narrow reference used binds 0/0. No register was changed in the
+failed run; the next decision is whether the interface wall stands or the reference
+should carry the console's DXIL binds.

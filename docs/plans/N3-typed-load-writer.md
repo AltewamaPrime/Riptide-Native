@@ -276,3 +276,13 @@ writer emission differs in the declaration set (20 incl. console intrinsics), re
 metadata and entry-point attributes. Next writer increment: match the reference. Container
 invariant: the DXIL part header's program/DXIL version must match the module, else
 E_INVALIDARG before compilation.
+
+
+### Widened reference rejected: interface wall (2026-12-02)
+
+The DXC reference rebuilt with the real interface (SRV t12 stride 48, UAVs u11/u12, CBV
+b76, numthreads 1024) returns E_INVALIDARG at call #48, while the trivial/narrow
+references (no resources / t0+u0, 1 thread) pass. The console module records the same
+resources at 0-based DXIL binds (0/0/1/0, space 0); DXC maps the registers to binds
+12/11/12/76. Decision point: the interface as specified is the wall, or the reference
+must use the console's DXIL binds. No register was changed in the failed run.

@@ -171,12 +171,12 @@ unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on ca
 PSO-context check done: the original 38,248-byte container, submitted unchanged to call
 #48, aborts the host's LLVM 7.0.1 reader with "Invalid record". The context and shader
 model match accepted call #1 (cs 6.5, DXIL 1.5, node mask 0, flags 0, same root family),
-so no editor will help. The DXC control passes. A DXC-built reference for the exact operation (48-byte-element
-StructuredBuffer, two dwords, four 16-bit fields, status) is also accepted at call #48
-(path probe: 48 real + 1 stand-in). Reference: dxil-ms-dx, DXIL 1.5, cs 6.5, six
-declarations, SRV 12/48 + UAV 12/16, numthreads entry. Next: match our writer emission
-to it (declarations, resources, entry attrs) increment by increment. Container header
-version must match the module, else E_INVALIDARG before compile. Writer port #91
+so no editor will help. The narrow DXC reference (no resources, one thread) is accepted; the widened reference
+with the real interface (SRV t12/48, UAVs u11/u12, CBV b76, 1024 threads) returns
+E_INVALIDARG at call #48. The interface is the wall per the rule; note the console module
+records the same resources at 0-based DXIL binds (0/0/1/0), while DXC maps the registers
+to 12/11/12/76. Decision point: interface wall, or reference with the console's DXIL
+binds (no register change to fake a pass). Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

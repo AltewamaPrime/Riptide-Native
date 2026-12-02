@@ -590,3 +590,42 @@ The DXIL part's program/DXIL header words must match the module: C1-C3 carried a
 6.0/1.0 header with a 6.5/1.5 module and produced `E_INVALIDARG` **before the
 module was compiled**; the same modules with a 6.5/1.5 header (C2c/C3c) reached
 the compiler and returned `E_FAIL`.
+
+
+## Widened reference: the real interface is rejected at call #48
+
+The reference was rebuilt with the caller's real interface, operation unchanged:
+
+```hlsl
+StructuredBuffer<Elem> src : register(t12);       // 48-byte elements
+RWStructuredBuffer<int4> dst0 : register(u11);
+RWStructuredBuffer<int4> dst1 : register(u12);
+cbuffer Params : register(b76) { uint4 p; };
+[numthreads(1024, 1, 1)]
+```
+
+```text
+stride48-wide-cs_6_5.dxbc  3968 B  DXIL part 1776 (24-byte header + 1752-byte bitcode)
+bitcode: dxil-ms-dx, DXIL 1.5, cs 6.5
+resources: SRV bind 12 stride 48 | UAVs bind 11 and 12 stride 16 | CBV bind 76 format 16
+entry point: main, numthreads [1024,1,1], attributes {null, 4112, 4, ...}
+SHADER-PROBE lowered=3968 original=38248
+D3D12-PSO compute failed hr=0x80070057  -> E_INVALIDARG
+48 real PSOs (the earlier narrow reference remains the one accepted stand-in)
+```
+
+Per the rule: the **interface is the wall** at call #48. The trivial and narrow DXC
+references (no resources / SRV t0 + UAV u0, numthreads [1,1,1]) are accepted; the real
+interface (t12/u11/u12/b76, 1024 threads) is rejected before compilation.
+
+### The bind nuance
+
+The console module?s own `!dx.resources` records the same resources at **bind 0**
+(SRV 0/12/48, UAVs 0 and 1/12, CBV 0/76, space 0). DXC maps the HLSL registers
+t12/u11/u12/b76 to binds 12/11/12/76. The narrow reference that passed used
+binds 0/0, so the root signature at call #48 appears to accept the console?s
+0-based DXIL binds, not the source register numbers. This is recorded as the
+decision point: either the interface (as specified by the registers) is the wall,
+or the DXC reference should carry the console?s DXIL bind numbers (0/0/1/0) with
+the same resource shapes and 1024 threads. No register was changed in the run
+above.
