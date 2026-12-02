@@ -181,36 +181,40 @@ impl AddressSpace {
     }
 
     /// Drops the backing of committed pages; the reservation remains and the next
-    /// commit reads zero.
+    /// commit reads zero. A mapped page rejects the whole range before any backing
+    /// is freed.
     pub fn decommit(&mut self, range: Range<u64>) -> Result<(), MemError> {
         validate_range(&range)?;
         for page in pages_of(&range) {
-            match self.pages.get(&page).copied() {
-                Some(PageState::Mapped { .. }) => return Err(MemError::MappedPage(page)),
-                Some(PageState::Committed { backing, .. }) => {
-                    self.free_backing(backing);
-                    self.pages.remove(&page);
-                }
-                _ => {}
+            if matches!(self.pages.get(&page), Some(PageState::Mapped { .. })) {
+                return Err(MemError::MappedPage(page));
+            }
+        }
+        for page in pages_of(&range) {
+            if let Some(PageState::Committed { backing, .. }) = self.pages.get(&page).copied() {
+                self.free_backing(backing);
+                self.pages.remove(&page);
             }
         }
         Ok(())
     }
 
-    /// Releases a reserved range. Mapped pages must be unmapped first.
+    /// Releases a reserved range. Mapped pages must be unmapped first; a mapped
+    /// page rejects the whole range before any backing is freed.
     pub fn release(&mut self, range: Range<u64>) -> Result<(), MemError> {
         validate_range(&range)?;
         for page in pages_of(&range) {
             self.region_of(page).ok_or(MemError::NotReserved(page))?;
         }
         for page in pages_of(&range) {
-            match self.pages.get(&page).copied() {
-                Some(PageState::Mapped { .. }) => return Err(MemError::MappedPage(page)),
-                Some(PageState::Committed { backing, .. }) => {
-                    self.free_backing(backing);
-                    self.pages.remove(&page);
-                }
-                _ => {}
+            if matches!(self.pages.get(&page), Some(PageState::Mapped { .. })) {
+                return Err(MemError::MappedPage(page));
+            }
+        }
+        for page in pages_of(&range) {
+            if let Some(PageState::Committed { backing, .. }) = self.pages.get(&page).copied() {
+                self.free_backing(backing);
+                self.pages.remove(&page);
             }
         }
         self.trim_regions(&range);

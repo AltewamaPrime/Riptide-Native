@@ -167,6 +167,32 @@ fn decommit_refuses_a_mapped_page() {
 }
 
 #[test]
+fn decommit_refuses_a_mapped_page_without_touching_the_prefix() {
+    let mut space = AddressSpace::new();
+    space.reserve(A..C).unwrap();
+    space.commit(A..B).unwrap();
+    let pages = space.allocate_physical(1).unwrap();
+    space.map(B, &pages).unwrap();
+
+    assert_eq!(space.decommit(A..C).unwrap_err(), MemError::MappedPage(B));
+    assert!(matches!(space.query(A), PageState::Committed { .. }));
+    assert!(matches!(space.query(B), PageState::Mapped { .. }));
+}
+
+#[test]
+fn release_refuses_a_mapped_page_without_touching_the_prefix() {
+    let mut space = AddressSpace::new();
+    space.reserve(A..C).unwrap();
+    space.commit(A..B).unwrap();
+    let pages = space.allocate_physical(1).unwrap();
+    space.map(B, &pages).unwrap();
+
+    assert_eq!(space.release(A..C).unwrap_err(), MemError::MappedPage(B));
+    assert!(matches!(space.query(A), PageState::Committed { .. }));
+    assert!(matches!(space.query(B), PageState::Mapped { .. }));
+}
+
+#[test]
 fn read_and_write_cross_a_page_boundary() {
     let mut space = AddressSpace::new();
     space.reserve(A..C).unwrap();

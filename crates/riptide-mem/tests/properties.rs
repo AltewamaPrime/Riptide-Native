@@ -162,15 +162,22 @@ impl Model {
 
     fn decommit(&mut self, pages: Range<usize>) -> Result<(), MemError> {
         nonempty(&pages)?;
-        apply_prefix(pages, |i| {
+        for i in pages.clone() {
+            if matches!(
+                self.pages[i]
+                    .as_ref()
+                    .and_then(|page| page.backing.as_ref()),
+                Some(Backing::Physical(_))
+            ) {
+                return Err(MemError::MappedPage(page_address(i)));
+            }
+        }
+        for i in pages {
             if let Some(page) = &mut self.pages[i] {
-                if matches!(page.backing, Some(Backing::Physical(_))) {
-                    return Err(MemError::MappedPage(page_address(i)));
-                }
                 page.backing = None;
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 
     fn release(&mut self, pages: Range<usize>) -> Result<(), MemError> {
