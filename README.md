@@ -1,6 +1,6 @@
 # Riptide Native
 
-A native PC renderer for **GTA VI, Xbox Series build 1.0.2.1**, built by executing the
+A native PC renderer for **an Xbox Series title (build 1.0.2.1)**, built by executing the
 title's GPU command stream through a renderer we control, with shaders and pipeline
 state compiled ahead of time, instead of translating every D3D12 call per frame.
 
@@ -8,7 +8,11 @@ This is **not** a fork of the Riptide translator. It is the successor project th
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
 
-**Status: N1 (offline page map reader done; nothing renders a frame yet).**
+**Status: N0 complete.** The title boots with our loader and creates its own host
+`ID3D12Device`, a real direct queue, fences, allocators and command lists, and a
+174 MiB GPU-local resource keyed by its own address with **zero copies**. Nothing
+renders a frame yet: no draw, no dispatch, no swapchain.
+
 Read [NEXT.md](NEXT.md) first; it is the one file that answers "what do I do next".
 
 ## What this is not
