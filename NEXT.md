@@ -101,20 +101,26 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The N2 pool cursor works in run 81.** The dispatcher invokes the title callback
-`0x56a2a60` at all 1024 64 KiB boundaries with the real 0x283 sub-block base
-(`0xd4b410000`); the callback writes `title+0x75e6ff0 = 0xd4b410000` and advances the
-cursor to `0xd4f410000`. No `BREAKPOINT span`, no `+0x247af2d`, no first-chance exception.
-See `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
+**The default-on run passed the trace wall.** Run 82 used no `RIPTIDE_POOL_DISPATCH` and
+no `RIPTIDE_HOOK_TRACE`: the registration bridge is default, `xmem::map_pool_range`
+dispatched 1024 callbacks, the callback wrote `title+0x75e6ff0 = 0xd4b410000`, the final
+cursor is `0xd4f410000`, the summary is `ranges=1 calls=1024`, and there is no
+`+0x247af2d`. See `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
 
-The dispatcher is still gated by `RIPTIDE_POOL_DISPATCH` and the registration hook. Next:
-make the N2 cursor path the default (not a diagnostic-only env), keep the boundary and
-callback logs, and add a bounded run without the dispatch flag to prove it. Do not fake
-the block or write `0x84010000` by hand.
+The next named wall is the console device query:
 
-N2 is un-parked in ADR 0003/0004. No slot 41, no storage (#19/#24/#25), no #28-#34; no
-fake session, no 2 MiB split, no renderer change, no blind resume. Keep the first-chance
-VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
+```text
+MISSING-D3D12 Device.QueryInterface IDXGIDevice from game_scarlett_master.exe+0x2481cd5 -> 0x80004002
+```
+
+The run continued to the 60 s bound with 0 draws. The next slice is the console
+`IDXGIDevice` QI (a device HLE path), **not** #31's host-only swapchain layer, not #34 and
+not #37. #13 closes after this default-on run; the claim for the QI is opened separately.
+
+No fake block, no hand-written global. No slot 41, no storage (#19/#24/#25), no
+#31/#34/#37; no fake session, no 2 MiB split, no renderer change, no blind resume. Keep
+the first-chance VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy,
+0 draws.
 
 ## Acceptance
 

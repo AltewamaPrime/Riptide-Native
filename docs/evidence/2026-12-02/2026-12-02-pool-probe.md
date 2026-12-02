@@ -102,3 +102,40 @@ RIPTIDE_POOL_DISPATCH=1 RIPTIDE_VIEW_EQUALITY=1 tools\run-bounded.ps1 -RealDevic
 
 The cursor dispatcher is gated by `RIPTIDE_POOL_DISPATCH` for this instrumented run; the
 next step is to make the N2 cursor path the default once the hook is no longer diagnostic.
+
+
+## Run 82: default-on, no dispatch flag
+
+The registration hook is now installed by default (the loader's XMem bridge); the
+dispatcher lives in `xmem::map_pool_range` and is not gated by `RIPTIDE_POOL_DISPATCH`.
+Run 82 used only `RIPTIDE_TRACE_WATCH=1 RIPTIDE_VIEW_EQUALITY=1`:
+
+```text
+POOL-CURSOR start pool=0xd49400000 block=0xd4b410000 offset=0x2010000 size=0x4000000 unit=0x10000
+POOL-CURSOR i=1    boundary=0x0       cursor=0xd4b420000 global=0xd4b410000
+POOL-CURSOR i=1024 boundary=0x3ff0000 cursor=0xd4f410000 global=0xd4b410000
+POOL-CURSOR summary ranges=1 calls=1024 this=1024 block=0xd4b410000 size=0x4000000 final_cursor=0xd4f410000 global=0xd4b410000
+TRACE-WATCH title+0x75e6ff0=0xd4b410000 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+```
+
+- No `RIPTIDE_POOL_DISPATCH` and no `RIPTIDE_HOOK_TRACE`; the boundaries/callbacks still
+  fire, the global is `0xd4b410000`, and the aggregate line is `ranges=1 calls=1024`.
+- No `BREAKPOINT span`, no `+0x247af2d`, no first-chance exception. The trace wall is
+  passed in the default path.
+- The per-boundary log is aggregated to the first four and the last boundary; the summary
+  carries the count, final cursor and global.
+
+## Next stop after the trace wall
+
+The run continued to the 60 s bound with **0 draws**. The next named wall is:
+
+```text
+MISSING-D3D12 Device.QueryInterface IDXGIDevice from game_scarlett_master.exe+0x2481cd5 -> 0x80004002
+MISSING-D3D12 List.SyncBottomOfPipeX from game_scarlett_master.exe+0x2478ba4 -> E_NOTIMPL
+MISSING-D3D12 List.SyncTopOfPipeX from game_scarlett_master.exe+0x2478bc5 -> E_NOTIMPL
+```
+
+The `IDXGIDevice` QI is the first new unsupported call after the trace/list setup; it is
+the DXGI/device path, not a trace resource. #31 is the contributor's host-only swapchain
+layer; the console QI is a separate HLE slice. No new int3 or first-chance exception
+appeared.

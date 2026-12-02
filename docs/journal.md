@@ -1750,3 +1750,15 @@ the `+0x247af2d` assert was not reached and no first-chance exception occurred. 
 `POOL-CURSOR done` line prints the pre-loop cursor (0); the live final cursor is the
 `i=1024` line. N2 is un-parked in ADR 0003/0004; the dispatcher is still gated by
 `RIPTIDE_POOL_DISPATCH` and the registration hook, and making it default is next.
+
+
+## 2026-12-02 - #13 default-on: the trace wall is passed; the next wall is the IDXGIDevice QI
+
+The registration bridge is now default (no `RIPTIDE_POOL_DISPATCH`, no
+`RIPTIDE_HOOK_TRACE`) and the dispatcher lives in `xmem::map_pool_range`. Run 82 fired
+1024 callbacks, the title callback wrote `title+0x75e6ff0=0xd4b410000`, the final cursor
+was `0xd4f410000`, the summary was `ranges=1 calls=1024`, and `+0x247af2d` did not return.
+With the trace wall passed, the next named unsupported call is
+`Device.QueryInterface IDXGIDevice` at `+0x2481cd5` (`E_NOINTERFACE`); the run continued
+to the 60 s bound with 0 draws. #31/#34/#37 stay untouched; the console QI is a separate
+HLE slice.

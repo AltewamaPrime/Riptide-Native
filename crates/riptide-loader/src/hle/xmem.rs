@@ -111,6 +111,125 @@ pub fn pool_283_base() -> usize {
     POOL_283_BASE.load(Ordering::Acquire)
 }
 
+/// The title's registered mapping callback (`+0x56a2a60`) expects a chain
+/// record: `{func, arg, pad, next}`. Our next handler returns the block base.
+#[repr(C)]
+struct PoolNext {
+    func: usize,
+    arg: usize,
+    pad: usize,
+    next: usize,
+}
+
+unsafe extern "system" fn pool_next(
+    _size: usize,
+    _status: u32,
+    base: usize,
+    _next: *const PoolNext,
+) -> usize {
+    base
+}
+
+/// The translator probe measured the trace block at `+0x2010000` inside the
+/// 114 MiB host block of the 0x283 pool (`0x21d02000000` -> `0x21d04010000`).
+/// This is the measured offset, not a 64 MiB assumption.
+const TRACE_BLOCK_OFFSET: usize = 0x201_0000;
+/// The title callback aligns its cursor with `add rcx,0xffff; and rcx,~0xffff`.
+const POOL_CURSOR_UNIT: usize = 0x1_0000;
+
+static POOL_CURSOR_RANGES: AtomicUsize = AtomicUsize::new(0);
+static POOL_CURSOR_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// Maps the title's registered trace range through the 0x283 pool sub-block.
+/// The title callback itself writes `[0x75e6ff0]` and advances its cursor; we
+/// only supply the real block base through the chain's next handler.
+pub fn map_pool_range(callback: usize, arg: usize, context: usize) {
+    let pool = pool_283_base();
+    if pool == 0 {
+        eprintln!("POOL-CURSOR no 0x283 pool base; callback not dispatched");
+        return;
+    }
+    if arg == 0 {
+        eprintln!("POOL-CURSOR null arg; callback not dispatched");
+        return;
+    }
+    // SAFETY: the arg is the title's live range struct at registration.
+    let (cursor, size) = unsafe {
+        (
+            std::ptr::read_volatile(arg as *const u64),
+            std::ptr::read_volatile((arg + 8) as *const u64),
+        )
+    };
+    let size = size as usize;
+    if size == 0 || size > 0x1000_0000 {
+        eprintln!("POOL-CURSOR arg={arg:#x} size={size:#x} is not a trace range");
+        return;
+    }
+    let block = pool + TRACE_BLOCK_OFFSET;
+    if block + size > pool + 0x8970_0000 {
+        eprintln!("POOL-CURSOR block={block:#x} size={size:#x} outside pool {pool:#x}+0x89700000");
+        return;
+    }
+    let title = MAIN_BASE.load(Ordering::Acquire);
+    // The title registers once; a second dispatch would advance a cursor that
+    // is already at the end and trip the callback's own overflow check.
+    if title != 0 {
+        // SAFETY: the title image stays mapped.
+        let global = unsafe { std::ptr::read_volatile((title + 0x75e6ff0) as *const u64) };
+        if global != 0 {
+            eprintln!("POOL-CURSOR already mapped global={global:#x}; no second dispatch");
+            return;
+        }
+    }
+    let next = PoolNext {
+        func: pool_next as *const () as usize,
+        arg: block,
+        pad: 0,
+        next: 0,
+    };
+    // SAFETY: the title registered this callback address; its signature is the
+    // one the register/filter pair uses.
+    let filter: unsafe extern "system" fn(usize, u32, usize, *const PoolNext) -> usize =
+        unsafe { std::mem::transmute(callback) };
+    eprintln!(
+        "POOL-CURSOR start pool={pool:#x} block={block:#x} offset={TRACE_BLOCK_OFFSET:#x} size={size:#x} arg={arg:#x} cursor={cursor:#x} context={context:#x} unit={POOL_CURSOR_UNIT:#x} callback={callback:#x}"
+    );
+    let mut count = 0usize;
+    for boundary in (0..size).step_by(POOL_CURSOR_UNIT) {
+        // The title's memory manager passes the commit size in rcx; the
+        // callback adds it to the live cursor. The absolute boundary is
+        // `boundary`, logged on the first/last lines only.
+        // SAFETY: the range and pool block are live; the title callback is the
+        // registered one and writes its own global/cursor.
+        let ret = unsafe { filter(POOL_CURSOR_UNIT, 0x8000, arg, &next) };
+        count += 1;
+        if count <= 4 || boundary + POOL_CURSOR_UNIT >= size {
+            // SAFETY: the arg is title stack memory and the global is title .data.
+            let (now, global) = unsafe {
+                (
+                    std::ptr::read_volatile(arg as *const u64),
+                    std::ptr::read_volatile((title + 0x75e6ff0) as *const u64),
+                )
+            };
+            eprintln!(
+                "POOL-CURSOR i={count} boundary={boundary:#x} chunk={POOL_CURSOR_UNIT:#x} block={block:#x} size={size:#x} context={context:#x} arg={arg:#x} status=0x8000 ret={ret:#x} cursor={now:#x} global={global:#x}"
+            );
+        }
+    }
+    // SAFETY: the arg is title stack memory and the global is title .data.
+    let (final_cursor, global) = unsafe {
+        (
+            std::ptr::read_volatile(arg as *const u64),
+            std::ptr::read_volatile((title + 0x75e6ff0) as *const u64),
+        )
+    };
+    let ranges = POOL_CURSOR_RANGES.fetch_add(1, Ordering::Relaxed) + 1;
+    let calls = POOL_CURSOR_CALLS.fetch_add(count, Ordering::Relaxed) + count;
+    eprintln!(
+        "POOL-CURSOR summary ranges={ranges} calls={calls} this={count} block={block:#x} size={size:#x} final_cursor={final_cursor:#x} global={global:#x}"
+    );
+}
+
 fn reservations() -> std::sync::MutexGuard<'static, HashMap<usize, Reservation>> {
     RESERVATIONS
         .get_or_init(|| Mutex::new(HashMap::new()))

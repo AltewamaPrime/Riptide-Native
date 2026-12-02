@@ -43,7 +43,7 @@ static EXCEPTION_TRACE: AtomicUsize = AtomicUsize::new(0);
 
 /// The title's deferred-filter registration and filter body. A software
 /// breakpoint names the thread and the arguments that register or run the
-/// trace guard handler; it is diagnostic only (`RIPTIDE_HOOK_TRACE=1`).
+/// trace guard handler; the registration hook is the loader's XMem bridge.
 const HOOK_RVAS: [usize; 2] = [0x5c8f990, 0x56a2a60];
 const HOOK_NAMES: [&str; 2] = ["filter-register", "filter"];
 static HOOK_ADDRESS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
@@ -271,102 +271,6 @@ fn dump_context_paths(context: &windows_sys::Win32::System::Diagnostics::Debug::
     }
 }
 
-/// The title's registered trace callback (`+0x56a2a60`) expects a chain
-/// record: `{func, arg, pad, next}`. Our next handler returns the block base.
-#[repr(C)]
-struct PoolNext {
-    func: usize,
-    arg: usize,
-    pad: usize,
-    next: usize,
-}
-
-unsafe extern "system" fn pool_next(
-    _size: usize,
-    _status: u32,
-    base: usize,
-    _next: *const PoolNext,
-) -> usize {
-    base
-}
-
-/// The translator probe measured the trace block at `+0x2010000` inside the
-/// 114 MiB host block of the 0x283 pool (`0x21d02000000` -> `0x21d04010000`).
-/// This is the measured offset, not a 64 MiB assumption.
-const TRACE_BLOCK_OFFSET: usize = 0x201_0000;
-/// The title callback aligns its cursor with `add rcx,0xffff; and rcx,~0xffff`.
-const POOL_CURSOR_UNIT: usize = 0x1_0000;
-
-/// Invokes the title's registered mapping callback at every 64 KiB boundary of
-/// the live range. The callback itself writes the global and the cursor; we
-/// only supply the real pool sub-block base through the next handler.
-unsafe fn dispatch_pool_cursor(title_base: usize, callback: usize, context: usize, arg: usize) {
-    let pool = riptide_loader::hle::xmem::pool_283_base();
-    if pool == 0 {
-        eprintln!("POOL-CURSOR no 0x283 pool base; callback not dispatched");
-        return;
-    }
-    if arg == 0 || readable_len(arg, 0x10) < 0x10 {
-        eprintln!("POOL-CURSOR arg={arg:#x} is not readable; callback not dispatched");
-        return;
-    }
-    // SAFETY: checked readable above.
-    let (cursor, size) = unsafe {
-        (
-            std::ptr::read_volatile(arg as *const u64),
-            std::ptr::read_volatile((arg + 8) as *const u64),
-        )
-    };
-    let size = size as usize;
-    if size == 0 || size > 0x1000_0000 {
-        eprintln!("POOL-CURSOR arg={arg:#x} size={size:#x} is not a trace range");
-        return;
-    }
-    let block = pool + TRACE_BLOCK_OFFSET;
-    if block + size > pool + 0x8970_0000 {
-        eprintln!("POOL-CURSOR block={block:#x} size={size:#x} outside pool {pool:#x}+0x89700000");
-        return;
-    }
-    let next = PoolNext {
-        func: pool_next as *const () as usize,
-        arg: block,
-        pad: 0,
-        next: 0,
-    };
-    // SAFETY: the title registered this callback address; its signature is the
-    // one the register/filter pair uses.
-    let filter: unsafe extern "system" fn(usize, u32, usize, *const PoolNext) -> usize =
-        unsafe { std::mem::transmute(callback) };
-    eprintln!(
-        "POOL-CURSOR start pool={pool:#x} block={block:#x} offset={TRACE_BLOCK_OFFSET:#x} size={size:#x} arg={arg:#x} cursor={cursor:#x} context={context:#x} unit={POOL_CURSOR_UNIT:#x} callback={callback:#x}"
-    );
-    let mut count = 0usize;
-    for off in (0..size).step_by(POOL_CURSOR_UNIT) {
-        // The title's memory manager passes the commit size in rcx; the
-        // callback adds it to the live cursor. The absolute boundary is `off`
-        // (logged), but the callback argument is the 64 KiB unit.
-        // SAFETY: the range and pool block are live; the title callback is the
-        // registered one and writes its own global/cursor.
-        let ret = unsafe { filter(POOL_CURSOR_UNIT, 0x8000, arg, &next) };
-        count += 1;
-        // SAFETY: the arg is title stack memory and the global is title .data.
-        let (now, global) = unsafe {
-            (
-                std::ptr::read_volatile(arg as *const u64),
-                std::ptr::read_volatile((title_base + 0x75e6ff0) as *const u64),
-            )
-        };
-        eprintln!(
-            "POOL-CURSOR i={count} boundary={off:#x} chunk={POOL_CURSOR_UNIT:#x} block={block:#x} size={size:#x} context={context:#x} arg={arg:#x} status=0x8000 ret={ret:#x} cursor={now:#x} global={global:#x}"
-        );
-    }
-    eprintln!(
-        "POOL-CURSOR done count={count} cursor={cursor:#x} global={:#x}",
-        // SAFETY: the title image is mapped.
-        unsafe { std::ptr::read_volatile((title_base + 0x75e6ff0) as *const u64) }
-    );
-}
-
 /// Logs the first frames and registers at a title breakpoint. The title installs its
 /// own handler, so the unhandled-exception filter never sees these; a vectored handler
 /// runs first, records the context, and passes the exception on unchanged.
@@ -415,7 +319,6 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                 }
             }
             if index == 0
-                && std::env::var_os("RIPTIDE_POOL_DISPATCH").is_some_and(|value| value == "1")
                 && let Some(title_base) = riptide_loader::boot::main_base()
             {
                 // SAFETY: the context the system passes; the hook is the trace
@@ -429,7 +332,7 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                     )
                 };
                 if rdx == title_base + 0x56a2a60 {
-                    unsafe { dispatch_pool_cursor(title_base, rdx, rcx, r8) };
+                    riptide_loader::hle::xmem::map_pool_range(rdx, r8, rcx);
                 }
             }
             let address = restore_hook(index);
@@ -681,9 +584,7 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         modules.push((name.clone(), dll.base(), dll.info().size_of_image as usize));
     }
     riptide_loader::boot::set_modules(modules);
-    if std::env::var_os("RIPTIDE_HOOK_TRACE").is_some_and(|value| value == "1") {
-        install_title_hooks(main.base());
-    }
+    install_title_hooks(main.base());
     if std::env::var_os("RIPTIDE_TRACE_WATCH").is_some_and(|value| value == "1") {
         let base = main.base();
         std::thread::spawn(move || {
