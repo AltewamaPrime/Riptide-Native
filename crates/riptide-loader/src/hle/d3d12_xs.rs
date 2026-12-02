@@ -1627,10 +1627,16 @@ extern "system" fn create_compute_pipeline_state_x(
             Err(error) => eprintln!("SHADER-PROBE read failed path={path:?}: {error}"),
         }
     }
+    let probed = probe.is_some();
     if let Some(bytes) = &probe {
         cs = bytes;
     }
-    if let Err(console) = crate::hle::shader::pre_pass(cs) {
+    // The probe is an explicit one-shot override for the known hash, so it may
+    // carry the console name (the unchanged re-emission control). The normal
+    // path still denies console-only intrinsics.
+    if probed {
+        eprintln!("SHADER-PROBE pre-pass bypassed (control)");
+    } else if let Err(console) = crate::hle::shader::pre_pass(cs) {
         eprintln!(
             "SHADER-CONSOLE-ONLY intrinsic={:?} lowering={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
             console.intrinsic,

@@ -164,3 +164,32 @@ fallback is route (b): patch the original LLVM 3.7 module in place, preserving
 everything the host already accepts. That needs a real in-place edit (the two
 call sites need a byte-address multiply and extra extraction instructions), not
 a repoint; the reader already provides the call/value map.
+
+
+## Control: unchanged re-emission fails too
+
+The converter gained a `Keep` mode (`lower_with(.., TypedLoadLowering::Keep)`): the
+original module goes through the reader and the writer with **no lowering** ? the
+`xbox.TypedLoad.i32` declaration and both calls stay. The probe path bypasses the
+pre-pass for this explicit one-shot (logged as `SHADER-PROBE pre-pass bypassed
+(control)`); the normal path still denies console-only intrinsics.
+
+```text
+mode=Keep
+magic=42 43 C0 DE 21 0C   bytes=27864
+triple="dxil-ms-xb2" values=21 constants=93 metadata=48 named=7
+"main": blocks=275 insts=3218 calls=556 typed_loads=2
+dxc -dumpbin -> exit 0
+sha256=C5008DA57D1E8CDBCE9B980948A642E3032504315EA4282D0968F680DB85DCCE
+
+SHADER-PROBE lowered=27864 original=38248
+SHADER-PROBE pre-pass bypassed (control)
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6
+D3D12-PSO compute failed hr=0x80004005 -> E_FAIL
+48 PSO objects created
+```
+
+A validator-clean **unchanged** re-emission is rejected by the host. The writer's
+re-emission is therefore sufficient to fail, without the lowering. This is exactly
+what the control was for, and it is why route (b) ? patch the original bytes ? is
+the next step.

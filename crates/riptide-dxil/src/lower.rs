@@ -23,10 +23,24 @@ const HOST_RAW_LOAD: &str = "dx.op.rawBufferLoad.i32";
 const RAW_BUFFER_LOAD_I32: u32 = 139;
 const STRUCTURED_STRIDE: u32 = 48;
 
+/// Whether the console typed load is rewritten or kept verbatim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedLoadLowering {
+    /// Rewrite the two calls to the structured host load.
+    Lower,
+    /// Re-emit the module unchanged (the re-emission control).
+    Keep,
+}
+
 /// Re-emits `source` through the writer. The result is an LLVM 3.7 module with
 /// the source's triple and data layout.
 pub fn lower(source: &Module) -> Result<Vec<u8>, Error> {
+    lower_with(source, TypedLoadLowering::Lower)
+}
+
+pub fn lower_with(source: &Module, lowering: TypedLoadLowering) -> Result<Vec<u8>, Error> {
     let mut lowerer = Lowerer {
+        lower_typed_load: lowering == TypedLoadLowering::Lower,
         source,
         target: w::Module::default(),
         types: HashMap::new(),
@@ -49,6 +63,7 @@ struct Lowerer<'a> {
     values: HashMap<u32, w::V>,
     blocks: Vec<usize>,
     buffer_load: Option<w::V>,
+    lower_typed_load: bool,
 }
 
 impl Lowerer<'_> {
@@ -65,7 +80,7 @@ impl Lowerer<'_> {
             let mapped = match value.kind {
                 ValueKind::Function(index) => {
                     let function = &source.functions[index as usize];
-                    if function.name == CONSOLE_TYPED_LOAD {
+                    if self.lower_typed_load && function.name == CONSOLE_TYPED_LOAD {
                         // Lowered away below; keeping the declaration would
                         // leave the console-only name in the module.
                         continue;
@@ -197,6 +212,7 @@ impl Lowerer<'_> {
 
     fn instruction(&mut self, block: usize, inst: &Inst) -> Result<Option<w::V>, Error> {
         if let Op::Call { callee, args, .. } = &inst.op
+            && self.lower_typed_load
             && self.is_typed_load(callee.id)
         {
             let result = inst.ty.ok_or(Error::BadRecord)?;

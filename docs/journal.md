@@ -2026,3 +2026,15 @@ re-emission differs from the original in abbreviation, RPO/latch folding, merged
 constants, missing METADATA_ATTACHMENT and type interning order. Per the plan, switch
 to fallback (b): a minimal in-place patch of the original LLVM 3.7 module, which
 preserves everything the host already accepts. 48 PSOs, 0 draws.
+
+
+## 2026-12-02 - #77: the unchanged re-emission control fails; route (b) is mandatory
+
+Added TypedLoadLowering::{Lower,Keep} and a probe-only pre-pass bypass. The Keep mode
+re-emits the original module through the reader and writer with no lowering: 27,864
+bytes, dxc -dumpbin clean, 21 values, 93 constants, 275 blocks, 3218 instructions, 556
+calls, two typed-load sites. The host still returns E_FAIL 0x80004005 on call #48 with
+48 PSOs. The writer's re-emission is therefore sufficient to fail without the lowering;
+route (b) - patching the original 3.7 bytes - is mandatory. First patch: rename the
+single 4-parameter ResRet.i32 declaration to dx.op.bufferLoad.i32 (same signature) and
+set the two call constants to 68 and 0, leaving the function body untouched.

@@ -6,11 +6,11 @@
 
 use std::{env, process::ExitCode};
 
-use riptide_dxil::{Module, Op};
+use riptide_dxil::{Module, Op, TypedLoadLowering};
 
 fn main() -> ExitCode {
     let Some(path) = env::args().nth(1) else {
-        eprintln!("usage: lower <in.bitcode> [out.bitcode]");
+        eprintln!("usage: lower <in.bitcode> [out.bitcode] [keep]");
         return ExitCode::FAILURE;
     };
     let output = env::args().nth(2);
@@ -28,7 +28,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let lowered = match riptide_dxil::lower(&module) {
+    let lowering = match env::args().nth(3).as_deref() {
+        Some("keep") => TypedLoadLowering::Keep,
+        _ => TypedLoadLowering::Lower,
+    };
+    println!("mode={lowering:?}");
+    let lowered = match riptide_dxil::lower_with(&module, lowering) {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("lower {path}: {error}");

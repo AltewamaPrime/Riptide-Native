@@ -183,3 +183,15 @@ METADATA_ATTACHMENT and re-interned types. Switch to the documented fallback (b)
 the original 3.7 module in place. The patch is not a plain repoint: the structured call
 needs a byte-address multiply and field extraction, so it is the ~300-600-line in-place
 editor from the plan.
+
+
+### Control fails: re-emission proven, route (b) (2026-12-02)
+
+The unchanged re-emission (Keep mode, 27,864 bytes, dxc -dumpbin clean, sha256
+C5008DA5...) also returns E_FAIL 0x80004005 from the host. The writer's re-emission is
+sufficient to fail without any lowering, so route (b) is mandatory: patch the original
+3.7 module in place. The first patch is the minimal one: rename the single 4-parameter
+ResRet.i32 declaration to dx.op.bufferLoad.i32 (same signature) and set the two call
+constants to opcode 68 and offset 0, leaving every function-body byte untouched. If the
+validator accepts it, the host probe follows; otherwise the structured insertion
+editor is next.
