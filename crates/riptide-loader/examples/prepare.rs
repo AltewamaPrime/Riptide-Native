@@ -8,6 +8,14 @@
 use riptide_loader::prepare;
 use riptide_pe::{ImageInfo, layout::dll_flags};
 
+/// Agility SDK opt-in, exported only when `RIPTIDE_AGILITY_SDK` builds the
+/// examples (`build.rs`). Defined here too so every example links.
+#[unsafe(no_mangle)]
+pub static D3D12SDKVersion: u32 = 611;
+static SDK_PATH: [u8; 9] = *b".\\D3D12\\\0";
+#[unsafe(no_mangle)]
+pub static D3D12SDKPath: &u8 = &SDK_PATH[0];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("usage: prepare <exe>")?;
     let original = std::fs::read(&path)?;

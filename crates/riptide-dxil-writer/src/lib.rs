@@ -489,9 +489,26 @@ impl Module {
         let ptr = self.ptr(ty);
         self.push(block, ptr, Op::Alloca(ty, size))
     }
-    /// `getelementptr` over `source`, the pointee type of `base`.
+    /// `getelementptr` over `source`, the pointee type of `base`. The result
+    /// points at the type reached by walking the indices (the first indexes the
+    /// pointer itself), not at `source`.
     pub fn gep(&mut self, block: usize, source: Ty, base: V, indices: Vec<V>) -> V {
-        let ty = self.ptr(source);
+        let mut current = source;
+        for (position, &index) in indices.iter().enumerate() {
+            if position == 0 {
+                continue;
+            }
+            current = match &self.types[current.0 as usize] {
+                TypeDef::Array(_, element) | TypeDef::Vector(_, element) => *element,
+                TypeDef::Struct(_, fields) => {
+                    let field = self.int_value(index).unwrap_or(0).max(0) as usize;
+                    fields.get(field).copied().unwrap_or(current)
+                }
+                TypeDef::Ptr(element, _) => *element,
+                _ => current,
+            };
+        }
+        let ty = self.ptr(current);
         self.push(block, ty, Op::Gep(source, base, indices))
     }
     /// The address of element `index` of the array `ptr` points to.

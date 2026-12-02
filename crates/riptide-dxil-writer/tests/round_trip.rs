@@ -97,6 +97,36 @@ fn insertvalue_writes_relative_operands_and_literal_indices() {
 }
 
 #[test]
+fn gep_types_the_indexed_element_not_the_source() {
+    let mut module = new_module();
+    let i32_ty = module.int(32);
+    let array = module.array(2, i32_ty);
+    let element_ptr = module.ptr(i32_ty);
+    let global = module.global("g", array, 0);
+    let zero = module.i32(0);
+    let one = module.i32(1);
+    let entry = module.new_block();
+    let element = module.gep(entry, array, global, vec![zero, one]);
+    assert_eq!(module.type_of(element), element_ptr);
+    let value = module.load(entry, element);
+    assert_eq!(module.type_of(value), i32_ty);
+    module.terminate(entry, Term::Ret);
+
+    let bytes = module.write(Target::host());
+    let decoded = ReadModule::parse(&bytes).expect("reader parses the full module");
+    let body = decoded.functions[0].body.as_ref().expect("main body");
+    let load = body
+        .insts
+        .iter()
+        .find(|inst| matches!(inst.op, Op::Load { .. }))
+        .expect("load");
+    assert_eq!(
+        decoded.types.get(load.ty.expect("load type")),
+        Some(&riptide_dxil::TypeDef::Integer(32))
+    );
+}
+
+#[test]
 fn switch_alloca_and_gep_round_trip_through_the_reader() {
     let mut module = new_module();
     let i32_ty = module.int(32);

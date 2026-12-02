@@ -1992,3 +1992,37 @@ questions: the SRV class is StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES
 so bufferLoad.f32 may be the wrong op, operand 65 is not a byte offset, and a control
 re-emit of an already-accepted shader would separate a writer problem from the
 lowering. Pre-pass deny unchanged.
+
+
+## 2026-12-02 - #77: offline validator finds a GEP typing bug; host still E_FAIL
+
+dxc.exe -dumpbin runs the DXIL validator on a bitcode module and reported "Explicit
+load/store type does not match pointee type of pointer operand" for the lowered blob.
+The writer's gep typed the result as pointer-to-source, but LLVM's GEP result is the
+type reached by walking the indices, so loads/stores through a two-index GEP over
+[2 x i32] carried [2 x i32] as their explicit type. Fixed the writer's gep (walk
+arrays/vectors/structs/pointers) and the reader's GEP result type, with a round-trip
+test. The 28,104-byte module now passes the offline validator, but the host still
+returns E_FAIL (0x80004005) on call #48. The D3D12 debug layer cannot be enabled here:
+D3D12GetDebugInterface returns 0x887A002D (SDK_COMPONENT_MISSING), installing Graphics
+Tools needs elevation, and the Agility 1.611 opt-in (exports verified in the PE, core
+and layer deployed) is ignored by this OS (SYSTEM32 D3D12Core loads). Metadata
+comparison with the original is identical for !dx.resources and !dx.entryPoints; only
+unreferenced TBAA nodes are not copied. Next: rawBufferLoad for the StructuredBuffer
+SRV, or a debug-layer-capable machine.
+
+
+## 2026-12-02 - #77: structured lowering is validator-clean but the host still E_FAILs
+
+Lowered the two xbox.TypedLoad.i32 calls to the structured path: the SRV is a
+StructuredBuffer of stride 48, so each call becomes dx.op.rawBufferLoad.i32 (139, the
+module's existing declaration) at byte address index*48 with mask 3 and alignment 4;
+the four 16-bit fields are extracted from two dwords (lshr/and 0xFFFF) and rebuilt into
+ResRet.i32 with insertvalue, status at [4]. dxc -dumpbin accepts the 28,024-byte module
+(exit 0), but CreateComputePipelineState still returns E_FAIL 0x80004005 on call #48.
+Both reasoned lowerings (bufferLoad.f32+scale and rawBufferLoad+extraction) are
+validator-clean and rejected, so the load op is unlikely to be the cause; the
+re-emission differs from the original in abbreviation, RPO/latch folding, merged
+constants, missing METADATA_ATTACHMENT and type interning order. Per the plan, switch
+to fallback (b): a minimal in-place patch of the original LLVM 3.7 module, which
+preserves everything the host already accepts. 48 PSOs, 0 draws.

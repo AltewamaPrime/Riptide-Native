@@ -16,9 +16,12 @@ use crate::metadata::MdDef;
 use crate::module::{Module, ValueKind};
 use crate::types::{TyId, TypeDef};
 
-/// The console typed load and the host opcode it becomes.
+/// The console typed load, the structured load it becomes, and the SRV's
+/// element stride from `!dx.resources` (`!{i32 1, i32 48}`).
 const CONSOLE_TYPED_LOAD: &str = "xbox.TypedLoad.i32";
-const BUFFER_LOAD_F32: u32 = 68;
+const HOST_RAW_LOAD: &str = "dx.op.rawBufferLoad.i32";
+const RAW_BUFFER_LOAD_I32: u32 = 139;
+const STRUCTURED_STRIDE: u32 = 48;
 
 /// Re-emits `source` through the writer. The result is an LLVM 3.7 module with
 /// the source's triple and data layout.
@@ -359,11 +362,11 @@ impl Lowerer<'_> {
         )
     }
 
-    /// `xbox.TypedLoad.i32(format)` on a UNORM buffer is a normalized float
-    /// load whose integer fields the shader reads raw. Load with
-    /// `dx.op.bufferLoad.f32` (the resource format converts), scale each
-    /// channel back by the format's maximum and truncate, then rebuild a
-    /// `ResRet.i32` so the console result's type and uses stay unchanged.
+    /// `xbox.TypedLoad.i32` reads a structured element by index. The SRV is a
+    /// `StructuredBuffer` of stride 48, so the host load is
+    /// `dx.op.rawBufferLoad.i32` at byte address `index * 48`: two dwords with
+    /// mask 3. The console format's 16-bit fields are extracted from those
+    /// dwords and rebuilt into a `ResRet.i32` (status at `[4]`).
     fn typed_load(&mut self, block: usize, args: &[ValueRef], result: TyId) -> Result<w::V, Error> {
         if args.len() != 4 {
             return Err(Error::Unsupported(
@@ -373,47 +376,70 @@ impl Lowerer<'_> {
         let handle = self.value(&args[1])?;
         let index = self.value(&args[2])?;
         let i32_ty = self.target.int(32);
-        let f32_ty = self.target.float();
+        let i8_ty = self.target.int(8);
+        let res_ret_i32 = self.ty(result)?;
         let callee = match self.buffer_load {
             Some(callee) => callee,
             None => {
-                let fields = [f32_ty, f32_ty, f32_ty, f32_ty, i32_ty];
-                let res_ret = self
-                    .target
-                    .named_struct("dx.types.ResRet.f32", fields.to_vec());
-                let handle_ty = self.target.type_of(handle);
-                let ty = self
-                    .target
-                    .func_ty(res_ret, vec![i32_ty, handle_ty, i32_ty, i32_ty]);
-                self.target.ptr(ty);
-                let callee = self.target.function(
-                    "dx.op.bufferLoad.f32",
-                    ty,
-                    Some(w::Attr::ReadOnly),
-                    false,
-                );
+                // The console module already declares dx.op.rawBufferLoad.i32;
+                // reuse it so the type and attributes stay as DXC wrote them.
+                let callee = match self.existing(HOST_RAW_LOAD) {
+                    Some(callee) => callee,
+                    None => {
+                        let handle_ty = self.target.type_of(handle);
+                        let ty = self.target.func_ty(
+                            res_ret_i32,
+                            vec![i32_ty, handle_ty, i32_ty, i32_ty, i8_ty, i32_ty],
+                        );
+                        self.target.ptr(ty);
+                        self.target
+                            .function(HOST_RAW_LOAD, ty, Some(w::Attr::ReadOnly), false)
+                    }
+                };
                 self.buffer_load = Some(callee);
                 callee
             }
         };
-        let opcode = self.target.i32(BUFFER_LOAD_F32);
-        let offset = self.target.i32(0);
-        let loaded = self
-            .target
-            .call(block, callee, vec![opcode, handle, index, offset]);
-        let res_ret_i32 = self.ty(result)?;
-        let max = self.target.f32(65535.0f32.to_bits());
+        let opcode = self.target.i32(RAW_BUFFER_LOAD_I32);
+        let stride = self.target.i32(STRUCTURED_STRIDE);
+        let address = self.target.bin(block, w::Bin::Mul, index, stride);
+        let element_offset = self.target.i32(0);
+        let mask = self.target.i8(3);
+        let alignment = self.target.i32(4);
+        let loaded = self.target.call(
+            block,
+            callee,
+            vec![opcode, handle, address, element_offset, mask, alignment],
+        );
         let mut aggregate = self.target.undef(res_ret_i32);
-        for channel in 0..4 {
-            let float = self.target.extract(block, loaded, channel);
-            let scaled = self.target.bin(block, w::Bin::Mul, float, max);
-            let field = self.target.cast(block, w::Cast::FpToUi, scaled, i32_ty);
+        for channel in 0..4u32 {
+            let word = self.target.extract(block, loaded, channel / 2);
+            let shift = self.target.i32(16 * (channel % 2));
+            let shifted = self.target.bin(block, w::Bin::LShr, word, shift);
+            let field_mask = self.target.i32(0xFFFF);
+            let field = self.target.bin(block, w::Bin::And, shifted, field_mask);
             aggregate = self
                 .target
                 .insert_value(block, aggregate, field, vec![channel]);
         }
         let status = self.target.extract(block, loaded, 4);
         Ok(self.target.insert_value(block, aggregate, status, vec![4]))
+    }
+
+    /// The source function named `name`, if the module declares it.
+    fn existing(&self, name: &str) -> Option<w::V> {
+        self.source
+            .values
+            .iter()
+            .enumerate()
+            .find_map(|(id, value)| match value.kind {
+                ValueKind::Function(index)
+                    if self.source.functions[index as usize].name == name =>
+                {
+                    self.values.get(&(id as u32)).copied()
+                }
+                _ => None,
+            })
     }
 
     fn ty(&mut self, id: TyId) -> Result<w::Ty, Error> {
@@ -600,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn lowers_the_console_typed_load_to_buffer_load_f32() {
+    fn lowers_the_console_typed_load_to_raw_buffer_load() {
         let mut module = w::Module::default();
         let i32_ty = module.int(32);
         let handle = module.named_struct("dx.types.Handle", vec![i32_ty]);
@@ -638,22 +664,21 @@ mod tests {
         assert!(
             read.functions
                 .iter()
-                .any(|function| function.name == "dx.op.bufferLoad.f32")
+                .any(|function| function.name == "dx.op.rawBufferLoad.i32"),
+            "the structured load declaration must exist"
         );
         let body = read.functions[0].body.as_ref().expect("main body");
-        let mut calls = 0;
-        let mut fptoui = 0;
-        let mut inserts = 0;
+        let (mut calls, mut extracts, mut inserts) = (0, 0, 0);
         for inst in &body.insts {
             match &inst.op {
                 Op::Call { .. } => calls += 1,
-                Op::Cast { op: 3, .. } => fptoui += 1,
+                Op::Extract { .. } => extracts += 1,
                 Op::InsertValue { .. } => inserts += 1,
                 _ => {}
             }
         }
-        assert_eq!(calls, 1, "one bufferLoad.f32 call");
-        assert_eq!(fptoui, 4, "four channels scaled back to integers");
-        assert_eq!(inserts, 5, "four channels and the status");
+        assert_eq!(calls, 1, "one rawBufferLoad.i32 call");
+        assert_eq!(extracts, 5, "two words and a status from each load");
+        assert_eq!(inserts, 5, "four fields and the status");
     }
 }

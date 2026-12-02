@@ -18,6 +18,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::{Context, Result, bail};
 use riptide_loader::boot::BootResolver;
 use riptide_loader::{UnimplementedPolicy, prepare, win};
+
+/// Agility SDK opt-in. The D3D12 loader reads these two exports at process
+/// start; `build.rs` only exports them when `RIPTIDE_AGILITY_SDK` is set.
+/// `D3D12SDKPath` is relative to this executable and points at the locally
+/// deployed `D3D12\D3D12Core.dll`.
+#[unsafe(no_mangle)]
+pub static D3D12SDKVersion: u32 = 611;
+static SDK_PATH: [u8; 9] = *b".\\D3D12\\\0";
+#[unsafe(no_mangle)]
+pub static D3D12SDKPath: &u8 = &SDK_PATH[0];
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
     EXCEPTION_POINTERS, EXCEPTION_RECORD, RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,

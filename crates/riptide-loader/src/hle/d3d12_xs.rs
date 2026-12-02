@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
+};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
 };
@@ -662,6 +664,151 @@ fn real_device_enabled() -> bool {
             .and_then(|value| value.to_str().map(str::to_owned))
             .is_some_and(|value| value == "1")
     })
+}
+
+fn debug_layer_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("RIPTIDE_D3D12_DEBUG")
+            .and_then(|value| value.to_str().map(str::to_owned))
+            .is_some_and(|value| value == "1")
+    })
+}
+
+const IID_ID3D12_DEBUG: Guid = Guid {
+    data1: 0x3444_88b7,
+    data2: 0x6846,
+    data3: 0x474b,
+    data4: [0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0],
+};
+const IID_ID3D12_INFO_QUEUE: Guid = Guid {
+    data1: 0x0742_a90b,
+    data2: 0xc387,
+    data3: 0x483f,
+    data4: [0xb9, 0x46, 0x30, 0xa7, 0xe4, 0xe6, 0x14, 0x58],
+};
+
+/// `D3D12_MESSAGE` from `d3d12sdklayers.h`.
+#[repr(C)]
+struct D3D12Message {
+    category: u32,
+    severity: u32,
+    id: i32,
+    description: *const u8,
+    description_len: usize,
+}
+
+/// Enables the D3D12 debug layer before the device exists. Its absence (the
+/// optional Graphics Tools feature) is reported, not fatal: the run continues
+/// without validation messages.
+fn enable_debug_layer() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let name: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated wide name.
+        let module = unsafe { LoadLibraryW(name.as_ptr()) };
+        if module.is_null() {
+            eprintln!("D3D12-DEBUG d3d12.dll did not load");
+            return;
+        }
+        // SAFETY: a NUL-terminated export name.
+        let Some(get_debug) =
+            (unsafe { GetProcAddress(module, c"D3D12GetDebugInterface".as_ptr().cast()) })
+        else {
+            eprintln!("D3D12-DEBUG D3D12GetDebugInterface missing");
+            return;
+        };
+        // SAFETY: the export has the documented D3D12GetDebugInterface signature.
+        let get_debug: unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32 =
+            unsafe { std::mem::transmute(get_debug) };
+        let mut debug: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe { get_debug(&IID_ID3D12_DEBUG, &mut debug) };
+        if hr < 0 || debug.is_null() {
+            eprintln!("D3D12-DEBUG unavailable hr={:#x}", hr as u32);
+            return;
+        }
+        // SAFETY: ID3D12Debug::EnableDebugLayer is slot 3.
+        let enable = unsafe { host_method::<unsafe extern "system" fn(*mut c_void)>(debug, 3) };
+        unsafe { enable(debug) };
+        unsafe { host_release(debug) };
+        eprintln!("D3D12-DEBUG layer enabled");
+    });
+}
+
+fn info_queue(device: *mut c_void) -> Option<*mut c_void> {
+    if device.is_null() {
+        return None;
+    }
+    // SAFETY: IUnknown::QueryInterface is slot 0.
+    let query = unsafe {
+        host_method::<unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32>(
+            device, 0,
+        )
+    };
+    let mut queue: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe { query(device, &IID_ID3D12_INFO_QUEUE, &mut queue) };
+    (hr >= 0 && !queue.is_null()).then_some(queue)
+}
+
+/// `ID3D12InfoQueue::GetNumStoredMessages` (vtable slot 8).
+fn info_queue_count(device: *mut c_void) -> u64 {
+    let Some(queue) = info_queue(device) else {
+        return 0;
+    };
+    // SAFETY: slot 8 is GetNumStoredMessages.
+    let count =
+        unsafe { host_method::<unsafe extern "system" fn(*mut c_void) -> u64>(queue, 8)(queue) };
+    unsafe { host_release(queue) };
+    count
+}
+
+/// Prints the messages the debug layer stored since `from`. `GetMessage` is
+/// vtable slot 5; a null message returns the byte length.
+fn dump_info_queue(device: *mut c_void, from: u64) {
+    let Some(queue) = info_queue(device) else {
+        eprintln!("D3D12-INFOQUEUE unavailable (debug layer not active)");
+        return;
+    };
+    // SAFETY: slots 8 (count) and 5 (GetMessage) of ID3D12InfoQueue.
+    let count =
+        unsafe { host_method::<unsafe extern "system" fn(*mut c_void) -> u64>(queue, 8)(queue) };
+    let get = unsafe {
+        host_method::<
+            unsafe extern "system" fn(*mut c_void, u64, *mut D3D12Message, *mut usize) -> i32,
+        >(queue, 5)
+    };
+    eprintln!("D3D12-INFOQUEUE messages={count} from={from}");
+    for index in from..count {
+        let mut len = 0usize;
+        let hr = unsafe { get(queue, index, std::ptr::null_mut(), &mut len) };
+        if hr < 0 || len == 0 {
+            continue;
+        }
+        let mut buffer = vec![0u8; len];
+        let message = buffer.as_mut_ptr() as *mut D3D12Message;
+        if unsafe { get(queue, index, message, &mut len) } < 0 {
+            continue;
+        }
+        // SAFETY: GetMessage filled the fixed header and points into the buffer.
+        let message = unsafe { &*message };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(message.description, message.description_len) };
+        let text = String::from_utf8_lossy(bytes);
+        let severity = match message.severity {
+            0 => "CORRUPTION",
+            1 => "ERROR",
+            2 => "WARNING",
+            3 => "INFO",
+            _ => "MESSAGE",
+        };
+        eprintln!(
+            "D3D12-INFOQUEUE severity={severity} id={} category={} {}",
+            message.id,
+            message.category,
+            text.trim_end_matches('\0')
+        );
+    }
+    unsafe { host_release(queue) };
 }
 
 // ---- the console device table ---------------------------------------------
@@ -1388,9 +1535,18 @@ impl PipelineDevice for HostPipelineDevice {
             )
         };
         let mut object = std::ptr::null_mut();
+        let debug = debug_layer_enabled();
+        let first_message = if debug {
+            info_queue_count(self.host)
+        } else {
+            0
+        };
         // SAFETY: the host device is live and the description maps one-to-one.
         let hr = unsafe { call(self.host, &host_desc, self.iid, &mut object) };
         if hr < 0 {
+            if debug {
+                dump_info_queue(self.host, first_message);
+            }
             Err(PipelineCreateError(hr))
         } else {
             Ok(object)
@@ -6151,6 +6307,9 @@ fn create_device_with(
         eprintln!("D3D12-DEVICE mode=real d3d12.dll or D3D12CreateDevice missing");
         return E_FAIL;
     };
+    if debug_layer_enabled() {
+        enable_debug_layer();
+    }
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host picks the adapter; the out pointer is ours.
     let hr = unsafe {
@@ -6176,6 +6335,18 @@ fn create_device_with(
     let pointer = Box::into_raw(object);
     // SAFETY: checked non-null.
     unsafe { out.write(pointer as *mut c_void) };
+    let core_name: Vec<u16> = "D3D12Core.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated wide module name.
+    let core = unsafe { GetModuleHandleW(core_name.as_ptr()) };
+    if core.is_null() {
+        eprintln!("D3D12-DEVICE core=missing");
+    } else {
+        let mut path = [0u16; 512];
+        // SAFETY: the module handle is live and the buffer is writable.
+        let len = unsafe { GetModuleFileNameW(core, path.as_mut_ptr(), path.len() as u32) };
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        eprintln!("D3D12-DEVICE core={path}");
+    }
     eprintln!("D3D12-DEVICE mode=real host={host:p} feature=12_0");
     S_OK
 }
