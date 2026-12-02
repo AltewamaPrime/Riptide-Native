@@ -11,6 +11,9 @@ on:
   push:
     branches: [master]
     tags: ["*"]
+  schedule:
+    # Self-heal: if a push-triggered run failed, the next night's run catches up.
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 concurrency:
