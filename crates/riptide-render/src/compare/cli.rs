@@ -10,10 +10,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs};
 
-use super::{Image, compare, diff_image, write_png};
+use super::{Comparison, Image, compare, diff_image, write_png};
 
 const USAGE: &str = "usage: frame_compare <a.raw> <b.raw> --width W --height H --pitch P \
-                     [--pitch-b P2] [--threshold-db T]";
+                     [--pitch-b P2] [--threshold-db T] [--diff OUT.png] \
+                     [--json OUT.json] [--id ID]";
 
 /// Run the `frame_compare` CLI with the supplied arguments, writing the
 /// one-line summary to `out` and any error message to `err`.
@@ -69,10 +70,20 @@ where
     let (mut width, mut height, mut pitch, mut pitch_b) = (None, None, None, None);
     let mut threshold_db: Option<f64> = None;
     let mut diff_path: Option<PathBuf> = None;
+    let mut json_path: Option<PathBuf> = None;
+    let mut id: Option<String> = None;
     while let Some(flag) = iter.next() {
         let value = iter.next().ok_or(USAGE)?;
         if flag == "--diff" && diff_path.is_none() {
             diff_path = Some(PathBuf::from(value));
+            continue;
+        }
+        if flag == "--json" && json_path.is_none() {
+            json_path = Some(PathBuf::from(value));
+            continue;
+        }
+        if flag == "--id" && id.is_none() {
+            id = Some(value.to_str().ok_or(USAGE)?.to_owned());
             continue;
         }
         let value = value.to_str().ok_or(USAGE)?;
@@ -128,6 +139,17 @@ where
     } else {
         1
     };
+    if let Some(path) = json_path {
+        write_json(
+            &path,
+            width,
+            height,
+            &result,
+            threshold_db,
+            id.as_deref(),
+            code == 0,
+        )?;
+    }
     if code == 1
         && let Some(path) = diff_path
     {
@@ -140,6 +162,64 @@ where
         write_png(&image, file).map_err(|e| e.to_string())?;
     }
     Ok(code)
+}
+
+fn write_json(
+    path: &Path,
+    width: usize,
+    height: usize,
+    result: &Comparison,
+    threshold_db: Option<f64>,
+    id: Option<&str>,
+    pass: bool,
+) -> Result<(), CliError> {
+    let bbox = match result.diff_bbox {
+        Some((x0, y0, x1, y1)) => format!("[{x0},{y0},{x1},{y1}]"),
+        None => "null".to_owned(),
+    };
+    let psnr = if result.psnr_db.is_finite() {
+        format!("{:.6}", result.psnr_db)
+    } else {
+        "null".to_owned()
+    };
+    let threshold = threshold_db
+        .map(|value| format!("{value:.6}"))
+        .unwrap_or_else(|| "null".to_owned());
+    let id_field = id
+        .map(|value| format!("\"id\":{},", json_string(value)))
+        .unwrap_or_default();
+    let json = format!(
+        "{{{id_field}\"width\":{width},\"height\":{height},\"exact\":{},\"psnr_db\":{psnr},\
+         \"differing_pixels\":{},\"bbox\":{bbox},\"threshold_db\":{threshold},\"pass\":{pass}}}\n",
+        result.exact, result.differing_pixels,
+    );
+    let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut writer = std::io::BufWriter::new(file);
+    writer
+        .write_all(json.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    writer
+        .flush()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(())
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch < ' ' => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, CliError> {

@@ -1,0 +1,157 @@
+"""Self-tests for tools/capture-report.py. Run with python3 tools/capture-report.test.py."""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+_MODULE_PATH = os.path.join(_TOOLS_DIR, "capture-report.py")
+_spec = importlib.util.spec_from_file_location("capture_report", _MODULE_PATH)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+
+def _tmpdir():
+    base = os.environ.get("TMPDIR")
+    if not base:
+        repo_root = os.path.dirname(_TOOLS_DIR)
+        base = os.path.join(repo_root, "target")
+        os.makedirs(base, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=base)
+
+
+def _entry(ident):
+    return {"id": ident, "title": ident, "owner": "tester", "status": "open",
+            "expected": f"{ident}-ref.png", "actual": f"{ident}-actual.png"}
+
+
+def _payload(ident="a", exact=False, passed=True, differing=0):
+    return {
+        "id": ident,
+        "width": 1,
+        "height": 1,
+        "exact": exact,
+        "psnr_db": None if exact else 40.0,
+        "differing_pixels": differing,
+        "bbox": None if exact else [0, 0, 1, 1],
+        "threshold_db": None if exact else 30.0,
+        "pass": passed,
+    }
+
+
+def _write(directory, name, payload):
+    path = os.path.join(directory, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    return path
+
+
+class SummaryTest(unittest.TestCase):
+    def test_empty_directory_reports_every_pair_missing(self):
+        with _tmpdir() as root:
+            summary, missing, errors = _mod.build_report(
+                [_entry("a"), _entry("b")], root
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual(summary["compared"], 0)
+        self.assertEqual(summary["missing"], 2)
+        self.assertEqual(missing, ["a", "b"])
+        self.assertIn("missing: 2", _mod.format_summary(summary))
+
+    def test_exact_within_over_and_missing(self):
+        with _tmpdir() as root:
+            _write(root, "a.compare.json", _payload("a", exact=True))
+            _write(root, "b.compare.json", _payload("b", exact=False, passed=True))
+            _write(root, "c.compare.json", _payload("c", exact=False, passed=False))
+            summary, missing, errors = _mod.build_report(
+                [_entry("a"), _entry("b"), _entry("c"), _entry("d")], root
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            (summary["compared"], summary["exact"], summary["within"],
+             summary["over"], summary["missing"]),
+            (3, 1, 1, 1, 1),
+        )
+        self.assertEqual(missing, ["d"])
+
+    def test_filename_is_the_fallback_id(self):
+        with _tmpdir() as root:
+            payload = _payload("ignored")
+            payload.pop("id")
+            _write(root, "a.compare.json", payload)
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertEqual(errors, [])
+        self.assertEqual(summary["compared"], 1)
+        self.assertEqual(missing, [])
+
+
+class ErrorTest(unittest.TestCase):
+    def test_malformed_json_is_named(self):
+        with _tmpdir() as root:
+            with open(os.path.join(root, "a.compare.json"), "w", encoding="utf-8") as fh:
+                fh.write("{")
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("malformed JSON" in error for error in errors))
+        self.assertEqual(summary["compared"], 0)
+        self.assertEqual(missing, ["a"])
+
+    def test_unknown_id_is_named(self):
+        with _tmpdir() as root:
+            _write(root, "z.compare.json", _payload("z"))
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("not in the regression list" in error for error in errors))
+        self.assertEqual(summary["compared"], 0)
+        self.assertEqual(missing, ["a"])
+
+    def test_duplicate_id_is_named(self):
+        with _tmpdir() as root:
+            _write(root, "a.compare.json", _payload("a"))
+            _write(root, "a-again.compare.json", _payload("a"))
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("duplicate report id" in error for error in errors))
+        self.assertEqual(summary["compared"], 1)
+        self.assertEqual(missing, [])
+
+    def test_exact_with_false_pass_is_rejected(self):
+        with _tmpdir() as root:
+            _write(root, "a.compare.json", _payload("a", exact=True, passed=False))
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("exact=true requires pass=true" in error for error in errors))
+        self.assertEqual(summary["compared"], 0)
+        self.assertEqual(missing, ["a"])
+
+    def test_non_object_report_is_named(self):
+        with _tmpdir() as root:
+            _write(root, "a.compare.json", [])
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("expected a JSON object" in error for error in errors))
+        self.assertEqual(summary["compared"], 0)
+        self.assertEqual(missing, ["a"])
+
+    def test_invalid_shape_is_named(self):
+        with _tmpdir() as root:
+            payload = _payload("a")
+            payload["width"] = 0
+            payload["bbox"] = [1, 2]
+            _write(root, "a.compare.json", payload)
+            summary, missing, errors = _mod.build_report([_entry("a")], root)
+        self.assertTrue(any("width must be a positive integer" in error for error in errors))
+        self.assertTrue(any("bbox must be null or four integers" in error for error in errors))
+        self.assertEqual(summary["compared"], 0)
+
+
+class ListTest(unittest.TestCase):
+    def test_invalid_list_is_named(self):
+        with _tmpdir() as root:
+            path = os.path.join(root, "bad.toml")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("[[regression]]\nid = \"a\"\n")
+            with self.assertRaises(ValueError) as caught:
+                _mod.load_regressions(path)
+        self.assertIn("missing required field", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

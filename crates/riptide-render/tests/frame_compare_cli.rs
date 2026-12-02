@@ -12,6 +12,7 @@ fn raw_frames_report_one_line_and_use_the_requested_exit_codes() {
     let a = dir.join("a.raw");
     let b = dir.join("b.raw");
     let diff = dir.join("diff.png");
+    let json = dir.join("compare.json");
     fs::write(&a, [0, 0, 0, 0, 100, 0, 0, 0, 0]).unwrap();
     fs::write(&b, [0, 0, 0, 0, 200, 210, 0, 0, 0, 0]).unwrap();
 
@@ -51,6 +52,25 @@ fn raw_frames_report_one_line_and_use_the_requested_exit_codes() {
     );
     assert!(!diff.exists(), "an exact match must not create a diff file");
 
+    let (code, stdout, stderr) = run(&[
+        options.as_slice(),
+        &["--json", json.to_str().unwrap(), "--id", "shadow"],
+    ]
+    .concat());
+    assert_summary(
+        (code, stdout, stderr),
+        0,
+        &format!(
+            "exact=true hash_a={hash} hash_b={hash} psnr_db=inf differing_pixels=0 diff_bbox=none\n"
+        ),
+    );
+    assert_eq!(
+        fs::read_to_string(&json).unwrap(),
+        "{\"id\":\"shadow\",\"width\":1,\"height\":2,\"exact\":true,\
+         \"psnr_db\":null,\"differing_pixels\":0,\"bbox\":null,\
+         \"threshold_db\":null,\"pass\":true}\n"
+    );
+
     fs::write(&b, [255, 255, 255, 255, 200, 210, 255, 255, 255, 255]).unwrap();
     let hash_b = blake3::hash(&[255; 8]);
     let summary = format!(
@@ -73,6 +93,40 @@ fn raw_frames_report_one_line_and_use_the_requested_exit_codes() {
         1,
         &summary,
     );
+
+    let (code, stdout, stderr) = run(&[
+        options.as_slice(),
+        &["--json", json.to_str().unwrap(), "--id", "shadow"],
+    ]
+    .concat());
+    assert_summary((code, stdout, stderr), 1, &summary);
+    assert_eq!(
+        fs::read_to_string(&json).unwrap(),
+        "{\"id\":\"shadow\",\"width\":1,\"height\":2,\"exact\":false,\
+         \"psnr_db\":0.000000,\"differing_pixels\":2,\"bbox\":[0,0,1,2],\
+         \"threshold_db\":null,\"pass\":false}\n"
+    );
+
+    let (code, stdout, stderr) = run(&[
+        options.as_slice(),
+        &[
+            "--json",
+            json.to_str().unwrap(),
+            "--id",
+            "shadow\"x",
+            "--threshold-db",
+            "0.01",
+        ],
+    ]
+    .concat());
+    assert_summary((code, stdout, stderr), 1, &summary);
+    assert_eq!(
+        fs::read_to_string(&json).unwrap(),
+        "{\"id\":\"shadow\\\"x\",\"width\":1,\"height\":2,\"exact\":false,\
+         \"psnr_db\":0.000000,\"differing_pixels\":2,\"bbox\":[0,0,1,2],\
+         \"threshold_db\":0.010000,\"pass\":false}\n"
+    );
+
     assert_error(run(&[]), "usage: frame_compare");
     assert_error(
         run(&[options.as_slice(), &["--threshold-db", "NaN"]].concat()),

@@ -14,6 +14,8 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 validate = _mod.validate
 summarise = _mod.summarise
+build_plan = _mod.build_plan
+format_plan = _mod.format_plan
 
 
 def _tmpdir():
@@ -291,6 +293,31 @@ class CapturesRootTest(unittest.TestCase):
             # Only one error (the absolute-path error on expected), not two.
             self.assertEqual(len(errors), 1)
             self.assertIn("absolute path", errors[0])
+
+
+class PlanTest(unittest.TestCase):
+    def test_empty_plan(self):
+        self.assertEqual(build_plan([]), [])
+        self.assertEqual(format_plan([]), "pairs: 0")
+
+    def test_plan_preserves_list_order_and_fields(self):
+        first = {**_good(), "id": "first"}
+        second = {**_good(), "id": "second", "expected": "ref/second.png", "actual": "run/second.png"}
+        plan = build_plan([first, second])
+        self.assertEqual([item["id"] for item in plan], ["first", "second"])
+        self.assertEqual(plan[0]["expected"], first["expected"])
+        self.assertEqual(plan[1]["actual"], second["actual"])
+        self.assertTrue(all(item["resolution"] == "1440p" for item in plan))
+
+    def test_plan_resolution_override(self):
+        self.assertEqual(build_plan([_good()], "1080p")[0]["resolution"], "1080p")
+
+    def test_plan_text_is_stable(self):
+        text = format_plan(build_plan([_good()]))
+        self.assertIn("pairs: 1", text)
+        self.assertIn("shadow-acne: resolution=1440p", text)
+        self.assertIn("expected=ref/shadow-acne-ref.png", text)
+        self.assertIn("actual=run/shadow-acne-actual.png", text)
 
 
 class SummariseTest(unittest.TestCase):

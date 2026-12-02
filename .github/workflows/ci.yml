@@ -62,6 +62,9 @@ jobs:
       - name: Self-test visual-regression checker
         run: python3 tools/visual-regressions.test.py
 
+      - name: Self-test capture report
+        run: python3 tools/capture-report.test.py
+
       - name: Check the visual-regression list
         run: python3 tools/visual-regressions.py
 
