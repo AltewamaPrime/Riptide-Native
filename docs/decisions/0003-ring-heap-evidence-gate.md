@@ -54,6 +54,14 @@ constants.
 Confirmed in shape: the ring is a **contiguous virtual reservation consumed in 64 KiB
 page units**, not a fixed set of separately allocated objects.
 
+> **Warning: do not replay sorted addresses.** The set is contiguous; the call order
+> is not. A replay built from sorted addresses produces the same set and a different
+> history. Use trace order.
+
+The earlier reading "36,152 maps across the world" conflated the total with the 36,146
+single-page maps. Six of the 36,152 are boot maps; the 36,146 single-page maps all
+occur at **frame 89**. It is one placement, not churn.
+
 Corrected in object: the 185 MB reservation is not the ring. It is the 32-bit
 graphics heap, split into five placeholders. The ring is the **2,259.1 MiB run at
 `0xe1fe00000`**.
@@ -82,6 +90,15 @@ question; they are optional for placement.
 
 The 909 scatter calls are a separate path. They map and unmap many pages (including
 zero page numbers) and must not be mixed into the 36,146-page count.
+
+## The temporal question is parked
+
+The maps happen once and never free, so "is it a ring" only matters if something
+rewrites those pages. It would be settled by either (a) a **read/write trace over
+frames** showing the same virtual/physical pages rewritten or read in a cycle, or
+(b) a **session long enough to wrap or free**. It is not needed for N0 or N1. Park it
+until N4/N5, or until such a trace is cheap; N2's placement contract proceeds on the
+static aliased pool and does not depend on the answer.
 
 ## N2 acceptance
 

@@ -9,6 +9,12 @@ rust-version = "1.88"
 license = "GPL-3.0-or-later"
 publish = false
 
+[workspace.dependencies]
+# PE parsing (Apache-2.0 OR MIT), same crate the reference used.
+object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "coff", "archive", "std"] }
+# Errors (MIT OR Apache-2.0), same crate the reference used.
+thiserror = "2.0.21"
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"

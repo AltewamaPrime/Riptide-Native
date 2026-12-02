@@ -1,0 +1,15 @@
+[package]
+name = "riptide-pe"
+description = "Read-only PE32+ and import analysis for the title image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+object.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

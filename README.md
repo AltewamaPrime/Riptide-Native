@@ -57,3 +57,4 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 
 GPL-3.0-or-later. We reuse GPL-3.0 code from the Riptide/foxhound lineage (loader,
 memory model, detiling, capture/replay); see `docs/decisions/0001-reuse-or-rewrite.md`.
+Ported files and their upstream commits are listed in `NOTICE`.

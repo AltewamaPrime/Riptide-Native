@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only analysis of an XMem JSONL trace.
 
-The trace has both a record "kind" and an XMem argument "kind"; a naive
-json.loads() keeps the argument and loses the record type. This tool keys on
-the presence of "fn" instead.
+The trace has both a record "kind" and an XMem argument "kind". A naive
+json.loads() keeps the argument and silently drops every call whose argument is
+called kind - including every XMemVirtualAlloc and VirtualFree. This tool keys
+on the presence of "fn" instead.
 
 Usage: python tools/analyze_xmem_trace.py <trace.jsonl>
 """

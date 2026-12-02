@@ -1,0 +1,18 @@
+This project is GPL-3.0-or-later. It reuses code from the Riptide/foxhound
+lineage, which is also GPL-3.0-or-later. The upstream repositories are cited,
+not vendored as dependencies.
+
+Ported code
+-----------
+
+crates/riptide-pe
+  Source: https://github.com/readmet3xt-lab/foxhound (local checkout
+  C:\Users\Nix\Desktop\VIctory-research\repos\foxhound-polish)
+  Upstream: crates/victory-pe/src/{lib.rs,image.rs,layout.rs}
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: crate renamed riptide-pe; the COFF import-library module
+  (implib.rs) is not included yet; reporting and tests added.
+
+No game files, game-derived binaries or assets are part of this repository.
+The title is supplied by the user at runtime. See CONTRIBUTING.md.

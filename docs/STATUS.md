@@ -23,14 +23,17 @@ Last updated: 2026-12-02.
 | ADR 0004: no copy-based fallback; N2 is core | `docs/decisions/0004-no-copy-fallback.md` |
 | N1.2: device-free page table (`riptide-mem`) | `8705af9`; `docs/evidence/2026-12-02/2026-12-02-riptide-mem-tests.md`; 3 unit + 17 integration + 1 doc test; clippy clean |
 | XMem trace analysed (`xmem-boot.jsonl`) | `docs/evidence/2026-12-02/2026-12-02-xmem-trace-analysis.md`; `tools/analyze_xmem_trace.py` |
+| ADR 0003 corrections: sorted-order warning, one placement at frame 89, temporal question parked | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| N0.1: PE32+ parser (`riptide-pe`) | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; 20 unit + 1 opt-in title test; clippy clean; ported from `victory-pe` with `NOTICE` |
+| Loader report 0: parse (not bind) | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; 68 modules, 587 symbols, 10 sections, 1 export, 2 TLS callbacks, 24 ordinal imports |
 
 ## In progress
 
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
-| N0: loader port | loader map and import census done; no Rust port; waits for the GPU benchmark to finish | `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:13-63`; `NEXT.md` |
-| N2: ring heap placement | contract known from the trace; implementation waits on N0/N1; no copy fallback | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
+| N0: loader port | PE parse done; `riptide-loader` (prepare, map, bind, TLS redirect, entry) next; waits for a confirmed session | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; `NEXT.md` |
+| N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
 
@@ -58,6 +61,9 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | page entries round-tripped | 36,025 / 36,025 | `2026-12-02-page-directory-verify.md` |
 | `riptide-dump` tests | 15 unit + 1 integration + 1 doc | `2026-12-02-page-directory-verify.md` |
 | `riptide-mem` tests | 3 unit + 17 integration + 1 doc | `2026-12-02-riptide-mem-tests.md` |
+| `riptide-pe` tests | 20 unit + 1 opt-in title test | `2026-12-02-loader-report-0.md` |
+| title parse | 10 sections; 68 import modules / 587 symbols; 0 delay imports; 1 export `__XMemAllocationHooks__` at RVA `0x6844380`; 2 TLS callbacks | `2026-12-02-loader-report-0.md` |
+| dry-run binding classes | 7 ours / 57 host / 4 title / 0 stub; 24 ordinal imports | `2026-12-02-loader-report-0.md` |
 | XMem trace | 189,914 lines / 37,142 calls; frames 0..5790; 37 frame-0 calls | `2026-12-02-xmem-trace-analysis.md` |
 | `D3D12ConfigureVirtualMemoryX` | flags 0, page_table_pages 4, preserved 0, range `0x10000..0x7ffffffeffff` | same |
 | ring virtual run | 36,146 pages at `0xe1fe00000..0xead110000`; 2,259.125 MiB; all maps at frame 89 | same |

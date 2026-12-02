@@ -252,3 +252,44 @@ and no frees appear. Call it a static aliased pool until a read/write trace show
 pool rewritten in a cycle.
 
 No title launch this session.
+
+## 2026-12-02 - Trace corrections recorded; `riptide-pe` parse report
+
+**Corrections to the maintainer's first reading, now in ADR 0003.**
+
+- "Mapped in ascending order" was wrong: sorting the addresses hid the order. The
+  set is contiguous, the call order is not, and the first map is `0xe807f0000`.
+  ADR 0003 carries the warning: a replay built from sorted addresses produces the
+  same set and a different history; use trace order.
+- "36,152 maps across the world" was wrong: 36,152 is the total including six boot
+  maps. The 36,146 single-page maps all occur at frame 89; one placement, not churn.
+- The 185 MB reservation is at `0x1e7a0000`, a boot heap split into five
+  placeholders; it is not the ring and not at `0x34310000`.
+- The parser trap is in `tools/analyze_xmem_trace.py`: a naive `json.loads()` keeps
+  the XMem argument `kind` and silently drops every call whose argument is called
+  `kind`, including `XMemVirtualAlloc` and `VirtualFree`.
+
+**Temporal question parked.** The maps happen once and never free, so "is it a ring"
+only matters if something rewrites those pages. ADR 0003 now says it would be settled
+by a read/write trace over frames or a session long enough to wrap/free; it is not
+needed for N0 or N1, and it is parked until N4/N5 or until such a trace is cheap. N2's
+placement contract proceeds on the static aliased pool and does not depend on it.
+
+**N0.1 `riptide-pe`.** Ported `victory-pe`'s `lib.rs`, `image.rs` and `layout.rs` at
+commit `91fa02e8...` (GPL, attributed in `NOTICE`; `implib.rs` not included). The
+parser tests are 20 unit + 1 opt-in title test, clippy clean. The report example
+(`examples/report.rs`) gives the first loader report in three sections:
+
+- **Parsed:** 10 sections; 68 import modules / 587 symbols; 0 delay imports; 1 export
+  `__XMemAllocationHooks__` at RVA `0x6844380`; 2 TLS callbacks; relocations,
+  exception table and load config present; entry RVA `0x56a1ec8` backed at file offset
+  `0x56a12c8`.
+- **Bound (dry run):** 7 ours / 57 host / 4 title / 0 stub. No IAT writes; the binder
+  is not built. 24 ordinal imports need resolver support (23 WS2_32, 1 GameInput).
+- **Failed / needs attention:** parse ok; binding not attempted; no unresolved DLL
+  class; the 24 ordinals are the list.
+
+Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`. No title launch;
+the GPU is free but a session waits for the maintainer's confirmation and
+`tools/game.lock`. Next is `crates/riptide-loader` (prepare, map, bind, TLS redirect,
+entry); the first live report keeps the parsed/bound/failed shape, failure list first.
