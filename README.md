@@ -13,10 +13,14 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 
 > **Status: N0 complete; nothing renders yet.** The title boots with our loader and
 > creates its own host `ID3D12Device`, real queues, fences, allocators, command lists,
-> descriptor heaps and resources. It creates **53 real host compute PSOs on the default
-> path** — no probe environment, three containers rebuilt in the loader — and has
-> **0 draws, 0 binds, 0 presents**. The next wall is the first failure after the 53rd
-> PSO (crash under triage), not a shader.
+> descriptor heaps and resources. The generated progress panel below records the
+> current PSO/draw/present counts and the next wall.
+
+<!-- progress:start -->
+![Riptide Native progress](docs/status.svg)
+
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 53; draws: 0; presents: 0; tests: not measured. Snapshot: 2026-12-02.
+<!-- progress:end -->
 
 This is **not** a fork of the Riptide translator. It is the successor project the
 translator's measurements argue for. The translator stays where it is; this repository
@@ -104,33 +108,12 @@ flowchart LR
 | first `ExecuteCommandLists` | #56 | **blocked** on the writer |
 | first draw | — | after the submit |
 
-## Progress by milestone
+## Progress
 
-| phase | state | proof |
-|---|---|---|
-| **N0** boot with our loader | **done** | real host `ID3D12Device` + direct queue; 581 command lists created/closed |
-| **N1** native page allocator / XMem | **active** | 36,025/36,025 page-directory entries; 13 XMem exports; pool cursor + trace replay |
-| **N2** ring heap placement | **un-parked** | 0x283 pool sub-block cursor, 1,024 callbacks; replay harness; ring placement not complete |
-| **N3** renderer entry + AOT pack | **active** | 53 real host PSOs on the default path (3 containers rebuilt in the loader); 10 MiB descriptor shadow; byte-equal descriptors; pack + cache + PSO builder |
-| **N4** offline zero-error replay | **prep** | detiling, indirect decode/execute, barrier tracker modules with tests |
-| **N5** live swapchain | **prep** | `riptide-render` host swapchain; ignored GPU test is leak-free; not wired |
-| **N6** polish | **not started** | 1440p internal, RT on, 30-40 fps, 8 GB target |
-
-## Proof, not promises
-
-Snapshot **2026-12-03**:
-
-| number | value |
-|---|---|
-| real host compute PSOs created | **53** (default path, no probe; 3 rebuilt) |
-| draws / binds / presents | **0 / 0 / 0** |
-| tests | **135 loader + 6 reader** |
-| PRs merged since 2026-12-02 | **82** |
-| open PRs | **0** |
-| crash dumps retained | **0** |
-
-The live scoreboard is [`docs/STATUS.md`](docs/STATUS.md); the badges above are the
-current issue/PR counts.
+The progress panel above is generated from [`docs/STATUS.md`](docs/STATUS.md). The
+detailed milestone acceptance criteria and evidence remain in [`docs/PLAN.md`](docs/PLAN.md)
+and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block below is generated from
+GitHub. Nothing in this README is a hand-maintained counter.
 
 ## How to help
 
