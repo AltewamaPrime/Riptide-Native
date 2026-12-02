@@ -130,7 +130,7 @@ Our model:
   physically contiguous; the page table is the indirection.
 - The ring heap is a separate placement problem: the title and the GPU share a ring
   the title writes and the GPU reads. N2 owns its address range, alignment, wrap rule
-  and fences.
+  and fences. Placement is core; there is no copy-based fallback (ADR 0004).
 
 The translator has no guest allocator or ring heap to port; N1 and N2 are new
 (`.../2026-12-02-translator-loader-memory.md:148-160`).
@@ -207,8 +207,9 @@ is submission, not translation.
    first N0 artifact.
 2. Can the command IR be recorded with resolved handles at acceptable cost, or does
    resolution have to stay lazy? Measure in N4.
-3. What is the ring heap's real contract? ADR 0003 blocks N2 until a second capture
-   shows the rotation; do not guess from the 185 MB figure.
+3. What is the ring heap's real contract? ADR 0004 makes the XMem trace the primary
+   evidence and forbids a copy-based fallback; ADR 0003's A/B/C snapshots supply the
+   geometry. N2 stays blocked until both exist.
 4. Does the host `D3D12PipelineLibrary` accept our pack entries across driver
    versions, or do we need our own PSO blob plus a library warm-up? N3.
 5. Is the API boundary sufficient for mesh shaders and ExecuteIndirect arguments the

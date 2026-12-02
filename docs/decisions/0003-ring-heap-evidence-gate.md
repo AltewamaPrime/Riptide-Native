@@ -4,6 +4,9 @@
 - Date: 2026-12-02
 - Deciders: maintainer, lead engineer
 - Supersedes: -
+- Partially superseded by ADR 0004: the XMem call trace is the primary contract; this
+  ADR's A/B/C snapshots are the geometry evidence. ADR 0004 also forbids a copy-based
+  fallback.
 
 ## Context
 
@@ -120,3 +123,6 @@ derived page/offset tables and the diff, with the dump paths and commands.
 
 If C shows the 185 MB reservation rotating, this ADR feeds a new ADR for the ring
 implementation. If it does not, the leading hypothesis is dead and N2 changes shape.
+A re-scope to the constants ring alone, or a merge into N1, is allowed. A copy-based
+fallback is not: ADR 0004 makes placement core and allows a copy path only as a
+temporary, off-by-default debugging mode.

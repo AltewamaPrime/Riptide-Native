@@ -20,6 +20,7 @@ Last updated: 2026-12-02.
 | Import/export census of the user-supplied exe | `docs/evidence/2026-12-02/2026-12-02-exe-import-census.md`; `tools/pe_census.py` |
 | ADR 0002: page table and XMem ABI split | `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
 | ADR 0003: ring heap evidence gate (A/B/C capture) | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| ADR 0004: no copy-based fallback; N2 is core | `docs/decisions/0004-no-copy-fallback.md` |
 | N1.2: device-free page table (`riptide-mem`) | `8705af9`; `docs/evidence/2026-12-02/2026-12-02-riptide-mem-tests.md`; 3 unit + 17 integration + 1 doc test; clippy clean |
 
 ## In progress
@@ -33,7 +34,7 @@ Last updated: 2026-12-02.
 
 | item | blocked on | evidence |
 |---|---|---|
-| N2: ring heap placement | three captures (A/B/C) showing camera-only rotation; no implementation exists in the reference tree | `docs/decisions/0003-ring-heap-evidence-gate.md` |
+| N2: ring heap placement | an XMem call trace from boot + world, plus the three A/B/C snapshots; ADR 0004 forbids a copy-based fallback | `docs/decisions/0004-no-copy-fallback.md`; `docs/decisions/0003-ring-heap-evidence-gate.md` |
 | N4: zero-error replay | our runtime's command IR; translator captures are post-translation host D3D12 and must not be a dependency | `docs/decisions/0001-reuse-or-rewrite.md` (hard constraint); `docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38` |
 
 ## Not started

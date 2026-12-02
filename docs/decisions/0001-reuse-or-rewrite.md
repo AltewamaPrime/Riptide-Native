@@ -166,7 +166,8 @@ is the thing this project exists to avoid. Therefore:
   inputs/outputs; ADR 0002 says which parts of those are ABI and which are ours.
 - N1: implement the page table and XMem state machine from ADR 0002, not from the
   translator's copy policy.
-- N2: blocked on the second capture in ADR 0003; do not invent a ring layout.
+- N2: blocked on the XMem trace and the A/B/C snapshots; ADR 0004 makes placement
+  core and forbids a copy fallback.
 - N3: confirm whether the existing `PipelineLibrary` path can be keyed by console
   shader + PSO identity, or must be wrapped; that is a separate ADR.
 - Add `NOTICE` with the exact upstream paths and commits for every ported file.

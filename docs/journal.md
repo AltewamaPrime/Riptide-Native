@@ -160,3 +160,45 @@ The first loader artifact must log that sequence before any rendering work is ca
 done.
 
 No title launch this session.
+
+## 2026-12-02 - N2 decision: no copy fallback, trace first
+
+**Retraction.** The earlier fallback - "if the ring never reveals itself, copy
+instead of place, slower but running" - is withdrawn. The maintainer rejected it as an
+architecture, and ADR 0004 records why.
+
+- The translator already copies: about 110 MB a frame and 20-30 ms of an 83 ms frame,
+  which is why the frame is CPU-bound (maintainer measurement, not yet reproduced
+  here). A native repository that copies reproduces the wall this project exists to
+  remove.
+- "Native" has two layers: who owns the code, and the memory model. Only placement
+  removes the cost; owning the code and copying is a translation layer with a new
+  logo.
+- The maintainer's rule: "we do not care how long it takes; we care about quality and
+  speed. Do not trade permanent slowness for a shorter path."
+
+**Decision.** N2 is core, not an optimization. A copy path may exist only as a
+temporary, clearly labelled debugging mode, off by default, with a log line and a
+counter, and it may never be the design, the default, or the thing that makes N2, N4
+or N5 pass. N2 acceptance is now: the XMem trace replays to the same addresses and
+mapping states, with no translator-side copy on the path. ADR 0003 is partially
+superseded: its A/B/C snapshots are the geometry evidence; the trace is the primary
+contract.
+
+**Evidence order.** (1) XMem call trace from one boot + world session; (2) the three
+A/B/C snapshots for ring geometry; (3) the contract and the implementation, tested by
+replaying the trace. The trace says what the title asks for; the snapshots say what
+the memory looks like over time; N2 needs both.
+
+**Trace source.** Our runtime can emit the trace itself once the loader and the XMem
+export layer exist, because it implements all 12 exports and sees every argument and
+return. But N0 is first, so take the first trace from the translator now - it already
+intercepts all 12 `XMem*` functions - and use it to write the contract. Re-capture the
+same session through our runtime when it exists; that trace is the cross-check, not a
+substitute for replaying the translator trace. ADR 0004 lists the fields: run/build/
+frame, thread/time/sequence, function, calling address, every argument including
+arrays, every return and out value, the mapping state after each map/unmap/free, and
+the `D3D12ConfigureVirtualMemoryX` inputs/outputs. The returned addresses are expected
+values, not hints: a replay that produces different addresses fails.
+
+N1 is unchanged and N0 is still first. No title launch this session.

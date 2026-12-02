@@ -17,6 +17,9 @@ gets verified here.
   translator's captures, or synthetic data is proven before the title is launched.
 - **One game instance.** The title is launched only when `NEXT.md` says so, with the
   measurement lock held. Never during another session's measurement.
+- **No copy-based fallback (ADR 0004).** Placement is core. A copy path may exist only
+  as a temporary, clearly labelled debugging mode, off by default, and it must never
+  be the design, the default, or the thing that makes a milestone pass.
 - **No game material in the repo.** Evidence is logs, counts, hashes and our own
   test images. Title memory, extracted assets and frame captures stay outside.
 
@@ -87,22 +90,28 @@ so the GPU reads what the title wrote without a mirror?
 not appear, and the nearest allocators are generic host free-lists
 (`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). A ring of
 constants is confirmed at `0x34e10000`, and a 185 MB GPU-visible reservation at
-`0x34310000`, but neither proves the submission ring. ADR 0003 therefore blocks N2
-until a second capture shows the rotation; the first deliverable is the contract, not
-the code.
+`0x34310000` is the leading ring-heap hypothesis, but neither proves the submission
+ring. ADR 0004 makes N2 core: **no copy-based fallback**, only a temporary,
+off-by-default debugging mode. ADR 0003 keeps the A/B/C snapshots; ADR 0004 makes the
+XMem call trace the primary contract.
 
 **Acceptance.**
-- A placement trace from a capture defines the ring: address range, alignment, unit,
-  wrap rule, producer/consumer fences, and owner per segment.
-- A synthetic producer/consumer test wraps the ring exactly as the title does and the
-  consumer sees every byte in order.
-- The live path places the ring without a translator-side copy; the layout is written
-  down in `docs/ARCHITECTURE.md`.
+- The translator XMem call trace from one boot + world session replays through our
+  runtime to the **same addresses and the same mapping states**.
+- The runtime's own trace for the same session matches the call sequence as a
+  cross-check that the same calls and states occur naturally.
+- **No translator-side copy** is on the path; a copy mode cannot make the test pass.
+- The contract is written from the trace and the three snapshots: address range, size,
+  unit, period, direction, producer/consumer, wrap rule, fences, aliases, owner.
+- A synthetic producer/consumer test wraps the ring exactly as the contract says and
+  the consumer sees every byte in order.
+- The live path places the ring without a translator-side copy.
 
-**Evidence.** Placement log with addresses/sizes; ring wrap test output; the layout
-section and the capture that defined it.
+**Evidence.** The XMem trace (fields in ADR 0004), the A/B/C snapshot diff, the replay
+log with addresses and mapping states, and the contract section in
+`docs/ARCHITECTURE.md`.
 
-**Dependencies.** N1; a capture or trace that exposes the ring.
+**Dependencies.** N1; an XMem trace; the three snapshots. N0 is still first.
 
 ## N3 - AOT 3D shader + PSO pack
 
