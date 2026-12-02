@@ -222,6 +222,8 @@ dependencies = [
 name = "riptide-render"
 version = "0.0.0"
 dependencies = [
+ "riptide-pack",
+ "thiserror",
  "windows-sys",
 ]
 
