@@ -101,30 +101,28 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Static half done: the 64 MiB block is the 0x283 pool's host block, and the filter is
-a memory-mapping callback.** See `docs/evidence/2026-12-02/2026-12-02-trace-static.md`.
+**The two probes are in: the 0x283 pool is one flat commit; the trace sub-block has no
+64 MiB boundary/cursor, so the mapping callback never runs.** See
+`docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
 
-- The title call is the `XMemVirtualAlloc` of the 0x283 40-bit pool
-  (`game_scarlett_master.exe+0x1e1d4db`, size `0x89700000`, flags `0x283`), not the
-  0x10000 allocation at `+0x24786be` and not a trace-specific resource. The
-  translator backs that pool with 64 MiB host blocks; one is at `0x84010000`, so the
-  port-relative expectation is `0xd84010000` if the block sits at the same offset.
-- Our xmem reserves the pool as one `VirtualAlloc2` region at `0xd49400000` with no
-  64 MiB host-block split, so the block the filter maps does not exist.
-- The deferred filter `0x56a2a60` is **not** a guard-page fault and **not** an
-  XTaskQueue callback: no guard/AV occurs, the queue is never submitted, and the
-  filter checks a status/VA word and calls the next handler to map a page. It is the
-  title's memory mapping/commit callback for the 64 MiB range.
+- Translator probe: `title+0x75e6ff0 = 0x21d04010000`, arrays `0xd0191ec00`/`0xd0191ed80`;
+  the global is inside a 114 MiB `copystat` block at `0x21d02000000` (**+0x2010000**).
+  The block serves the 0x283 `XMemVirtualAlloc` (`+0x1e1d4db`, size `0x89700000`).
+- Native run 78: the 0x283 pool is at `0xd49400000`; both `0xd4b410000` (the
+  translator-relative sub-block) and `0xd84010000` (the older expectation) are already
+  `MEM_COMMIT/PAGE_READWRITE`. `0x56a2a60` is registered at `0x247ad64` but never invoked;
+  global 0; span still `0x4000000`.
+- So the fix is the **N2 0x283 pool's 64 MiB host-block mapping/cursor** and the mapping
+  callback `0x56a2a60`, not a guard page, not a queue dispatch, and not the 0x10000
+  allocation.
 
-Next, after #17 lands and we pull: log the translator's `copystat` block name/address
-and the title call under it, and log our 0x283 pool sub-block maps. Do not add a
-translator-specific 64 MiB block to make the global nonzero; no guard page or queue
-dispatch is the fix.
+Next, implement the pool sub-block mapping/cursor and invoke the registered mapping
+callback at the 64 MiB boundary. Do not fake the block or write `0x84010000` by hand.
+No new run until the code and tests are in.
 
-No new diagnostic run until #17 is in. No slot 41, no storage (#19), no #24/#25 or
-#28-#31; no fake session, no 2 MiB split, no renderer change, no blind resume. Keep
-the first-chance VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy,
-0 draws.
+No slot 41, no storage (#19/#24/#25), no #28-#31; no fake session, no 2 MiB split, no
+renderer change, no blind resume. Keep the first-chance VEH first and
+`RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
 
 ## Acceptance
 

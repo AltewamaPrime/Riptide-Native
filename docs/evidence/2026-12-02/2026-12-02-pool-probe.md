@@ -1,0 +1,68 @@
+# 0x283 pool sub-block probe (2026-12-02, #13)
+
+Two bounded runs. Game lock held for each, released in `finally`; no `victory` or
+`game_scarlett_master` process remained.
+
+## Translator probe
+
+The diagnostics build `victory-poolprobe.exe` is the translator's `diag` build with two
+diagnostic edits only: `copystat::name_big` logs `at` and raw frames, and the app watches
+the title words. The launcher used the measured `v082ours` set through a temporary profile;
+the cache is `%LOCALAPPDATA%\victory\v082ours\cache`. Raw log:
+`C:\Users\Nix\AppData\Local\Temp\opencode\poolprobe-translator.out`.
+
+```text
+VICTORY-TRACE title+0x75e6ff0=0x0 count=0 array0=0x0 array1=0x0
+VICTORY-TRACE title+0x75e6ff0=0x0 count=2 array0=0x0 array1=0x0
+VICTORY-TRACE title+0x75e6ff0=0x21d04010000 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+```
+
+The `copystat` lines before the global change:
+
+```text
+a block of ours of 64 MB or more made: ... mb=114 at=2323610861568
+a block of ours of 64 MB or more made: ... mb=114 at=2323745079296
+a block of ours of 64 MB or more made: ... mb=114 at=2323879297024
+a block of ours of 64 MB or more made: ... mb=401 at=2324114178048
+```
+
+`2323610861568` is `0x21d02000000`; the global `0x21d04010000` is inside that 114 MiB
+block at **+0x2010000**. The arrays are the same as our native run
+(`0xd0191ec00`/`0xd0191ed80`). The 64 MiB/68 MiB blocks later in the log are other
+sub-blocks (`mb=68`), not the trace pair.
+
+The block is a host block of the translator's pool, not a title allocation: the title
+call it serves is the 0x283 `XMemVirtualAlloc` of the same region our native run logs at
+`game_scarlett_master.exe+0x1e1d4db` (`size=0x89700000 flags=0x283`). The translator's
+stack frames for the 114 MiB block were not reliably symbolized (the diag build's PDB
+does not resolve those optimized frames), so the exact shadow/pool function is not
+named; the address relation to the 0x283 region and the title call is exact.
+
+## Native probe (run 78)
+
+```text
+POOL-TRACE request base=0x0 size=0x89700000 flags=0x283 -> at=0xd49400000 reserve=false
+  state=0x1000 protect=0x4 type=0x20000
+  sub=0xd4b410000 state=0x1000 protect=0x4 type=0x20000
+  expected=0xd84010000 state=0x1000 protect=0x4 type=0x20000
+TRACE-WATCH title+0x75e6ff0=0x0 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+HOOK filter-register rip=...+0x5c8f990 rdx=...+0x56a2a60 r8=stack range r9=0x77002300002e00
+BREAKPOINT span low=0x0 high=0x4000000 span=0x4000000 global=0x0
+```
+
+Both the translator-relative sub-block (`0xd49400000 + 0x2010000 = 0xd4b410000`) and the
+older expected `0xd84010000` are **already committed** by our one flat reservation of the
+0x283 pool. The global is still 0 because the port has no **64 MiB pool sub-block
+boundary/cursor** and never invokes the mapping callback; the filter is registered but not
+called. The run's command:
+
+```text
+RIPTIDE_TRACE_WATCH=1 RIPTIDE_XMEM_TRACE=1 RIPTIDE_HOOK_TRACE=1 RIPTIDE_POOL_TRACE=1
+RIPTIDE_VIEW_EQUALITY=1 tools\run-bounded.ps1 -Cache ...\riptide-live-78 -RealDevice
+```
+
+## Conclusion
+
+The gap is the N2 0x283 pool's 64 MiB host-block mapping/cursor and the mapping callback
+`0x56a2a60`, not the 0x10000 allocation, not a guard page and not a queue dispatch. Do not
+fake the block or write `0x84010000` by hand.

@@ -1725,3 +1725,16 @@ no 64 MiB split. The deferred filter `0x56a2a60` checks a status/VA word and cal
 next handler to map a page, so the trigger is a memory mapping/commit callback, not a
 guard-page fault and not a task-queue callback. No fake block; next is to log the
 translator's block name/address and our pool sub-block maps after #17 lands.
+
+
+## 2026-12-02 - #13 probes: the 0x283 pool is flat; the trace sub-block has no 64 MiB cursor
+
+Translator probe (diagnostics build with `copystat` address/frames and a title watch):
+`title+0x75e6ff0=0x21d04010000`, arrays `0xd0191ec00`/`0xd0191ed80`. The global lies
+inside a 114 MiB `copystat` block at `0x21d02000000` at +0x2010000. The block serves the
+0x283 `XMemVirtualAlloc` (`+0x1e1d4db`, size `0x89700000`), not the 0x10000 allocation.
+Native run 78: the 0x283 pool is at `0xd49400000`; both the translator-relative
+`0xd4b410000` and the older `0xd84010000` are already `MEM_COMMIT/PAGE_READWRITE` in one
+flat reservation. `0x56a2a60` is registered at `0x247ad64` but never invoked; global 0;
+span `0x4000000`. The gap is the N2 pool's 64 MiB host-block mapping/cursor and the
+mapping callback, not a guard page or a queue dispatch. No fake block.

@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Memory::{
     MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RELEASE,
     MEM_REPLACE_PLACEHOLDER, MEM_RESERVE, MEM_RESERVE_PLACEHOLDER, MEMORY_BASIC_INFORMATION,
     MapViewOfFile3, PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE, VirtualAlloc2, VirtualFree,
-    VirtualQueryEx,
+    VirtualQuery, VirtualQueryEx,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -210,6 +210,26 @@ fn trace_xmem() -> bool {
     std::env::var_os("RIPTIDE_XMEM_TRACE").is_some_and(|value| value == "1")
 }
 
+fn trace_pool() -> bool {
+    std::env::var_os("RIPTIDE_POOL_TRACE").is_some_and(|value| value == "1")
+}
+
+/// The host state at `address`, for the 0x283 pool sub-block probe.
+fn pool_state(address: usize) -> String {
+    // SAFETY: plain query of our own process address space.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(address as *const _, &mut info, size) };
+    if n == 0 {
+        return "unmapped".to_string();
+    }
+    format!(
+        "state={:#x} protect={:#x} type={:#x}",
+        info.State, info.Protect, info.Type
+    )
+}
+
 extern "system" fn xmem_virtual_alloc(
     base: *mut c_void,
     size: usize,
@@ -305,6 +325,16 @@ extern "system" fn xmem_virtual_alloc(
         let start = at as usize;
         if model_reserve(start, size, placeholder) && kind & MEM_COMMIT != 0 && !placeholder {
             model_commit(start, size);
+        }
+        if trace_pool() && size >= 0x1000_0000 {
+            let sub = start.wrapping_add(0x201_0000);
+            let expected = start.wrapping_add(0x3ac1_0000);
+            eprintln!(
+                "POOL-TRACE request base={base:p} size={size:#x} flags={flags:#x} -> at={start:#x} reserve={placeholder} state={} sub={sub:#x} {} expected={expected:#x} {}",
+                pool_state(start),
+                pool_state(sub),
+                pool_state(expected)
+            );
         }
     }
     let _ = asked;
