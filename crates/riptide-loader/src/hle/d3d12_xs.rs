@@ -1453,6 +1453,17 @@ extern "system" fn create_compute_pipeline_state_x(
             head.flags
         );
     }
+    if let Err(console) = crate::hle::shader::pre_pass(cs) {
+        eprintln!(
+            "SHADER-CONSOLE-ONLY intrinsic={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
+            console.intrinsic,
+            head.root_signature,
+            head.cs,
+            head.cs_len,
+            &hash.to_hex()[..16]
+        );
+        return E_NOTIMPL;
+    }
     let root_signature = head.root_signature as *mut c_void;
     let mut device = HostPipelineDevice { host, iid };
     let pipeline = ComputePipelineDesc {

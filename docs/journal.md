@@ -1832,3 +1832,18 @@ the host LLVM with Invalid record (LLVM7.0.1); no dump. The 48 successes use the
 layout, so the container is accepted and the failing bitcode content is the wall. The
 translator's victory-shader documents console-only intrinsics/GFX10 translation. That is
 the next slice; #56 stays blocked on it and on #60. 0 draws; 130 tests; no bind copy.
+
+
+## 2026-12-02 - #66: console DXIL pre-pass; the 49th shader is xbox.TypedLoad.i32
+
+Extracted XboxBvhBuilder+0x2c1b0 (38248 bytes, blake3 5e68767498c57eb6) to temp only.
+The container is a normal DXBC/DXIL part with the console XDAT prefix and an xbop/XBCH
+trailer. LLVM 15 parses the bitcode: target dxil-ms-xb2, cs 6.5, all dx.* metadata
+present. Across the 49 calls in run 92, the only xbox.* intrinsic outside the 48
+accepted shaders is xbox.TypedLoad.i32, called twice; xbox.V_ALIGNBYTE_B32 and the
+x2/x4 cached loads all appear in accepted shaders. The function names are char6-encoded,
+so the pre-pass scans the 6-bit encoding, not ASCII. hle/shader.rs allow-lists the 30
+names the host accepted and fails any other name as SHADER-CONSOLE-ONLY before the host
+call. Run 93: 48 real PSOs, then SHADER-CONSOLE-ONLY intrinsic=xbox.TypedLoad.i32, no
+Invalid record/Program aborted, E_NOTIMPL, upload refused, dump deleted, 0 draws. Port
+scope: one intrinsic, two call sites; do not translate the 29 accepted names. 135 tests.
