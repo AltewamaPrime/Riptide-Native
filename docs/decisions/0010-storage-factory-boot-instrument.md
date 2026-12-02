@@ -63,6 +63,26 @@ the only method that succeeds, because recording a size is the whole contract.
 - `XCRDAPI.dll!DStorageGetFactory` moves from missing to HLE with a signature claim.
 - The streaming work remains N2/N4 and is not implied by this object.
 
+## What run 6 decides
+
+The factory object is the boundary between "boot instrument" and "streaming". Run 6
+tells us which side we are on:
+
+- **If `OpenFile` or `CreateQueue` is named**, storage stops being a boot instrument.
+  DirectStorage is how the title streams its assets (BCPack), so the next work is a real
+  path: file open, queue creation and eventually the compression decompressor. That is
+  its own milestone, not a continuation of the loader's trap chain. The translator's
+  `victory-gpu` DirectStorage/BCPack coverage is the reference; the title's own I/O must
+  still be owned here. "The factory exists" and "assets stream" are months apart; the
+  milestone must say so.
+- **If the assert moves without naming a storage method**, the factory object alone was
+  enough at this point. Record that fact: the title proceeds further than the create
+  check without streaming, and storage stays deferred behind the real streaming
+  milestone.
+
+Neither branch permits a fabricated file, queue, status array or completion. A fake
+completion would look like progress and poison every later storage result.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).
