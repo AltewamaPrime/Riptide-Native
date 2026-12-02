@@ -120,3 +120,14 @@ The metadata blocks decode (48 definitions, 7 named nodes, 18 kinds) including
 `!dx.version` 1.5, `!dx.valver`, `!dx.shaderModel` cs 6.5, `!dx.resources` and
 `!dx.entryPoints` with `@main`. Record order gives IDs in the writer's creation
 order, so the mapping is a replay. 21 reader tests.
+
+
+### Reader -> writer mapping done (2026-12-02)
+
+`riptide-dxil::lower` maps the typed console module onto `riptide-dxil-writer` and
+writes a complete module. The real 24,804-byte blob re-emits as 27,868 bytes with
+`BC C0 DE 21 0C`, and reads back with the same counts: 21 values, 93 constants, 48
+metadata definitions, 7 named nodes, 275 blocks, 3,218 instructions, 556 calls and
+the two typed-load sites. Writer extensions (switch, alloca, general gep, vector and
+anonymous structs) landed in 886e336. Remaining: lower the two `xbox.TypedLoad.i32`
+calls and validate on the host.

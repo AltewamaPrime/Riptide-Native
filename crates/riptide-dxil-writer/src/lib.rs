@@ -1008,19 +1008,6 @@ fn for_each_operand(op: &Op, mut f: impl FnMut(V)) {
     }
 }
 
-/// A block's successors (at most two), without allocating.
-struct Succs {
-    to: [usize; 2],
-    len: usize,
-}
-
-impl std::ops::Deref for Succs {
-    type Target = [usize];
-    fn deref(&self) -> &[usize] {
-        &self.to[..self.len]
-    }
-}
-
 fn successors(term: Option<&Term>) -> Vec<usize> {
     match term {
         Some(Term::Br(t)) => vec![*t],

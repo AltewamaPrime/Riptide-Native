@@ -156,9 +156,10 @@ Plan: `docs/plans/N3-typed-load-writer.md`.
 module constants, 76 function constants, and `main` as 275 blocks / 3,218
 instructions / 556 calls. The two `xbox.TypedLoad.i32` sites are instructions 56/98
 (value IDs 168/207); `!dx.*` metadata also decodes (48 defs, 7 named nodes, version
-1.5, shaderModel cs 6.5, entryPoints with `@main`). Next: map the typed module to
-`riptide-dxil-writer` (`Module::write(&Target)`); the writer needs a switch term and
-an alloca op for this body. Writer port #91
+1.5, shaderModel cs 6.5, entryPoints with `@main`). The typed module now maps to `riptide-dxil-writer` and re-emits the whole blob
+(27,868 B, `BC C0 DE 21 0C`, same 275 blocks / 3,218 instructions / 556 calls /
+2 typed-load sites). Next: lower the two `xbox.TypedLoad.i32` calls in that mapping,
+then run the bounded loader. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

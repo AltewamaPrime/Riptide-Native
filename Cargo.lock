@@ -194,6 +194,7 @@ dependencies = [
 name = "riptide-dxil"
 version = "0.0.0"
 dependencies = [
+ "riptide-dxil-writer",
  "thiserror",
 ]
 
