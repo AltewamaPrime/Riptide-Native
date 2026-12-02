@@ -81,6 +81,21 @@ traps bound: 22
   mount-table producer are the next cheap steps.
 - No `D:\LocalDumps` directory was created and `+0xc` was not written.
 
+## Source checks for `D:\LocalDumps`
+
+- The title imports only `GetModuleFileNameA/W` from path-root APIs; it does **not**
+  import `GetCurrentDirectory`, `GetTempPath`, `SHGetKnownFolderPath`,
+  `XPersistentLocalStorage*` or similar. No HLE path getter returns `D:\LocalDumps`.
+- `MicrosoftGame.Config` has `<PersistentLocalStorage><SizeMB>2048</SizeMB>` but no
+  path. `appdata0.rpf`, `microsoft_gameconfig.bin` and the layout XML contain no
+  `LocalDumps` string.
+- The literal is in the title at `0x678d1bb`, next to `upload_file_minidump` and
+  `ForceUseLocalServices` — crash/telemetry strings. `appdata0.rpf` is not a literal;
+  the key buffer is filled at runtime.
+- The title imports `CreateFileW`, `GetFileAttributesW`, `GetFileAttributesExW`,
+  `FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW` and `MoveFileExW`; logging
+  wrappers now forward them and record the first path per API with the caller.
+
 ## Launch integrity
 
 The run was launched through `tools/run-bounded.ps1` with the runner hash recorded above;

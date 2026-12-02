@@ -7,6 +7,7 @@
 
 pub mod d3d12_xs;
 pub mod dstorage;
+pub mod files;
 pub mod gameinput;
 pub mod kernel;
 pub mod xgameruntime;
@@ -39,6 +40,7 @@ fn modules() -> &'static [HleModule] {
             xgameruntime::module(),
             gameinput::module(),
             dstorage::module(),
+            files::module(),
         ]
     })
 }

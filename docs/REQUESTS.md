@@ -428,3 +428,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 registers and key buffers; whether the path is still `D:\LocalDumps` or a G:/T: path;
 and the path `OpenFile` receives. Baseline: `23 HLE / 470 host / 72 title / 22 missing`,
 22 traps, 44 loader tests. No `D:\LocalDumps` creation, no `+0xc`.
+
+## 2026-12-02 - Live N0 run 10 (path API logging; clean mounts)
+
+**What.** Run the title with logging wrappers on the path-taking file APIs
+(`CreateFileW`, `GetFileAttributesW`, `GetFileAttributesExW`, `FindFirstFileW`,
+`CreateDirectoryW`, `DeleteFileW`, `MoveFileExW`), and verify G:/T: are removed after
+the run.
+
+**Why.** Run 9 recovered the failing keys: `appdata0.rpf` under `D:\LocalDumps`, while
+the title folder has `appdata0.rpf` and G: maps there. The title imports only
+`GetModuleFileNameA/W` from root getters; no HLE getter returns `D:\LocalDumps`, and the
+configs do not contain it. The literal sits next to crash/telemetry strings in the
+exe. The path API log will show whether the title ever passes
+`D:\LocalDumps\appdata0.rpf` (and from where) or `G:\appdata0.rpf`.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the path table producer and the
+QAPI/storage area mapping. Do not create `D:\LocalDumps`, do not write `+0xc`.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-10'
+```
+
+**What it will teach.** `TITLE-PATH <api> "<path>" from <module+RVA>` lines for the
+first use of each path, whether any call names `D:\LocalDumps`, and whether the fixed
+G:/T: mapping is gone after the process (`subst` empty). Baseline: `30 HLE / 463 host /
+72 title / 22 missing`, 22 traps, 45 loader tests.

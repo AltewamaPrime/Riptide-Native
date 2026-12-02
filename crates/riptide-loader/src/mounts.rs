@@ -86,9 +86,11 @@ pub fn unmount_at(letter: char) -> Result<()> {
     let device = device(letter)?;
     let device_wide = wide(&device);
     // SAFETY: a NUL-terminated device name; a null target removes the definition.
+    // The mapping was made with a raw target path, so removal must carry the same
+    // flag: `DDD_REMOVE_DEFINITION` alone fails with ERROR_INVALID_NAME.
     let removed = unsafe {
         DefineDosDeviceW(
-            DDD_REMOVE_DEFINITION,
+            DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH,
             device_wide.as_ptr(),
             std::ptr::null(),
         )
@@ -104,13 +106,31 @@ pub fn unmount_at(letter: char) -> Result<()> {
     Ok(())
 }
 
+/// Removes the fixed mappings when dropped (normal return from the title).
+pub struct Mounts {
+    letters: Vec<char>,
+}
+
+impl Drop for Mounts {
+    fn drop(&mut self) {
+        for letter in &self.letters {
+            let _ = unmount_at(*letter);
+        }
+    }
+}
+
 /// The console's fixed letters: `G:` is the package, `T:` is temporary storage.
-pub fn mount_fixed(package: &Path, temp: &Path) -> Result<()> {
+pub fn mount_fixed(package: &Path, temp: &Path) -> Result<Mounts> {
     std::fs::create_dir_all(temp)
         .with_context(|| format!("creating temp root {}", temp.display()))?;
+    let mut mounted = Mounts {
+        letters: Vec::new(),
+    };
     mount_at('G', package)?;
+    mounted.letters.push('G');
     mount_at('T', temp)?;
-    Ok(())
+    mounted.letters.push('T');
+    Ok(mounted)
 }
 
 #[cfg(test)]
@@ -148,18 +168,20 @@ mod tests {
         let temp = base.join("temp");
         std::fs::create_dir_all(&package).unwrap();
         // If the host occupies G: or T:, do not fight it; the loader reports the error.
-        if mount_fixed(&package, &temp).is_err() {
-            let _ = std::fs::remove_dir_all(&base);
-            return;
-        }
+        let mounts = match mount_fixed(&package, &temp) {
+            Ok(mounts) => mounts,
+            Err(_) => {
+                let _ = std::fs::remove_dir_all(&base);
+                return;
+            }
+        };
         for probe in ["G:\\", "T:\\"] {
             let wide = wide(probe);
             // SAFETY: a NUL-terminated path.
             let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
             assert_ne!(attributes, INVALID_FILE_ATTRIBUTES, "{probe}");
         }
-        unmount_at('G').unwrap();
-        unmount_at('T').unwrap();
+        drop(mounts);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

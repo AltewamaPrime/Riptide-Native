@@ -18,15 +18,14 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Offline: instrument the path-taking HLE APIs and find the root producer.** Run 9
-recovered the failing lookup: **`appdata0.rpf`** under the literal **`D:\LocalDumps`**.
-G:/T: mounts did not populate that cache. Add logging wrappers for `CreateFileW/A`,
-`GetFileAttributesW/A`, `FindFirstFileW/A`, `CreateDirectoryW/A`,
-`SetCurrentDirectoryW/A`, etc. (log full path + caller, then forward to the host), and
-inspect what registers the `D:\LocalDumps` / appdata root (`0x643d60` starts the path
-cache; find its producer).
+**Run 10 is requested in `docs/REQUESTS.md`; do not launch it on your own.** It uses the
+new `TITLE-PATH` logging on `CreateFileW`, `GetFileAttributesW/ExW`,
+`FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW` and `MoveFileExW`, and verifies the
+mount cleanup. Run 9 found **`appdata0.rpf`** under the literal **`D:\LocalDumps`**;
+run 10 shows whether the title ever passes that path to a file API, and from where.
 
-Request run 10 only once that instrumentation or a real fix is testable. Do not create
+If refused: continue offline with the path-table producer (`0x643d60` initialises the
+cache; find who registers roots) and the QAPI/storage area mapping. Do not create
 `D:\LocalDumps`, do not write `+0xc`, and do not fabricate `OpenFile`.
 
 ## Acceptance
@@ -41,9 +40,9 @@ Request run 10 only once that instrumentation or a real fix is testable. Do not 
 
 | result | number | evidence |
 |---|---|---|
+| Path-API logging + mount cleanup | `TITLE-PATH` wrappers; 30 HLE / 463 host / 72 title / 22 missing; `subst` empty after tests | `src/hle/files.rs`; `src/mounts.rs`; ADR 0011 |
 | Live run 9 + path recovery | `appdata0.rpf` under `D:\LocalDumps`; mounts do not populate the cache; sixth QAPI pair | `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md` |
 | Live run 8 + mounts | G:/T: mounted; assert same `+0x2237178`; `OpenFile` and sixth QAPI pair | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` |
-| Fixed G:/T: mounts | `DefineDosDeviceW` maps title folder → G:, `<cache>/temp` → T:, probes both | `src/mounts.rs`; ADR 0011 |
 
 ## Rules for this session
 

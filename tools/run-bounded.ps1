@@ -112,4 +112,14 @@ try {
 } finally {
     $lockStream.Dispose()
     Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+    # The title can call ExitProcess, so the runner's drop guard may not run. Remove
+    # the fixed DOS devices the loader owns. Flags 3 = REMOVE_DEFINITION | RAW_TARGET_PATH.
+    try {
+        Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class RiptideDosDevice{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool DefineDosDevice(uint flags,string name,string target);}' -ErrorAction SilentlyContinue
+        foreach ($drive in @('G:', 'T:')) {
+            [RiptideDosDevice]::DefineDosDevice(3, $drive, $null) | Out-Null
+        }
+    } catch {
+        Write-Output "mount cleanup failed: $($_.Exception.Message)"
+    }
 }

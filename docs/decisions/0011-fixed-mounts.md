@@ -71,6 +71,16 @@ devices do not populate the title's internal path cache. The roots come from the
 platform layer/config, not from the host drive mapping. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md`.
 
+## Cleanup fix (2026-12-02)
+
+Run 8 left `G:` and `T:` mapped after the process exited. The cause was the removal
+flag: `DDD_REMOVE_DEFINITION` alone fails on a mapping made with
+`DDD_RAW_TARGET_PATH` (ERROR_INVALID_NAME). `unmount_at` now uses
+`DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH`; `mount_fixed` returns a `Mounts` guard
+that unmounts on normal return; and `tools/run-bounded.ps1` removes both letters in its
+`finally`, because a title that calls `ExitProcess` bypasses the guard. The leftover
+mappings were removed and `subst` is empty after the test run.
+
 ## Evidence
 
 - `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and

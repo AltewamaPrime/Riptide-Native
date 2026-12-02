@@ -788,3 +788,28 @@ six-pair table is in the run-9 evidence.
 path and caller, and identify what registers `D:\LocalDumps` / the appdata root. No run
 10 until that is testable. No `D:\LocalDumps` directory, no `+0xc` write. Tests: 44,
 clippy clean.
+
+## 2026-12-02 - Mount cleanup fix; path-API logging
+
+**Mount leak.** The G:/T: mappings outlived the process: removal used only
+`DDD_REMOVE_DEFINITION`, which fails on a mapping created with
+`DDD_RAW_TARGET_PATH`. `unmount_at` now uses both flags; `mount_fixed` returns a
+`Mounts` guard that unmounts on normal return; and the launcher removes both letters in
+`finally` because `ExitProcess` bypasses the guard. The leftover mappings were removed
+and `subst` is empty after tests. ADR 0011 records it.
+
+**Path logging.** `src/hle/files.rs` wraps `CreateFileW`, `GetFileAttributesW/ExW`,
+`FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW` and `MoveFileExW`: it logs the first
+`(api, path)` with the caller as `TITLE-PATH` and forwards to the host. G:/T: are real
+DOS devices, so no rewrite is needed. Bind-only is now **30 HLE / 463 host / 72 title /
+22 missing**; claims 42; tests 45.
+
+**Source checks for `D:\LocalDumps`.** The title imports only `GetModuleFileNameA/W`
+from root-getting APIs; it does not import `GetCurrentDirectory`, `GetTempPath`,
+`SHGetKnownFolderPath` or an `XPersistentLocalStorage` export. `MicrosoftGame.Config`
+declares persistent storage size but no path; `appdata0.rpf`, the game-config binary and
+the layout XML contain no `LocalDumps` string. The literal is in the exe at `0x678d1bb`,
+next to `upload_file_minidump` and `ForceUseLocalServices`.
+
+Run 10 requested to see the actual path API calls; not launched. No `D:\LocalDumps`
+directory, no `+0xc` write.

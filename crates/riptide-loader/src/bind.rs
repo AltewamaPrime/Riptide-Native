@@ -234,6 +234,48 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "HRESULT DStorageGetFactory(const GUID* iid, void** out); victory-hle dstorage.rs:38-64; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "CreateFileW",
+        arity: 7,
+        convention: Convention::System,
+        checked_by: "HANDLE CreateFileW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "GetFileAttributesW",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "DWORD GetFileAttributesW(LPCWSTR); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "GetFileAttributesExW",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "BOOL GetFileAttributesExW(LPCWSTR, GET_FILEEX_INFO_LEVELS, LPVOID); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "FindFirstFileW",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HANDLE FindFirstFileW(LPCWSTR, LPWIN32_FIND_DATAW); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "CreateDirectoryW",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "BOOL CreateDirectoryW(LPCWSTR, LPSECURITY_ATTRIBUTES); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "DeleteFileW",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "BOOL DeleteFileW(LPCWSTR); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "MoveFileExW",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "BOOL MoveFileExW(LPCWSTR, LPCWSTR, DWORD); forwarded to host; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
         function: "bind",
         arity: 3,
         convention: Convention::System,

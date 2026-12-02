@@ -1,9 +1,9 @@
 ﻿# Missing-import classification after xmem
 
 - Date: 2026-12-02
-- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind9 --no-entry`
+- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind10 --no-entry`
 - Mode: bind-only. No title entry point, no title TLS callback, no title code.
-- Result: main **23 HLE / 470 host / 72 title / 22 missing**; all four title DLLs at
+- Result: main **30 HLE / 463 host / 72 title / 22 missing**; all four title DLLs at
   **0 missing**; **22 traps bound**. The first missing is
   `d3d12_xs.dll!D3D12XboxCreateDevice`.
 - Baseline before `xmem`: `2026-12-02-loader-bind-only.md` (1 HLE / 476 host / 72 title
@@ -80,6 +80,7 @@ file/queue/status method (ADR 0010). Missing went 23 -> 22; HLE went 22 -> 23.
 | `xgameruntime.dll` dynamic load | HLE pseudo module; six initialisation exports are real; other areas fail by name via `QueryApiImpl` | `src/hle/xgameruntime.rs`; live runs 2-3 |
 | `GameInput.dll #1` (`GameInputCreate`) | HLE: real COM object, working `IUnknown` and timestamp, named failures for every input method (ADR 0009) | `src/hle/gameinput.rs`; live run 4 |
 | `XCRDAPI.dll!DStorageGetFactory` | HLE: real COM factory, working `IUnknown` and `SetStagingBufferSize`, named failures for I/O methods (ADR 0010) | `src/hle/dstorage.rs`; live run 5 |
+| `CreateFileW`, `GetFileAttributesW/ExW`, `FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW`, `MoveFileExW` | HLE path logging, forwarded to host; `TITLE-PATH` with caller | `src/hle/files.rs`; bind-only 30 HLE |
 
 `D3D12SerializeVersionedRootSignature` is a pure serializer: it takes the versioned
 root-signature description and returns two `ID3DBlob`s. It creates no device, owns no
@@ -131,7 +132,7 @@ and has not been called. Audio and storage remain deferred until a run names the
 $ cargo run --release -p riptide-loader --example run -- --exe <title exe> --cache <outside repo> --no-entry
 mode: bind-only
 first missing: d3d12_xs.dll!D3D12ConfigureVirtualMemoryX
-bound: hle=23 host=470 title=72 missing=22
+bound: hle=30 host=463 title=72 missing=22
 title xboxbvhbuilder.dll: hle=1 host=56 title=0 missing=0
 title amd_fidelityfx_loader_xbox.dll: hle=0 host=22 title=0 missing=0
 title libhttpclient.gdk.dll: hle=0 host=198 title=0 missing=0
