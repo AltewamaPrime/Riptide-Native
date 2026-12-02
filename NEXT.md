@@ -33,27 +33,26 @@ Run 16 (`docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`) accepted the sl
 581 lists created/closed, DIRECT and COMPUTE, with the kind pairing held. The first
 list's calls were `SyncBottomOfPipeX` (131/132), `SyncTopOfPipeX`, `Close`; there was no
 `Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** — no
-recording call has arrived. The assert is frame pacing: `SetFrameIntervalX` (slot 78)
-was handled, `ScheduleFrameEventX` (slot 79) failed at `+0x2478dee`.
+recording call has arrived.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 62.
+Run 17 (`docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`) accepted frame pacing
+(ADR 0014): a 33,333 us interval, origin and flip scheduled at offset 0. The title did
+not wait; the next call is `GetDescriptorHandleIncrementSize` (slot 15, heap type 0),
+which returned `E_NOTIMPL` and was used as a size. The assert is `+0x19f4f58`. The counts
+are unchanged.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 65.
 
 ## One next action
 
-**Implement frame pacing (slots 78-81), then request run 17.** Per
-`docs/plans/N3-entry.md`:
+**Implement `GetDescriptorHandleIncrementSize` (slot 15), then request run 18.** Forward
+the heap type to the host device (host slot 15), return the real increment size, and log
+the heap type and size. A zero or `E_NOTIMPL` answer is not a size.
 
-1. `SetFrameIntervalX` (slot 78): keep and log the console interval.
-2. `ScheduleFrameEventX` (slot 79): accept the scheduled event; the title asserts on
-   failure here.
-3. `WaitFrameEventX` (slot 80): the frame boundary; increment the frame counter so
-   `lists_per_frame` becomes real.
-4. `GetFrameStatisticsX` (slot 81): zero statistics.
-
-The first recording call remains the next unknown after pacing. The first texture,
-buffer or swapchain still gets the N3 resource policy written before it is wrapped. Do
-not launch run 17 until the pacing slice is testable; then request it with cache
-`riptide-live-17` (and `-RealDevice`).
+After it, `CreateDescriptorHeap` (slot 14), then the first recording call. The first
+texture, buffer or swapchain still gets the N3 resource policy written before it is
+wrapped. Do not launch run 18 until the query is testable; then request it with cache
+`riptide-live-18` (and `-RealDevice`).
 
 ## Acceptance
 
@@ -67,9 +66,9 @@ not launch run 17 until the pacing slice is testable; then request it with cache
 
 | result | number | evidence |
 |---|---|---|
-| Live run 16 + command lists | 581 lists created/closed; first list SyncBottom/SyncTop/Close; 591 calls, 0 draws/dispatches/copies; next frame pacing | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md` |
-| Run 16 attempt 1 | `LOCK HELD` (PID 22804, lift-capture); runner built; no title launched | `docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md` |
-| Command list + counters | real host graphics list from slot 73; Close/Reset 9/10/139; allocator/list kind check; flags decoded; stream counters | `crates/riptide-loader/src/hle/d3d12_xs.rs`; `docs/plans/N3-entry.md` |
+| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next `GetDescriptorHandleIncrementSize` (slot 15, heap type 0); assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md` |
+| Live run 16 + command lists | 581 lists created/closed; first list SyncBottom/SyncTop/Close; 591 calls, 0 draws/dispatches/copies | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md` |
+| Frame pacing (ADR 0014) | host clock interval, per-kind ticks, origin tokens, zero stats | `crates/riptide-loader/src/hle/d3d12_xs.rs`; `docs/decisions/0014-frame-pacing-host-clock.md` |
 
 ## Rules for this session
 

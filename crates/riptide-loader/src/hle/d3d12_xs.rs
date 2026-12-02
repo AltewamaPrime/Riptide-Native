@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
@@ -1902,6 +1903,251 @@ extern "system" fn create_command_list_x(
     S_OK
 }
 
+// ---- console frame pacing -------------------------------------------------
+
+const FRAME_ORIGIN: u32 = 0;
+const FRAME_TOKEN_ON_TIMEOUT: u32 = 2;
+const FRAME_DEFAULT_US: u64 = 16_667;
+
+struct FrameClock {
+    start: Instant,
+    interval: Duration,
+    /// The tick number at `start`; ticks continue across interval changes.
+    first: u64,
+}
+
+static FRAME_CLOCK: Mutex<Option<FrameClock>> = Mutex::new(None);
+static FRAME_LAST: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static FRAME_OFFSET_US: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static FRAME_SCHEDULES_LOGGED: OnceLock<Mutex<HashSet<(u32, u32, u32)>>> = OnceLock::new();
+static FRAME_WAITS: AtomicU64 = AtomicU64::new(0);
+static FRAME_LIST_LOGGED: OnceLock<()> = OnceLock::new();
+
+static FRAME_BASE_LISTS: AtomicU64 = AtomicU64::new(0);
+static FRAME_BASE_CALLS: AtomicU64 = AtomicU64::new(0);
+static FRAME_BASE_DRAWS: AtomicU64 = AtomicU64::new(0);
+static FRAME_BASE_DISPATCHES: AtomicU64 = AtomicU64::new(0);
+static FRAME_BASE_COPIES: AtomicU64 = AtomicU64::new(0);
+
+fn frame_interval_from_us(length: u32) -> Duration {
+    match length {
+        0 => Duration::from_micros(FRAME_DEFAULT_US),
+        us => Duration::from_micros(u64::from(us)),
+    }
+}
+
+fn frame_slot(kind: u32) -> usize {
+    (kind as usize).min(FRAME_LAST.len() - 1)
+}
+
+fn frame_last(kind: u32) -> &'static AtomicU64 {
+    &FRAME_LAST[frame_slot(kind)]
+}
+
+/// The next tick after now and after the last one a wait for `kind` ended on.
+/// The console's scheduled event offset is added as a host delay; a zero
+/// offset (the observed value) leaves every event at the tick.
+fn next_frame_tick(kind: u32) -> (u64, Duration) {
+    let mut guard = FRAME_CLOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let clock = guard.get_or_insert_with(|| FrameClock {
+        start: Instant::now(),
+        interval: Duration::from_micros(FRAME_DEFAULT_US),
+        first: 0,
+    });
+    let last = frame_last(kind).load(Ordering::Relaxed);
+    if clock.interval.is_zero() {
+        return (last + 1, Duration::ZERO);
+    }
+    let elapsed = clock.start.elapsed().as_nanos();
+    let interval = clock.interval.as_nanos().max(1);
+    let tick = (clock.first + (elapsed / interval + 1) as u64).max(last + 1);
+    let at = u128::from(tick - clock.first) * interval;
+    let wait = Duration::from_nanos(at.saturating_sub(elapsed) as u64);
+    let offset = Duration::from_micros(FRAME_OFFSET_US[frame_slot(kind)].load(Ordering::Relaxed));
+    (tick, wait.saturating_add(offset))
+}
+
+/// The per-frame deltas, so `lists_frame` means the lists created since the
+/// previous frame rather than the whole warm-up. `lists_per_frame` is the
+/// cumulative number, which includes the loading phase.
+fn log_frame_stream(frame: u64) {
+    if frame > 5 && !frame.is_multiple_of(60) {
+        return;
+    }
+    let lists = LIST_COUNT.load(Ordering::Relaxed);
+    let calls = LIST_CALL_TOTAL.load(Ordering::Relaxed);
+    let draws = DRAW_CALLS.load(Ordering::Relaxed);
+    let dispatches = DISPATCH_CALLS.load(Ordering::Relaxed);
+    let copies = COPY_CALLS.load(Ordering::Relaxed);
+    let base_lists = FRAME_BASE_LISTS.swap(lists, Ordering::Relaxed);
+    let base_calls = FRAME_BASE_CALLS.swap(calls, Ordering::Relaxed);
+    let base_draws = FRAME_BASE_DRAWS.swap(draws, Ordering::Relaxed);
+    let base_dispatches = FRAME_BASE_DISPATCHES.swap(dispatches, Ordering::Relaxed);
+    let base_copies = FRAME_BASE_COPIES.swap(copies, Ordering::Relaxed);
+    eprintln!(
+        "D3D12-STREAM frame={frame} lists_frame={} lists_total={lists} lists_per_frame={:.2} calls_frame={} draws_frame={} dispatches_frame={} copies_frame={}",
+        lists.saturating_sub(base_lists),
+        lists as f64 / frame as f64,
+        calls.saturating_sub(base_calls),
+        draws.saturating_sub(base_draws),
+        dispatches.saturating_sub(base_dispatches),
+        copies.saturating_sub(base_copies)
+    );
+}
+
+/// Device method `SetFrameIntervalX`: a frame every `length` microseconds
+/// (0: 60 Hz). This is the host pacing clock; a real swapchain present
+/// interval is not built yet, so the interval is the timer.
+extern "system" fn set_frame_interval(
+    this: *mut DeviceObject,
+    output: *mut c_void,
+    length: u32,
+    period: u32,
+    flags: u32,
+) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    let interval = frame_interval_from_us(length);
+    let first = FRAME_LAST
+        .iter()
+        .map(|tick| tick.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0);
+    *FRAME_CLOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(FrameClock {
+        start: Instant::now(),
+        interval,
+        first,
+    });
+    eprintln!(
+        "D3D12-FRAME interval length_us={length} -> {} us period={period} flags={flags:#x} output={output:p} (host clock; no swapchain present interval yet)",
+        interval.as_micros()
+    );
+    S_OK
+}
+
+/// Device method `ScheduleFrameEventX`: the host timer fires at the tick plus
+/// the console offset. The observed offset is zero, so every event is at the
+/// tick; a non-zero offset is a host delay, not a GPU fence yet.
+extern "system" fn schedule_frame_event(
+    this: *mut DeviceObject,
+    kind: u32,
+    offset: u32,
+    list: *const c_void,
+    flags: u32,
+) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    FRAME_OFFSET_US[frame_slot(kind)].store(u64::from(offset), Ordering::Relaxed);
+    let first = FRAME_SCHEDULES_LOGGED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert((kind, offset, flags));
+    if first {
+        eprintln!(
+            "D3D12-FRAME schedule kind={kind} offset_us={offset} flags={flags:#x} list={list:p} -> host timer at tick+offset{}",
+            if kind > 2 {
+                " (console-only kind, own tick slot)"
+            } else {
+                ""
+            }
+        );
+    }
+    S_OK
+}
+
+/// Device method `WaitFrameEventX`: blocks until the next tick for the kind (or
+/// the time-out). An origin wait hands out the frame token, making
+/// `lists_per_frame` and the per-frame deltas real.
+extern "system" fn wait_frame_event(
+    this: *mut DeviceObject,
+    kind: u32,
+    timeout_ms: u32,
+    list: *const c_void,
+    flags: u32,
+    token: *mut u64,
+) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    if !list.is_null() {
+        FRAME_LIST_LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-FRAME wait list={list:p} (console event list; no host list is attached yet)"
+            );
+        });
+    }
+    let origin = kind == FRAME_ORIGIN;
+    let (mut tick, mut wait) = next_frame_tick(kind);
+    let limit = Duration::from_millis(u64::from(timeout_ms));
+    // A wait for an event that has already passed ends at once, on the tick
+    // that passed, rather than sleeping to the next one.
+    if limit >= wait && tick > frame_last(kind).load(Ordering::Relaxed) + 1 {
+        tick -= 1;
+        wait = Duration::ZERO;
+    }
+    let hr = if wait > limit {
+        if !limit.is_zero() {
+            std::thread::sleep(limit);
+        }
+        S_FALSE
+    } else {
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        frame_last(kind).fetch_max(tick, Ordering::Relaxed);
+        S_OK
+    };
+    let mut frame = FRAMES.load(Ordering::Relaxed);
+    if origin && (hr == S_OK || flags & FRAME_TOKEN_ON_TIMEOUT != 0) {
+        frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+        if !token.is_null() {
+            // SAFETY: the title passes room for its token.
+            unsafe { token.write(frame) };
+        }
+        log_frame_stream(frame);
+    }
+    let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= 10 || n.is_multiple_of(600) {
+        eprintln!(
+            "D3D12-FRAME wait kind={kind} timeout_ms={timeout_ms} flags={flags:#x} hr={hr:#x} tick={tick} wait_us={} frame={frame}",
+            wait.as_micros()
+        );
+    }
+    hr
+}
+
+/// Device method `GetFrameStatisticsX`: the console stats are not kept, so the
+/// count is zero. Named as console-only in the log.
+extern "system" fn get_frame_statistics(
+    this: *mut DeviceObject,
+    token: u64,
+    kinds: u32,
+    count: *mut u32,
+    out: *mut c_void,
+) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    if !count.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { count.write(0) };
+    }
+    static LOGGED: OnceLock<()> = OnceLock::new();
+    LOGGED.get_or_init(|| {
+        eprintln!(
+            "D3D12-FRAME statistics token={token} kinds={kinds:#x} out={out:p} -> count=0 (console stats; the host keeps none)"
+        );
+    });
+    S_OK
+}
+
 fn device_vtable() -> &'static DeviceVTable {
     DEVICE_VTABLE.get_or_init(|| {
         let mut table = [device_missing_unknown as *const () as usize; 160];
@@ -1922,6 +2168,10 @@ fn device_vtable() -> &'static DeviceVTable {
         table[39] = create_query_heap as *const () as usize;
         table[48] = create_command_queue_x as *const () as usize;
         table[73] = create_command_list_x as *const () as usize;
+        table[78] = set_frame_interval as *const () as usize;
+        table[79] = schedule_frame_event as *const () as usize;
+        table[80] = wait_frame_event as *const () as usize;
+        table[81] = get_frame_statistics as *const () as usize;
         DeviceVTable(table)
     })
 }
@@ -2231,6 +2481,40 @@ mod tests {
         assert!(observed.contains("ENABLE_IB_CHAINING"));
         assert!(observed.contains("clear"));
         assert!(observed.contains("unrecovered"));
+    }
+
+    #[test]
+    fn frame_intervals_default_to_sixty_hertz() {
+        assert_eq!(frame_interval_from_us(0), Duration::from_micros(16_667));
+        assert_eq!(
+            frame_interval_from_us(33_333),
+            Duration::from_micros(33_333)
+        );
+        assert_eq!(frame_slot(0), 0);
+        assert_eq!(frame_slot(2), 2);
+        assert_eq!(frame_slot(99), 7);
+    }
+
+    #[test]
+    fn frame_statistics_report_zero_without_a_host_statistic() {
+        let device = std::ptr::from_ref(device()).cast_mut();
+        let mut count = 99u32;
+        assert_eq!(
+            get_frame_statistics(device, 7, 0, &mut count, std::ptr::null_mut()),
+            S_OK
+        );
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_scheduled_offset_is_recorded_for_its_kind() {
+        let device = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(
+            schedule_frame_event(device, 7, 1234, std::ptr::null(), 0),
+            S_OK
+        );
+        assert_eq!(FRAME_OFFSET_US[7].load(Ordering::Relaxed), 1234);
+        FRAME_OFFSET_US[7].store(0, Ordering::Relaxed);
     }
 
     #[test]

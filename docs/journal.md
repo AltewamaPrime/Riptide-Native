@@ -1020,3 +1020,26 @@ needed.
 `WaitFrameEventX` (which makes `lists_per_frame` real), `GetFrameStatisticsX`. The first
 recording call remains the unknown after pacing. Tests: 62, clippy clean; no run 17
 until the pacing slice exists.
+
+## 2026-12-02 - Run 17: pacing accepted; descriptor increment size next
+
+**Pacing (ADR 0014).** `SetFrameIntervalX`, `ScheduleFrameEventX`, `WaitFrameEventX` and
+`GetFrameStatisticsX` are a host clock, not GPU objects. The interval was 33,333 us
+(30 Hz); origin (kind 0) and flip (kind 2) were scheduled at offset 0. The title did not
+wait: the next call is `GetDescriptorHandleIncrementSize` (device slot 15, heap type 0),
+which returned `E_NOTIMPL` and was used as a size; the title asserted at `+0x19f4f58`.
+The boot table now needs the real increment-size query before the first wait and the
+first recording call.
+
+**The stream shape is still the loading phase.** Counts are unchanged from run 16:
+lists=581, calls=591, draws=0, dispatches=0, copies=0. The 581 lists are a warm-up, not
+a per-frame count. They also show the title creates a list per use and closes it rather
+than resetting; a renderer that pools and resets lists will beat the title's own pattern.
+That is a legitimate native advantage, not a shim, and it is recorded for N4.
+
+**Probed interface.** `Device.QueryInterface` at `+0x2481cd5` asked for
+`37c55d5a-b6af-efb0-6476-b2652a2dfdef`, got `E_NOINTERFACE`, and proceeded. It is an
+optional probe, recorded in the N3 entry's probed-interface table; a later different IID
+is a new fact.
+
+Tests: 65, clippy clean. No run 18 until `GetDescriptorHandleIncrementSize` exists.

@@ -1,9 +1,9 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; fence, console queue, allocator and command-list
-  slices implemented, run 16 complete, frame pacing next
+- Status: entry design, 2026-12-02; fence, console queue, allocator, command-list and
+  frame-pacing slices implemented, run 17 complete, descriptor increment size next
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
-- Predecessor: ADR 0012 boot device; decision ADR 0013
+- Predecessor: ADR 0012 boot device; decisions ADR 0013, ADR 0014
 
 ## What the title has asked for, in order
 
@@ -234,17 +234,50 @@ call [rax+0x278]  ; slot 79, ScheduleFrameEventX (fails, assert +0x2478dee)
 `37c55d5a-b6af-efb0-6476-b2652a2dfdef`; it returned `E_NOINTERFACE` and the title
 proceeded, so it is optional for now.
 
-Next requirements, in order:
+Next requirements at that point were frame pacing (slots 78-81).
 
-1. **`SetFrameIntervalX` (slot 78):** keep the console interval and log it.
-2. **`ScheduleFrameEventX` (slot 79):** accept the scheduled event; the title asserts on
-   failure here.
-3. **`WaitFrameEventX` (slot 80):** the frame boundary; increment the frame counter and
-   make `lists_per_frame` real.
-4. **`GetFrameStatisticsX` (slot 81):** zero statistics.
+## Implemented: frame pacing (slots 78-81)
 
-The first recording call remains the next unknown after pacing. No run 17 is requested
-until the pacing slice exists.
+`SetFrameIntervalX` (78), `ScheduleFrameEventX` (79), `WaitFrameEventX` (80) and
+`GetFrameStatisticsX` (81) are a host clock (ADR 0014), not GPU objects:
+
+- The interval is the console `length_us` (`0` = 16,667 us); the clock ticks absolutely
+  from the set time, so lateness does not accumulate.
+- Scheduling records each kind's offset. The observed offsets are zero; a non-zero
+  offset is a host delay on the next tick, not a GPU fence. Console-only kinds get their
+  own tick slot and are named.
+- An origin wait (kind 0) increments the frame counter and writes the frame token;
+  tokens count frames, not ticks. Every kind has its own last-tick, so two waits for the
+  same kind do not end on the same tick.
+- `GetFrameStatisticsX` returns count 0: the host keeps no console statistics.
+- Per-frame deltas (`lists_frame`, `draws_frame`, ...) and the cumulative
+  `lists_per_frame` are logged at the first five frames and every 60th. No swapchain is
+  presented yet, so this is a timer, not a present interval.
+
+## Run 17 result: descriptor increment size is the next query
+
+Run 17 (`docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`) accepted the pacing
+calls: a 33,333 us interval, origin (kind 0) and flip (kind 2) scheduled at offset 0.
+It did **not** call `WaitFrameEventX`: the next call is
+`GetDescriptorHandleIncrementSize` (device slot 15, heap type 0), which the boot table
+does not name. Its `E_NOTIMPL` was used as a size, and the title asserted in the
+graphics path at `+0x19f4f58`.
+
+The next requirement is **`GetDescriptorHandleIncrementSize` (slot 15)**: forward the
+heap type to the host device (host slot 15), return the real increment size, and log the
+heap type and size. A zero or `E_NOTIMPL` answer is not a size. After it, the descriptor
+heap creation (slot 14) and then the first recording call are next.
+
+### Probed interfaces
+
+| IID | caller | result | interpretation |
+|---|---|---|---|
+| `37c55d5a-b6af-efb0-6476-b2652a2dfdef` | `+0x2481cd5` | `E_NOINTERFACE`; the title proceeded | optional console probe once; not required |
+
+An interface the title probes once and moves on from is not a requirement. A later
+probe with a different IID is a new fact and gets its own row.
+
+No run 18 is requested until the increment-size query exists.
 
 ## Design inputs
 
@@ -283,9 +316,9 @@ until the pacing slice exists.
 ## Non-goals
 
 Swapchain, command lists/bundles, allocators, root signatures, pipelines, shaders,
-descriptors, BCPack decompression, frame timing, queue waits and the N4 replay path.
-Those are later slices; the entry only makes the device, queues and fence real enough
-for the title to ask the next question.
+descriptor heaps, BCPack decompression, queue waits and the N4 replay path. Those are
+later slices; the entry only makes the device, queues, fence, allocator, command list and
+pacing real enough for the title to ask the next question.
 
 ## Evidence
 
