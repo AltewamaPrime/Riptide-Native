@@ -49,7 +49,27 @@ pub fn lower_target(
     triple: &str,
     data_layout: &str,
 ) -> Result<Vec<u8>, Error> {
+    // Category B: declare only functions the bodies reference (plus body
+    // functions themselves). The console typed load is handled by the lowering.
+    let mut used = std::collections::HashSet::new();
+    for (id, value) in source.values.iter().enumerate() {
+        if let ValueKind::Function(index) = value.kind
+            && source.functions[index as usize].body.is_some()
+        {
+            used.insert(id as u32);
+        }
+    }
+    for function in &source.functions {
+        if let Some(body) = &function.body {
+            for inst in &body.insts {
+                if let Op::Call { callee, .. } = &inst.op {
+                    used.insert(callee.id);
+                }
+            }
+        }
+    }
     let mut lowerer = Lowerer {
+        used_functions: used,
         lower_typed_load: lowering == TypedLoadLowering::Lower,
         source,
         target: w::Module::default(),
@@ -74,6 +94,7 @@ struct Lowerer<'a> {
     blocks: Vec<usize>,
     buffer_load: Option<w::V>,
     lower_typed_load: bool,
+    used_functions: std::collections::HashSet<u32>,
 }
 
 impl Lowerer<'_> {
@@ -93,6 +114,10 @@ impl Lowerer<'_> {
                     if self.lower_typed_load && function.name == CONSOLE_TYPED_LOAD {
                         // Lowered away below; keeping the declaration would
                         // leave the console-only name in the module.
+                        continue;
+                    }
+                    if !self.used_functions.contains(&(id as u32)) {
+                        // Category B: the body never calls this declaration.
                         continue;
                     }
                     let ty = self.ty(function.ty)?;

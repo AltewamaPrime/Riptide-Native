@@ -670,3 +670,49 @@ the root signature. Our emission already carries the 0-based binds.
 The remaining difference is module **encoding only**: entry-point attributes and
 the declaration set. The container invariant still holds (part header version
 must match the module).
+
+
+## Category A/B: entry-point flags and declaration set
+
+### Bit decode (DXIL spec, Shader Flags)
+
+`!dx.entryPoints` attributes are tag/value pairs: tag 0 = `kDxilShaderFlagsTag`
+(i64 bitmask), tag 4 = `kDxilNumThreadsTag` (i32,i32,i32).
+
+```text
+ours      0x900010 = bit 4  Raw/Structured buffers
+                   + bit 20 64-bit integers
+                   + bit 23 native low-precision (16-bit) types
+reference 0x1010   = bit 4  Raw/Structured buffers
+                   + bit 12 Tiled resources (CheckAccessFullyMapped)
+```
+
+Guard: bit 4 (the shader uses raw/structured buffers) and bit 20 (i64 types
+present) are semantic and kept. Bit 23 is set by `-enable-16bit-types`; this
+module has no i16/half *types* (the `Integer(16)` hits are i32 constant values),
+so bit 23 is the only non-semantic bit. Bit 12 is a reference capability (its
+CheckAccessFullyMapped), not needed here and not added.
+
+### A: clear bit 23 only -> E_FAIL
+
+```text
+flags 0x900010 -> 0x100010 (1,048,592), triple dxil-ms-dx, minimal parts,
+module-consistent 6.5/1.5 header; 28,152 B container, bitcode 28,024 (sha256 3d7b9fa0...)
+-> D3D12-PSO compute failed hr=0x80004005 (E_FAIL), 48 real PSOs
+```
+
+### B: declaration set -> nothing to remove
+
+The body calls **all 19 declarations** (they are the console intrinsics the
+shader exercises, all on the host allow list). The B pass (`used_functions`)
+therefore drops nothing; the module is identical to A. The reference's six
+declarations are a smaller *shader*, not a dead-declaration delta. The 20 -> 6
+target is not applicable without changing the work.
+
+### Remaining delta
+
+After the interface (contract dump + bind-0 reference) and A (non-semantic flags)
+and B (declarations), the differences from the reference are the body itself
+(this shader uses console intrinsics the 48 accepted shaders also use) and the
+resource formats (raw UAVs 11/0 and CBV 76 vs the reference's structured UAV
+12/16 and CBV 16). A and B alone do not move the host from E_FAIL.

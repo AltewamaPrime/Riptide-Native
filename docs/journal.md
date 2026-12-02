@@ -2160,3 +2160,16 @@ stand-in). The earlier t12/u11/u12/b76 reference was rejected because it did not
 signature. So the interface is cleared with the console's 0-based binds, which our
 emission already carries; the remaining wall is module encoding only (entry-point
 attributes and declaration set). Added RIPTIDE_ROOT_SIG_DUMP to the loader.
+
+
+## 2026-12-02 - #77: category A (flags) and B (declarations) both leave E_FAIL
+
+Decoded the entry-point attributes: 0x900010 = bit 4 raw/structured buffers + bit 20
+64-bit integers + bit 23 native low-precision types; the reference's 0x1010 = bit 4 +
+bit 12 tiled resources. Kept the semantic bits 4 and 20, cleared only bit 23 (the module
+has no native i16/half types; the Integer(16) hits are i32 constant values). With flags
+0x100010, dxil-ms-dx, minimal DXC-shaped parts and a module-consistent 6.5/1.5 header,
+call #48 returns E_FAIL (28,152 B container, 48 real PSOs). Category B: the body calls all
+19 declarations, so the used-functions pass drops nothing and the module is identical to
+A. The remaining deltas are the body and resource formats, not flags or dead declarations.
+Added the entry-flags override and the used-functions filter.

@@ -6,7 +6,7 @@
 
 use std::{env, process::ExitCode};
 
-use riptide_dxil::{Module, Op, TypedLoadLowering};
+use riptide_dxil::{ConstKind, Module, Op, TypedLoadLowering};
 
 fn main() -> ExitCode {
     let Some(path) = env::args().nth(1) else {
@@ -21,13 +21,26 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let module = match Module::parse(&bytes) {
+    let mut module = match Module::parse(&bytes) {
         Ok(module) => module,
         Err(error) => {
             eprintln!("read {path}: {error}");
             return ExitCode::FAILURE;
         }
     };
+    if let Ok(text) = std::env::var("RIPTIDE_DXIL_ENTRY_FLAGS") {
+        let value = text
+            .strip_prefix("0x")
+            .map(|hex| i64::from_str_radix(hex, 16))
+            .unwrap_or_else(|| text.parse::<i64>());
+        if let Ok(value) = value {
+            for constant in &mut module.constants.defs {
+                if constant.kind == ConstKind::Integer(9_437_200) {
+                    constant.kind = ConstKind::Integer(value);
+                }
+            }
+        }
+    }
     let lowering = match env::args().nth(3).as_deref() {
         Some("keep") => TypedLoadLowering::Keep,
         _ => TypedLoadLowering::Lower,

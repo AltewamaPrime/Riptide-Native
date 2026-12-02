@@ -171,11 +171,12 @@ unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on ca
 PSO-context check done: the original 38,248-byte container, submitted unchanged to call
 #48, aborts the host's LLVM 7.0.1 reader with "Invalid record". The context and shader
 model match accepted call #1 (cs 6.5, DXIL 1.5, node mask 0, flags 0, same root family),
-so no editor will help. Dumped #48's root signature: root constants b0 (19 dwords), root UAV u0/u1, root SRV t0,
-space 0, visibility ALL. The DXC reference with the console numbering (t0/u0/u1/b0, 1024
-threads) is accepted (48 real + 1 stand-in); the t12/u11/u12/b76 reference was rejected
-because it did not match the signature. Interface cleared. Next: module encoding only -
-entry-point attributes and declaration set - with the console binds preserved. Writer port #91
+so no editor will help. The root-signature contract is dumped and the bind-0 DXC reference is accepted (48 real
++ 1 stand-in). Category A (clear the non-semantic entry flag bit 23 only) still returns
+E_FAIL; category B has nothing to drop because the body calls all 19 declarations. The
+remaining deltas are the body and resource formats (raw UAV 11/0 + CBV 76 vs the
+reference's structured UAV 12/16 + CBV 16). Next: decide between matching those formats
+and the offline recompile. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

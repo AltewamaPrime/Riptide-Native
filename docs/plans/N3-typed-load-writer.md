@@ -296,3 +296,14 @@ DXC reference recompiled with the console numbering (t0/u0/u1/b0, 1024 threads) 
 accepted at call #48 (48 real + 1 stand-in). The earlier t12/u11/u12/b76 reference was
 rejected because it did not match the root signature. The interface is cleared; the
 remaining wall is module encoding (entry-point attributes and declaration set).
+
+
+### A/B results (2026-12-02)
+
+Entry flags decode: 0x900010 = bit 4 raw/structured + bit 20 i64 + bit 23 native 16-bit;
+reference 0x1010 = bit 4 + bit 12 tiled resources. Guard kept bits 4 and 20 (semantic),
+cleared only bit 23 (no native i16/half types in the module). A = E_FAIL. B: all 19
+declarations are referenced by the body, so the used-set pass drops nothing; the module is
+identical to A. The remaining deltas are the body and resource formats, not dead
+declarations or flags. Added an entry-flags override to examples/lower and a
+used-functions filter to lower_target.
