@@ -66,6 +66,14 @@ bound.
   attribution; keep the behavior and tests; redo the translator's copy/renderer path.
 - **A name is not a contract.** HLE routing requires a `SignatureClaim`
   (`bind.rs`); no claim means host or failure, never a guessed route.
+- **`accept` is a loud failure, not host passthrough.** The stub returns
+  `WSAENETUNREACH` and reports the call; if the title calls it before the world, the
+  first live report names it. The rest of the socket family follows the host-socket
+  invariant in ADR 0006: `socket` returns the host handle, and we do not mix a second
+  handle table with it.
+- **Stay on D3D12; low memory from N1; dual-mode only if measured (ADR 0007).** No
+  Vulkan switch on a self-reported table. The 8 GB profile is a design input, and a
+  real 8 GB/non-ReBAR card is required before claiming 8 GB performance.
 - **N4 must not depend on translator replay.** Issue #25 replay work is
   translator-only; our frame source is our runtime's IR.
 - No game data in the repo; the dump and exe paths are runtime arguments, never

@@ -28,7 +28,9 @@ Last updated: 2026-12-02.
 | Loader report 0: parse (not bind) | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; 68 modules, 587 symbols, 10 sections, 1 export, 2 TLS callbacks, 24 ordinal imports |
 | ADR 0005: console HLE reuse (keep/redo/differ for the 7 DLLs) | `docs/decisions/0005-console-hle-reuse.md` |
 | ADR 0006: ordinals from the loaded module; title DLLs as modules | `docs/decisions/0006-import-resolution.md`; `docs/evidence/2026-12-02/2026-12-02-hle-ordinals.md`; `tools/pe_exports.py` |
-| Signature claims for HLE routes | `crates/riptide-loader/src/bind.rs`; 5 claims; 4 tests |
+| Signature claims for HLE routes | `crates/riptide-loader/src/bind.rs`; 5 claims; 5 tests |
+| Socket ordinal policy: `accept` loud failure; 23-row route table | `docs/decisions/0006-import-resolution.md`; `BindRecord::stub` |
+| ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -36,7 +38,7 @@ Last updated: 2026-12-02.
 
 | item | state | evidence |
 |---|---|---|
-| N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md` |
+| N1: XMem export layer over `riptide-mem` | page table done; ABI layer not started; `LowMemory` profile is a design input (ADR 0007) | `8705af9`; `docs/decisions/0002-memory-page-table-and-xmem-abi.md`; ADR 0007 |
 | N0: loader port | parse and `prepare()` done; map, bind, TLS callbacks and entry next; live run waits for a confirmed session | `docs/evidence/2026-12-02/2026-12-02-loader-report-0.md`; `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
@@ -71,7 +73,8 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | dry-run binding classes | 8 ours / 56 host / 4 title / 0 stub; 24 ordinal imports | `2026-12-02-loader-report-0.md` |
 | ordinal table check | 23 WS2_32 ordinals map to names on local `ws2_32.dll` (sha256 `d4db…`); `GameInput.dll #1` is `GameInputCreate` | `2026-12-02-hle-ordinals.md` |
 | `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
-| HLE signature claims | 5 claims (bind, connect, sendto, gethostbyname, GameInputCreate); 4 tests | `crates/riptide-loader/src/bind.rs` |
+| HLE signature claims | 5 claims (bind, connect, sendto, gethostbyname, GameInputCreate); 5 tests | `crates/riptide-loader/src/bind.rs` |
+| Whiplash table | self-reported, UNVERIFIED; M0-M2 100%, M3 75%, M4 10%, M6 10% | maintainer message, 2026-12-02; ADR 0007 |
 | XMem trace | 189,914 lines / 37,142 calls; frames 0..5790; 37 frame-0 calls | `2026-12-02-xmem-trace-analysis.md` |
 | `D3D12ConfigureVirtualMemoryX` | flags 0, page_table_pages 4, preserved 0, range `0x10000..0x7ffffffeffff` | same |
 | ring virtual run | 36,146 pages at `0xe1fe00000..0xead110000`; 2,259.125 MiB; all maps at frame 89 | same |

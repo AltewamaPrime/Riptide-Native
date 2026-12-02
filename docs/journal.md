@@ -357,3 +357,27 @@ bind was attempted.
 
 No title launch. The machine is free; I will ask before the live run and take
 `tools/game.lock`. Next is map/bind/TLS/entry.
+
+## 2026-12-02 - `accept` is a loud failure; Whiplash comparison recorded
+
+**`accept`.** The XMem trace cannot answer whether the title calls `accept` during
+boot or the menu. I did not pass it through. `WS2_32!accept` is a **loud-failure stub**
+returning `WSAENETUNREACH`; the stub is the breakpoint-free check, so the first live
+report will name it if it is called. The other 22 `WS2_32` ordinals have a recorded
+route in ADR 0006: HLE claim (`bind`, `connect`, `sendto`, `gethostbyname`), host-safe
+(`htons`, `inet_addr`, `gethostname`, `WSAGetLastError`, `WSAStartup`,
+`__WSAFDIsSet`), or host under the host-socket invariant (`socket`, `closesocket`,
+`getsockname`, `getsockopt`, `ioctlsocket`, `listen`, `recv`, `recvfrom`, `select`,
+`send`, `setsockopt`, `shutdown`). `GameInput #1` is HLE.
+`BindRecord::stub` records the loud failure; 5 bind tests.
+
+**Whiplash table.** Self-reported, UNVERIFIED: M0-M2 100%, M3 75%, M4 command decoding
+10%, M6 10%. ADR 0007 says: stay on D3D12 (no switch on a table; switch only on a
+measured ≥5 ms CPU win at parity or a required feature gap; Windows Vulkan still sits
+on WDDM); make the 8 GB/non-ReBAR profile a first-class cap in N1/N2, not N6, with real
+8 GB hardware UNVERIFIED; adopt the bit-exact wave/ray test standard now, but compile
+dual-mode Wave64/Wave32 only if measured need. The table's own gap between "100% boot"
+and 10% command decoding is the reason not to copy its schedule.
+
+No title launch. Next is map/bind/TLS/entry; the machine is free, but I will ask before
+the live run and take `tools/game.lock`.

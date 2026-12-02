@@ -20,6 +20,12 @@ gets verified here.
 - **No copy-based fallback (ADR 0004).** Placement is core. A copy path may exist only
   as a temporary, clearly labelled debugging mode, off by default, and it must never
   be the design, the default, or the thing that makes a milestone pass.
+- **Low memory is a design input, not N6 (ADR 0007).** N1/N2 carry a `LowMemory`
+  profile with hard caps; the 12 GB default and the 8 GB profile are the same code.
+  A real 8 GB/non-ReBAR card is required before claiming 8 GB performance; a capped
+  12 GB card is only a proxy.
+- **Vulkan is not the plan (ADR 0007).** D3D12 owns the descriptors; switch only on a
+  measured ≥5 ms CPU win at parity or a required feature gap.
 - **No game material in the repo.** Evidence is logs, counts, hashes and our own
   test images. Title memory, extracted assets and frame captures stay outside.
 
@@ -71,6 +77,8 @@ a guest allocator, and no continuing page allocator exists in the reference tree
   offline decoder returns the same `(arena, offset)` as `pages.txt` (done).
 - Property tests: no two live pages alias unless explicitly mapped; continuing an
   allocation preserves every byte; decommit then recommit returns zeroed storage.
+- A `LowMemory` profile with hard caps for physical pages, virtual aliases and the
+  shader directory; the default 12 GB and 8 GB profiles are the same code (ADR 0007).
 
 **Evidence.** Test log; the 36,025/36,025 comparison
 (`docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`); a state report for a
@@ -135,6 +143,9 @@ front end and DXIL emit; the pack, its key and its coverage report are new.
 - A coverage report per stage; every HS/DS/GS/amplification pipeline is either proven
   unused by the title or listed with the work needed.
 - The pack is deterministic: two builds from the same inputs have the same root hash.
+- A bit-exact per-shader-class test (GPU wave/ray against the reference) passes; a
+  class that cannot be made bit-exact is a miss, not a pass. Dual-mode Wave64/Wave32
+  only if a measured need exists (ADR 0007).
 - A D3D12PipelineLibrary is produced and loads on the target driver; a refused blob
   falls back to explicit compilation and is counted.
 - Pack size and load time are reported.
@@ -169,6 +180,9 @@ host-layout (`:220-222`), so detiling needs an explicit test.
   a reference decode; a byte-perfect replay alone does not satisfy this.
 - `ExecuteIndirect` arguments and mesh-shader/UAV paths are exercised on a frame that
   uses them, or the frame is labelled as not covering them.
+- The frame runs under the `LowMemory` cap profile and the memory report names the
+  profile; a real 8 GB/non-ReBAR run is required before an 8 GB performance claim
+  (ADR 0007).
 
 **Evidence.** Replay log, debug-layer output, image comparison, PIX/RGP capture if
 available, detiling test.
@@ -204,6 +218,8 @@ graphics settings UI?
 - Mip memory under 8 GB; no black textures under pressure.
 - A visual regression list exists, each item with a screenshot pair and an owner.
 - Graphics settings persist and change the expected knobs.
+- An 8 GB/non-ReBAR profile is available and tested on real hardware, or explicitly
+  labelled UNVERIFIED with a capped-card proxy (ADR 0007).
 
 **Evidence.** Measurement log with the exact route and build hash; memory report;
 visual comparison index; settings test.

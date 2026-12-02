@@ -93,6 +93,48 @@ The loader report must say which imports are `title modules` and which are
 `ours`/`host`; "the title's own DLL needs our loader to map it" is a mapping problem,
 not an API implementation problem.
 
+## Socket handles and `accept`
+
+The XMem trace cannot say whether the title calls `accept` during boot or the menu.
+So the loader does **not** pass it through. `accept` is a loud-failure stub
+(`WSAENETUNREACH`), installed as a wrapper; if the title calls it before the world,
+the first live report names it. The stub is the breakpoint-free check: no separate
+tracer is needed for this question.
+
+The rest of the family uses the **host-socket invariant**: `socket` returns the host
+`SOCKET`, and `recv`/`send`/`select`/`closesocket`/… operate on that same host handle.
+HLE vets the outbound calls (`connect`, `bind`, `sendto`, `gethostbyname`). We do not
+mix a separate handle table with host handles. If we ever replace `socket` with our
+own table, the whole family, including `accept`, moves to HLE in one change.
+
+| ordinal | name | route | why |
+|---:|---|---|---|
+| 1 | accept | **stub, loud failure** | creates a new connected socket; a host passthrough could succeed on the wrong object; the stub reports the call |
+| 2 | bind | HLE claim | outbound policy narrows to loopback |
+| 3 | closesocket | host | handle-bearing; host-socket invariant |
+| 4 | connect | HLE claim | outbound policy refuses non-loopback |
+| 6 | getsockname | host | handle-bearing; host-socket invariant |
+| 7 | getsockopt | host | handle-bearing; host-socket invariant |
+| 9 | htons | host-safe | pure byte order, no handle |
+| 10 | ioctlsocket | host | handle-bearing; host-socket invariant |
+| 11 | inet_addr | host-safe | string to u32, no handle |
+| 13 | listen | host | handle-bearing; host-socket invariant |
+| 16 | recv | host | handle-bearing; host-socket invariant |
+| 17 | recvfrom | host | handle-bearing; host-socket invariant |
+| 18 | select | host | handle-bearing; fd_set of host SOCKETs |
+| 19 | send | host | handle-bearing; host-socket invariant |
+| 20 | sendto | HLE claim | outbound policy; host handle passed through |
+| 21 | setsockopt | host | handle-bearing; host-socket invariant |
+| 22 | shutdown | host | handle-bearing; host-socket invariant |
+| 23 | socket | host | creates the host SOCKET the rest use |
+| 52 | gethostbyname | HLE claim | localhost/IP literals only |
+| 57 | gethostname | host-safe | writes the host name; no network |
+| 111 | WSAGetLastError | host-safe | thread error, no handle |
+| 115 | WSAStartup | host-safe | process initialization |
+| 151 | __WSAFDIsSet | host-safe | fd_set bit test; host-socket invariant |
+
+`GameInput.dll #1` is separate: `GameInputCreate`, HLE claim.
+
 ## Signature claims
 
 A name is not a contract. Every HLE bind record carries `SignatureClaim { function,

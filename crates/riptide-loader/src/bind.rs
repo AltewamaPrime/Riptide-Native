@@ -144,6 +144,19 @@ impl BindRecord {
             note: "title export; no HLE signature",
         }
     }
+
+    /// A deliberate loud failure: the loader installs a stub that names the
+    /// call and returns a defined error. Never a host passthrough.
+    pub fn stub(module: impl Into<String>, symbol: Symbol, reason: &'static str) -> Self {
+        Self {
+            module: module.into(),
+            symbol,
+            address: 0,
+            provenance: Provenance::Stub,
+            signature: None,
+            note: reason,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -181,5 +194,18 @@ mod tests {
         let title = BindRecord::title("Bink2Scarlett.dll", Symbol::Name("BinkOpen".into()), 0x2000);
         assert_eq!(title.provenance, Provenance::Title);
         assert!(title.signature.is_none());
+    }
+
+    #[test]
+    fn a_stub_is_a_loud_failure_not_a_passthrough() {
+        let stub = BindRecord::stub(
+            "WS2_32.dll",
+            Symbol::Ordinal(1),
+            "accept: loud failure WSAENETUNREACH; no host passthrough",
+        );
+        assert_eq!(stub.provenance, Provenance::Stub);
+        assert_eq!(stub.address, 0);
+        assert!(stub.signature.is_none());
+        assert!(stub.note.contains("no host passthrough"));
     }
 }
