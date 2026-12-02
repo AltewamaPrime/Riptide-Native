@@ -126,17 +126,19 @@ module. The only `xbox.*` name outside the 48 host-accepted shaders is
 `SHADER-CONSOLE-ONLY intrinsic="xbox.TypedLoad.i32" ... E_NOTIMPL`, no
 `Invalid record`/`Program aborted`, upload refused, dump deleted, 0 draws.
 
-**Next slice: an LLVM 7-compatible bitcode writer (claim #77).** The translator lowers
-`xbox.TypedLoad.i32` (opcode 138) to `bufferLoad.f32` (68) + format conversion (typed) or
-`rawBufferLoad` (139) (raw/structured). Three LLVM 15 rewrites — `bufferLoad.i32`,
-`rawBufferLoad` + 16-bit extraction, and `bufferLoad.f32` + `fmul 65535`/`fptoui` — all
-parse and are accepted by the host's bitcode reader, but `CreateComputePipelineState`
-returns `E_FAIL`. The **control** re-emitting the unmodified module through LLVM 15 also
-returns `E_FAIL`, so the cause is the LLVM 15 bitcode version (`35 14` vs the console's
-`21 0C`), not the lowering. The next attempt must emit bitcode matching the console's
-LLVM 7.0.1 (translator `victory-shader/src/emit/bitcode`); it is **not** the GFX10 path
-and does not need the 36,096-byte native program. Scope is 2 call sites of 1 intrinsic;
-the other 29 `xbox.*` names are host-accepted.
+**Next slice: an LLVM 7-compatible bitcode writer (claim #77), not started.** The
+translator lowers `xbox.TypedLoad.i32` (opcode 138) to `bufferLoad.f32` (68) + format
+conversion (typed) or `rawBufferLoad` (139) (raw/structured). Three LLVM 15 rewrites and
+the **control** (re-emitting the unmodified module) all return `E_FAIL`; the host parses
+the bitcode but cannot use LLVM 15 output (`35 14` vs the console's `21 0C`). The
+translator's `emit/bitcode.rs` is a **full re-emitter**, not a patcher: it writes a new
+DXIL module from its own IR (`BC C0 DE`, LLVM 3.7 bitcode, unabbreviated records) and
+never parses the console bitcode. Size before starting: writer 1,279 lines/42,014 B;
+optimizer 2,228/86,278; census 174/6,164 = **3,681 lines/134,456 B**. Using it needs the
+full module IR or a new patcher, so it is the bigger slice and is **not started**. A
+contributor could port `bitcode.rs` with synthetic round-trip tests; we own the first
+integration. This is **not** the GFX10 path and does not need the 36,096-byte native
+program. Scope is 2 call sites of 1 intrinsic; the other 29 `xbox.*` names are accepted.
 #56 stays blocked by this and #60; #52 stays blocked.
 Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-97).
 

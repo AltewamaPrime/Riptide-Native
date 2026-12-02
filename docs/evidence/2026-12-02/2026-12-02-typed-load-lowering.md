@@ -62,3 +62,33 @@ Until then the pre-pass keeps denying the original blob (`SHADER-CONSOLE-ONLY
 intrinsic="xbox.TypedLoad.i32" lowering="dx.op.bufferLoad.i32"`), the allow list is
 unchanged, and the run stays at 48 host PSOs / 0 draws. The env-gated
 `RIPTIDE_SHADER_PROBE` is the test harness for the next attempt; it is off by default.
+
+
+## Writer analysis (2026-12-02, #77)
+
+`victory-shader/src/emit/bitcode.rs` is a **full re-emitter**, not a patcher:
+
+- its header says "A DXIL module and its LLVM 3.7 bitcode, written with unabbreviated
+  records only (the format DXIL fixes; codes from LLVM's `LLVMBitCodes.h`)";
+- `write()` (line 552) builds a new `Writer`, emits `BC C0 DE`, then the module block
+  from the translator's `V`/`TypeDef`/`Const` IR; it never parses the console bitcode;
+- the output is the old, unabbreviated DXIL bitcode format the host accepts (the
+  translator's shaders work), not the LLVM 15 re-emission that failed the control.
+
+Size, before starting:
+
+| module | lines | bytes |
+| --- | ---: | ---: |
+| `emit/bitcode.rs` (writer + IR) | 1,279 | 42,014 |
+| `emit/bitcode/opt.rs` (optimizer) | 2,228 | 86,278 |
+| `emit/bitcode/census.rs` (counts) | 174 | 6,164 |
+| **total** | **3,681** | **134,456** |
+
+The writer is a discrete module with unit tests (`vbr_and_blocks` and others); the
+optimizer is not needed for a first integration. A contributor could port `bitcode.rs`
+with synthetic round-trip tests; the first integration (the two call sites) is ours.
+
+Consequence: using this writer requires the full module IR (or a new patcher that parses
+the original abbreviated bitcode); the translator has no patcher. The writer is the
+bigger slice, so it is **not started** here. The pre-pass keeps denying the original blob
+until a host-valid lowered blob exists; the allow list is unchanged.

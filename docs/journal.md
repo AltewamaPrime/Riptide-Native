@@ -1861,3 +1861,18 @@ The control - re-emitting the unmodified module through LLVM 15 - also returns E
 the cause is the LLVM 15 bitcode version (header 35 14 vs the original 21 0C), not the
 lowering or the resource type. The next slice is an LLVM 7-compatible bitcode writer
 (translator emit/bitcode), not the GFX10 path. Pre-pass unchanged; 48 PSOs; 0 draws.
+
+
+## 2026-12-02 - #77: the translator's bitcode module is a full re-emitter
+
+Read victory-shader/src/emit/bitcode.rs before writing anything. It is a full re-emitter,
+not a patcher: "A DXIL module and its LLVM 3.7 bitcode, written with unabbreviated records
+only"; write() at line 552 builds a new Writer, emits BC C0 DE, then the module block from
+the translator's V/TypeDef/Const IR, and never parses the console bitcode. The output is
+the old unabbreviated DXIL format the host accepts, unlike the LLVM 15 re-emission that
+failed the control. Size: writer 1,279 lines/42,014 B, opt 2,228/86,278, census 174/6,164
+= 3,681 lines/134,456 B. It is a discrete module with unit tests; a contributor could port
+it with synthetic round-trip tests and we own the first integration. Because it re-emits,
+using it needs the full module IR (or a new patcher for the original abbreviated bitcode);
+the writer is the bigger slice and was not started. Pre-pass/allow list unchanged; 48 PSOs;
+0 draws.
