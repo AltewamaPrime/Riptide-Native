@@ -729,6 +729,138 @@ extern "system" fn create_depth_stencil_view(
     )
 }
 
+static PLACED_VIEWS: AtomicU64 = AtomicU64::new(0);
+static PLACED_LOGGED: AtomicU64 = AtomicU64::new(0);
+
+/// Console slots 70/71: a view of memory the title placed by description and
+/// address, without a resource object (`CreatePlacedSRVX`/`CreatePlacedUAVX`).
+/// The 14-word resource description carries the resource shape; the 16-word
+/// view description carries the standard 10-word view followed by the title
+/// address in words 10/11. The host resource is the one already created for
+/// that title address.
+fn create_placed_view_impl(
+    this: *mut DeviceObject,
+    resource_desc: *const [u32; 14],
+    view_desc: *const [u32; 16],
+    handle: u64,
+    unordered: bool,
+    label: &'static str,
+) -> u64 {
+    if this.is_null() || resource_desc.is_null() || view_desc.is_null() || handle == 0 {
+        eprintln!(
+            "D3D12-VIEW {label} reject this={this:p} resource={resource_desc:p} view={view_desc:p} handle={handle:#x} (null argument)"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the title passes both descriptions; they are copied out.
+    let resource_words = unsafe { resource_desc.read_unaligned() };
+    let view_words = unsafe { view_desc.read_unaligned() };
+    let address = u64::from(view_words[10]) | (u64::from(view_words[11]) << 32);
+    let seen = PLACED_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if seen < 4 {
+        eprintln!(
+            "D3D12-VIEW {label} placed resource={resource_desc:p} view={view_desc:p} address={address:#x} handle={handle:#x} dim={} width={} flags={:#x} view0={:#x} view1={:#x} view2={:#x}",
+            resource_words[0],
+            u64::from(resource_words[4]) | (u64::from(resource_words[5]) << 32),
+            resource_words[12],
+            view_words[0],
+            view_words[1],
+            view_words[2]
+        );
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some(resource) = resource_at(address) else {
+        eprintln!(
+            "DESC-PLACED-RESOURCE unavailable address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} reason=no host resource at this title address",
+            resource_words[0],
+            u64::from(resource_words[4]) | (u64::from(resource_words[5]) << 32),
+            resource_words[12]
+        );
+        return E_INVALIDARG as u32 as u64;
+    };
+    // SAFETY: the registry holds live resource objects.
+    let object = unsafe { &*resource };
+    if object.host.is_null() {
+        eprintln!(
+            "DESC-PLACED-RESOURCE unavailable address={address:#x} reason=resource has no host resource"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some((host_handle, record)) = view_handle(label, handle) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let host_desc = view_words.as_ptr() as *const c_void;
+    if unordered {
+        let create = unsafe { host_method::<HostCreateUav>(device.host, 17) };
+        log_view_function(create as usize, 17, device.host);
+        // SAFETY: a host device, the host resource, no counter, the title's
+        // view description and a host descriptor handle.
+        unsafe {
+            create(
+                device.host,
+                object.host,
+                std::ptr::null_mut(),
+                host_desc,
+                host_handle,
+            )
+        };
+    } else {
+        let create = unsafe { host_method::<HostCreateView>(device.host, 16) };
+        log_view_function(create as usize, 16, device.host);
+        // SAFETY: a host device, the host resource, the title's view
+        // description and a host descriptor handle.
+        unsafe { create(device.host, object.host, host_desc, host_handle) };
+    }
+    copy_view_to_shadow(record, host_handle, handle);
+    let total = PLACED_VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
+    if total <= 4 || total.is_multiple_of(1024) {
+        eprintln!(
+            "D3D12-VIEW {label} n={total} address={address:#x} resource_host={:#x} handle={handle:#x} host_handle={host_handle:#x}",
+            object.host as usize
+        );
+    }
+    0
+}
+
+/// Console slot 70 = placed shader resource view.
+extern "system" fn create_placed_srv(
+    this: *mut DeviceObject,
+    resource_desc: *const [u32; 14],
+    view_desc: *const [u32; 16],
+    handle: u64,
+) -> u64 {
+    create_placed_view_impl(
+        this,
+        resource_desc,
+        view_desc,
+        handle,
+        false,
+        "Device.CreatePlacedSRVX",
+    )
+}
+
+/// Console slot 71 = placed unordered access view.
+extern "system" fn create_placed_uav(
+    this: *mut DeviceObject,
+    resource_desc: *const [u32; 14],
+    view_desc: *const [u32; 16],
+    handle: u64,
+) -> u64 {
+    create_placed_view_impl(
+        this,
+        resource_desc,
+        view_desc,
+        handle,
+        true,
+        "Device.CreatePlacedUAVX",
+    )
+}
+
 extern "system" fn device_missing_unknown(
     _this: *const DeviceObject,
     _a: usize,
@@ -3047,6 +3179,50 @@ struct ResourceObject {
 const _: () = assert!(std::mem::offset_of!(ResourceObject, desc) == 0x10);
 const _: () = assert!(std::mem::offset_of!(ResourceObject, host) == 0x48);
 
+/// Resources by the title address the title keys them with. A placed view
+/// (device slot 70/71) names a description and a title address, not a resource
+/// object, so this is how the view finds the host resource already created for
+/// that address.
+static RESOURCE_REGISTRY: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
+fn resource_registry() -> &'static Mutex<Vec<usize>> {
+    RESOURCE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn register_resource(pointer: *mut ResourceObject) {
+    if pointer.is_null() {
+        return;
+    }
+    resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(pointer as usize);
+}
+
+fn unregister_resource(pointer: *mut ResourceObject) {
+    resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|&entry| entry != pointer as usize);
+}
+
+fn resource_at(title_address: u64) -> Option<*mut ResourceObject> {
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for &entry in registry.iter() {
+        let pointer = entry as *mut ResourceObject;
+        if pointer.is_null() {
+            continue;
+        }
+        // SAFETY: the registry only holds live resource objects.
+        if unsafe { (*pointer).title_address } == title_address {
+            return Some(pointer);
+        }
+    }
+    None
+}
+
 struct ResourceVTable([usize; 32]);
 // SAFETY: function addresses only.
 unsafe impl Sync for ResourceVTable {}
@@ -3090,6 +3266,7 @@ extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
     let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     let left = previous - 1;
     if left == 0 {
+        unregister_resource(this);
         // SAFETY: the last reference releases the host resource and the wrapper.
         let (host, title_address) = unsafe { ((*this).host, (*this).title_address) };
         crate::hle::resource_watch::unwatch(title_address);
@@ -3282,6 +3459,7 @@ fn finish_resource(
         gpu_address,
     });
     let pointer = Box::into_raw(resource);
+    register_resource(pointer);
     // SAFETY: checked non-null by the caller.
     unsafe { out.write(pointer as *mut c_void) };
     S_OK
@@ -3589,6 +3767,7 @@ extern "system" fn create_placed_resource_x(
         gpu_address,
     });
     let pointer = Box::into_raw(resource);
+    register_resource(pointer);
     let placed = RESOURCES_PLACED.fetch_add(1, Ordering::Relaxed) + 1;
     RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
     // SAFETY: checked non-null.
@@ -3880,6 +4059,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[36] = create_fence as *const () as usize;
         table[39] = create_query_heap as *const () as usize;
         table[48] = create_command_queue_x as *const () as usize;
+        table[70] = create_placed_srv as *const () as usize;
+        table[71] = create_placed_uav as *const () as usize;
         table[73] = create_command_list_x as *const () as usize;
         table[78] = set_frame_interval as *const () as usize;
         table[79] = schedule_frame_event as *const () as usize;

@@ -94,20 +94,22 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Name console device slot 70, then reach a bind.** The cap and typed-creation path are
+**Name the `+0x19f4f58` assert, then reach a bind.** The cap and typed-creation path are
 answered; the **bind path is unproven** (0 draws, 0 executed binds, 0 descriptors copied
-at bind). Run 47 completed four null SRVs, a CBV and a UAV with the standard signatures
-and no first-chance fault. The next unmapped call is console slot **70**
-(`call [rax+0x230]`, wrapper `+0x4ecc800`), after which the title asserts at
-`+0x19f4f58`.
+at bind). Run 48 completed four SRVs, a CBV, a placed SRV of the 174 MiB buffer and a
+UAV with no first-chance fault. The title then hits its generic assert at
+`game_scarlett_master.exe+0x19f4f58`; there is no further `MISSING-D3D12` call, so this is
+not another unmapped slot.
 
-1. Identify slot 70 from the wrapper's caller chain and the title's call site. Do not
-   guess a signature; the wrapper passes four arguments.
-2. Implement the real host call (or a named refusal) and run again.
+1. Disassemble the caller chain `+0x580437e`, `+0x43a4911`, `+0x224070b`, `+0x23cf00a`,
+   `+0x2215eca` and name the condition at `+0x19f4f58`.
+2. Decide whether the assert is about the descriptor shadow's content (the title may
+   expect a console descriptor, not the host descriptor we copy there) or the next
+   resource/root-signature call.
 3. When the title names `SetDescriptorHeaps` / `SetGraphicsRootDescriptorTable`, implement
    the bind copy and record **descriptors/frame, bytes/frame and microseconds/frame**.
-4. The shadow bounds are fixed: 10,485,760 bytes / 327,680 slots; `DESC-SHADOW-BOUNDS`
-   refuses anything outside. The virtual tail heap is rejected by measurement.
+4. Keep the measured bounds: 10,485,760 bytes / 327,680 slots; `DESC-SHADOW-BOUNDS` at the
+   API boundary; virtual tail heap rejected by measurement.
 
 No run is approved by this file; request one with the lock free.
 
@@ -123,9 +125,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Live run 47 + typed creation | four null SRVs, CBV and UAV complete with the standard signatures; no first-chance fault; next wall console slot 70; shadow max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-47.md` |
-| Live run 34 + descriptor shadow | CPU shadow **10,485,760 bytes** / 327,680 slots; max index **327,679**; free-list samples; no tail write; virtual tail heap rejected by measurement | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
-| Live runs 36-44 + SRV path | console slot 18 = SRV; placed-heap handle translation; host descriptor copied to the shadow; bind still unproven | `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md` |
+| Live run 48 + placed SRV | standard SRV/CBV/UAV and placed SRV of the 174 MiB buffer at `0x37170000`; no first-chance fault; generic assert `+0x19f4f58`; bind still unproven | `docs/evidence/2026-12-02/2026-12-02-loader-live-48.md` |
+| Live run 47 + typed creation | four null SRVs, CBV and UAV complete; next wall console slot 70; shadow max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-47.md` |
+| Live run 34 + descriptor shadow | CPU shadow **10,485,760 bytes** / 327,680 slots; max index **327,679**; no tail write; virtual tail heap rejected by measurement | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
 
 ## Rules for this session
 

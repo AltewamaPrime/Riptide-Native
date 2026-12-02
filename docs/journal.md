@@ -1313,3 +1313,22 @@ title then called unmapped console device slot **70** (`call [rax+0x230]`, wrapp
 answered; the **bind path remains unproven** (0 draws, 0 executed binds, 0 descriptors
 copied at bind). Tests: 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-47.md`.
+
+
+## 2026-12-02 - Run 48: placed SRV of the 174 MiB buffer works; generic assert is next
+
+Console device slots 70/71 are now `CreatePlacedSRVX` / `CreatePlacedUAVX`, matching the
+translator (`device.rs:537`, `descriptor.rs:1842`). The call is `(resource description
+[14 words], view description [16 words], handle)`; the address is words 10/11 of the view
+description. A resource registry maps the title address to the live `ResourceObject`, so
+the placed view uses the host resource already created for that address.
+
+Run 48 completed four SRVs, a CBV, a placed SRV of the **174 MiB buffer**
+(`address=0x37170000`, `dim=1`, `width=182452224`, `flags=0`) and a UAV, with no
+first-chance fault. The title then hit its generic breakpoint at `+0x19f4f58`; there is no
+further `MISSING-D3D12` call, so the next step is the caller chain, not another slot.
+
+Status: the descriptor **cap** and **typed creation** are answered; the **bind path is
+still unproven** (0 draws, 0 executed binds, 0 descriptors copied at bind). The shadow is
+10 MiB / 327,680 slots, max 327,679; `DESC-SHADOW-BOUNDS` is enforced. Tests: 80, clippy
+clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-48.md`.
