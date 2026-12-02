@@ -1674,3 +1674,22 @@ pre-trace diff has no failed device/queue/fence/allocator/XMem response; the tas
 is the named HLE divergence. Next is to implement/verify that provider and check the
 registration; no blind resume, no session object, no 2 MiB split, no slot 41. Tests 83,
 clippy clean. No bind copy; 0 draws.
+
+
+## 2026-12-02 - The real task queue provider is in; the trace global is still zero
+
+The `073b7dcb` QAPI provider is now a real queue/XAsync object ported from the
+translator's `victory-hle/src/modules/xasync.rs`: static provider object, QueryApiImpl
+dispatch, queue/port/worker and manual-dispatch completion rules, delayed callbacks,
+terminate, monitors, process queue. Each implemented provider method has a
+SignatureClaim, and a method-name test checks the claim table. The ported tests plus the
+dispatch/claim tests bring the loader to 98 passed; clippy clean.
+
+Native run 74 (`RIPTIDE_TRACE_WATCH=1`, real device, lock held) shows the registration is
+now asynchronous: `title+0xa94390c=2`, arrays `0xd0191ec00`/`0xd0191ed80`; but
+`title+0x75e6ff0` stays `0x0` (translator `0x84010000`) and `+0x247af2d` is still
+reached. The task queue was necessary but not sufficient: the trace buffer base/callback
+completion (or a title allocation at `0x84010000`) is still missing. The difference is
+recorded, not forced. ADR 0022 accepts the task queue as the boot instrument; the next
+step is the trace buffer base/callback, not a fake session, 2 MiB split or slot 41. No
+bind copy; 0 draws.

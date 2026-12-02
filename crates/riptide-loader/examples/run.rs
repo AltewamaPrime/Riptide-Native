@@ -406,6 +406,28 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         modules.push((name.clone(), dll.base(), dll.info().size_of_image as usize));
     }
     riptide_loader::boot::set_modules(modules);
+    if std::env::var_os("RIPTIDE_TRACE_WATCH").is_some_and(|value| value == "1") {
+        let base = main.base();
+        std::thread::spawn(move || {
+            let mut last = (u64::MAX, u32::MAX, u64::MAX, u64::MAX);
+            loop {
+                // SAFETY: the title image stays mapped; the RVAs are in its
+                // .data and are read-only for this watch.
+                let global = unsafe { std::ptr::read_volatile((base + 0x75e6ff0) as *const u64) };
+                let count = unsafe { std::ptr::read_volatile((base + 0xa94390c) as *const u32) };
+                let array0 = unsafe { std::ptr::read_volatile((base + 0xa9439a8) as *const u64) };
+                let array1 = unsafe { std::ptr::read_volatile((base + 0xa9439b0) as *const u64) };
+                let now = (global, count, array0, array1);
+                if now != last {
+                    eprintln!(
+                        "TRACE-WATCH title+0x75e6ff0={global:#x} count={count} array0={array0:#x} array1={array1:#x}"
+                    );
+                    last = now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+    }
     // SAFETY: installs process-wide filters; they only read and log. The vectored
     // handler runs before the title's own and does not change the exception.
     unsafe {

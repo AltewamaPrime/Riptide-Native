@@ -94,25 +94,23 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The static answer and diagnostics run 73 name the divergence: the QAPI task queue.**
-`0x247942b` is on the only success path (the only nonzero return is `0x247967a: mov
-sil,1` after it). The translator executes it. Run 73 (diagnostics build
-`victory-attrib.exe`, `VICTORY_WATCH`, lock held) read `title+0x75e6ff0 = 0x84010000`,
-`title+0xa94390c = 0x2`, and array pointers `0x191ec00`/`0x191ed80`; no int3 or
-first-chance line. The registration ran and the global is nonzero.
+**The task queue provider is in; the trace global is still zero.** The real `073b7dcb`
+queue/XAsync provider is ported from the translator's `xasync.rs`, with claims and
+tests; 98 tests pass. Native run 74 shows the registration is now asynchronous:
+`count=2`, arrays `0xd0191ec00`/`0xd0191ed80` (nonzero). But `title+0x75e6ff0` stays
+**0x0** (translator `0x84010000`) and `+0x247af2d` is still reached. Recorded, not forced.
 
-The naive check `64 MiB + 0x84010000 <= 2 MiB` is false, so the assert was not reached:
-the post-`0x5c8f990` registration is asynchronous and does not return to the check. The
-translator implements the QAPI task queue (`073b7dcb`, `XTaskQueue*`) in
-`victory-hle/src/modules/xasync.rs`; our HLE returns `NOT_SUPPORTED` for it. No failed
-device/queue/fence/allocator/XMem response differs before the call.
+The task queue was necessary but not sufficient. Next, find what writes the trace buffer
+base / completes the callback:
 
-1. Implement/verify the QAPI task queue provider (`XThreadingImpl`/`XTaskQueue*`) from
-   the translator's `xasync.rs`, with claims and tests; then check that the trace
-   registration sets the global and the assert is not reached.
-2. Do not blind-resume at `0x247af2e`; no fake session, no 2 MiB split, no renderer
-   change, no slot 41 implementation. The slot 41 bounded run in `#8` is not approved.
-3. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
+1. The title likely allocates the trace buffer at `0x84010000` (or receives it from XMem)
+   inside the registration callback. With the queue now running, log the queue
+   create/submit/dispatch calls and the callback's `XMemVirtualAlloc`/`VirtualAlloc`
+   result; the global is zero because that allocation/base is not produced.
+2. Compare with the translator's `xasync`/`xmem` behavior and the `0x5c8f990` ->
+   `0x4deb500` path. Do not force `0x84010000`; if the value differs, record it.
+3. No fake session, no 2 MiB split, no renderer change, no blind resume, no slot 41.
+4. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
    copy; 0 draws, 0 executed binds, 0 descriptors copied.
 
 No run is approved by this file; request one with the lock free.
@@ -129,9 +127,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Static call-site + run 73 | Call `0x247942b` is on the only success path; translator executes it. Run 73: global `0x84010000`, trace count `2`, arrays `0x191ec00`/`0x191ed80`; no int3. The naive span+global would fail, so the async post-registration path skips the assert. The QAPI task queue (`073b7dcb`) is the named HLE divergence; our HLE stubs it. | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| Task queue provider + run 74 | Real `073b7dcb` XTaskQueue/XAsync provider from the translator's `xasync.rs`; 98 tests, clippy; run 74 trace count 2, arrays `0xd0191ec00`/`0xd0191ed80`, but global `0x0` (translator `0x84010000`) and `+0x247af2d` still reached. Necessary, not sufficient | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0022 |
+| Static call-site + run 73 | `0x247942b` on the only success path; translator executes it; global `0x84010000`, count 2, arrays `0x191ec00`/`0x191ed80`; async registration skips the assert | same evidence; ADR 0021 |
 | VEH experiment negative | `entry_fault`/`breakpoint_context` return `CONTINUE_SEARCH`; VEH last still stops at `+0x247af2d`; translator's last VEH saw no breakpoint | same evidence; ADR 0021 |
-| Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; back buffers/views, SRV `equal=true`; raw pointer wrapping | same evidence; ADRs 0019/0020 |
 
 ## Rules for this session
 

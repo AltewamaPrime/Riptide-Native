@@ -801,3 +801,31 @@ Next: implement/verify the QAPI task queue provider (`XThreadingImpl`/`XTaskQueu
 the translator's `xasync.rs`, then check that the trace registration sets the global and
 the assert is not reached. Do not blind-resume, do not fake a session, do not split the
 memory model.
+
+
+## QAPI task queue provider and run 74
+
+The `073b7dcb` provider is now implemented from the translator's
+`victory-hle/src/modules/xasync.rs` as a real queue/XAsync object: static provider
+object, `QueryApiImpl` dispatch for `(073b7dcb, 073b7dcb)`, the queue/port/worker and
+manual-dispatch completion rules, delayed callbacks, terminate, monitors and process
+queue. Every implemented provider method has a `SignatureClaim`; the method-name table is
+checked against `bind::claim`; the ported tests and new dispatch/claim tests bring
+`cargo test -p riptide-loader` to 98 passed, clippy clean.
+
+Native run 74 (`RIPTIDE_TRACE_WATCH=1`, `RIPTIDE_VIEW_EQUALITY=1`, real device, lock
+held) watched the trace words:
+
+```text
+TRACE-WATCH title+0x75e6ff0=0x0 count=0 array0=0x0 array1=0x0
+TRACE-WATCH title+0x75e6ff0=0x0 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+BREAKPOINT rip=0x... game_scarlett_master.exe+0x247af2d
+```
+
+The registration is now asynchronous: count 2 and both array pointers are nonzero. The
+global is **0x0**, not the translator's `0x84010000`; the arrays differ too
+(`0xd0191ec00`/`0xd0191ed80` vs `0x191ec00`/`0x191ed80`). `+0x247af2d` is still reached.
+
+Recorded, not forced. The task queue provider is necessary but not sufficient: the trace
+buffer base/callback completion (or a title allocation at `0x84010000`) is still missing.
+No fake session, no 2 MiB split, no renderer change.

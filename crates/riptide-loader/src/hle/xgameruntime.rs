@@ -19,18 +19,30 @@ use std::sync::{Mutex, OnceLock};
 
 use super::{HleExport, HleModule};
 
-pub const S_OK: i32 = 0;
+pub type HRESULT = i32;
+pub const S_OK: HRESULT = 0;
 /// `HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)`.
-pub const NOT_SUPPORTED: i32 = 0x8007_0032_u32 as i32;
+pub const NOT_SUPPORTED: HRESULT = 0x8007_0032_u32 as i32;
 
 /// A runtime interface/provider id. The title passes these by pointer.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
+    pub data1: u32,
+    pub data2: u16,
+    pub data3: u16,
+    pub data4: [u8; 8],
+}
+
+impl Guid {
+    pub const fn new(data1: u32, data2: u16, data3: u16, data4: [u8; 8]) -> Guid {
+        Guid {
+            data1,
+            data2,
+            data3,
+            data4,
+        }
+    }
 }
 
 impl std::fmt::Display for Guid {
@@ -42,6 +54,63 @@ impl std::fmt::Display for Guid {
             self.data1, self.data2, self.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
         )
     }
+}
+
+/// A runtime object as title code calls it: its first word points at the
+/// method table. Ours are static, so reference counting is a no-op.
+#[repr(C)]
+pub struct Object {
+    vtable: *const *const (),
+    /// Named in the log when a title calls a method we lack.
+    area: &'static str,
+}
+
+// SAFETY: the table is a static array of function addresses.
+unsafe impl Sync for Object {}
+
+impl Object {
+    pub const fn new<const N: usize>(area: &'static str, methods: &'static Methods<N>) -> Object {
+        Object {
+            vtable: methods.0.as_ptr(),
+            area,
+        }
+    }
+}
+
+/// An object's method table, by slot (`QueryInterface`, `AddRef`,
+/// `Release`, then the area's methods from offset 0x18).
+pub struct Methods<const N: usize>(pub [*const (); N]);
+
+// SAFETY: function addresses only.
+unsafe impl<const N: usize> Sync for Methods<N> {}
+
+/// A (provider, interface id) pair a title may ask for, and our object.
+pub type Interface = (Guid, Guid, &'static Object);
+
+/// `AddRef` and `Release`.
+pub extern "system" fn add_ref(_: *const Object) -> u32 {
+    1
+}
+
+/// A slot nobody has needed yet; logged with its area.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "system" fn missing<const SLOT: usize>(this: *const Object) -> HRESULT {
+    // SAFETY: title code calls methods on objects we handed out.
+    let area = unsafe { (*this).area };
+    tracing::warn!(
+        area,
+        slot = format_args!("{:#x}", SLOT * 8),
+        "runtime method not implemented"
+    );
+    super::xasync::E_NOTIMPL
+}
+
+/// Calls method `slot` (byte offset) of `object` as title code would.
+#[cfg(test)]
+pub(crate) fn method<F: Copy>(object: &Object, slot: usize) -> F {
+    // SAFETY: the caller names the slot's signature; tables cover the slots
+    // tests use.
+    unsafe { std::mem::transmute_copy(&*object.vtable.add(slot / 8)) }
 }
 
 extern "system" fn initialize_api_impl(version: u64, build: u64) -> i32 {
@@ -85,6 +154,17 @@ extern "system" fn query_api_impl(
     else {
         return NOT_SUPPORTED;
     };
+    if let Some((_, _, object)) = super::xasync::INTERFACES
+        .iter()
+        .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
     static QUERIED: OnceLock<Mutex<Vec<(Guid, Guid)>>> = OnceLock::new();
     let mut queried = QUERIED
         .get_or_init(|| Mutex::new(Vec::new()))
@@ -182,6 +262,14 @@ mod tests {
         let mut out: *mut c_void = std::ptr::dangling_mut::<c_void>();
         assert_eq!(query_api_impl(&provider, &iid, &mut out), NOT_SUPPORTED);
         assert!(out.is_null());
+    }
+
+    #[test]
+    fn the_task_queue_provider_is_returned() {
+        let provider = crate::hle::xasync::PROVIDER;
+        let mut out: *mut c_void = std::ptr::null_mut();
+        assert_eq!(query_api_impl(&provider, &provider, &mut out), S_OK);
+        assert!(!out.is_null());
     }
 
     #[test]

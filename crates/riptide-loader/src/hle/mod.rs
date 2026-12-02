@@ -11,6 +11,7 @@ pub mod files;
 pub mod gameinput;
 pub mod kernel;
 pub mod resource_watch;
+pub mod xasync;
 pub mod xgameruntime;
 pub mod xmem;
 
