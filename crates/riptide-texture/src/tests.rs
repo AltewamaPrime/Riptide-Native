@@ -141,6 +141,52 @@ fn extents_past_the_hardware_limit_are_invalid() {
 }
 
 #[test]
+fn block_compression_is_two_dimensional_with_8_or_16_byte_blocks() {
+    for element_bytes in [8, 16] {
+        let d = Desc {
+            block: 4,
+            element_bytes,
+            ..desc(64, 64, 7, 16, Swizzle::SW_4KB_S)
+        };
+        assert!(
+            Layout::new(&d).is_ok(),
+            "BC with {element_bytes}-byte blocks"
+        );
+    }
+
+    let cases = [
+        Desc {
+            dimension: Dimension::Tex1d,
+            height: 1,
+            block: 4,
+            element_bytes: 8,
+            ..desc(64, 1, 7, 16, Swizzle::SW_4KB_S)
+        },
+        Desc {
+            dimension: Dimension::Tex3d,
+            depth: 16,
+            block: 4,
+            element_bytes: 16,
+            mips: 5,
+            ..desc(64, 64, 5, 16, Swizzle::SW_4KB_S)
+        },
+        Desc {
+            block: 4,
+            element_bytes: 4,
+            ..desc(64, 64, 7, 16, Swizzle::SW_4KB_S)
+        },
+        Desc {
+            block: 4,
+            element_bytes: 2,
+            ..desc(64, 64, 7, 16, Swizzle::SW_4KB_S)
+        },
+    ];
+    for d in cases {
+        assert_eq!(Layout::new(&d), Err(Error::Invalid), "{d:?}");
+    }
+}
+
+#[test]
 fn blocks_hold_their_size_in_elements() {
     for log2 in [8u32, 12, 16] {
         let swizzle = match log2 {
