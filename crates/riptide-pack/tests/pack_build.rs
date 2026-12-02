@@ -230,6 +230,34 @@ fn cli_writes_the_pack_and_report_on_misses_but_fails_on_invalid_input() {
 }
 
 #[test]
+fn cli_writes_a_stable_manifest() {
+    let dir = TestDir::new("manifest");
+    let blobs = dir.blobs();
+    let census = dir.0.join("input.census");
+    let pack_path = dir.0.join("output.hsh");
+    let manifest_path = dir.0.join("manifest.json");
+    fs::write(&census, FIXTURE).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_pack-build"))
+        .arg("--census")
+        .arg(&census)
+        .arg("--blobs")
+        .arg(&blobs)
+        .arg("--out")
+        .arg(&pack_path)
+        .arg("--manifest")
+        .arg(&manifest_path)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let manifest = fs::read_to_string(manifest_path).unwrap();
+    assert!(manifest.starts_with("{\n  \"version\": 1,"));
+    assert!(manifest.contains("\"root_hash\": \""));
+    assert!(manifest.contains("\"stage\": \"VS\""));
+    assert!(manifest.contains("\"length\": 7"));
+    assert!(manifest.contains("\"hash\": \""));
+}
+
+#[test]
 fn cli_reports_scanner_notes_without_changing_the_pack() {
     let dir = TestDir::new("scan-notes");
     let blobs = dir.blobs();

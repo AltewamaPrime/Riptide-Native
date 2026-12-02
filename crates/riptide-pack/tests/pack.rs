@@ -1,4 +1,7 @@
-use riptide_pack::{Pack, PackBuilder, PackError, PackMiss, PipelineKey, Stage, StageCoverage};
+use riptide_pack::{
+    Pack, PackBuilder, PackError, PackLookupError, PackMiss, PackReader, PipelineKey, Stage,
+    StageCoverage,
+};
 
 fn add(builder: &mut PackBuilder, stage: Stage, source: &[u8], blob: &[u8]) -> PipelineKey {
     builder
@@ -110,6 +113,58 @@ fn accepts_an_empty_pack_and_empty_blobs() {
     let (bytes, _) = builder.build().unwrap();
     let mut pack = Pack::parse(&bytes).unwrap();
     assert_eq!(pack.resolve(empty_blob), Ok(b"".as_slice()));
+}
+
+#[test]
+fn reader_verifies_each_blob_once_and_reports_corruption() {
+    let inputs = [
+        (Stage::Vs, b"vertex".as_slice(), b"DXIL-vs".as_slice()),
+        (Stage::Ps, b"pixel".as_slice(), b"DXIL-ps".as_slice()),
+        (Stage::Cs, b"compute".as_slice(), b"DXIL-cs".as_slice()),
+    ];
+    let mut builder = PackBuilder::default();
+    let mut keys = Vec::new();
+    for (stage, source, blob) in inputs {
+        keys.push(
+            builder
+                .add(stage, source, b"lazy", blob.to_vec())
+                .expect("add lazy input"),
+        );
+    }
+    let (bytes, _) = builder.build().expect("build lazy pack");
+    let mut pack = Pack::parse(&bytes).expect("eager pack");
+    assert_eq!(pack.entries().count(), 3);
+    assert_eq!(pack.lookup(&keys[0]), Ok(inputs[0].2));
+    let mut reader = PackReader::open(bytes.clone()).expect("open lazy pack");
+    assert_eq!(reader.blob_hashes(), 0);
+    let entries: Vec<_> = reader.entries().collect();
+    assert_eq!(entries.len(), 3);
+    for _ in 0..10 {
+        for (key, (_, _, blob)) in keys.iter().zip(inputs) {
+            assert_eq!(reader.lookup(key), Ok(blob));
+        }
+    }
+    assert_eq!(reader.blob_hashes(), 3);
+    assert_eq!(reader.coverage().get(Stage::Cs).hits, 10);
+
+    let index = entries
+        .iter()
+        .position(|entry| entry.key == keys[0])
+        .expect("first key in entries");
+    let mut corrupt = bytes.clone();
+    corrupt[entries[index].blob_range.start] ^= 1;
+    let mut bad = PackReader::open(corrupt).expect("structure stays valid");
+    assert_eq!(
+        bad.lookup(&keys[0]),
+        Err(PackLookupError::BlobHashMismatch { entry: index })
+    );
+
+    let mut bad_root = bytes;
+    bad_root[12] ^= 1;
+    assert!(matches!(
+        PackReader::open(bad_root),
+        Err(PackError::RootHashMismatch)
+    ));
 }
 
 #[test]

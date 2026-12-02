@@ -41,7 +41,7 @@ pub use census::{Census, CensusError};
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, btree_map::Entry as BTreeEntry},
     ops::Range,
 };
 
@@ -76,6 +76,31 @@ impl Stage {
         Self::Ms,
         Self::As,
     ];
+
+    /// Stable short name used by the manifest and lookup CLI.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vs => "VS",
+            Self::Ps => "PS",
+            Self::Cs => "CS",
+            Self::Gs => "GS",
+            Self::Hs => "HS",
+            Self::Ds => "DS",
+            Self::Ms => "MS",
+            Self::As => "AS",
+        }
+    }
+
+    fn from_wire(value: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(value)).copied()
+    }
+
+    /// Parse the manifest/CLI short name, case-insensitively.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|stage| stage.name().eq_ignore_ascii_case(name))
+    }
 }
 
 /// A pipeline's content hash and stage. Keep the stage to report misses.
@@ -139,10 +164,32 @@ pub struct PackMiss {
     pub stage: Stage,
 }
 
+/// One directory entry, without copying its blob.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub key: PipelineKey,
+    pub blob_range: Range<usize>,
+    pub blob_hash: [u8; 32],
+}
+
+/// Why a runtime lookup could not return a blob.
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+pub enum PackLookupError {
+    #[error("pack has not been built")]
+    NotBuilt,
+    #[error(transparent)]
+    Miss(#[from] PackMiss),
+    #[error("blob hash does not match the bytes at entry {entry}")]
+    BlobHashMismatch { entry: usize },
+    #[error("root hash does not match the directory")]
+    RootHashMismatch,
+}
+
 /// A pipeline entry in the build manifest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PipelineHash {
     pub key: PipelineKey,
+    pub blob_len: u64,
     pub blob_hash: [u8; 32],
 }
 
@@ -193,11 +240,11 @@ impl PackBuilder {
     ) -> Result<PipelineKey, PackError> {
         let key = PipelineKey::derive(stage, source, flags);
         match self.entries.entry(key.hash) {
-            Entry::Vacant(entry) => {
+            BTreeEntry::Vacant(entry) => {
                 entry.insert((stage, blob));
                 Ok(key)
             }
-            Entry::Occupied(_) => Err(PackError::DuplicateKey),
+            BTreeEntry::Occupied(_) => Err(PackError::DuplicateKey),
         }
     }
 
@@ -239,6 +286,7 @@ impl PackBuilder {
                     hash,
                     stage: *stage,
                 },
+                blob_len: blob.len() as u64,
                 blob_hash,
             });
         }
@@ -272,8 +320,10 @@ fn blob_range(entry: &[u8; ENTRY_LEN]) -> Option<Range<usize>> {
 #[derive(Debug)]
 pub struct Pack<'a> {
     bytes: &'a [u8],
-    entries: &'a [[u8; ENTRY_LEN]],
+    entries: Vec<Entry>,
     coverage: Coverage,
+    verified: Vec<bool>,
+    blob_hashes: u64,
 }
 
 impl<'a> Pack<'a> {
@@ -283,66 +333,14 @@ impl<'a> Pack<'a> {
     /// its declared range extends outside the payload, including if the input
     /// ends before the declared end of the blob.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, PackError> {
-        let header = bytes
-            .first_chunk::<HEADER_LEN>()
-            .ok_or(PackError::Truncated)?;
-        if &header[..4] != MAGIC {
-            return Err(PackError::BadMagic);
-        }
-        let version = u32::from_le_bytes(header[4..8].try_into().expect("fixed version width"));
-        if version != VERSION {
-            return Err(PackError::UnsupportedVersion(version));
-        }
-        let count = u32::from_le_bytes(header[8..12].try_into().expect("fixed count width"));
-        let count = usize::try_from(count).map_err(|_| PackError::Truncated)?;
-        let end = directory_end(count).ok_or(PackError::Truncated)?;
-        let directory = bytes.get(HEADER_LEN..end).ok_or(PackError::Truncated)?;
-        let (entries, _) = directory.as_chunks::<ENTRY_LEN>();
-        let mut coverage = Coverage::default();
-        let mut previous_key: Option<&[u8]> = None;
-        let mut next_offset = end;
-        for (index, entry) in entries.iter().enumerate() {
-            let key = &entry[..32];
-            if let Some(previous) = previous_key {
-                match previous.cmp(key) {
-                    Ordering::Equal => return Err(PackError::DuplicateKey),
-                    Ordering::Greater => return Err(PackError::UnsortedKeys),
-                    Ordering::Less => {}
-                }
-            }
-            previous_key = Some(key);
-            let stage = entry[32];
-            let row = coverage
-                .stages
-                .get_mut(usize::from(stage))
-                .ok_or(PackError::InvalidStage(stage))?;
-            row.entries += 1;
-            let range = blob_range(entry).ok_or(PackError::BlobOutOfRange(index))?;
-            if range.start < end || range.end > bytes.len() {
-                return Err(PackError::BlobOutOfRange(index));
-            }
-            match range.start.cmp(&next_offset) {
-                Ordering::Less => return Err(PackError::OverlappingBlobs(index)),
-                Ordering::Greater => return Err(PackError::NonContiguousBlobs),
-                Ordering::Equal => next_offset = range.end,
-            }
-        }
-        if next_offset != bytes.len() {
-            return Err(PackError::NonContiguousBlobs);
-        }
-        if blake3::hash(directory).as_bytes() != &header[12..HEADER_LEN] {
-            return Err(PackError::RootHashMismatch);
-        }
-        for (index, entry) in entries.iter().enumerate() {
-            let range = blob_range(entry).expect("validated blob range");
-            if blake3::hash(&bytes[range]).as_bytes() != &entry[49..] {
-                return Err(PackError::BlobHashMismatch(index));
-            }
-        }
+        let parsed = parse_structure(bytes, true)?;
+        let verified = vec![true; parsed.entries.len()];
         Ok(Self {
             bytes,
-            entries,
-            coverage,
+            entries: parsed.entries,
+            coverage: parsed.coverage,
+            verified,
+            blob_hashes: 0,
         })
     }
 
@@ -358,25 +356,218 @@ impl<'a> Pack<'a> {
         &self.coverage
     }
 
-    /// Return the blob for the key. A missing key never triggers a fallback.
-    pub fn resolve(&mut self, key: PipelineKey) -> Result<&'a [u8], PackMiss> {
-        let blob = self
-            .entries
-            .binary_search_by(|entry| entry[..32].cmp(&key.hash))
-            .ok()
-            .map(|index| &self.entries[index])
-            .filter(|entry| entry[32] == key.stage as u8)
-            .map(|entry| &self.bytes[blob_range(entry).expect("validated blob range")]);
-        let row = &mut self.coverage.stages[key.stage as usize];
-        if let Some(blob) = blob {
-            row.hits = row.hits.saturating_add(1);
-            Ok(blob)
-        } else {
-            row.misses = row.misses.saturating_add(1);
-            Err(PackMiss {
+    /// Return how many blob hashes this reader has actually computed.
+    pub fn blob_hashes(&self) -> u64 {
+        self.blob_hashes
+    }
+
+    /// Yield every directory entry without copying its blob.
+    pub fn entries(&self) -> impl Iterator<Item = Entry> + '_ {
+        self.entries.iter().cloned()
+    }
+
+    /// Return the blob for the key, verifying its hash on first use.
+    pub fn lookup(&mut self, key: &PipelineKey) -> Result<&'a [u8], PackLookupError> {
+        let Some(index) = entry_index(&self.entries, key) else {
+            self.record_miss(key);
+            return Err(PackLookupError::Miss(PackMiss {
                 key: key.hash,
                 stage: key.stage,
-            })
+            }));
+        };
+        verify_blob(
+            self.bytes,
+            &self.entries[index],
+            index,
+            &mut self.verified,
+            &mut self.blob_hashes,
+        )?;
+        self.coverage.stages[key.stage as usize].hits = self.coverage.stages[key.stage as usize]
+            .hits
+            .saturating_add(1);
+        Ok(&self.bytes[self.entries[index].blob_range.clone()])
+    }
+
+    /// Return the blob for the key. A missing key never triggers a fallback.
+    pub fn resolve(&mut self, key: PipelineKey) -> Result<&'a [u8], PackMiss> {
+        let Some(index) = entry_index(&self.entries, &key) else {
+            self.record_miss(&key);
+            return Err(PackMiss {
+                key: key.hash,
+                stage: key.stage,
+            });
+        };
+        self.coverage.stages[key.stage as usize].hits = self.coverage.stages[key.stage as usize]
+            .hits
+            .saturating_add(1);
+        Ok(&self.bytes[self.entries[index].blob_range.clone()])
+    }
+
+    fn record_miss(&mut self, key: &PipelineKey) {
+        let row = &mut self.coverage.stages[key.stage as usize];
+        row.misses = row.misses.saturating_add(1);
+    }
+}
+
+/// A runtime reader that owns the pack bytes and verifies blobs lazily.
+#[derive(Debug)]
+pub struct PackReader {
+    bytes: Vec<u8>,
+    entries: Vec<Entry>,
+    coverage: Coverage,
+    verified: Vec<bool>,
+    blob_hashes: u64,
+}
+
+impl PackReader {
+    /// Open a pack, validating its structure and root but not every blob.
+    pub fn open(bytes: Vec<u8>) -> Result<Self, PackError> {
+        let parsed = parse_structure(&bytes, false)?;
+        let verified = vec![false; parsed.entries.len()];
+        Ok(Self {
+            bytes,
+            entries: parsed.entries,
+            coverage: parsed.coverage,
+            verified,
+            blob_hashes: 0,
+        })
+    }
+
+    /// Return the pack's content hash.
+    pub fn root_hash(&self) -> [u8; 32] {
+        self.bytes[12..HEADER_LEN]
+            .try_into()
+            .expect("fixed root width")
+    }
+
+    /// Return the entry and lookup counts since this reader was opened.
+    pub fn coverage(&self) -> &Coverage {
+        &self.coverage
+    }
+
+    /// Return how many blob hashes this reader has actually computed.
+    pub fn blob_hashes(&self) -> u64 {
+        self.blob_hashes
+    }
+
+    /// Yield every directory entry without copying its blob.
+    pub fn entries(&self) -> impl Iterator<Item = Entry> + '_ {
+        self.entries.iter().cloned()
+    }
+
+    /// Return the blob for the key, verifying its hash on first use.
+    pub fn lookup(&mut self, key: &PipelineKey) -> Result<&[u8], PackLookupError> {
+        let Some(index) = entry_index(&self.entries, key) else {
+            let row = &mut self.coverage.stages[key.stage as usize];
+            row.misses = row.misses.saturating_add(1);
+            return Err(PackLookupError::Miss(PackMiss {
+                key: key.hash,
+                stage: key.stage,
+            }));
+        };
+        verify_blob(
+            &self.bytes,
+            &self.entries[index],
+            index,
+            &mut self.verified,
+            &mut self.blob_hashes,
+        )?;
+        let row = &mut self.coverage.stages[key.stage as usize];
+        row.hits = row.hits.saturating_add(1);
+        Ok(&self.bytes[self.entries[index].blob_range.clone()])
+    }
+}
+
+#[derive(Debug)]
+struct ParsedPack {
+    entries: Vec<Entry>,
+    coverage: Coverage,
+}
+
+fn parse_structure(bytes: &[u8], verify_blobs: bool) -> Result<ParsedPack, PackError> {
+    let header = bytes
+        .first_chunk::<HEADER_LEN>()
+        .ok_or(PackError::Truncated)?;
+    if &header[..4] != MAGIC {
+        return Err(PackError::BadMagic);
+    }
+    let version = u32::from_le_bytes(header[4..8].try_into().expect("fixed version width"));
+    if version != VERSION {
+        return Err(PackError::UnsupportedVersion(version));
+    }
+    let count = u32::from_le_bytes(header[8..12].try_into().expect("fixed count width"));
+    let count = usize::try_from(count).map_err(|_| PackError::Truncated)?;
+    let end = directory_end(count).ok_or(PackError::Truncated)?;
+    let directory = bytes.get(HEADER_LEN..end).ok_or(PackError::Truncated)?;
+    let (raw_entries, _) = directory.as_chunks::<ENTRY_LEN>();
+    let mut entries = Vec::with_capacity(raw_entries.len());
+    let mut coverage = Coverage::default();
+    let mut previous_key: Option<[u8; 32]> = None;
+    let mut next_offset = end;
+    for (index, entry) in raw_entries.iter().enumerate() {
+        let key: [u8; 32] = entry[..32].try_into().expect("fixed key width");
+        if let Some(previous) = previous_key {
+            match previous.cmp(&key) {
+                Ordering::Equal => return Err(PackError::DuplicateKey),
+                Ordering::Greater => return Err(PackError::UnsortedKeys),
+                Ordering::Less => {}
+            }
+        }
+        previous_key = Some(key);
+        let stage = Stage::from_wire(entry[32]).ok_or(PackError::InvalidStage(entry[32]))?;
+        coverage.stages[stage as usize].entries += 1;
+        let range = blob_range(entry).ok_or(PackError::BlobOutOfRange(index))?;
+        if range.start < end || range.end > bytes.len() {
+            return Err(PackError::BlobOutOfRange(index));
+        }
+        match range.start.cmp(&next_offset) {
+            Ordering::Less => return Err(PackError::OverlappingBlobs(index)),
+            Ordering::Greater => return Err(PackError::NonContiguousBlobs),
+            Ordering::Equal => next_offset = range.end,
+        }
+        entries.push(Entry {
+            key: PipelineKey { hash: key, stage },
+            blob_range: range,
+            blob_hash: entry[49..81].try_into().expect("fixed blob hash width"),
+        });
+    }
+    if next_offset != bytes.len() {
+        return Err(PackError::NonContiguousBlobs);
+    }
+    if blake3::hash(directory).as_bytes() != &header[12..HEADER_LEN] {
+        return Err(PackError::RootHashMismatch);
+    }
+    if verify_blobs {
+        for (index, entry) in entries.iter().enumerate() {
+            if blake3::hash(&bytes[entry.blob_range.clone()]).as_bytes() != &entry.blob_hash {
+                return Err(PackError::BlobHashMismatch(index));
+            }
         }
     }
+    Ok(ParsedPack { entries, coverage })
+}
+
+fn entry_index(entries: &[Entry], key: &PipelineKey) -> Option<usize> {
+    entries
+        .binary_search_by(|entry| entry.key.hash.cmp(&key.hash))
+        .ok()
+        .filter(|&index| entries[index].key.stage == key.stage)
+}
+
+fn verify_blob(
+    bytes: &[u8],
+    entry: &Entry,
+    index: usize,
+    verified: &mut [bool],
+    blob_hashes: &mut u64,
+) -> Result<(), PackLookupError> {
+    if verified[index] {
+        return Ok(());
+    }
+    if blake3::hash(&bytes[entry.blob_range.clone()]).as_bytes() != &entry.blob_hash {
+        return Err(PackLookupError::BlobHashMismatch { entry: index });
+    }
+    verified[index] = true;
+    *blob_hashes += 1;
+    Ok(())
 }

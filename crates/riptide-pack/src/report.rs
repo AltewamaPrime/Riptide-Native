@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    Census, Coverage, Pack, PackBuilder, PackError, PipelineKey, Stage,
+    Census, Coverage, Manifest, Pack, PackBuilder, PackError, PipelineKey, Stage,
     census::{CensusNote, PipelineKind, StageInput, stage_name},
 };
 
@@ -48,6 +48,7 @@ pub struct PipelineReport {
 #[derive(Debug)]
 pub struct BuildReport {
     pub root_hash: [u8; 32],
+    pub manifest: Manifest,
     pub pipelines: Vec<PipelineReport>,
     /// Entries count unique stored keys; hits and misses count census stage references.
     pub coverage: Coverage,
@@ -215,7 +216,7 @@ pub fn build_pack(census: &Census, blobs: &Path, out: &Path) -> Result<BuildRepo
             },
         });
     }
-    let (bytes, _) = builder.build()?;
+    let (bytes, manifest) = builder.build()?;
     fs::write(out, bytes).map_err(|source| BuildError::WritePack {
         path: out.to_owned(),
         source,
@@ -232,6 +233,7 @@ pub fn build_pack(census: &Census, blobs: &Path, out: &Path) -> Result<BuildRepo
     }
     Ok(BuildReport {
         root_hash: pack.root_hash(),
+        manifest,
         pipelines,
         coverage,
         notes: census.notes().to_vec(),
