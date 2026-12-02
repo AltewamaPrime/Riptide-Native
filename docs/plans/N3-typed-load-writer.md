@@ -252,3 +252,14 @@ console XDAT/xbop shape gives E_INVALIDARG, while a DXC-shaped part with our pat
 writer-lowered module compiles and returns E_FAIL. The wall is the module content.
 Recompile with DXC-shaped parts is the next slice. lower_with now uses
 try_call/try_write (Error::Writer), closing the writer half of the robustness issue.
+
+
+### Metadata diff + C matrix (2026-12-02)
+
+DXC reference: dxil-ms-dx, DXIL 1.0, cs 6.0, numthreads entry point, no resources, no
+dx.op declarations. Ours: dxil-ms-xb2, DXIL 1.5, cs 6.5, 3 resource ranges, 20
+declarations. C1/C2/C3 (DXC parts, DXC 6.0/1.0 header) give E_INVALIDARG; C2c/C3c (same
+parts, module-consistent 6.5/1.5 header) give E_FAIL for both the patched module and the
+dx-triple writer module. So the E_INVALIDARG was the header-version mismatch, and the
+triple alone is not the wall. The module content is; the recompile slice is justified
+with the DXC-shaped target.

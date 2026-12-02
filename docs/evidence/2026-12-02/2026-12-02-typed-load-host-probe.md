@@ -489,3 +489,43 @@ wrapper + bitcode) with DXC-consistent PSV0/HASH or none.
 `lower_with` now calls `try_call`/`try_write` and maps `WriteError` into the
 converter's error (named `Error::Writer`), closing the writer half of the
 robustness issue. 29 reader tests, 8 writer tests, clippy clean.
+
+
+## Metadata diff and the C1/C2/C3 matrix
+
+### Metadata diff: DXC 864-byte module vs our A5b
+
+```text
+DXC   triple dxil-ms-dx  !dx.version [1,0]  !dx.valver [1,8]  shaderModel [cs,6,0]
+      entryPoints [main, "main", null, null, [i32 4, [1,1,1]]]   (numthreads)
+      no !dx.resources, no dx.op declarations (main only, 1 instruction)
+ours  triple dxil-ms-xb2 !dx.version [1,5]  !dx.valver [1,8]  shaderModel [cs,6,5]
+      entryPoints with the shader-attributes node and 3 resource ranges
+      20 function declarations (xbox.* + dx.op.*), one body
+```
+
+### Matrix (accepted DXC container as the base)
+
+```text
+C1  patched module, DXC parts, DXC header (6.0/1.0)     25992 B  533158de?  E_INVALIDARG
+C2  C1 with PSV0/STAT/HASH dropped                      24932 B  0d0564d7?  E_INVALIDARG
+C3  C2 with the dx-triple writer module                 28152 B  4bb8f142?  E_INVALIDARG
+C2c patched module, minimal parts, 6.5/1.5 header       24932 B  6cf92d7a?  E_FAIL
+C3c dx-triple writer module, same shape                 28152 B  367a20fc?  E_FAIL
+```
+
+C1?C3 kept the DXC header?s program/DXIL version (6.0/1.0) while carrying a
+6.5/1.5 module; that is the `E_INVALIDARG`. With a module-consistent 6.5/1.5
+header and the minimal DXC-shaped parts (SFI0, ISG1, OSG1, DXIL), the host
+compiles both the patched and the writer-lowered module and returns `E_FAIL`.
+The `dxil-ms-dx` triple alone (C3c) does not change that.
+
+### Conclusion
+
+The container and PSO context are cleared by the DXC control; the header version
+must match the module; the triple is not the wall. The remaining difference is
+the module content itself (entry-point/resources metadata and the declaration
+set). The recompile slice is justified: an offline, one-time module shaped like
+the DXC reference (host triple, entry point, valver/SM, resources) in DXC-shaped
+parts. New API for the experiments: `lower_target` accepts explicit target
+strings; `examples/lower` reads `RIPTIDE_DXIL_TRIPLE`/`RIPTIDE_DXIL_LAYOUT`.

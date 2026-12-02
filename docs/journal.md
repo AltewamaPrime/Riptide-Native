@@ -2108,3 +2108,16 @@ both the patched module (A4b, 28,516 B) and the writer rawBufferLoad module (A5b
 despite both being dxc -dumpbin clean. The wall is the module content. Next: the offline
 recompile with DXC-shaped parts. Also switched lower_with to try_call/try_write with a
 named Error::Writer, closing the writer half of the robustness issue.
+
+
+## 2026-12-02 - #77: metadata diff and the C matrix; the module content is the wall
+
+Compared the DXC reference (dxil-ms-dx, DXIL 1.0, cs 6.0, numthreads entry, no resources,
+no dx.op declarations) with ours (dxil-ms-xb2, DXIL 1.5, cs 6.5, 3 resource ranges, 20
+declarations). C1 (patched module in the accepted DXC parts, DXC 6.0/1.0 header), C2
+(minus PSV0/STAT/HASH) and C3 (dx-triple writer module) all returned E_INVALIDARG; C2c and
+C3c, with a module-consistent 6.5/1.5 header and the minimal DXC-shaped parts, returned
+E_FAIL for both modules. So the E_INVALIDARG was the header-version mismatch, the triple
+alone is not the wall, and the module content is. Added lower_target plus
+RIPTIDE_DXIL_TRIPLE/LAYOUT env overrides for the experiments. The recompile slice is
+justified with the DXC-shaped target.

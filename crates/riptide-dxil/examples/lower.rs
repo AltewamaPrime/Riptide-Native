@@ -33,7 +33,11 @@ fn main() -> ExitCode {
         _ => TypedLoadLowering::Lower,
     };
     println!("mode={lowering:?}");
-    let lowered = match riptide_dxil::lower_with(&module, lowering) {
+    let triple = std::env::var("RIPTIDE_DXIL_TRIPLE").unwrap_or_else(|_| module.triple.clone());
+    let layout =
+        std::env::var("RIPTIDE_DXIL_LAYOUT").unwrap_or_else(|_| module.data_layout.clone());
+    println!("target={triple:?}");
+    let lowered = match riptide_dxil::lower_target(&module, lowering, &triple, &layout) {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("lower {path}: {error}");

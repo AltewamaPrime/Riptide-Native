@@ -17,7 +17,7 @@ pub mod types;
 pub use bitcode::{Block, Error, Operand, Record, parse};
 pub use constants::{ConstKind, Constant, ConstantTable};
 pub use function::{BasicBlock, FunctionBody, Inst, Op, Term, ValueRef};
-pub use lower::{TypedLoadLowering, lower, lower_with};
+pub use lower::{TypedLoadLowering, lower, lower_target, lower_with};
 pub use metadata::{MdDef, Metadata};
 pub use module::Module;
 pub use patch::patch_typed_load;

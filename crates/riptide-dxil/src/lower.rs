@@ -39,6 +39,16 @@ pub fn lower(source: &Module) -> Result<Vec<u8>, Error> {
 }
 
 pub fn lower_with(source: &Module, lowering: TypedLoadLowering) -> Result<Vec<u8>, Error> {
+    lower_target(source, lowering, &source.triple, &source.data_layout)
+}
+
+/// Re-emits with explicit target strings (the host triple/layout in C3).
+pub fn lower_target(
+    source: &Module,
+    lowering: TypedLoadLowering,
+    triple: &str,
+    data_layout: &str,
+) -> Result<Vec<u8>, Error> {
     let mut lowerer = Lowerer {
         lower_typed_load: lowering == TypedLoadLowering::Lower,
         source,
@@ -52,7 +62,7 @@ pub fn lower_with(source: &Module, lowering: TypedLoadLowering) -> Result<Vec<u8
     lowerer.run()?;
     Ok(lowerer
         .target
-        .try_write(w::Target::new(&source.triple, &source.data_layout))?)
+        .try_write(w::Target::new(triple, data_layout))?)
 }
 
 struct Lowerer<'a> {
