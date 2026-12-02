@@ -114,3 +114,53 @@ mask, followed by the same field extraction.
 Without the info-queue line this is still a hypothesis, so the next step needs
 either the Graphics Tools debug layer (elevation) or a machine that has it, or
 an explicit decision to try the `rawBufferLoad` lowering.
+
+
+## Probe 3: structured lowering, validator-clean, still E_FAIL
+
+`xbox.TypedLoad.i32` now lowers to the structured path (commit after this note):
+
+- the SRV class is `StructuredBuffer<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC>`
+  with stride 48 (`!{i32 1, i32 48}`);
+- the call becomes `dx.op.rawBufferLoad.i32` (139, the console module's existing
+  declaration, reused) at byte address `index * 48`, element offset 0, mask `i8 3`,
+  alignment `i32 4` (the disassembly confirms the operand order:
+  `RawBufferLoad(srv,index,elementOffset,mask,alignment)`);
+- the four 16-bit fields are `extractvalue` (two dwords) -> `lshr` -> `and 0xFFFF`,
+  rebuilt into `%dx.types.ResRet.i32` with `insertvalue`; the status is component 4.
+
+Result:
+
+```text
+dxc.exe -dumpbin shader-49-lowered.bin -> exit 0   (28,024 bytes)
+SHADER-PROBE lowered=28024 original=38248
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6
+D3D12-PSO compute failed hr=0x80004005 -> E_FAIL
+D3D12-PSO compute object=... (48 successful creations, call #48 absent)
+```
+
+So **both** reasoned lowerings are validator-clean and both are rejected by the
+host with `E_FAIL`:
+
+| lowering | offline validator | host |
+| --- | --- | --- |
+| `bufferLoad.f32` (68) + `*65535`/`fptoui` | pass | `0x80004005` |
+| `rawBufferLoad.i32` (139) + 16-bit extraction | pass | `0x80004005` |
+
+That makes the load operation unlikely to be the rejection by itself. The
+re-emitted module differs from the console original in ways the validator does
+not object to but the host may:
+
+- every record is unabbreviated (the original uses abbreviated records);
+- blocks are laid out in reverse postorder and empty latches are folded (the
+  original keeps the compiler's order);
+- function-local constants are merged into the module `CONSTANTS_BLOCK`;
+- `METADATA_ATTACHMENT` is not copied, so the body's `!tbaa` hints are absent
+  (the `!dx.*` resources/entry point are identical);
+- the type table is re-interned in use order, not the console order.
+
+This is now a re-emission problem, not a lowering problem. The documented
+fallback is route (b): patch the original LLVM 3.7 module in place, preserving
+everything the host already accepts. That needs a real in-place edit (the two
+call sites need a byte-address multiply and extra extraction instructions), not
+a repoint; the reader already provides the call/value map.

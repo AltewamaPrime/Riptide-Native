@@ -170,3 +170,16 @@ by this OS (system D3D12Core loads). Metadata comparison: !dx.resources and
 !dx.entryPoints are identical; only unreferenced TBAA nodes are not copied. Next:
 structured-buffer lowering (rawBufferLoad at index*stride) or a debug-layer-capable
 machine.
+
+
+### Structured lowering fails too; route (b) (2026-12-02)
+
+The structured lowering (`rawBufferLoad.i32` 139 at `index * 48`, mask 3, 16-bit field
+extraction) passes `dxc -dumpbin` (28,024 bytes) and the host still returns
+0x80004005 on call #48. Both reasoned lowerings are validator-clean and both rejected,
+so the load op is unlikely to be the sole cause; the re-emission differs from the
+original in abbreviation, block order/latch folding, merged constants, missing
+METADATA_ATTACHMENT and re-interned types. Switch to the documented fallback (b): patch
+the original 3.7 module in place. The patch is not a plain repoint: the structured call
+needs a byte-address multiply and field extraction, so it is the ~300-600-line in-place
+editor from the plan.

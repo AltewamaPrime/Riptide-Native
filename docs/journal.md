@@ -2010,3 +2010,19 @@ and layer deployed) is ignored by this OS (SYSTEM32 D3D12Core loads). Metadata
 comparison with the original is identical for !dx.resources and !dx.entryPoints; only
 unreferenced TBAA nodes are not copied. Next: rawBufferLoad for the StructuredBuffer
 SRV, or a debug-layer-capable machine.
+
+
+## 2026-12-02 - #77: structured lowering is validator-clean but the host still E_FAILs
+
+Lowered the two xbox.TypedLoad.i32 calls to the structured path: the SRV is a
+StructuredBuffer of stride 48, so each call becomes dx.op.rawBufferLoad.i32 (139, the
+module's existing declaration) at byte address index*48 with mask 3 and alignment 4;
+the four 16-bit fields are extracted from two dwords (lshr/and 0xFFFF) and rebuilt into
+ResRet.i32 with insertvalue, status at [4]. dxc -dumpbin accepts the 28,024-byte module
+(exit 0), but CreateComputePipelineState still returns E_FAIL 0x80004005 on call #48.
+Both reasoned lowerings (bufferLoad.f32+scale and rawBufferLoad+extraction) are
+validator-clean and rejected, so the load op is unlikely to be the cause; the
+re-emission differs from the original in abbreviation, RPO/latch folding, merged
+constants, missing METADATA_ATTACHMENT and type interning order. Per the plan, switch
+to fallback (b): a minimal in-place patch of the original LLVM 3.7 module, which
+preserves everything the host already accepts. 48 PSOs, 0 draws.

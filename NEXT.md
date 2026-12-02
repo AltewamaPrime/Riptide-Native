@@ -163,8 +163,10 @@ instructions / 556 calls. The two `xbox.TypedLoad.i32` sites are instructions 56
 `BC C0 DE 21 0C` and no console name. Host probe: the lowered blob passes the pre-pass and (after fixing the writer's GEP
 result type) the offline DXIL validator, but `CreateComputePipelineState` still returns
 E_FAIL (0x80004005) on call #48; 48 PSOs. The debug layer is unavailable here
-(0x887A002D, no elevation; Agility opt-in ignored). Next: `rawBufferLoad` for the
-StructuredBuffer SRV, or a debug-layer-capable machine. Writer port #91
+(0x887A002D, no elevation; Agility opt-in ignored). The structured lowering (`rawBufferLoad.i32` at `index * 48`) is `dxc -dumpbin`-clean
+but the host still returns E_FAIL on call #48; both reasoned lowerings are rejected.
+Next: the documented fallback (b), an in-place patch of the original 3.7 module, so
+the host keeps everything it already accepts. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
