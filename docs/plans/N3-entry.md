@@ -1,6 +1,7 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; first slice implemented and run 13 complete
+- Status: entry design, 2026-12-02; fence and console queue slice implemented, run 14
+  next
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
 - Predecessor: ADR 0012 boot device; decision ADR 0013
 
@@ -42,9 +43,9 @@ In this order:
    the console 16-byte description and returns a console-headed queue object. It has
    real `IUnknown`, a real host queue for `GetTimestampFrequency`, and the console
    description at slot 26. `ParentDevice` returns the console device wrapper.
-   `ExecuteCommandLists`, `Signal` and `Wait` keep failing by name while command
-   lists and fences are still instrumented: forwarding a console pointer to a host
-   queue would be a crash dressed as a submission.
+   `ExecuteCommandLists` keeps failing by name while command lists are instrumented;
+   `Queue.Signal` is real only for our fence objects, and `Queue.Wait` stays named
+   until there is a host list to submit.
 4. **The next resource method the title calls** is the next requirement. The next run's
    first `MISSING-D3D12` line names it.
 
@@ -72,6 +73,62 @@ The next requirements, both real device objects and neither a resource:
 No descriptor heap, allocator, resource or swapchain is created until the title names
 one. The next run's first `MISSING-D3D12` line decides whether these two suffice.
 
+## Implemented: `CreateFence` and `CreateCommandQueueX`
+
+Both are real host objects behind the same console table and the same
+`RIPTIDE_D3D12_REAL=1` switch; the instrument still fails by name.
+
+- **Fence (slot 36).** A host `ID3D12Fence` is created from the console initial value
+  and flags. The wrapper keeps the console header, the value at `+0x10` (the title
+  reads it directly), the flags, the initial value and the host pointer.
+  `GetCompletedValue` (slot 8), `SetEventOnCompletion` (slot 9) and `Signal` (slot 10)
+  forward to the host; `GetCreationFlags` (11) and `GPUAddress` (12) return the kept
+  description and the address of the mirrored value. `Release` takes the wrapper out
+  of the fence registry and releases the host fence.
+- **Console queue (slot 48).** The console description
+  `{kind, flags, engine_or_pipe, queue}` maps its list kind to the host
+  `D3D12_COMMAND_QUEUE_DESC`; priority is 0 and node mask 1. The host has no
+  engine/pipe or queue-index concept, so those are logged, not invented. The object is
+  the same shape as slot 8: console header, list kind at `+0x10`, the description at
+  slot 26, real host queue for `GetTimestampFrequency`, `ParentDevice`, `IUnknown`.
+- **Mapping log.** Each distinct console mapping is logged once:
+  `D3D12-QUEUE map source=CreateCommandQueueX console kind=2 (COMPUTE) engine=1 queue=0
+  -> host type=2 (COMPUTE) priority=0 flags=0 node_mask=1`. A copy queue later shows as
+  `kind=3 (COPY)` in the same line, so a wrong mapping is visible before it becomes a
+  hang.
+- **Queue signal.** A queue may signal a fence that is in the fence registry; the host
+  queue takes the host fence and the mirrored value is updated. Any other pointer keeps
+  `Queue.Signal` named. `Queue.Wait` stays named until a host command list exists.
+
+## Run 14 result: the next requirement is `CreateCommandAllocator`
+
+Run 14 (`docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`) accepted the fence and
+console-queue slice: five shared host fences (`initial=0, flags=0x1`) and four real host
+compute queues (console engines 1, 2, 3 and engine 0/queue 1, all COMPUTE). The title
+then called
+
+```text
+call [rax+0x48]   ; return +0x2478b30 -> CreateCommandAllocator (slot 9)
+                  ; edx = 0 (DIRECT), IID in r8, out in r9
+MISSING-D3D12 Device.CreateCommandAllocator ... -> E_NOTIMPL
+```
+
+and asserted at `+0x2478b34`. **The first object on the resource path is the command
+allocator.** It is not itself a GPU-memory resource: an allocator backs command lists.
+The first object that holds actual GPU memory will be a committed/placed resource or a
+swapchain, and the N3 plan names that when the title asks for it.
+
+Next requirement, in this order:
+
+1. **`CreateCommandAllocator` (slot 9)** from the console list type (`DIRECT` here):
+   a real host `ID3D12CommandAllocator` behind a console-headed object with real
+   `IUnknown`, `Reset` and the list type kept alongside.
+2. The next command/resource method the title names after it (likely
+   `CreateCommandList`, slot 12). Do not create a resource, heap or swapchain before it
+   is named.
+
+No run 15 is requested until the allocator slice exists.
+
 ## Design inputs
 
 - **Host device:** D3D12 on the existing adapter; no Xbox-specific allocator yet. The
@@ -97,19 +154,21 @@ one. The next run's first `MISSING-D3D12` line decides whether these two suffice
   device backed by a real host device with one node.
 - `GetCustomHeapProperties` logs its inputs and returns custom/CPU-visible/no-L0
   properties; `CreateCommandQueue` returns a queue backed by a real host queue.
+- `CreateFence` returns a fence backed by a real host fence; `CreateCommandQueueX`
+  returns a real host compute queue from the console descriptor.
 - The next `MISSING-D3D12` line names the first real resource method; no frame,
   pipeline or resource content is claimed.
 - Without the switch, the instrument path is unchanged and still names the same
   methods.
-- Tests cover both prefixes, the heap answer, the queue description and the
+- Tests cover both prefixes, the heap answer, the queue/fence descriptions and the
   instrument failure path; clippy clean.
 
 ## Non-goals
 
 Swapchain, command lists/bundles, allocators, root signatures, pipelines, shaders,
-descriptors, fences, BCPack decompression, frame timing and the N4 replay path. Those
-are later slices; the entry only makes the device and one queue real enough for the
-title to ask the next question.
+descriptors, BCPack decompression, frame timing, queue waits and the N4 replay path.
+Those are later slices; the entry only makes the device, queues and fence real enough
+for the title to ask the next question.
 
 ## Evidence
 

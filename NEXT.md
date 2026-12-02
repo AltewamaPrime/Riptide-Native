@@ -7,34 +7,35 @@ end of every work session.
 
 ## Current milestone
 
-**N0 is done: the title creates its own real device and queue.** Run 13
+**N0 is done: the title creates its own real device and queues.** Run 13
 (`docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`) used the real path
 (`RIPTIDE_D3D12_REAL=1`) and created a host `ID3D12Device` (12_0), answered
 `GetCustomHeapProperties` for heap kinds 1/2/3, and created a real direct
-`ID3D12CommandQueue` (`kind=0`). The title then asked for two more device objects:
+`ID3D12CommandQueue`. Everything after the device/queues is the renderer.
 
-- `CreateFence` (slot 36, `[rax+0x120]`, caller `+0x1d0b300`);
-- `CreateCommandQueueX` (slot 48, `[rax+0x180]`, caller `+0x2478819`, console desc
-  `{kind=2, flags=0, engine=1, queue=0}`).
+Run 14 (`docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`) added the fence and
+console-queue slice: five shared host fences (`flags=0x1`) and four real host COMPUTE
+queues from `CreateCommandQueueX` (console engines 1, 2, 3 and engine 0/queue 1). The
+queue mapping is logged once per distinct console key. The title then named
+`CreateCommandAllocator` (slot 9, type DIRECT) from `+0x2478b30`; the assert is
+`+0x2478b34`.
 
-Both returned `E_NOTIMPL`; the assert is now `+0x2478826` (`rsi=0x80004001`), the
-slot-48 failure. Everything after the device/queue is the renderer.
-
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 52.
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 56.
 
 ## One next action
 
-**Implement the two named device objects, then request run 14.** Per
+**Implement `CreateCommandAllocator` (slot 9), then request run 15.** Per
 `docs/plans/N3-entry.md`:
 
-1. `CreateFence` (slot 36): a real host `ID3D12Fence` behind a console-headed fence
-   object; real `IUnknown`, completed value, event/CPU wait and CPU signal.
-2. `CreateCommandQueueX` (slot 48): map the console descriptor
-   (`kind/flags/engine_or_pipe/queue`) to a real host queue, same object shape as
-   slot 8.
+1. `CreateCommandAllocator`: a real host `ID3D12CommandAllocator` from the console list
+   type (`DIRECT` here) behind a console-headed object with real `IUnknown`, `Reset`
+   and the list type kept alongside.
+2. The next command/resource method the title names after it (likely
+   `CreateCommandList`, slot 12).
 
-No resource, heap, descriptor or swapchain until the title names one. Do not launch
-run 14 until that slice is testable; then request it with cache `riptide-live-14`
+An allocator backs command lists but is not itself a GPU-memory resource. No resource,
+heap, descriptor or swapchain until the title names one. Do not launch run 15 until the
+allocator slice is testable; then request it with cache `riptide-live-15`
 (and `-RealDevice`).
 
 ## Acceptance
@@ -49,9 +50,9 @@ run 14 until that slice is testable; then request it with cache `riptide-live-14
 
 | result | number | evidence |
 |---|---|---|
-| Live run 13 + real device/queue | real host device; heap kinds 1/2/3 answered; direct queue accepted; next `CreateFence` + `CreateCommandQueueX`; assert `+0x2478826` | `docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`; ADR 0013 |
+| Live run 14 + fences/queues | five shared host fences; four real host COMPUTE queues; next `CreateCommandAllocator` (slot 9, DIRECT); assert `+0x2478b34` | `docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`; `docs/plans/N3-entry.md` |
+| Live run 13 + real device/queue | real host device; heap kinds 1/2/3 answered; direct queue accepted; assert moved to `+0x2478826` | `docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`; ADR 0013 |
 | Live run 12 + N3 entry | device created; `GetCustomHeapProperties` then `CreateCommandQueue` named; same assert; N3 entry written | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; `docs/plans/N3-entry.md` |
-| Live run 11 + device boot instrument | OpenFile opened all RPFs; device named; 31 HLE / 21 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; ADR 0012 |
 
 ## Rules for this session
 

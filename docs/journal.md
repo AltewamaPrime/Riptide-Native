@@ -904,9 +904,38 @@ table instead of logging `Device.Unknown`. The crash fallback wrote its dump on 
 `D:\LocalDumps` directory was created and `+0xc` was not written.
 
 **The loader is done when the title creates its own device and queue.** Run 13 is that
-point: the title creates a real host device and a real direct queue. Everything after
-that is the renderer. The next two real objects are `CreateFence` (slot 36) and
+point: the title created a real host `ID3D12Device` and a real direct
+`ID3D12CommandQueue`, verified by `D3D12-DEVICE mode=real host=...` and
+`D3D12-QUEUE created source=CreateCommandQueue ... kind=0 (DIRECT)` in the run log and
+by the assert moving off `+0x19f4f58`. **N0 is complete; everything after this is the
+renderer.** The next two real objects are `CreateFence` (slot 36) and
 `CreateCommandQueueX` (slot 48); `docs/plans/N3-entry.md` records both. No run 14 is
 requested until that slice is testable.
 
 Tests: 52, clippy clean.
+
+## 2026-12-02 - Run 14: fences and console compute queues real; first allocator named
+
+**The fence and console-queue slice.** `CreateFence` (slot 36) now creates a real host
+`ID3D12Fence` and keeps the console description (value at `+0x10`, flags, initial) on
+the wrapper; `GetCompletedValue`, `SetEventOnCompletion` and `Signal` forward to the
+host, and `Release` removes the wrapper from the fence registry. `CreateCommandQueueX`
+(slot 48) maps the console description to a real host queue: the list kind is the
+mapping, the host has no engine/pipe or queue index, and those are logged. The queue
+mapping is logged once per distinct key:
+
+`console kind=2 (COMPUTE) engine=1 queue=0 -> host type=2 (COMPUTE) priority=0 flags=0
+node_mask=1`
+
+so a later copy queue shows `kind=3 (COPY)` in the same place before it becomes a hang.
+`Queue.Signal` forwards only fence objects in the registry; `Queue.Wait` and
+`ExecuteCommandLists` stay named until a host command list exists.
+
+**Run 14.** The title created five shared host fences (`initial=0, flags=0x1`) and four
+real host COMPUTE queues (console engines 1, 2, 3 and engine 0/queue 1). It then called
+`CreateCommandAllocator` (slot 9, `[rax+0x48]`, `edx=0` DIRECT) from `+0x2478b30` and
+asserted at `+0x2478b34`. That is the first object on the resource path; an allocator
+backs command lists but is not itself a GPU-memory resource. The first object that
+holds actual GPU memory will be a resource or swapchain, named when asked.
+
+Tests: 56, clippy clean. No run 15 requested until `CreateCommandAllocator` exists.

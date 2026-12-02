@@ -21,7 +21,7 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -112,6 +112,12 @@ const IID_ID3D12_COMMAND_QUEUE: Guid = Guid {
     data2: 0x5d7e,
     data3: 0x4c22,
     data4: [0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed],
+};
+const IID_ID3D12_FENCE: Guid = Guid {
+    data1: 0x0a75_3dcf,
+    data2: 0xc4d8,
+    data3: 0x4b91,
+    data4: [0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76],
 };
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
@@ -297,9 +303,7 @@ missing_device!(create_descriptor_heap, "Device.CreateDescriptorHeap");
 missing_device!(create_root_signature, "Device.CreateRootSignature");
 missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
-missing_device!(create_fence, "Device.CreateFence");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
-missing_device!(create_command_queue_x, "Device.CreateCommandQueueX");
 
 extern "system" fn device_missing_unknown(
     _this: *const DeviceObject,
@@ -376,6 +380,78 @@ pub struct CommandQueueDesc {
 
 const _: () = assert!(std::mem::size_of::<CommandQueueDesc>() == 16);
 
+/// The console `CreateCommandQueueX` description: a list kind, flags and the
+/// console engine/pipe and queue. The host has no engine/queue concept; the
+/// kind is the part that maps to `D3D12_COMMAND_QUEUE_DESC`, and the other two
+/// are logged so the table exists before a copy queue needs it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommandQueueDescX {
+    kind: u32,
+    flags: u32,
+    engine_or_pipe: u32,
+    queue: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CommandQueueDescX>() == 16);
+
+fn queue_kind_name(kind: u32) -> &'static str {
+    match kind {
+        0 => "DIRECT",
+        1 => "BUNDLE",
+        2 => "COMPUTE",
+        3 => "COPY",
+        _ => "UNKNOWN",
+    }
+}
+
+/// Console list kind to host list type. The values are the same
+/// `D3D12_COMMAND_LIST_TYPE` today; the table is explicit so an unknown console
+/// kind fails before it reaches the host as a wrong queue.
+fn host_queue_type(kind: u32) -> Option<u32> {
+    match kind {
+        0..=3 => Some(kind),
+        _ => None,
+    }
+}
+
+type QueueMapping = (&'static str, u32, u32, u32);
+static QUEUE_MAPPINGS: OnceLock<Mutex<HashSet<QueueMapping>>> = OnceLock::new();
+
+fn log_queue_mapping(
+    source: &'static str,
+    kind: u32,
+    engine: Option<u32>,
+    queue: Option<u32>,
+    priority: i32,
+    flags: u32,
+    host: u32,
+) {
+    let key = (
+        source,
+        kind,
+        engine.unwrap_or(u32::MAX),
+        queue.unwrap_or(u32::MAX),
+    );
+    let first = QUEUE_MAPPINGS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key);
+    if !first {
+        return;
+    }
+    let console = match (engine, queue) {
+        (Some(engine), Some(queue)) => format!("engine={engine} queue={queue}"),
+        _ => "priority/flags/node_mask".to_string(),
+    };
+    eprintln!(
+        "D3D12-QUEUE map source={source} console kind={kind} ({}) {console} -> host type={host} ({}) priority={priority} flags={flags:#x} node_mask=1",
+        queue_kind_name(kind),
+        queue_kind_name(host),
+    );
+}
+
 /// The console queue object header: table, bits, references; the title reads
 /// the list type at `+0x10`.
 #[repr(C)]
@@ -406,6 +482,7 @@ type HostCreateCommandQueue = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> i32;
 type HostTimestampFrequency = unsafe extern "system" fn(*mut c_void, *mut u64) -> i32;
+type HostQueueSignal = unsafe extern "system" fn(*mut c_void, *mut c_void, u64) -> i32;
 
 extern "system" fn queue_query(
     _this: *mut QueueObject,
@@ -471,16 +548,44 @@ extern "system" fn queue_execute(_this: *mut QueueObject, count: u32, lists: *co
     note_missing("Queue.ExecuteCommandLists");
 }
 
-/// Fences are still a named gap (`Device.CreateFence` is not implemented), so a
-/// non-null fence cannot be a host fence yet. Do not pass it to the host queue.
-extern "system" fn queue_signal(_this: *mut QueueObject, fence: *mut c_void, _value: u64) -> i32 {
-    if fence.is_null() {
+/// A queue may signal a fence that is ours. The host queue takes the host fence
+/// and the value; the console wrapper's mirrored value is updated so a direct
+/// memory read sees it. Anything that is not one of our fences keeps failing by
+/// name rather than being passed to the host.
+extern "system" fn queue_signal(this: *mut QueueObject, fence: *mut c_void, value: u64) -> i32 {
+    if this.is_null() || fence.is_null() {
         return E_INVALIDARG;
     }
-    note_missing("Queue.Signal");
-    E_NOTIMPL
+    // SAFETY: checked non-null; the queue lives for the call.
+    let host = unsafe { (*this).host };
+    if host.is_null() || !is_fence_object(fence) {
+        note_missing("Queue.Signal");
+        return E_NOTIMPL;
+    }
+    // SAFETY: the registry says this is one of our fence objects.
+    let host_fence = unsafe { (*(fence as *mut FenceObject)).host };
+    if host_fence.is_null() {
+        note_missing("Queue.Signal");
+        return E_NOTIMPL;
+    }
+    let signal = unsafe { host_method::<HostQueueSignal>(host, 14) };
+    // SAFETY: the host queue and a host fence of ours.
+    let hr = unsafe { signal(host, host_fence, value) };
+    if hr == S_OK {
+        // SAFETY: the registry says this is one of our fence objects.
+        unsafe {
+            (*(fence as *mut FenceObject))
+                .value
+                .store(value, Ordering::Release)
+        };
+    }
+    eprintln!("D3D12-FENCE queue signal value={value} hr={hr:#x}");
+    hr
 }
 
+/// Waits stay named until there is a host command list to submit: a queue wait
+/// whose fence/timeline has no real submission behind it would hang later, not
+/// here.
 extern "system" fn queue_wait(_this: *mut QueueObject, fence: *mut c_void, _value: u64) -> i32 {
     if fence.is_null() {
         return E_INVALIDARG;
@@ -540,27 +645,284 @@ fn queue_vtable() -> &'static QueueVTable {
     })
 }
 
-extern "system" fn create_command_queue(
+// ---- the console fence ----------------------------------------------------
+
+/// The console fence object. `value` sits at `+0x10` because the title reads it
+/// straight from memory; slot 12 returns its address in the console's
+/// unified-memory convention. `flags` and `initial` are the console description
+/// kept alongside the host fence.
+#[repr(C)]
+struct FenceObject {
+    vtable: *const usize,
+    bits: u32,
+    refs: AtomicU32,
+    value: AtomicU64,
+    flags: u32,
+    _pad: u32,
+    initial: u64,
+    host: *mut c_void,
+    device: *mut DeviceObject,
+}
+
+const _: () = assert!(std::mem::offset_of!(FenceObject, value) == 0x10);
+const _: () = assert!(std::mem::offset_of!(FenceObject, flags) == 0x18);
+
+struct FenceVTable([usize; 24]);
+// SAFETY: function addresses only.
+unsafe impl Sync for FenceVTable {}
+
+static FENCE_VTABLE: OnceLock<FenceVTable> = OnceLock::new();
+static FENCE_OBJECTS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn fence_registry() -> &'static Mutex<HashSet<usize>> {
+    FENCE_OBJECTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Whether `pointer` is one of our live fence wrappers. Only those may be
+/// passed to a host queue.
+fn is_fence_object(pointer: *mut c_void) -> bool {
+    !pointer.is_null()
+        && fence_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(&(pointer as usize))
+}
+
+type HostCreateFence =
+    unsafe extern "system" fn(*mut c_void, u64, u32, *const Guid, *mut *mut c_void) -> i32;
+type HostGetCompletedValue = unsafe extern "system" fn(*mut c_void) -> u64;
+type HostSetEventOnCompletion = unsafe extern "system" fn(*mut c_void, u64, *mut c_void) -> i32;
+type HostFenceSignal = unsafe extern "system" fn(*mut c_void, u64) -> i32;
+
+extern "system" fn fence_query(
+    _this: *mut FenceObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        note_missing("Fence.QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn fence_add_ref(this: *mut FenceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
+}
+
+extern "system" fn fence_release(this: *mut FenceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    let left = previous - 1;
+    if left == 0 {
+        fence_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(this as usize));
+        // SAFETY: the last reference releases the host fence and the wrapper.
+        let host = unsafe { (*this).host };
+        if !host.is_null() {
+            unsafe { host_release(host) };
+        }
+        unsafe { drop(Box::from_raw(this)) };
+    }
+    left
+}
+
+extern "system" fn fence_parent_device(this: *mut FenceObject) -> *mut c_void {
+    if this.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    device_add_ref(device);
+    device as *mut c_void
+}
+
+extern "system" fn fence_completed(this: *mut FenceObject) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Fence.GetCompletedValue");
+        // SAFETY: checked non-null.
+        return unsafe { (*this).value.load(Ordering::Acquire) };
+    }
+    let get = unsafe { host_method::<HostGetCompletedValue>(host, 8) };
+    // SAFETY: a host fence and no arguments.
+    let value = unsafe { get(host) };
+    // SAFETY: checked non-null; mirror the host value for direct reads.
+    unsafe { (*this).value.store(value, Ordering::Release) };
+    value
+}
+
+extern "system" fn fence_set_event(this: *mut FenceObject, value: u64, event: *mut c_void) -> i32 {
+    if this.is_null() || event.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Fence.SetEventOnCompletion");
+        return E_NOTIMPL;
+    }
+    let set = unsafe { host_method::<HostSetEventOnCompletion>(host, 9) };
+    // SAFETY: a host fence; the event belongs to the title.
+    unsafe { set(host, value, event) }
+}
+
+extern "system" fn fence_signal(this: *mut FenceObject, value: u64) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Fence.Signal");
+        return E_NOTIMPL;
+    }
+    let signal = unsafe { host_method::<HostFenceSignal>(host, 10) };
+    // SAFETY: a host fence and a value.
+    let hr = unsafe { signal(host, value) };
+    if hr == S_OK {
+        // SAFETY: checked non-null; mirror the value for direct reads.
+        unsafe { (*this).value.store(value, Ordering::Release) };
+    }
+    eprintln!("D3D12-FENCE signal value={value} hr={hr:#x}");
+    hr
+}
+
+extern "system" fn fence_creation_flags(this: *mut FenceObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    unsafe { (*this).flags }
+}
+
+/// The console reads/writes the fence value through this address. It is a host
+/// user-space address in this port, the same convention as the console's
+/// unified memory; no GPU VA is claimed.
+extern "system" fn fence_gpu_address(this: *mut FenceObject) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the field lives with the object.
+    unsafe { std::ptr::addr_of!((*this).value) as u64 }
+}
+
+extern "system" fn fence_missing_unknown(
+    _this: *mut FenceObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    note_missing("Fence.Unknown");
+    E_NOTIMPL as u32 as u64
+}
+
+fn fence_vtable() -> &'static FenceVTable {
+    FENCE_VTABLE.get_or_init(|| {
+        let mut table = [fence_missing_unknown as *const () as usize; 24];
+        table[0] = fence_query as *const () as usize;
+        table[1] = fence_add_ref as *const () as usize;
+        table[2] = fence_release as *const () as usize;
+        table[7] = fence_parent_device as *const () as usize;
+        table[8] = fence_completed as *const () as usize;
+        table[9] = fence_set_event as *const () as usize;
+        table[10] = fence_signal as *const () as usize;
+        table[11] = fence_creation_flags as *const () as usize;
+        table[12] = fence_gpu_address as *const () as usize;
+        FenceVTable(table)
+    })
+}
+
+extern "system" fn create_fence(
     this: *mut DeviceObject,
-    desc: *const CommandQueueDesc,
+    initial: u64,
+    flags: u32,
     _iid: *const [u8; 16],
     out: *mut *mut c_void,
 ) -> i32 {
-    if this.is_null() || desc.is_null() || out.is_null() {
+    if this.is_null() || out.is_null() {
         return E_INVALIDARG;
     }
     // SAFETY: checked non-null.
     unsafe { out.write(std::ptr::null_mut()) };
-    // SAFETY: checked non-null; the description is copied out.
-    let requested = unsafe { *desc };
     // SAFETY: checked non-null; the device lives for the call.
     let device = unsafe { &*this };
-    eprintln!(
-        "D3D12-QUEUE request kind={} priority={} flags={:#x} node_mask={}",
-        requested.kind, requested.priority, requested.flags, requested.node_mask
-    );
+    eprintln!("D3D12-FENCE request initial={initial} flags={flags:#x}");
     if device.host.is_null() {
-        note_missing("Device.CreateCommandQueue");
+        note_missing("Device.CreateFence");
+        return E_NOTIMPL;
+    }
+    let create = unsafe { host_method::<HostCreateFence>(device.host, 36) };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device and its own fence interface.
+    let hr = unsafe { create(device.host, initial, flags, &IID_ID3D12_FENCE, &mut host) };
+    if hr < 0 || host.is_null() {
+        eprintln!("D3D12-FENCE host create failed hr={:#x}", hr as u32);
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let fence = Box::new(FenceObject {
+        vtable: fence_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        value: AtomicU64::new(initial),
+        flags,
+        _pad: 0,
+        initial,
+        host,
+        device: this,
+    });
+    let pointer = Box::into_raw(fence);
+    fence_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pointer as usize);
+    // SAFETY: checked non-null.
+    unsafe { out.write(pointer as *mut c_void) };
+    eprintln!("D3D12-FENCE created host={host:p} initial={initial} flags={flags:#x}");
+    S_OK
+}
+
+/// The shared queue construction: both device entry points produce the same
+/// console-headed object around a real host queue. The host gets the mapped
+/// `D3D12_COMMAND_QUEUE_DESC`; the console IID is not forwarded.
+fn create_queue_object(
+    this: *mut DeviceObject,
+    host_desc: &CommandQueueDesc,
+    missing_label: &'static str,
+    source: &'static str,
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing(missing_label);
         return E_NOTIMPL;
     }
     let create = unsafe { host_method::<HostCreateCommandQueue>(device.host, 8) };
@@ -570,22 +932,25 @@ extern "system" fn create_command_queue(
     let hr = unsafe {
         create(
             device.host,
-            &requested,
+            host_desc,
             &IID_ID3D12_COMMAND_QUEUE,
             &mut host_queue,
         )
     };
     if hr < 0 || host_queue.is_null() {
-        eprintln!("D3D12-QUEUE host create failed hr={:#x}", hr as u32);
+        eprintln!(
+            "D3D12-QUEUE host create failed source={source} hr={:#x}",
+            hr as u32
+        );
         return if hr < 0 { hr } else { E_FAIL };
     }
     let queue = Box::new(QueueObject {
         vtable: queue_vtable().0.as_ptr(),
         bits: 0,
         refs: AtomicU32::new(1),
-        kind: requested.kind,
+        kind: host_desc.kind,
         _pad: 0,
-        desc: requested,
+        desc: *host_desc,
         host: host_queue,
         device: this,
     });
@@ -593,10 +958,100 @@ extern "system" fn create_command_queue(
     // SAFETY: checked non-null.
     unsafe { out.write(pointer as *mut c_void) };
     eprintln!(
-        "D3D12-QUEUE created host={host_queue:p} kind={} priority={} flags={:#x} node_mask={}",
-        requested.kind, requested.priority, requested.flags, requested.node_mask
+        "D3D12-QUEUE created source={source} host={host_queue:p} kind={} ({}) priority={} flags={:#x} node_mask={}",
+        host_desc.kind,
+        queue_kind_name(host_desc.kind),
+        host_desc.priority,
+        host_desc.flags,
+        host_desc.node_mask
     );
     S_OK
+}
+
+extern "system" fn create_command_queue(
+    this: *mut DeviceObject,
+    desc: *const CommandQueueDesc,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    let Some(host_type) = host_queue_type(requested.kind) else {
+        eprintln!(
+            "D3D12-QUEUE unsupported console kind={} source=CreateCommandQueue",
+            requested.kind
+        );
+        return E_INVALIDARG;
+    };
+    log_queue_mapping(
+        "CreateCommandQueue",
+        requested.kind,
+        None,
+        None,
+        requested.priority,
+        requested.flags,
+        host_type,
+    );
+    let host_desc = CommandQueueDesc {
+        kind: host_type,
+        priority: requested.priority,
+        flags: requested.flags,
+        node_mask: requested.node_mask,
+    };
+    create_queue_object(
+        this,
+        &host_desc,
+        "Device.CreateCommandQueue",
+        "CreateCommandQueue",
+        out,
+    )
+}
+
+extern "system" fn create_command_queue_x(
+    this: *mut DeviceObject,
+    desc: *const CommandQueueDescX,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    let Some(host_type) = host_queue_type(requested.kind) else {
+        eprintln!(
+            "D3D12-QUEUE unsupported console kind={} engine={} queue={} source=CreateCommandQueueX",
+            requested.kind, requested.engine_or_pipe, requested.queue
+        );
+        return E_INVALIDARG;
+    };
+    log_queue_mapping(
+        "CreateCommandQueueX",
+        requested.kind,
+        Some(requested.engine_or_pipe),
+        Some(requested.queue),
+        0,
+        requested.flags,
+        host_type,
+    );
+    // The host has no engine/pipe or queue index; the list kind is the mapping.
+    // The console description is kept on the object at slot 26.
+    let host_desc = CommandQueueDesc {
+        kind: host_type,
+        priority: 0,
+        flags: requested.flags,
+        node_mask: 1,
+    };
+    create_queue_object(
+        this,
+        &host_desc,
+        "Device.CreateCommandQueueX",
+        "CreateCommandQueueX",
+        out,
+    )
 }
 
 fn device_vtable() -> &'static DeviceVTable {
@@ -761,8 +1216,11 @@ mod tests {
         assert_eq!(std::mem::offset_of!(DeviceObject, host), 0x58);
         assert_eq!(std::mem::offset_of!(QueueObject, kind), 0x10);
         assert_eq!(std::mem::offset_of!(QueueObject, desc), 0x18);
+        assert_eq!(std::mem::offset_of!(FenceObject, value), 0x10);
+        assert_eq!(std::mem::offset_of!(FenceObject, flags), 0x18);
         assert_eq!(std::mem::size_of::<CustomHeapProperties>(), 20);
         assert_eq!(std::mem::size_of::<CommandQueueDesc>(), 16);
+        assert_eq!(std::mem::size_of::<CommandQueueDescX>(), 16);
     }
 
     #[test]
@@ -831,5 +1289,53 @@ mod tests {
             E_NOTIMPL
         );
         assert!(queue.is_null());
+    }
+
+    #[test]
+    fn the_instrument_console_queue_creation_fails_by_name() {
+        let desc = CommandQueueDescX {
+            kind: 2,
+            flags: 0,
+            engine_or_pipe: 1,
+            queue: 0,
+        };
+        let mut queue: *mut c_void = std::ptr::null_mut();
+        let instrument = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(
+            create_command_queue_x(instrument, &desc, std::ptr::null(), &mut queue),
+            E_NOTIMPL
+        );
+        assert!(queue.is_null());
+    }
+
+    #[test]
+    fn the_instrument_fence_creation_fails_by_name() {
+        let mut fence: *mut c_void = std::ptr::null_mut();
+        let instrument = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(
+            create_fence(instrument, 1, 0, std::ptr::null(), &mut fence),
+            E_NOTIMPL
+        );
+        assert!(fence.is_null());
+    }
+
+    #[test]
+    fn console_queue_kinds_map_to_the_host_list_types() {
+        assert_eq!(host_queue_type(0), Some(0));
+        assert_eq!(host_queue_type(1), Some(1));
+        assert_eq!(host_queue_type(2), Some(2));
+        assert_eq!(host_queue_type(3), Some(3));
+        assert_eq!(host_queue_type(4), None);
+        assert_eq!(queue_kind_name(0), "DIRECT");
+        assert_eq!(queue_kind_name(2), "COMPUTE");
+        assert_eq!(queue_kind_name(3), "COPY");
+    }
+
+    #[test]
+    fn the_console_queue_description_is_the_documented_layout() {
+        assert_eq!(std::mem::offset_of!(CommandQueueDescX, kind), 0);
+        assert_eq!(std::mem::offset_of!(CommandQueueDescX, flags), 4);
+        assert_eq!(std::mem::offset_of!(CommandQueueDescX, engine_or_pipe), 8);
+        assert_eq!(std::mem::offset_of!(CommandQueueDescX, queue), 12);
     }
 }
