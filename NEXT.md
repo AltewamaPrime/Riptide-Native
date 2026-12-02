@@ -94,24 +94,22 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Name the tail continuation at `0x24787d1`, then the creation AV, then bind.** The
-assert's callee is our own device vtable: slot 26 (`get_custom_heap_properties`, kinds
-1/2/3) returns the out pointer, and slot 8 (`create_command_queue`) returns `S_OK=0`.
-The initialiser's `jns` treats 0 as success and tail-jumps to `0x24787d1`; that
-continuation returns 0, and the caller's `test al,al` fires at `+0x19f4f58`. This is our
-device behaviour/continuation, not a shadow-content or host-object check.
+**Name the `device_vtable + 0x180` pointer in the `0x24787d1` continuation.** The
+continuation's `call [rax+0x180]` is the deterministic probe AV at
+`game_scarlett_master.exe+0x2478813`; `rax` is exactly our `DeviceVTable`, and the slot
+value is not in any module while its **low 32 bits match the slot address**. That is a
+pointer-width/truncation signature in the device continuation, not a descriptor handle
+and not the shadow.
 
-1. Probe `0x24787d1` and its calls/returns. Name the false inside the continuation.
-2. Keep the creation path under the deterministic gate: **0 AVs in 40 current runs**, but
-   the prior 2/3 AVs targeted a fixed `run.exe+0xa6303`, not the shadow or host handle. The
-   prime shadow-handle hypothesis is unsupported. Do not call the AV fixed; the
-   instrumentation may mask it.
-3. Do not start the bind copy until the creation path is deterministic and the
-   continuation false is named. The bind remains unproven (0 draws, 0 executed binds, 0
-   descriptors copied at bind).
-4. The shadow is 10,485,760 bytes / 327,680 slots; `DESC-SHADOW-BOUNDS` is enforced;
-   `DESC-NULL-WRITTEN` counts the zeroed null encoding (10 in run 51). ADR 0018 stands:
-   host-format shadow + identity copy-on-bind.
+1. Find who writes or reconstructs `device_vtable + 0x180` (slot 48) and why the high half
+   is lost. The one-shot probes are opt-in; the AV does not reproduce without them (0/50).
+2. Do not repeat the run 49/50 PDB search: the exact binary/PDB was overwritten and the
+   pre-`7a9c817` build does not reproduce. Use the dump's fault context instead:
+   `R9/R15` host handle, `R12` shadow, `R13` host_start, destination `run.exe+0xa6303`.
+3. Do not start the bind copy until the creation path is deterministic and this pointer
+   is named. The bind remains unproven (0 draws, 0 executed binds, 0 descriptors copied).
+4. ADR 0018 stands: host-format shadow + identity copy-on-bind; `DESC-SHADOW-BOUNDS`
+   enforced; `DESC-NULL-WRITTEN` counts the zeroed null encoding.
 
 No run is approved by this file; request one with the lock free.
 
@@ -127,9 +125,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Creation determinism + initialiser | **0 AVs in 40 current runs**; prior 2/3 targeted fixed `run.exe+0xa6303`, not shadow/host; initialiser object is **our `device_vtable`**, slot 8 returns `S_OK=0`, false in `0x24787d1` continuation | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md` |
-| Live run 51 + shadow contract | 23 D3D12 calls all `hr=0x0`; assert operand `AL` from `sub_2478440`, no descriptor operand; host-format shadow + copy-on-bind; `DESC-NULL-WRITTEN=10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018 |
-| Live run 34 + descriptor shadow | CPU shadow **10,485,760 bytes** / 327,680 slots; max index **327,679**; no tail write; virtual tail heap rejected by measurement | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
+| AV fault context + continuation | run 49 dump: host handle `0x232046c0220`, shadow `0x8e40000`, host_start `0x232046c0000`, destination `run.exe+0xa6303` (stack local); 0/50 current/pre; probe AV at `+0x2478813` `[rax+0x180]` with `rax=device_vtable` | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018 |
+| Creation determinism + initialiser | 0 AVs in 40 current runs; initialiser object is our `device_vtable`; slot 8 returns `S_OK=0`; false in `0x24787d1` continuation | same evidence |
+| Live run 51 + shadow contract | 23 D3D12 calls all `hr=0x0`; assert operand `AL`; host-format shadow + copy-on-bind; `DESC-NULL-WRITTEN=10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018 |
 
 ## Rules for this session
 

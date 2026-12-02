@@ -99,3 +99,63 @@ belongs at `0x24787d1`, not another descriptor path.
 
 The bind copy has **not** started. No `ExecuteCommandLists`; 0 draws; 0 descriptors copied
 at bind. #5 stays open.
+
+
+## Run 49/50 dump context: the host handle was correct
+
+The minidump exception stream is the **first-chance AV**, not the later dump breakpoint.
+From the run 49 dump's exception `ThreadContext`:
+
+```text
+RIP  D3D12Core+0x22e00   (and qword ptr [rsi], 0)
+RSI  0x7ff70a9c6303      = run.exe+0xa6303  (write destination)
+R9   0x232046c0220       = translated host handle
+R15  0x232046c0220       = translated host handle
+R12  0x8e40000           = shadow start
+R13  0x232046c0000       = host_start
+R8   0x669abff000        = view description
+RDX  0x2313f3dd0a0       = host resource
+```
+
+The destination is a **stack local at `RSP+0xb8`**, a pointer into the runner's `.rdata`
+at `run.exe+0xa6303`; it is not the shadow, not the host handle, and not a descriptor
+handle. The placed call received the correct translated host handle. The prime
+"shadow handle reached the host" hypothesis is **falsified by the fault context**.
+
+## Pre-`7a9c817` reproduction: 0/10
+
+A worktree at `e679f7b` (the last commit before the call-ring diagnostics) was built with
+only a fault-time register dump, no call ring. It produced **0 AVs in 10 runs**, all
+asserts. The 2/3 failure is not reproducible from that snapshot either, so the remaining
+AV cannot be attributed from these runs.
+
+## Continuation AV with the current probes
+
+With `RIPTIDE_TRACE_PROBES=1`, run 56/58 hit a **different, deterministic** AV in the
+`0x24787d1` continuation:
+
+```text
+rip = game_scarlett_master.exe+0x2478813   call qword ptr [rax+0x180]
+rax = 0x7ff71d417dc0   = BEHAVIOR vtable device (our DeviceVTable)
+info0=0 (read), info1=0x7ff6e9417f40
+```
+
+The slot `device_vtable + 0x180` contains a pointer whose **low 32 bits match the slot
+address** (`0x...417f40`) but whose high half is another value; the target is **not in any
+module**. This is a pointer-width/truncation signature in the device vtable/continuation,
+not a descriptor handle and not the shadow. The probes are opt-in and one-shot; the AV
+does not reproduce without them (0/50), so the probe path is a **diagnostic**, not a claim
+that this is the shipped failure.
+
+## PDB symbolization
+
+`SymLoadModuleEx`/`SymFromAddr` could not symbolize the run 49/50 frames: the exact
+run 49/50 runner binary and PDB were overwritten by later builds, and the pre-`7a9c817`
+build does not reproduce the AV. The dump supplies the instruction, object, slot and
+arguments; the frame **names** remain unrecovered. The stack still shows the port return
+addresses (`run.exe+0x3b758` in run 58), but the current PDB does not match the dump's
+build (dbghelp returns `ERROR_INVALID_PARAMETER`), so they are not named here.
+
+## Bind status
+
+The bind copy remains blocked: 0 draws, 0 executed binds, 0 descriptors copied at bind.

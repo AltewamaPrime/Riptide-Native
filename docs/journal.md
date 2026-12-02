@@ -1384,3 +1384,30 @@ content.
 The bind copy remains blocked: 0 draws, 0 executed binds, 0 descriptors copied at bind.
 Tests 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.
+
+
+## 2026-12-02 - AV context: host handle correct; continuation pointer is truncated
+
+The run 49/50 minidumps carry the **first-chance AV** exception. Run 49's context:
+`RIP=D3D12Core+0x22e00`, `RSI=run.exe+0xa6303` (destination), `R9/R15=0x232046c0220`
+(translated host handle), `R12=0x8e40000` (shadow start), `R13=0x232046c0000`
+(host_start), `R8=view description`, `RDX=host resource`. The destination is a stack
+local at `RSP+0xb8`, a `.rdata` pointer; the host handle is correct. The shadow-handle
+hypothesis is dead.
+
+A pre-`7a9c817` (`e679f7b`) build with only a fault-time register dump produced **0 AVs
+in 10 runs**. Together with the current 40, the count is **0/50**; the 2/3 failure is not
+reproducible from that snapshot. The run 49/50 binary/PDB was overwritten, so frame names
+are not recoverable with the current PDB.
+
+With opt-in one-shot probes, run 56/58 hit a deterministic **continuation** AV at
+`+0x2478813` (`call [rax+0x180]`): `rax` is exactly our `DeviceVTable`; the slot's pointer
+is not in any module and its low 32 bits match the slot address. That is a
+pointer-width/truncation signature in the device object/continuation, not a descriptor
+handle. The probes are diagnostic; the AV does not reproduce without them.
+
+The initialiser false itself is named: slot 8 is our `create_command_queue`, returns
+`S_OK=0`; the `jns` tail-jumps to `0x24787d1`, whose continuation calls the bad
+`[rax+0x180]` slot and returns 0 to the caller. The bind copy stays gated. Tests 80,
+clippy clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`;
+ADR 0018.

@@ -96,10 +96,17 @@ behaviour/continuation, not in a host-object or descriptor-format check.
   shadow contract only if that routine is shown to read descriptor bytes or format fields;
   the assert site itself does not.
 - The creation-time host call is **not named**: runs 49/50 hit a first-chance write AV in
-  `D3D12Core+0x22e00` at the placed-SRV call, but **0 of 40** current runs hit it. Both
-  prior dumps target the same fixed `run.exe+0xa6303`, not the shadow or host handle; the
-  prime shadow-handle hypothesis is unsupported. The instrumentation may mask the fault.
+  `D3D12Core+0x22e00` at the placed-SRV call, but **0 of 50** current/pre-`7a9c817` runs
+  hit it. The run 49 dump's fault context is explicit: `R9/R15=0x232046c0220` (translated
+  host handle), `R12=0x8e40000` (shadow start), `R13=0x232046c0000` (host_start); the
+  destination is a stack local at `RSP+0xb8` pointing at `run.exe+0xa6303` in `.rdata`,
+  not the shadow or host handle. The prime shadow-handle hypothesis is **falsified**.
   The bind copy stays gated until the creation path is deterministic and named.
+- With opt-in one-shot probes, run 56/58 hit a separate deterministic AV at
+  `+0x2478813` (`call [rax+0x180]`) with `rax` equal to our `DeviceVTable`; the slot's
+  pointer is not in any module and its low 32 bits match the slot address. That is a
+  pointer-width/truncation signature in the device continuation, not the shadow. The
+  probes are diagnostic only; the AV does not reproduce without them.
 - A bind that reads a zeroed `DESC-NULL-WRITTEN` slot and complains is the named revisit
   point for the null encoding.
 

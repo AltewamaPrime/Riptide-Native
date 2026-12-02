@@ -47,6 +47,22 @@ const TRACE_PROBES: &[(usize, &str)] = &[
     (0x2478737, "virtual [rax+0xd0] arg2"),
     (0x247875e, "virtual [rax+0xd0] arg3"),
     (0x2478791, "virtual [rax+0x40]"),
+    (0x24787e7, "cont 5a86180"),
+    (0x2478818, "cont v180 a1"),
+    (0x2478858, "cont v180 a2"),
+    (0x2478898, "cont v180 a3"),
+    (0x24788d8, "cont v180 a4"),
+    (0x24788f1, "cont 4f97130 a1"),
+    (0x24788fc, "cont 2472560 a1"),
+    (0x247890e, "cont 5a86180 a2"),
+    (0x2478924, "cont 4f97130 a2"),
+    (0x247892f, "cont 2472560 a2"),
+    (0x2478941, "cont 5a86180 a3"),
+    (0x2478957, "cont 4f97130 a3"),
+    (0x2478962, "cont 2472560 a3"),
+    (0x2478974, "cont 5a86180 a4"),
+    (0x247898a, "cont 4f97130 a4"),
+    (0x2478995, "cont 2472560 a4"),
 ];
 
 #[derive(Clone, Copy)]
@@ -325,6 +341,30 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                 riptide_loader::boot::describe(at)
             );
             riptide_loader::hle::d3d12_xs::dump_behavior();
+            let context = unsafe { (*info).ContextRecord };
+            if !context.is_null() {
+                unsafe {
+                    eprintln!(
+                        "EXCEPTION regs rax={:#x} rbx={:#x} rcx={:#x} rdx={:#x} rsi={:#x} rdi={:#x} rbp={:#x} rsp={:#x} r8={:#x} r9={:#x} r10={:#x} r11={:#x} r12={:#x} r13={:#x} r14={:#x} r15={:#x}",
+                        (*context).Rax,
+                        (*context).Rbx,
+                        (*context).Rcx,
+                        (*context).Rdx,
+                        (*context).Rsi,
+                        (*context).Rdi,
+                        (*context).Rbp,
+                        (*context).Rsp,
+                        (*context).R8,
+                        (*context).R9,
+                        (*context).R10,
+                        (*context).R11,
+                        (*context).R12,
+                        (*context).R13,
+                        (*context).R14,
+                        (*context).R15,
+                    );
+                }
+            }
             let mut frames = [std::ptr::null_mut(); 8];
             // SAFETY: eight frames into our own stack; the array has room.
             let captured = unsafe {
