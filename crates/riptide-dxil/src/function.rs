@@ -33,6 +33,7 @@ const FUNC_ALLOCA: u64 = 19;
 const FUNC_LOAD: u64 = 20;
 const FUNC_STORE_OLD: u64 = 24;
 const FUNC_EXTRACTVAL: u64 = 26;
+const FUNC_INSERTVAL: u64 = 27;
 const FUNC_CMP2: u64 = 28;
 const FUNC_VSELECT: u64 = 29;
 const FUNC_CALL: u64 = 34;
@@ -121,6 +122,11 @@ pub enum Op {
     },
     Extract {
         aggregate: ValueRef,
+        indices: Vec<u32>,
+    },
+    InsertValue {
+        aggregate: ValueRef,
+        value: ValueRef,
         indices: Vec<u32>,
     },
     /// The record was a terminator; see the block's `Term`.
@@ -447,6 +453,19 @@ fn decode(
             }
             Op::Extract { aggregate, indices }
         }
+        FUNC_INSERTVAL => {
+            let aggregate = cursor.value()?;
+            let value = cursor.value()?;
+            let mut indices = Vec::new();
+            while cursor.remaining() > 0 {
+                indices.push(cursor.next()? as u32);
+            }
+            Op::InsertValue {
+                aggregate,
+                value,
+                indices,
+            }
+        }
         FUNC_EXTRACTELT => {
             let _vector_ty = cursor.next()? as u32;
             let vector = cursor.value()?;
@@ -543,6 +562,9 @@ fn result_type(
         Op::Load { ty, .. } => *ty,
         Op::Store { .. } | Op::Terminator => return Ok(None),
         Op::Alloca { ty, .. } => types.intern(TypeDef::Pointer(*ty, 0)),
+        Op::InsertValue { aggregate, .. } => {
+            value_type(aggregate, body, module_values, inst_types, module_count)?
+        }
         Op::Extract { aggregate, indices } => {
             let mut current = value_type(aggregate, body, module_values, inst_types, module_count)?;
             for &index in indices {
@@ -771,6 +793,38 @@ mod tests {
         assert_eq!(incoming[0].0.id, 1);
         assert_eq!(incoming[0].1, 0);
         assert_eq!(body.blocks[0].phis, vec![0]);
+    }
+
+    #[test]
+    fn decodes_insert_value_with_literal_indices() {
+        // Values 3 and 4 are the module's aggregate and element; the body
+        // starts at ID 5.
+        let module_values = [TyId(2), TyId(2), TyId(2), TyId(6), TyId(6)];
+        let block = Block {
+            id: FUNCTION_BLOCK,
+            records: vec![
+                record(FUNC_DECLAREBLOCKS, vec![value(1)]),
+                // aggregate delta 1 (value 4), value delta 2 (value 3), index 0
+                record(FUNC_INSERTVAL, vec![value(1), value(2), value(0)]),
+                record(FUNC_RET, vec![]),
+            ],
+            children: Vec::new(),
+        };
+        let mut table = types();
+        let body = FunctionBody::parse(&block, &module_values, 5, &mut table).expect("body");
+        let Op::InsertValue {
+            aggregate,
+            value,
+            indices,
+        } = &body.insts[0].op
+        else {
+            panic!("expected insertvalue");
+        };
+        assert_eq!(aggregate.id, 4);
+        assert_eq!(value.id, 3);
+        assert_eq!(indices, &[0]);
+        assert_eq!(body.insts[0].value, Some(5));
+        assert_eq!(body.insts[0].ty, Some(TyId(6)));
     }
 
     #[test]
