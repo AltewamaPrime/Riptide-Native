@@ -18,18 +18,15 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Offline: identify the path/mount producer behind `0x56eb10`.** The QAPI hypothesis was
-tested and rejected as a direct match: the lookup is a virtual path resolver
-(`0x643c90` tests `/`, `\`, `:`; `0x968480` parses drive/UNC prefixes), the key contains
-UTF-16 `D:\LocalDumps`, and none of the five GUIDs is passed. `0x643cd0` is a TLS getter
-and `0x643d60` initializes an empty path cache.
+**Run 8 is requested in `docs/REQUESTS.md`; do not launch it on your own.** The fixed
+`G:`/`T:` mounts are implemented and tested (`src/mounts.rs`, ADR 0011); the title folder
+is `G:`, `<cache>/temp` is `T:`, both mapped with `DefineDosDeviceW` and probed. If
+approved, launch through `tools/run-bounded.ps1` with cache `riptide-live-8`, then write
+`docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` with the first failure line,
+parsed, bound, and the `virtual drive mounted` lines.
 
-Find what registers a path root and why `D:\LocalDumps` is not resolved. Check whether a
-runtime area (one of the five declined `QueryApiImpl` pairs) mounts it, or whether it is
-a host crash-dump path. Do **not** create `D:\LocalDumps` or set `+0xc` as a guess.
-
-Only when a real cause is known, make the change and request run 8 through
-`tools/run-bounded.ps1` (cache `riptide-live-8`).
+If refused: continue offline with the mount producer; do not create `D:\LocalDumps` and
+do not write `+0xc`.
 
 ## Acceptance
 
@@ -43,9 +40,9 @@ Only when a real cause is known, make the change and request run 8 through
 
 | result | number | evidence |
 |---|---|---|
-| Live run 7 + `rsi` instrumentation | private/heap struct, `[rsi]=0`, `+0xc=0`, creation `0x2236d85`; lookup is a path resolver for `D:\LocalDumps`; QAPI hypothesis rejected | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md` |
+| Fixed G:/T: mounts | `DefineDosDeviceW` maps title folder → G:, `<cache>/temp` → T:, probes both; 2 tests | `src/mounts.rs`; ADR 0011 |
+| Run 7 + QAPI rejection | `rsi` private/heap; lookup is a path resolver for `D:\LocalDumps`; QAPI registry hypothesis rejected | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; ADR 0010 |
 | Live run 6 + VEH | storage factory accepted; no storage method; assert moves to `+0x2237178` | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md` |
-| Live run 5 + storage factory | input create passed; `DStorageGetFactory` fatal; assert `+0x1d8e505` | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` |
 
 ## Rules for this session
 

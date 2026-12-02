@@ -91,6 +91,21 @@ named**, and the assert moved to title RVA `0x2237178`. The factory object alone
 enough at this point. Storage remains a deferred milestone; no file, queue, status array
 or completion exists. The next storage work waits for a run that names a storage method.
 
+## Rejected hypothesis: the QAPI area registry (2026-12-02)
+
+The `+0x2237178` lookup was initially suspected to be the registry of runtime areas:
+`[rcx+0xc04]` a count, entries of 0x100 bytes, and a zero count because every
+`QueryApiImpl` returned `NOT_SUPPORTED`. This was **wrong** and is recorded so it is not
+repeated:
+
+- `0x643cd0` is a TLS getter, not a QAPI registry.
+- `0x643c90` tests `/`, `\`, `:`; `0x968480` parses drive/UNC prefixes and hashes them.
+- The key at `0x678d1bb` contains UTF-16 `D:\LocalDumps`.
+- None of the five QAPI GUIDs is passed to `0x56eb10`.
+
+The lookup is a **virtual path/mount resolver**. The QAPI pairs remain a map, not an
+explanation for this assert. Evidence: `2026-12-02-loader-live-7.md`.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

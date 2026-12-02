@@ -314,6 +314,13 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         return Ok(());
     }
 
+    // The console's fixed roots: G: is the package folder, T: is temporary storage.
+    // This is a per-process DOS-device mapping, so the title's own path resolver
+    // sees real drives and a host drive of the same letter is shadowed.
+    let temp_root = cache.join("temp");
+    riptide_loader::mounts::mount_fixed(title_dir, &temp_root)
+        .context("mounting G: (package) and T: (temp) for the title")?;
+
     let main = Arc::new(main);
     // SAFETY: imports are bound, the image is mapped, and this is the one
     // title process. Entry runs until it returns or the process ends.

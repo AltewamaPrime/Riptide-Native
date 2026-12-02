@@ -725,3 +725,23 @@ hypothesis is false. A runtime area may still populate mounts, but that has to b
 the next step is to find the mount producer and why `D:\LocalDumps` is not resolved.
 `D:` exists on the host; `D:\LocalDumps` does not. The directory was not created and
 `+0xc` was not faked. Evidence updated in `2026-12-02-loader-live-7.md`.
+
+## 2026-12-02 - Fixed G:/T: mounts from the translator's known-good config
+
+**Mounts.** `src/mounts.rs` maps `G:` to the title/package folder and `T:` to
+`<cache>/temp` with `DefineDosDeviceW` (`DDD_RAW_TARGET_PATH`, the `subst` mechanism).
+Each mapping is probed with `GetFileAttributesW(<letter>:\)`; a refused mapping or an
+unreadable root is a hard error, not a silent fallback. `mount_fixed` creates the temp
+root and mounts G then T before entry. Bind-only does not mount.
+
+**Why.** The translator's `files.rs:66-83, 855-856` fixes G: (package) and T: (temp);
+run 7 showed the title's `+0x2237178` assert is a path/mount resolver asking for
+`D:\LocalDumps`. Run 8 tests whether those expected roots change that. `D:` is not
+mounted, `D:\LocalDumps` is not created, and `+0xc` is not written.
+
+**ADR.** 0011 records the mount decision and its file-HLE fallback if a host letter is
+occupied. ADR 0010 now records the rejected QAPI-registry hypothesis so it is not
+repeated.
+
+Tests: `riptide-loader` 44 (2 mounts, including a real G:/T: map/probe/unmap), clippy
+clean. Run 8 requested; not launched.

@@ -15,6 +15,8 @@ pub mod bind;
 pub mod boot;
 #[cfg(windows)]
 pub mod hle;
+#[cfg(windows)]
+pub mod mounts;
 pub mod plan;
 mod prepare;
 #[cfg(windows)]

@@ -1,0 +1,62 @@
+# 0011: Fixed G: and T: mounts via per-process DOS devices
+
+- Status: accepted
+- Date: 2026-12-02
+- Deciders: maintainer, lead engineer
+- Related: ADR 0008 (dynamic dependencies), ADR 0010 (storage)
+
+## Context
+
+The title expects its package at `G:\...` and temporary files at `T:\...`. The
+translator (`victory-hle/src/modules/files.rs:66-83, 855-856`) gives those letters fixed
+mounts: `G:` is the package root, a second `g:` is a directory root, and `T:` is the
+temp root. It hides a host drive of the same letter by rewriting paths in its file HLE.
+
+Our loader currently binds file APIs straight to Windows. The title's own path resolver
+(`+0x2237178`) is a virtual mount/path cache that starts empty; run 7 showed it asking
+for `D:\LocalDumps`. The known-good configuration is the translator's fixed mounts, so
+they come before more reverse engineering of the cache.
+
+## Decision
+
+### 1. Mount G: and T: for the process, before entry
+
+`src/mounts.rs` maps `G:` to the title's folder (the package root) and `T:` to
+`<cache>/temp` (created) using `DefineDosDeviceW` with `DDD_RAW_TARGET_PATH`. This is
+the host mechanism behind `subst`: the mapping is per-process and shadows a host drive
+of the same letter.
+
+The mapping is verified by opening `<letter>:\` with `GetFileAttributesW`. A failed
+mapping or unreadable root is a **hard error**; the loader does not silently run with
+the wrong folder.
+
+### 2. No path rewriting in this step
+
+The title's resolver sees real `G:`/`T:` drives. If a host drive occupies the letter
+and `DefineDosDeviceW` refuses the mapping, the fallback is the translator's file-HLE
+path rewrite (`files.rs:147-184`), which is a larger, separate change. It is not
+silently substituted.
+
+### 3. D: is not mounted
+
+`D:\LocalDumps` is a crash-dump fallback, not the package path. It is not created and
+not redirected. If the expected `G:`/`T:` roots make the resolver stop asking for it,
+that is the answer; if the assert stays or moves, the path cache/ producer question is
+still open.
+
+## Consequences
+
+- Every entry run logs `virtual drive mounted G: -> <title folder>` and
+  `T: -> <cache>/temp`.
+- A host `G:` or `T:` drive is shadowed for this process only, and restored when the
+  process exits.
+- If the mapping fails, boot stops with the error instead of reading a host drive.
+
+## Evidence
+
+- `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and
+  unmaps.
+- Reference: `victory-hle/src/modules/files.rs:66-83` (`mount_at`), `:855-856` (fixed
+  letters), `:147-184` (`translate`).
+- `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md` (path resolver and
+  `D:\LocalDumps`).

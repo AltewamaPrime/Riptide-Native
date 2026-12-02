@@ -58,6 +58,8 @@ Last updated: 2026-12-02.
 | Breakpoint-context VEH | `examples/run.rs`; logs `BREAKPOINT rip`, `rsi` owner, a safe 0x40-byte dump with `+0xc`, vtable owner, and 12 caller frames before the title's own handler runs |
 | Live entry run 7 | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; `rsi` is title private heap, not an HLE object; `[rsi]=0`, `+0xc=0`; lookup is a virtual path resolver for `D:\LocalDumps`; QAPI hypothesis rejected |
 | Launcher stderr fix | `tools/run-bounded.ps1`; cargo stderr no longer terminates the launcher under `$ErrorActionPreference='Stop'`; build exit checked explicitly |
+| ADR 0011 + fixed mounts | `docs/decisions/0011-fixed-mounts.md`; `src/mounts.rs` maps `G:` to the title folder and `T:` to `<cache>/temp` with `DefineDosDeviceW`, probes both, hard-errors on failure; ADR 0010 records the rejected QAPI hypothesis |
+| Live entry run 8 request | `docs/REQUESTS.md`; not launched |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -66,7 +68,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran seven times; virtual-memory config, six runtime exports, input object and storage factory implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 7 shows the `+0x2237178` assert is a title heap lookup miss, not an HLE object | `2026-12-02-loader-live-7.md`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran seven times; virtual-memory config, six runtime exports, input object and storage factory implemented; fixed `G:`/`T:` mounts are implemented and tested; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 8 requested | `2026-12-02-loader-live-7.md`; `docs/decisions/0011-fixed-mounts.md`; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
@@ -102,7 +104,7 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | HLE signature claims | 35 claims (13 xmem + 2 d3d12_xs + 8 kernel loader + 6 xgameruntime + GameInputCreate + DStorageGetFactory + bind/connect/sendto/gethostbyname) | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
-| Loader tests | 41 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4 d3d12_xs, 3 kernel, 4 xgameruntime, 5 gameinput, 6 dstorage) | `cargo test -p riptide-loader` |
+| Loader tests | 44 (3 prepare, 5 bind, 2 plan, 1 TLS, 6 xmem, 2 HLE, 4 d3d12_xs, 3 kernel, 4 xgameruntime, 5 gameinput, 6 dstorage, 2 mounts) | `cargo test -p riptide-loader` |
 | Bind-only main (after xmem, virtual-memory config, kernel loader, input and storage objects) | 23 HLE / 470 host / 72 title / 22 missing | `2026-12-02-missing-classification.md` |
 | Bind-only title DLLs | all 0 missing; XboxBvhBuilder 1 HLE / 56 host; Bink 2 HLE / 58 host | same |
 | TLS redirect | index 2, 53,246 loads patched | `2026-12-02-loader-bind-only.md` |

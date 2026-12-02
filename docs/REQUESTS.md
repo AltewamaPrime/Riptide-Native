@@ -367,3 +367,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 leading to the assert. If the frames name a known subsystem (renderer, shader, storage),
 that is the next piece; if not, the decoded frames decide the next offline step.
 Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 41 loader tests.
+
+## 2026-12-02 - Live N0 run 8 (fixed G: and T: mounts)
+
+**What.** Run the title with the translator's fixed mounts: `G:` = the title/package
+folder, `T:` = the cache temp folder, both mapped with `DefineDosDeviceW` and probed
+before entry.
+
+**Why.** Run 7 showed the `+0x2237178` assert is a virtual path/mount resolver asking
+for `D:\LocalDumps`, not a QAPI registry (rejected and recorded in ADR 0010). The
+translator's known-good configuration mounts `G:` (package) and `T:` (temp) before the
+title starts. Run 8 tests whether those expected roots make the resolver stop asking for
+the fallback, or move the assert.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the mount producer; do not create
+`D:\LocalDumps` and do not write `+0xc`.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-8'
+```
+
+**What it will teach.** The `virtual drive mounted G:` / `T:` lines, whether
+`D:\LocalDumps` is still requested, and the next assert address. A hard error at mount
+time means a host drive occupies G: or T: and the file-HLE rewrite is the fallback.
+Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 44 loader tests.

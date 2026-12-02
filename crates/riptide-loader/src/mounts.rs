@@ -1,0 +1,165 @@
+//! Fixed console drive letters, implemented as per-process DOS devices.
+//!
+//! The title expects its package at `G:\...` and temporary files at `T:\...`.
+//! `DefineDosDeviceW` is the host mechanism behind `subst`: it maps a drive letter
+//! to a host folder for this process only, shadowing a host drive of the same
+//! letter. No file API is wrapped and no path is rewritten; the title's own path
+//! resolver sees a real `G:`/`T:`.
+//!
+//! If a host drive occupies the letter and the mapping is refused, this is a hard
+//! error: the translator falls back to rewriting paths in its file HLE, which is a
+//! later step here. Silently continuing would make the title read the wrong folder.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::Storage::FileSystem::{
+    DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DefineDosDeviceW, GetFileAttributesW,
+    INVALID_FILE_ATTRIBUTES,
+};
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn device(letter: char) -> Result<String> {
+    let letter = letter.to_ascii_uppercase();
+    if !letter.is_ascii_uppercase() {
+        bail!("{letter:?} is not a drive letter");
+    }
+    Ok(format!("{letter}:"))
+}
+
+/// Maps `letter` to `root` for this process and verifies the root is readable.
+pub fn mount_at(letter: char, root: &Path) -> Result<()> {
+    let device = device(letter)?;
+    let root =
+        std::path::absolute(root).with_context(|| format!("resolving {root:?} for {device}"))?;
+    if !root.is_dir() {
+        bail!("{} is not a directory for {device}", root.display());
+    }
+    let mut target = format!("\\??\\{}", root.display());
+    while target.len() > 4 && target.ends_with('\\') {
+        target.pop();
+    }
+    let device_wide = wide(&device);
+    let target_wide = wide(&target);
+    // SAFETY: both names are NUL-terminated and outlive the call.
+    let mapped = unsafe {
+        DefineDosDeviceW(
+            DDD_RAW_TARGET_PATH,
+            device_wide.as_ptr(),
+            target_wide.as_ptr(),
+        )
+    };
+    if mapped == 0 {
+        // SAFETY: reads this thread's last error.
+        let error = unsafe { GetLastError() };
+        bail!(
+            "DefineDosDeviceW({device} -> {}) failed: {}",
+            root.display(),
+            std::io::Error::from_raw_os_error(error as i32)
+        );
+    }
+    let probe = format!("{device}\\");
+    let probe_wide = wide(&probe);
+    // SAFETY: a NUL-terminated path.
+    let attributes = unsafe { GetFileAttributesW(probe_wide.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        // SAFETY: reads this thread's last error.
+        let error = unsafe { GetLastError() };
+        let _ = unmount_at(letter);
+        bail!(
+            "{device} mapped to {} but {probe} is not readable: {}",
+            root.display(),
+            std::io::Error::from_raw_os_error(error as i32)
+        );
+    }
+    tracing::info!(drive = %device, root = %root.display(), "virtual drive mounted");
+    Ok(())
+}
+
+/// Removes a mapping made by [`mount_at`]. Used by tests and diagnostics.
+#[allow(dead_code)]
+pub fn unmount_at(letter: char) -> Result<()> {
+    let device = device(letter)?;
+    let device_wide = wide(&device);
+    // SAFETY: a NUL-terminated device name; a null target removes the definition.
+    let removed = unsafe {
+        DefineDosDeviceW(
+            DDD_REMOVE_DEFINITION,
+            device_wide.as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    if removed == 0 {
+        // SAFETY: reads this thread's last error.
+        let error = unsafe { GetLastError() };
+        bail!(
+            "DefineDosDeviceW(remove {device}) failed: {}",
+            std::io::Error::from_raw_os_error(error as i32)
+        );
+    }
+    Ok(())
+}
+
+/// The console's fixed letters: `G:` is the package, `T:` is temporary storage.
+pub fn mount_fixed(package: &Path, temp: &Path) -> Result<()> {
+    std::fs::create_dir_all(temp)
+        .with_context(|| format!("creating temp root {}", temp.display()))?;
+    mount_at('G', package)?;
+    mount_at('T', temp)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_free_letter_maps_to_a_directory_and_unmaps() {
+        let root = std::env::temp_dir().join(format!("riptide-mount-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // `Y` is unlikely to be a host drive; if it is, do not fight it.
+        if mount_at('Y', &root).is_err() {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let probe = wide("Y:\\");
+        // SAFETY: a NUL-terminated path.
+        let attributes = unsafe { GetFileAttributesW(probe.as_ptr()) };
+        assert_ne!(attributes, INVALID_FILE_ATTRIBUTES);
+        unmount_at('Y').unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_relative_root_is_made_absolute() {
+        let root = std::path::Path::new(".");
+        let absolute = std::path::absolute(root).unwrap();
+        assert!(absolute.is_absolute());
+    }
+
+    #[test]
+    fn the_fixed_letters_mount_the_package_and_temp() {
+        let base = std::env::temp_dir().join(format!("riptide-fixed-{}", std::process::id()));
+        let package = base.join("package");
+        let temp = base.join("temp");
+        std::fs::create_dir_all(&package).unwrap();
+        // If the host occupies G: or T:, do not fight it; the loader reports the error.
+        if mount_fixed(&package, &temp).is_err() {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        for probe in ["G:\\", "T:\\"] {
+            let wide = wide(probe);
+            // SAFETY: a NUL-terminated path.
+            let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+            assert_ne!(attributes, INVALID_FILE_ATTRIBUTES, "{probe}");
+        }
+        unmount_at('G').unwrap();
+        unmount_at('T').unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
