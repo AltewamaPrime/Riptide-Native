@@ -1217,10 +1217,52 @@ macro_rules! missing_device {
 
 missing_device!(create_command_list, "Device.CreateCommandList");
 missing_device!(check_feature_support, "Device.CheckFeatureSupport");
-missing_device!(create_root_signature, "Device.CreateRootSignature");
 missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
+
+type HostCreateRootSignature = unsafe extern "system" fn(
+    *mut c_void,
+    u32,
+    *const c_void,
+    usize,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+
+/// Console slot 16: `CreateRootSignature` has the PC contract, and the host's
+/// root-signature object is the console's (IUnknown and `ID3D12Object` slots
+/// are the same). The description was already serialized to a host blob.
+extern "system" fn create_root_signature(
+    this: *mut DeviceObject,
+    node_mask: u32,
+    blob: *const c_void,
+    blob_size: usize,
+    iid: *const Guid,
+    object: *mut *mut c_void,
+) -> i32 {
+    // SAFETY: the title passes its live device object.
+    let host = unsafe { (*this).host };
+    if host.is_null() || blob.is_null() || object.is_null() {
+        note_missing_hr("Device.CreateRootSignature", E_NOTIMPL);
+        return E_NOTIMPL;
+    }
+    let call =
+        unsafe { host_method::<HostCreateRootSignature>(host, pc::device::CREATE_ROOT_SIGNATURE) };
+    // SAFETY: the host device is live; the title's arguments are forwarded.
+    let hr = unsafe { call(host, node_mask, blob, blob_size, iid, object) };
+    record_call(
+        "Device.CreateRootSignature",
+        hr as i64,
+        format!("node_mask={node_mask} bytes={blob_size} hr={hr:#x}"),
+    );
+    if hr >= 0 {
+        // SAFETY: a successful call wrote the out pointer.
+        let handle = unsafe { *object } as usize;
+        eprintln!("D3D12-ROOT-SIG object={handle:#x} node_mask={node_mask} bytes={blob_size}");
+    }
+    hr
+}
 
 type HostCreateView = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64);
 type HostCreateCbv = unsafe extern "system" fn(*mut c_void, *const c_void, u64);

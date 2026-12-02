@@ -1796,3 +1796,24 @@ the throw, writes and uploads a 21.8 MB minidump (HTTP 200), and the process exi
 desc the host serializer rejects; it also blocks the first `ExecuteCommandLists`. The
 submit slice is split: @Quat3rnion owns the recorder, we keep the `d3d12_xs.rs` wiring
 and live verification (claim #56). 122 tests, clippy clean.
+
+
+## 2026-12-02 - #57/#61: upload refused, dump deleted, console root-signature flags dropped
+
+The breakpad handler had uploaded a 21.8 MB minidump on every run that reached the
+throw; run 87's log shows HTTP 200 and the maintainer found 80+ dumps across the
+riptide-live-8..87, det* and pre-e679* caches. ADR 0024 replaces only
+WINHTTP.dll!WinHttpConnect: the exact host submit.backtrace.io gets a null handle and
+ERROR_WINHTTP_NAME_NOT_RESOLVED with a counted NET-REFUSE line, every other host
+forwards. tools/run-bounded.ps1 now counts and deletes *.dmp/*.crash.log after each run
+unless -KeepDump. Runs 88 and 89 show NET-REFUSE count=1, no HTTP/result/WinHttpReadData,
+DUMPS removed=1, and an empty temp directory. Run 87 remains the one upload that left.
+
+The E_INVALIDARG from #51 was the console root-signature flags: the title's desc has
+flags 0x03000000 (bits 24-25), and the translator (victory-gpu/src/root.rs) drops
+CONSOLE_FLAGS = 0xff000000 before the host serializer. The d3d12_xs export now copies
+the 48-byte versioned header, masks the flags, and forwards; run 89 logs
+ROOT-SIG version=2 params=3 flags=0x3000000 -> 0x0 and the serializer succeeds. The next
+call, Device.CreateRootSignature (console slot 16), now forwards to the host device and
+returns a real object (bytes=140). The next wall is slot 62 create_compute_x (0x1f0),
+the console compute-PSO translation owned by #44; 0 draws throughout.

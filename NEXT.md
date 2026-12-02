@@ -18,10 +18,11 @@ Read `PROCESS.md` and this file at the start of every turn.
   (or `gh issue list --state open --json number,title,labels`) and inspect every
   issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
   by someone else; open a claim issue before a new slice and keep its status current.
-  The protocol is pinned in #12; **#51 is closed**, and our next claim is **#56 wire the
-  submit recorder + first live submit** (blocked on @Quat3rnion's module). The
-  contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner self-AV** and
-  **#19 DStorage (#4)**; do not take them.
+  The protocol is pinned in #12; **#51/#57/#61 are closed**, and our next claim is
+  **#56 wire the submit recorder + first live submit** (blocked on @Quat3rnion's module
+  and on the slot-62 compute-PSO wall). The contributor owns **#14 Slot 41**, **#15 Proton
+  launcher**, **#16 runner self-AV**, **#19 DStorage (#4)** and the PSO builder **#44**;
+  do not take them.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
   `tools/run-bounded.ps1`. No game data in the repository.
 
@@ -102,31 +103,34 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**#51 is in: the caught C++ throw is decoded.** The `0xe06d7363` is the title's
-`D3D12 XDXR` wrapper throwing the result of `D3D12SerializeVersionedRootSignature`
-(console `d3d12_xs.dll`, bound to host `d3d12.dll`) as an `int`: **`E_INVALIDARG`
-(`0x80070057`)**. The call is in `XboxBvhBuilder.dll` (`+0x213a1`) from
-`game_scarlett_master.exe+0x2479455`; the throw stack and the breakpad dump stack are in
-`docs/evidence/2026-12-02/2026-12-02-cpp-throw.md`. The throw is caught by breakpad,
-which writes and **uploads** a 21.8 MB minidump, then the process exits (`timeout=False`,
-0 draws). It is fatal, not a feature probe.
+**#57/#61 are in: the upload is refused, the dump is deleted, and the console
+root-signature path is past `E_INVALIDARG`.** The desc carries `flags=0x03000000`
+(bits 24-25); the loader drops `0xff000000` on a copy (the translator's
+`CONSOLE_FLAGS`) and forwards to the host serializer. Run 89 logs
+`ROOT-SIG version=0x2 params=3 flags=0x3000000 -> 0x0`, then the host
+`Device.CreateRootSignature` returns a real object (`D3D12-ROOT-SIG object=... bytes=140`).
+The breakpad host is refused by name (`NET-REFUSE ... count=1`), the log has no
+`HTTP Return code`/`result:`/`WinHttpReadData`, and the launcher prints
+`DUMPS removed=1 bytes=...` with an empty `temp`. Run 87 remains the one upload that
+left (21.8 MB, HTTP 200); the maintainer found 80+ retained dumps across the caches.
+ADR 0024/0025; evidence `docs/evidence/2026-12-02/2026-12-02-upload-and-root-sig.md`.
 
-The three missing QAPI providers `973a344e` / `e349bd1a` / `b884675d` are the breakpad
-crash context (title id, XSystem identity, analytics), queried **after** the throw. They
-are not the cause.
-
-**Next wall: the root-signature description.** The host serializer rejects the
-`XboxBvhBuilder` desc with `E_INVALIDARG`; the next question is whether the desc uses a
-console-only version, flag, or layout. #44 (@Quat3rnion) owns the PSO/root-signature
-description builder; do not take it. The same wall is what blocks the first
-`ExecuteCommandLists`.
+**Next wall: console device slot 62 `0x1f0`.** The call after `CreateRootSignature` is
+`[device+0x1f0]` from `xboxbvhbuilder.dll+0xc4e4`, logged as `Device.Unknown`. The
+translator names it: `victory-gpu/src/device.rs:534`
+`f[62] = pipeline::create_compute_x; // 0x1f0`, contract
+`(desc, extension_count, extensions, iid, out)` with the console compute-PSO extensions
+ignored (`pipeline.rs:695-708`). That is the compute-PSO description builder, owned by
+**#44 (@Quat3rnion)**; do not take it. It is the wall before the first
+`ExecuteCommandLists`, and therefore before the submit recorder.
 
 **Next-slice split (maintainer decision):** @Quat3rnion claims the host-side
 submit/recording module (queue slot 35 `ExecuteCommandLists`, slot 32 `PresentX`
 naming, the recorder, fake-device tests, local Proton check). We keep only the
 `d3d12_xs.rs` wiring and the gated Windows live verification of the first submit; do not
 duplicate his module. He stays out of `d3d12_xs.rs` until his module lands. Our claim is
-**#56** (blocked until his module exists; the root-sig wall also blocks the run).
+**#56** (blocked until his module exists; the slot-62 compute-PSO wall also blocks the
+run).
 
 Process: the `0x5c8f990` `int3` bridge is a **named temporary deviation** (ADR 0023);
 #52 removes it and stays blocked behind the submit slice. It is not the permanent
