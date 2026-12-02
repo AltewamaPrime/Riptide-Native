@@ -202,3 +202,53 @@ the `D3D12ConfigureVirtualMemoryX` inputs/outputs. The returned addresses are ex
 values, not hints: a replay that produces different addresses fails.
 
 N1 is unchanged and N0 is still first. No title launch this session.
+
+## 2026-12-02 - XMem trace verified: an aliased pool, not the 185 MB object
+
+The maintainer supplied `traces/2026-12-02/xmem-boot.jsonl`: 29.5 MB, 189,914 lines,
+37,142 call records, frames 0..5790, title sha256 `e95020...`, layer build `883ba64b...`.
+I verified it with `tools/analyze_xmem_trace.py`; the derived evidence is
+`docs/evidence/2026-12-02/2026-12-02-xmem-trace-analysis.md`. The raw trace stays
+outside the repo.
+
+**What the trace says.**
+
+- `D3D12ConfigureVirtualMemoryX`: flags 0, `page_table_pages: 4`, preserved 0, range
+  `0x10000..0x7ffffffeffff`, HRESULT 0. N1 is sized against 4 page-table pages, not
+  thousands.
+- Frame 0 has 37 calls: 15 `XMemVirtualAlloc`, 7 `XMemAlloc`, 6
+  `XMemMapPhysicalPages`, 4 `VirtualFree`, 3 `XMemAllocatePhysicalPages`, 1
+  `D3D12ConfigureVirtualMemoryX`, 1 scatter.
+- The 185 MB reservation is at **`0x1e7a0000`**, not `0x34310000`; it is a boot heap
+  split into five placeholders `0x1e7a0000` (10 MiB), `0x1f1a0000` (1 MiB),
+  `0x1f2a0000` (27 MiB), `0x20da0000` (47 MiB), `0x23ca0000` (100 MiB). It is **not**
+  the ring.
+- The ring is the 2,368,864,256-byte reservation at **`0xe1fe00000`** (seq 126, frame
+  89). Its 36,146 single-page maps all happen at **frame 89**, one time, not over the
+  5,700 frames. The virtual set is `0xe1fe00000..0xead110000`, 2,259.125 MiB,
+  contiguous by 0x10000, but the **call order is not ascending**; replay must use trace
+  order.
+- The 2,259.1 MiB is virtual. The physical pool is **6,345 pages** `1,048,576..1,150,080`
+  (396.5625 MiB), reused 29,801 times; reuse counts run 1x..12x. The first 6,345 maps
+  use each page once; later chunks reuse subsets (4,256, 4,299, 3,887, 5,255 unique
+  pages), so there is no simple fixed-period cycle.
+- No `XMemFree` or `XMemFreePhysicalPages` appears. The 909 scatter calls (1 boot, 908
+  world; 75,822 non-zero, 40,793 zero/unmap) are a separate mapping path.
+
+**Corrections to the earlier summary.** The set is contiguous, but the call order is
+not ascending. The 2.26 GB is virtual, not physical. The 185 MB object is not the ring.
+The 36,146 maps are one frame's setup, not a per-frame bump.
+
+**Schema note.** The JSON has a record-level `kind` and an XMem argument `kind`; a
+naive parser keeps the argument and drops the call. The analyzer keys on `fn`.
+
+**N2.** ADR 0003 is rewritten with these numbers and with the acceptance: replay the
+trace to the same boot sequence, the same `0xe1fe00000` virtual set, the same 6,345
+physical pages and 29,801 aliases, the same states, and the scatter path separately,
+with no copy. The 185 MB hypothesis is dead; the object is the 2,259.1 MiB run. The
+snapshots are optional. Ring vs streaming: the physical reuse (6,345 for 36,146) rules
+out a pure stream; temporal reuse is still unproven, because the map calls are one-time
+and no frees appear. Call it a static aliased pool until a read/write trace shows the
+pool rewritten in a cycle.
+
+No title launch this session.

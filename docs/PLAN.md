@@ -1,4 +1,4 @@
-# Plan
+﻿# Plan
 
 Source of truth for the road. Coarse by design: an ADR carries the detail, an
 evidence file carries the proof. A milestone is done only when its evidence exists
@@ -86,32 +86,35 @@ path.
 command buffers live in) at the addresses and with the lifetimes the title expects,
 so the GPU reads what the title wrote without a mirror?
 
-**Context.** No ring-heap implementation exists in the reference tree; the word does
-not appear, and the nearest allocators are generic host free-lists
-(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). A ring of
-constants is confirmed at `0x34e10000`, and a 185 MB GPU-visible reservation at
-`0x34310000` is the leading ring-heap hypothesis, but neither proves the submission
-ring. ADR 0004 makes N2 core: **no copy-based fallback**, only a temporary,
-off-by-default debugging mode. ADR 0003 keeps the A/B/C snapshots; ADR 0004 makes the
-XMem call trace the primary contract.
+**Context.** ADR 0003 now has the XMem trace. The ring is the 2,259.1 MiB virtual run at
+`0xe1fe00000`, mapped by 36,146 single-page calls at frame 89 over 6,345 physical
+pages (396.6 MiB) with 29,801 aliases; the 185 MB reservation at `0x1e7a0000` is a
+separate boot heap, not the ring. No physical frees appear. ADR 0004 makes N2 core:
+**no copy-based fallback**, only a temporary, off-by-default debugging mode. The A/B/C
+snapshots are optional and only for temporal content.
 
 **Acceptance.**
-- The translator XMem call trace from one boot + world session replays through our
-  runtime to the **same addresses and the same mapping states**.
-- The runtime's own trace for the same session matches the call sequence as a
-  cross-check that the same calls and states occur naturally.
+- The translator XMem trace replays through our runtime and reproduces the boot
+  sequence (`D3D12ConfigureVirtualMemoryX` with `page_table_pages: 4`; 15 frame-0
+  `XMemVirtualAlloc`; 3 physical allocations; 6 boot maps; 1 boot scatter; 7
+  `XMemAlloc`; 4 `VirtualFree`) and the frame-89 ring placement: the
+  `0xe1fe00000..0xead110000` virtual set, 36,146 single-page maps **in trace order**,
+  6,345 physical pages `1,048,576..1,150,080`, 29,801 aliases, and the same mapping
+  states.
+- The 909 scatter calls are handled separately (1 boot, 908 world; 75,822 non-zero
+  entries, 40,793 zero/unmap entries).
 - **No translator-side copy** is on the path; a copy mode cannot make the test pass.
-- The contract is written from the trace and the three snapshots: address range, size,
-  unit, period, direction, producer/consumer, wrap rule, fences, aliases, owner.
-- A synthetic producer/consumer test wraps the ring exactly as the contract says and
-  the consumer sees every byte in order.
+- The runtime's own trace for the same session matches the call sequence as a
+  cross-check.
+- The contract states whether the object is a temporal ring or a static aliased pool;
+  temporal ring requires a read/write trace, not an inference from the map order.
 - The live path places the ring without a translator-side copy.
 
-**Evidence.** The XMem trace (fields in ADR 0004), the A/B/C snapshot diff, the replay
-log with addresses and mapping states, and the contract section in
-`docs/ARCHITECTURE.md`.
+**Evidence.** `docs/evidence/2026-12-02/2026-12-02-xmem-trace-analysis.md`; the replay
+log with addresses and mapping states; the contract section in
+`docs/ARCHITECTURE.md`. Snapshots are optional.
 
-**Dependencies.** N1; an XMem trace; the three snapshots. N0 is still first.
+**Dependencies.** N1; the captured trace (done); N0 is still first.
 
 ## N3 - AOT 3D shader + PSO pack
 

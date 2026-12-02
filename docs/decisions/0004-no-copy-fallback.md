@@ -6,6 +6,9 @@
 - Supersedes: the 2026-12-02 fallback statement ("copy instead of place, slower but
   running"); it also narrows ADR 0003's acceptance - the XMem trace is now the primary
   evidence, the A/B/C snapshots are geometry evidence.
+- Amendment 2026-12-02: the XMem trace exists (ADR 0003). It is the primary contract;
+  the A/B/C snapshots are optional and only for temporal content. The no-copy decision
+  and the trace-replay acceptance are unchanged.
 
 ## Context
 
@@ -50,16 +53,16 @@ stronger than any inference from page diffs.
 
 1. **XMem call trace** from one boot + world session. This is the primary contract:
    function, arguments, returns, ordering, and when placeholders become physical.
-2. **Three arena snapshots** (standing, later, camera rotating) for the ring's
-   geometry: stride, period, size, and the separation of rotation from streaming.
-   This is the A/B/C protocol in ADR 0003.
+2. **Three arena snapshots** (optional; only if a temporal question remains): standing,
+   later, camera rotating, for content that changes without a map call. They are not
+   needed for the placement contract, because the trace shows the virtual set and the
+   physical aliases.
 3. **The contract and the implementation**, tested by replaying the trace: the same
    calls in the same order must produce the same addresses and the same mapping
    states.
 
-The trace is not a substitute for the snapshots, and the snapshots are not a
-substitute for the trace. The trace says what the title asks for; the snapshots say
-what the memory looks like over time. N2 needs both.
+The trace is the primary evidence for placement. The snapshots are optional and can
+only add temporal content; they are not needed for the placement contract.
 
 ## Trace requirements
 
@@ -101,13 +104,14 @@ substitute for replaying the translator trace.
 
 ## Consequences
 
-- N2 stays blocked until the trace and the three snapshots exist. A re-scope to a
-  smaller object is allowed if the evidence says so; a copy architecture is not.
-- N1 is unchanged: it is the page table the trace will exercise.
+- N2's evidence now exists: the trace is analysed in ADR 0003. The implementation
+  waits on N0 and N1. A re-scope to a smaller object is allowed if the evidence says
+  so; a copy architecture is not.
+- N1 is unchanged: it is the page table the trace exercises.
 - N0 is unaffected and still first. The first loader artifact logs the XMem call
   sequence anyway, which is the same data as the trace.
-- ADR 0003's A/B/C snapshots remain, as step 2. Its "re-scope or merge into N1"
-  language is constrained by this ADR: re-scope yes, copy fallback no.
+- ADR 0003's A/B/C snapshots are optional, only for temporal content. Its "re-scope or
+  merge into N1" language is constrained by this ADR: re-scope yes, copy fallback no.
 - Any copy mode that ever appears must be a single switch, off by default, with a log
   line and a counter, and must never be in an acceptance result.
 

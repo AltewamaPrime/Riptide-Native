@@ -49,6 +49,10 @@ capture-*/
 # Rust
 Cargo.lock.bak
 
+# Python analysis tools
+__pycache__/
+*.pyc
+
 # Editor / OS
 .vscode/
 .idea/

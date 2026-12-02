@@ -1,4 +1,4 @@
-# Architecture
+﻿# Architecture
 
 What the parts are, what owns what, and how a title call becomes pixels. This is the
 map; ADRs carry the decisions and `docs/PLAN.md` carries the order.
@@ -128,9 +128,11 @@ Our model:
 - An arena is a contiguous host allocation with a stable identity.
 - Continuing an allocation preserves page contents even when the backing is not
   physically contiguous; the page table is the indirection.
-- The ring heap is a separate placement problem: the title and the GPU share a ring
-  the title writes and the GPU reads. N2 owns its address range, alignment, wrap rule
-  and fences. Placement is core; there is no copy-based fallback (ADR 0004).
+- The ring heap is the 2,259.1 MiB virtual run at `0xe1fe00000`, backed by 6,345
+  physical pages (396.6 MiB) with 29,801 aliases, mapped in one frame (ADR 0003). N2
+  owns its placement, aliases and fences. Placement is core; there is no copy-based
+  fallback (ADR 0004). Whether the pool is temporally reused or a static aliased pool
+  needs a read/write trace.
 
 The translator has no guest allocator or ring heap to port; N1 and N2 are new
 (`.../2026-12-02-translator-loader-memory.md:148-160`).
@@ -207,9 +209,9 @@ is submission, not translation.
    first N0 artifact.
 2. Can the command IR be recorded with resolved handles at acceptable cost, or does
    resolution have to stay lazy? Measure in N4.
-3. What is the ring heap's real contract? ADR 0004 makes the XMem trace the primary
-   evidence and forbids a copy-based fallback; ADR 0003's A/B/C snapshots supply the
-   geometry. N2 stays blocked until both exist.
+3. Is the ring a temporal ring or a static aliased pool? ADR 0003's trace shows the
+   placement (2,259.1 MiB virtual, 6,345 physical pages, 29,801 aliases, one frame); a
+   read/write trace is needed to prove temporal reuse. Snapshots are optional.
 4. Does the host `D3D12PipelineLibrary` accept our pack entries across driver
    versions, or do we need our own PSO blob plus a library warm-up? N3.
 5. Is the API boundary sufficient for mesh shaders and ExecuteIndirect arguments the

@@ -1,128 +1,107 @@
-# 0003: The ring heap contract comes from a camera-controlled capture, not a guess
+﻿# 0003: The ring heap contract comes from the XMem trace
 
-- Status: proposed; N2 is blocked until the evidence below exists
+- Status: accepted for the placement contract; N2 implementation waits on N0/N1
 - Date: 2026-12-02
 - Deciders: maintainer, lead engineer
-- Supersedes: -
-- Partially superseded by ADR 0004: the XMem call trace is the primary contract; this
-  ADR's A/B/C snapshots are the geometry evidence. ADR 0004 also forbids a copy-based
-  fallback.
+- Supersedes: the 2026-12-02 snapshot-first draft of this ADR. The XMem trace is now
+  the primary evidence; the A/B/C snapshots are optional and only for temporal content.
 
 ## Context
 
-The Zettrox map calls N2 "native ring heap placement". The reference tree has no GPU
-submission-ring decoder and no ring-heap allocator; the word does not occur as a
-memory structure, and the nearest allocators are host free-lists
-(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). There is
-no spec to port.
+The trace is `C:\Users\Nix\Desktop\VIctory-research\traces\2026-12-02\xmem-boot.jsonl`
+(29.5 MB, 189,914 lines, 37,142 call records, frames 0..5790). It is profile Xbox
+Series X, title `game_scarlett_master.exe`, sha256
+`e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993`, layer build
+`883ba64b...`. The raw trace stays outside the repository; the derived analysis is
+`docs/evidence/2026-12-02/2026-12-02-xmem-trace-analysis.md`, produced by
+`tools/analyze_xmem_trace.py`.
 
-Two concrete objects exist, and they are **not the same thing**:
+Two schema notes matter when reading it:
 
-1. **The 185 MB reservation at `0x34310000`.** One `XMemVirtualAlloc` of five sizes
-   together (kind `0x42000`: a reservation of 64 KiB pages, flags 7: graphics memory
-   below 4 GiB), split into five placeholders, one `XMemAllocatePhysicalPages` for all
-   their pages, and five `XMemMapPhysicalPages` in order. The whole reservation is one
-   stretch of one section (`port.rs:5-14`). This is the leading candidate for the
-   map's "185 MB ring heap placement (`NATIVE_RING_ORDER`)": it is a concrete,
-   ordered, GPU-visible structure, and the size matches.
-2. **The ring of constants at `0x34e10000`.** The title keeps one 480-byte fill a
-   frame, at a new place each time, in the 174 MB buffer that is the last part of that
-   reservation (`port.rs:15-16`, `host.rs:3697`). That is a ring, but it is a
-   constants ring inside the larger object; it is not evidence that the whole 185 MB
-   is a submission ring.
+- The JSON has a record-level `kind` and an XMem argument `kind`. A parser that keys
+  on `kind` loses the call records whose argument is also `kind` (for example
+  `XMemVirtualAlloc`). The analyzer keys on the presence of `fn`.
+- The file has 189,914 lines but 37,142 call records; the rest are other record kinds.
 
-The translator also has a "staging ring" of its own. It is **ours**, not the title's;
-it must not be mistaken for N2. (Maintainer report, 2026-12-02; recorded in
-`docs/journal.md`.)
+This trace settles the ring better than the three-snapshot plan would have. The
+snapshots are no longer on the critical path; they can only answer a temporal
+question the trace does not.
 
-## Leading hypothesis (to confirm or kill)
+## What the trace shows
 
-**The 185 MB reservation at `0x34310000` is the ring heap; the constants ring at
-`0x34e10000` is a different, smaller object inside it.**
+| item | trace |
+|---|---|
+| `D3D12ConfigureVirtualMemoryX` | 1 call, frame 0: flags `0x0`, `page_table_pages: 4`, `preserved_bytes: 0`, `lowest 0x10000`, `highest 0x7ffffffeffff`, HRESULT 0 |
+| frame 0 calls | 37 total: `XMemVirtualAlloc` 15, `XMemAlloc` 7, `XMemMapPhysicalPages` 6, `VirtualFree` 4, `XMemAllocatePhysicalPages` 3, `D3D12ConfigureVirtualMemoryX` 1, `XMemMapPhysicalPagesScatter` 1 |
+| totals | `XMemMapPhysicalPages` 36,152; `XMemMapPhysicalPagesScatter` 909; `XMemAlloc` 30; `XMemGetWorkingSetStatistics` 24; `XMemVirtualAlloc` 19; `VirtualFree` 4; `XMemAllocatePhysicalPages` 3 |
+| frees | `XMemFree` 0, `XMemFreePhysicalPages` 0 |
+| 185 MB reservation | 193,986,560 bytes at `0x1e7a0000` (seq 11, frame 0), kind `0x42000`, flags `0x7`; split into five placeholders `0x1e7a0000` (10 MiB), `0x1f1a0000` (1 MiB), `0x1f2a0000` (27 MiB), `0x20da0000` (47 MiB), `0x23ca0000` (100 MiB). **This is not the ring.** |
+| boot maps | 6 calls: the five placeholders above (160, 16, 432, 752, 1,600 pages) and one 99,776-page map at `0x1c00000000` (6.09 GiB). None is the ring. |
+| ring reservation | 2,368,864,256 bytes at `0xe1fe00000` (seq 126, frame 89), kind `0x20402000`, flags `0x23` |
+| ring maps | 36,146 `XMemMapPhysicalPages` calls, every one `n = 1`, **all at frame 89** |
+| ring virtual set | `0xe1fe00000 .. 0xead110000` (last page start), 36,146 unique addresses, contiguous by `0x10000`, 2,259.125 MiB; **call order is not ascending** |
+| ring physical pool | 6,345 unique page numbers `1,048,576 .. 1,150,080`, contiguous by 16, 396.5625 MiB; 29,801 aliases; reuse distribution 1x:1, 2x:507, 3x:415, 4x:759, 5x:1,556, 6x:663, 7x:1,130, 8x:938, 9x:214, 10x:32, 11x:128, 12x:2 |
+| boot physical allocations | 11,360 pages from `1,048,576`; 2,960 from `1,233,336`; 99,776 from `1,277,696`. The ring uses the first 6,345 pages of the first allocation. |
+| scatter | 909 calls (1 boot, 908 world): 75,822 non-zero mappings and 40,793 zero/unmap entries. A separate mapping path; not part of the 36,146. |
 
-Evidence for: the reservation is one ordered physical mapping of five placeholders
-(`port.rs:5-14`); the size matches the map's 185 MB figure; the constants ring is
-confirmed inside its last 174 MB.
+The earlier note that the 185 MB reservation was at `0x34310000` is not this run. The
+title passes `base = null`; the address is allocator-chosen. The trace's
+`0x1e7a0000` and `0xe1fe00000` are expected values for this run, not title-requested
+constants.
 
-What would kill it: the camera-controlled diff shows the reservation's pages change
-with time and streaming, not with the camera; or the five placeholders are unrelated
-allocations that happen to be contiguous; or the title never rotates through them.
-In that case the 185 MB object is ordinary GPU-visible memory, and N2 is re-scoped to
-the constants ring alone or merged into N1.
+## The hypothesis: shape confirmed, object and mechanism corrected
 
-## The dump is one-shot per process
+Confirmed in shape: the ring is a **contiguous virtual reservation consumed in 64 KiB
+page units**, not a fixed set of separately allocated objects.
 
-`memory.rs:1290` sets `self.dump.done = true`, and the trigger file is only read
-while `done` is false. A multi-snapshot mode is a later convenience (~10 lines); N2's
-acceptance must not depend on it. Therefore the capture is **three separate runs**,
-each with its own folder:
+Corrected in object: the 185 MB reservation is not the ring. It is the 32-bit
+graphics heap, split into five placeholders. The ring is the **2,259.1 MiB run at
+`0xe1fe00000`**.
 
-| run | scene | when | purpose |
-|---|---|---|---|
-| A | same save, same spot, standing still | dump ~20 s after the world is drawn | baseline |
-| B | identical to A | dump ~35 s | time/streaming drift |
-| C | identical to A, then rotate the camera ~180° over 5 s | dump after the rotation | camera-driven set |
+Corrected in mechanism: the 2,259.1 MiB is virtual, not physical. The run is backed by
+**6,345 physical pages (396.6 MiB)**, mapped 36,146 times with 29,801 aliases. The
+mapping is a one-time setup at frame 89, not a per-frame physical bump. The map order
+is trace-specific: the first 6,345 calls use each unique physical page once, then later
+chunks reuse subsets (4,256, 4,299, 3,887, 5,255 unique pages in the next chunks), so
+there is no simple fixed-period slot cycle to derive. "NATIVE_RING_ORDER" is the trace's
+order, not a stride we can infer.
 
-Each run writes its own `pages.txt` (a full page directory plus the walked/built
-lines) and its own arenas.
+## Ring or streaming arena?
 
-**Standing still still streams.** In a ten-minute idle session the write-watch saw
-90-1,100 pages a frame with no copy ready, and textures arriving continuously
-(maintainer measurement, 2026-12-02). So A-vs-B contains streaming noise; a page that
-changes in A and B is not evidence of a ring.
+The discriminator is **physical page reuse**. A pure streaming arena would allocate a
+new physical page for each new virtual page (or grow the pool); this run maps 36,146
+virtual pages onto 6,345 physical pages. That is a pooled/aliased arena, not a pure
+stream.
 
-## The discriminator
+What the trace still cannot say is whether the pool is **temporally** reused: all
+36,146 maps happen at frame 89, there are no frees, and there are no further
+single-page maps. To call it a ring rather than a static aliased pool, we need a
+read/write or content trace over frames showing the same physical/virtual pages being
+rewritten or read in a cycle. The three snapshots would only help with that temporal
+question; they are optional for placement.
 
-For each pair of dumps:
+The 909 scatter calls are a separate path. They map and unmap many pages (including
+zero page numbers) and must not be mixed into the 36,146-page count.
 
-1. Intersect the page directories; classify pages as unchanged, changed, new, gone.
-2. At 4 KiB granularity inside each changed page, build a change mask.
-3. Compute each page's change offset/stride across A, B and C.
+## N2 acceptance
 
-Then:
+Replay the captured trace through our runtime and reproduce the placement exactly: the
+boot sequence (`D3D12ConfigureVirtualMemoryX` with `page_table_pages: 4`; the 15
+frame-0 `XMemVirtualAlloc`; 3 physical allocations; 6 boot maps; 1 boot scatter; 7
+`XMemAlloc`; 4 `VirtualFree`), then at frame 89 the 2,366,864,256-byte reservation at
+`0xe1fe00000` and its 36,146 single-page maps **in trace order**, yielding the same
+virtual set `0xe1fe00000..0xead110000`, the same 6,345 physical pages
+`1,048,576..1,150,080` (396.6 MiB), the same 29,801 aliases and mapping states, no
+physical frees, and the 909 scatter calls handled separately - with no copy on the
+path. The snapshots are optional; only a read/write trace can prove temporal ring
+reuse, and until then the object is a static aliased pool, not a proven ring.
 
-- A page set that changes **with the camera (C) and not with time (A/B)** is the
-  candidate ring.
-- A page set that changes **with both** is streaming; reject it.
-- A page set that changes **with time but not the camera** is streaming or
-  time-driven, not the ring.
-- The constants ring at `0x34e10000` is checked separately: a small rotating write
-  inside a large buffer is expected and is not the whole answer.
+## What would change the contract
 
-**If the result is ambiguous, reject it.** Do not fit a stride to streaming noise. A
-contract that cannot separate camera from time is not a contract.
-
-## Acceptance for N2
-
-- The contract is written down: address range and size of each rotating buffer; the
-  unit (page, 480-byte constant block, draw, submission); period and direction; the
-  producer/consumer positions and how the title publishes them; the wrap rule and
-  fence/ownership handoff; which pages alias; and the owner of each segment.
-- The A/B/C diff that produced it is under `docs/evidence/`, with the dump paths and
-  the commands.
-- A synthetic producer/consumer test wraps the ring exactly as the contract says and
-  the consumer sees every byte in order.
-- The live path places the ring without a translator-side copy.
-- `docs/ARCHITECTURE.md` gets the layout section.
-
-If the camera-controlled set does not appear, N2 is re-scoped (constants ring only)
-or merged into N1; the programme does not force a ring.
-
-## What we need from the maintainer
-
-- Three folders (A, B, C), each from its own process, with the scene/time/frame note
-  and the camera rotation described.
-- The translator's XMem log for the same window, if available, so the page diff can
-  be tied to the title's `XMemVirtualAlloc`/`XMemMapPhysicalPages` calls.
-- The measurement lock held for each run; no run during the GPU benchmark.
-
-The dumps are title memory; they stay outside the repository. We store only the
-derived page/offset tables and the diff, with the dump paths and commands.
-
-## Revisit
-
-If C shows the 185 MB reservation rotating, this ADR feeds a new ADR for the ring
-implementation. If it does not, the leading hypothesis is dead and N2 changes shape.
-A re-scope to the constants ring alone, or a merge into N1, is allowed. A copy-based
-fallback is not: ADR 0004 makes placement core and allows a copy path only as a
-temporary, off-by-default debugging mode.
+- A longer session that wraps, frees, or remaps the same virtual pages.
+- A read/write or content trace showing the 6,345-page pool rewritten in a cycle.
+- A second run with a different `0xe1fe00000` base or a different pool size; both are
+  allocator-chosen, so the replay must treat the recorded addresses as expected
+  values.
+- A scatter trace that turns out to feed the same ring; the current trace keeps the
+  two paths separate.
