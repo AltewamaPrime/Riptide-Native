@@ -1,4 +1,4 @@
-//! Binding records and signature claims.
+﻿//! Binding records and signature claims.
 //!
 //! A name is not a contract. An import routed to our implementation must carry
 //! the signature the implementation was checked against. The PE carries the
@@ -98,6 +98,9 @@ pub fn claim(name: &str) -> Option<&'static SignatureClaim> {
 pub struct BindRecord {
     pub module: String,
     pub symbol: Symbol,
+    /// The export name the resolver found, if any (for an ordinal this is the
+    /// name read from the loaded module's export table).
+    pub resolved_name: Option<String>,
     /// Address the resolver tried, or 0 for a failure.
     pub address: usize,
     pub provenance: Provenance,
@@ -116,6 +119,7 @@ impl BindRecord {
         Self {
             module: module.into(),
             symbol,
+            resolved_name: None,
             address,
             provenance: Provenance::Ours,
             signature: Some(signature),
@@ -127,6 +131,7 @@ impl BindRecord {
         Self {
             module: module.into(),
             symbol,
+            resolved_name: None,
             address,
             provenance: Provenance::Host,
             signature: None,
@@ -138,6 +143,7 @@ impl BindRecord {
         Self {
             module: module.into(),
             symbol,
+            resolved_name: None,
             address,
             provenance: Provenance::Title,
             signature: None,
@@ -151,6 +157,7 @@ impl BindRecord {
         Self {
             module: module.into(),
             symbol,
+            resolved_name: None,
             address: 0,
             provenance: Provenance::Stub,
             signature: None,

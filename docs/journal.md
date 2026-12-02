@@ -381,3 +381,26 @@ and 10% command decoding is the reason not to copy its schedule.
 
 No title launch. Next is map/bind/TLS/entry; the machine is free, but I will ask before
 the live run and take `tools/game.lock`.
+
+## 2026-12-02 - 8 GB evidence ask, accept caller log, binding plan
+
+**ADR 0007 addition.** The 8 GB/non-ReBAR profile is not claimed until a contributor
+with a real 8 GB card runs one N4/N5 session on the same route/build with the
+`LowMemory` profile and posts the memory report and frame times. The ask is tracked
+with a `hardware/8gb` label; a capped 12 GB card is a proxy, not the evidence. Until
+that session exists, 8 GB performance is UNVERIFIED.
+
+**ADR 0006 addition.** The `accept` stub logs the caller's module+RVA as well as the
+callee: `accept called by <module>+0x<rva> -> INVALID_SOCKET; WSAENETUNREACH`. A
+middleware caller such as `libHttpClient.GDK.dll` on a telemetry path is the case the
+field exists for. `docs/BOOT_REPORT.md` has the `FAIL call ... from <caller>` format.
+
+**Binding plan.** `crates/riptide-loader/src/plan.rs` adds `Resolver`, `Resolution`
+(`Ours` with a `SignatureClaim`, `Host`, `Title`, `Stub`), `BindReport` and
+`plan_image`/`plan_imports`. It preserves image order, records module/symbol/resolved
+name/address/provenance/signature, and returns the first deliberate stub for the boot
+report's first line. A claim whose name does not match the resolved export is a stub.
+Tests: 2 plan + 5 bind + 3 prepare = 10 loader tests. Actual IAT writes, map, TLS
+callbacks and entry are still next.
+
+No title launch.

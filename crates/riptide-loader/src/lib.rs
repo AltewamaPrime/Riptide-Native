@@ -11,7 +11,9 @@
 //! `91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0`; see `NOTICE`.
 
 pub mod bind;
+pub mod plan;
 mod prepare;
 
 pub use bind::{BindRecord, Convention, Provenance, SignatureClaim, Symbol, claim};
+pub use plan::{BindReport, Resolution, Resolver, plan_image, plan_imports};
 pub use prepare::{PrepareError, PreparedImage, prepare};

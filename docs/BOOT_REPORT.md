@@ -35,6 +35,19 @@ The module and RVA come from the crash reporter, not from arithmetic on a guesse
 base. The five imports are the last five `BindRecord`s before entry; if fewer than
 five, list what exists.
 
+## Stub call
+
+A deliberate stub names the caller, not just the callee:
+
+```text
+FAIL call <dll>!<symbol> from <caller-module>+0x<rva> -> <return> : <reason>
+```
+
+`WS2_32!accept` is the first such stub: it returns `INVALID_SOCKET` with
+`WSAENETUNREACH` and names the caller's module+RVA. If the first line of a boot report
+is `accept`, that is a **result about the title** (a middleware telemetry path, for
+example), not a bug in the loader.
+
 ## When nothing fails
 
 ```text

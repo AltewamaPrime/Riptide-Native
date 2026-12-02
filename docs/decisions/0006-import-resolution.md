@@ -107,6 +107,12 @@ HLE vets the outbound calls (`connect`, `bind`, `sendto`, `gethostbyname`). We d
 mix a separate handle table with host handles. If we ever replace `socket` with our
 own table, the whole family, including `accept`, moves to HLE in one change.
 
+When `accept` is called, the stub logs **who called it**: the caller's return address
+resolved to `module+RVA` (plus thread and the import). The line is
+`accept called by <module>+0x<rva> -> INVALID_SOCKET; WSAENETUNREACH`. A middleware
+caller such as `libHttpClient.GDK.dll` on a telemetry path is exactly the case this
+field exists for; "loud" is only useful if it names who was loud.
+
 | ordinal | name | route | why |
 |---:|---|---|---|
 | 1 | accept | **stub, loud failure** | creates a new connected socket; a host passthrough could succeed on the wrong object; the stub reports the call |

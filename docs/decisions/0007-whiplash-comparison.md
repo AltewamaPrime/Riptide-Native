@@ -102,6 +102,13 @@ allocation or misses the target under the cap, proving the profile must reach de
 into N1/N2 or change the architecture. Until then, the cap is a design input, not a
 promise of 8 GB performance.
 
+**Named evidence requirement.** Before any 8 GB/non-ReBAR performance claim, a
+contributor with a real 8 GB card runs one N4/N5 session with the `LowMemory` profile
+on the same route/build and posts the memory report and frame times. This is a tracked
+issue with a `hardware/8gb` label; the maintainer's 12 GB card is not a substitute and
+a capped 12 GB card is only a proxy. Until that session exists, 8 GB performance is
+**UNVERIFIED** and no release note claims it.
+
 ## 3. Dual-mode Wave64 and split Wave32
 
 **Recommendation: adopt the bit-exact standard now; dual-mode only if measured need.**
@@ -140,4 +147,5 @@ compiles the mode the title uses and proves it bit-exact.
 |---|---|---|
 | Vulkan | ≥5 ms CPU win at parity, or a D3D12 feature gap | N4 frame time + descriptor counters; a Vulkan prototype |
 | low memory | 8 GB/non-ReBAR fails or misses target under the cap | N4/N5 memory report; a real 8 GB card |
+| 8 GB claim | one contributor session on a real 8 GB/non-ReBAR card, same route/build, `LowMemory` profile | tracked issue with `hardware/8gb`; memory report + frame times |
 | wave modes | a shader cannot be bit-exact in one mode, or a driver refuses it | N3 pack build + bit-exact harness |
