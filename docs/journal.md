@@ -1967,3 +1967,15 @@ definitions, 7 named nodes, 275 blocks, 3,218 instructions, 556 calls and two
 typed-load sites. The writer grew switch (12), alloca (19), general gep (43), vector
 and anonymous-struct types for this body. Remaining: lower the two xbox.TypedLoad.i32
 calls and validate on the host. 24 reader tests; clippy clean.
+
+
+## 2026-12-02 - #77: the typed load lowers to bufferLoad.f32 and re-emits
+
+The converter now rewrites the two xbox.TypedLoad.i32 calls (opcode 138, format 65 =
+GFX10 16_16_16_16_UNORM) while mapping: dx.op.bufferLoad.f32 (68) with a zero offset,
+then per channel extractvalue + fmul 65535.0 + fptoui to recover the raw 16-bit field,
+and a ResRet.i32 rebuilt with insertvalue (status at [4]). The console declaration is
+not emitted, so the pre-pass name scan is clean. The real blob lowers to 28,108 bytes
+with BC C0 DE 21 0C, 3,254 instructions (was 3,218), 556 calls, and zero typed-load
+sites. 25 reader tests, clippy clean. The host probe is not run yet: the title
+executable is not reachable on this machine. Pre-pass deny unchanged; 48 PSOs.
