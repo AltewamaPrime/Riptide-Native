@@ -104,3 +104,21 @@ directory, remains. The task queue is the likely **boot instrument** for the cal
 No watchpoint is spent yet: the DLL scan surfaced no writer. The next step is the console
 package/runtime loader metadata or the translator's runtime state/assert handling, not a
 memory-model split or a fake session.
+
+
+## Translator reference run (2026-12-02, run 71)
+
+One bounded read-only run of `victory-v082ours.exe` (profile `v082ours`) with the game
+lock held: the title ran to 2048 presented frames in ~69 s with no `0x247af2d`,
+first-chance, breakpoint, `int3` or crash line. The initialiser completed, so the trace
+registration path is behind it and the working run does not stop on the assert. The
+translator maps the cached image whose `.data` BSS at RVA `0x75e6ff0` is zero; `prepare`
+does not patch it. The diagnostics watch is not in this build, so the value is the mapped
+image's BSS, not a live watch read; the 2048 frames with that zero are the evidence that
+the assert is non-fatal.
+
+**Branch: reaches, zero.** The `int3` is a debug assert the working run does not stop on.
+The next work is the title's handler/continuation and the port's VEH: whether the port
+should resume at `0x247af2e` instead of halting, and why our VEH sees the breakpoint while
+the translator's run continues. This is still loader/assert-handling scope, not the
+renderer; no session object and no memory split.

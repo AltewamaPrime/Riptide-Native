@@ -1603,3 +1603,29 @@ The writer remains unidentified. The canary reading stands, but "console loader 
 not proven; the console package/runtime loader or a module not present remains. No fake
 session object and no 2 MiB split. No watchpoint without a candidate. Tests 83, clippy
 clean. No bind copy; 0 draws; 0 executed binds; 0 descriptors copied.
+
+
+## 2026-12-02 - Translator reference: the trace word is zero and the assert is non-fatal
+
+One bounded read-only translator run (`victory-v082ours.exe`, profile `v082ours`, game
+lock held and released in `finally`) reached **2048 frames** in ~69 s with 13,312 draws
+and 1,024 dispatches. The title base was `0x7ff8c9ba0000`. The translator log has no
+`0x247af2d`, first-chance exception, breakpoint, `int3` or crash line. The initialiser
+completed and frames presented, so the trace registration path is behind it and the
+working run does not stop on the assert.
+
+The translator maps the cached image
+`...\cache\images\native-1440p-upscaler-quality-sdr\victory-image-b99f876b74d4a77f.dll`.
+Its `.data` BSS at RVA `0x75e6ff0` is beyond raw and zero; `prepare` does not patch it.
+The `VICTORY_WATCH`/`VICTORY_CRASH_SAVE` diagnostics are not in that build (no `title+`
+lines and no crash dump), so the zero is the mapped image's BSS, not a live watch read;
+the 2048 frames with that zero are the evidence that the assert is non-fatal.
+
+Branch: **reaches, zero**. The int3 is a debug assert a working run does not stop on. The
+port stops at it. Next is the title's handler/continuation and the port's VEH: the title
+imports `SetUnhandledExceptionFilter`/`UnhandledExceptionFilter`/`_seh_filter_exe` but not
+`AddVectoredExceptionHandler`; compare the translator's `AddVectoredExceptionHandler(0)`
++ `report_unhandled` with our `(1)` + `entry_fault`. No session object, no memory split,
+no renderer change. The lock path in the request
+(`C:\Users\Nix\Desktop\public-v082\tools\game.lock`) does not exist; the actual lock
+under `VIctory-research\public-v082\tools` was used.

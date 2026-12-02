@@ -671,3 +671,39 @@ loader only" is not proven: the console package/runtime loader, or a module not 
 the title directory, remains. The task queue is the likely boot instrument for the
 callback path (`0x5c8f990` registration), but it does not write the BSS. Do not fabricate
 a session object and do not split the memory model.
+
+
+## Translator reference run (one bounded run, run 71)
+
+One read-only translator run, build `victory-v082ours.exe`, profile `v082ours`, bounded
+to 120 s with the game lock held and released in `finally`. The launcher path's lock
+`C:\Users\Nix\Desktop\public-v082\tools\game.lock` does not exist; the actual lock is
+`C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock`, which was held.
+
+Result: the title ran to **2048 presented frames** in ~69 s (draws 13,312, dispatches
+1,024). The title base was `0x7ff8c9ba0000`. The translator's log has **no**
+`0x247af2d`, `first-chance exception`, `breakpoint`, `int3` or crash line. The initialiser
+completed and frames presented, so the trace registration path is behind it; the title does
+not stop on the `0x247af2d` int3 under the translator.
+
+The translator maps the cached image
+`C:\Users\Nix\AppData\Local\victory\v082ours\cache\images\native-1440p-upscaler-quality-sdr\victory-image-b99f876b74d4a77f.dll`.
+Its `.data` BSS at RVA `0x75e6ff0` is beyond the raw data and is zero; the translator's
+`prepare` does not patch it. The global is therefore **zero** at the trace registration.
+The `VICTORY_WATCH`/`VICTORY_CRASH_SAVE` diagnostics are not in this build (no `title+`
+lines and no crash dump), so this is the mapped-image value, not a live watch read; the
+title's frames with that zero are the evidence that the assert is non-fatal.
+
+Answer to the three questions:
+
+1. **Reaches `0x247ad10`:** yes, by the initialiser completing and frames presenting; the
+   translator does not expose title-internal RVAs in its log, so this is the path evidence,
+   not a call-site log.
+2. **Global at `title_base + 0x75e6ff0`:** `0x0` (mapped cached image BSS; no patch).
+3. **Earlier divergence:** none indicated. The `0x75140` feature check is not implicated by
+   this run.
+
+Branch: **reaches, zero** - the `int3` is a debug assert a working run does not stop on.
+The next investigation is the title's handler/continuation and the port's VEH: should the
+port resume at `0x247af2e` instead of halting? Do not create a session object; do not split
+the memory model.
