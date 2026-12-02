@@ -371,3 +371,56 @@ Two caveats recorded: the container's stored digest is not any standard hash of
 the original bytes (MD5/SHA over plausible ranges does not match), so it and the
 `HASH` part were left untouched; and the STAT part still declares
 `xbox.TypedLoad.i32`, which a container-level cleanup would also have to rename.
+
+
+## Second round: accepted part shape, STAT, writer emission in a container
+
+### What an accepted DXIL part looks like
+
+Call #1 (7,876 B) and the other accepted containers have the **same** DXIL part
+shape as #48:
+
+```text
+part DXIL size 5100
+header words 50065 4fb 4458494c("DXIL") 105 70 f18
+bitcode magic at part+120 (after 112-byte header + 8-byte wrapper)
+"xbop" present in the part
+```
+
+So the 8-byte wrapper and `xbop` trailer are **not** an anomaly; pure-bitcode was
+not rebuilt because the premise does not hold.
+
+### STAT is not the gate
+
+The STAT part is a second, metadata-only module (`main` is a proto) and carried
+`xbox.TypedLoad.i32`. `patch_typed_load` renames it at the same 3,284 bytes.
+
+```text
+A1 patched DXIL + patched STAT   size 38248  sha256 57cd3163010c7b38f939bc3b55bfe1dcf0e8d20337504644e7ee14af576baf0c
+   pre-pass passes (no ALLOW_CONSOLE)  -> E_INVALIDARG 0x80070057
+A2 patched DXIL, STAT removed     size 34928  sha256 3a0b097ac51a5be26b00dd10a0d5790df067b7bc860e3a2fd29fe43f2df68612
+   -> E_INVALIDARG 0x80070057
+```
+
+The host does not need STAT for this PSO, and STAT?s console name is not the
+rejection.
+
+### The writer-lowered emission in a container
+
+The correction is recorded: the earlier (b) kept `xbox.TypedLoad.i32`, so it did
+not test a host-valid writer emission. This container does: the lowered
+`rawBufferLoad.i32` module (28,024 B, `dxc -dumpbin` clean) in the normal DXIL
+part (34,340 -> 37,560, XDAT/xbop shifted), patched STAT.
+
+```text
+W1 size 41468  sha256 7e7aa3a6ead32033f23efdacd426901a8ae4cd80443ee77dc72b37f15befc823
+   -> E_INVALIDARG 0x80070057
+```
+
+### Conclusion
+
+A validator-clean writer emission, in the accepted part shape, with a consistent
+or absent STAT, is still rejected. Per the matrix, the next step is the offline,
+one-time AOT recompile of the lifted IR (console IR -> host DXIL -> container ->
+probe). The digest/HASH and PSV0 parts were left as-is; a recompiled module will
+need the same container treatment.

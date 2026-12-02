@@ -2081,3 +2081,16 @@ next step is the offline AOT recompile of the lifted IR. Notes: the pre-pass sti
 the console name in the container's STAT part (a second metadata-only module), and the
 container digest is not any standard hash of the original bytes, so it and the HASH part
 were left untouched.
+
+
+## 2026-12-02 - #77: accepted part shape, STAT and writer emission all reject
+
+Compared accepted containers: their DXIL parts have the same 112-byte header + 8-byte
+wrapper + bitcode at part+120 + xbop as #48, so pure bitcode is not the format. The STAT
+part's console declaration was renamed in place (same 3,284 bytes): A1 (patched DXIL +
+patched STAT, 38,248 B, sha256 57cd3163...) still returns E_INVALIDARG, and A2 (STAT
+removed, 34,928 B, 3a0b097a...) does too. The writer-lowered rawBufferLoad module
+(28,024 B, dxc -dumpbin clean) in the normal DXIL part with patched STAT (W1, 41,468 B,
+7e7aa3a6...) also returns E_INVALIDARG. Recorded the correction that the earlier (b)
+kept the intrinsic and did not test a host-valid writer emission. Next: the offline
+one-time AOT recompile of the lifted IR.

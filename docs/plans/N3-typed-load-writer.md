@@ -231,3 +231,12 @@ E_INVALIDARG (0x80070057) at call #48; raw bitcode returned E_FAIL. Per the matr
 switch to the offline AOT recompile of the lifted IR. Caveats: the container digest is
 not a standard hash of the original (left untouched with the HASH part), and the STAT
 part carries a second metadata-only module that still names xbox.TypedLoad.i32.
+
+
+### Second container round (2026-12-02)
+
+Accepted DXIL parts have the same header+wrapper+bitcode+xbop shape as #48 (pure
+bitcode is not the format). Patching STAT (A1) or removing it (A2) still gives
+E_INVALIDARG, as does the writer-lowered rawBufferLoad module (28,024 B, validator-clean)
+in the normal part (W1). So a host-valid writer emission in-container is also rejected;
+the next step is the offline AOT recompile of the lifted IR.
