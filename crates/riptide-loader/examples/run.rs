@@ -104,6 +104,87 @@ fn dump_rsi(rsi: usize) {
     );
 }
 
+/// Scans bytes for UTF-16 or ASCII path-like strings. The title builds paths in
+/// caller locals, heap buffers and static key buffers; the assert context is where
+/// each can still be recovered.
+fn scan_paths(bytes: &[u8], label: &str, seen: &mut std::collections::HashSet<String>) {
+    let note = |text: &str, seen: &mut std::collections::HashSet<String>| {
+        let path_like = text.contains(":\\")
+            || text.contains(":/")
+            || text.contains("LocalDumps")
+            || text.contains(".rpf")
+            || text.contains(".pak");
+        if text.len() >= 4 && path_like && seen.insert(text.to_string()) {
+            eprintln!("BREAKPOINT path {label}: {text}");
+        }
+    };
+    for offset in 0..bytes.len().saturating_sub(2) {
+        let mut text = String::new();
+        let mut at = offset;
+        while at + 1 < bytes.len() {
+            let unit = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+            if unit == 0 || !(32..=126).contains(&unit) || text.len() >= 200 {
+                break;
+            }
+            text.push(unit as u8 as char);
+            at += 2;
+        }
+        note(&text, seen);
+    }
+    for offset in 0..bytes.len() {
+        let mut text = String::new();
+        for &byte in &bytes[offset..] {
+            if byte == 0 || !(32..=126).contains(&byte) || text.len() >= 200 {
+                break;
+            }
+            text.push(byte as char);
+        }
+        note(&text, seen);
+    }
+}
+
+fn dump_paths_at(
+    address: usize,
+    len: usize,
+    label: &str,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    if len == 0 || !readable(address) || !readable(address.saturating_add(len - 1)) {
+        return;
+    }
+    // SAFETY: readable checked the whole range.
+    let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, len) };
+    scan_paths(bytes, label, seen);
+}
+
+fn dump_context_paths(context: &windows_sys::Win32::System::Diagnostics::Debug::CONTEXT) {
+    let mut seen = std::collections::HashSet::new();
+    dump_paths_at(context.Rsp as usize, 0x4000, "stack", &mut seen);
+    for (name, value) in [
+        ("rax", context.Rax),
+        ("rbx", context.Rbx),
+        ("rcx", context.Rcx),
+        ("rdx", context.Rdx),
+        ("rsi", context.Rsi),
+        ("rdi", context.Rdi),
+        ("r8", context.R8),
+        ("r9", context.R9),
+        ("r10", context.R10),
+        ("r11", context.R11),
+        ("r12", context.R12),
+        ("r13", context.R13),
+        ("r14", context.R14),
+        ("r15", context.R15),
+    ] {
+        dump_paths_at(value as usize, 0x200, name, &mut seen);
+    }
+    if let Some(base) = riptide_loader::boot::main_base() {
+        for (rva, label) in [(0x74539f6usize, "key buffer"), (0x678d1bb, "key literal")] {
+            dump_paths_at(base + rva, 0x200, label, &mut seen);
+        }
+    }
+}
+
 /// Logs the first frames and registers at a title breakpoint. The title installs its
 /// own handler, so the unhandled-exception filter never sees these; a vectored handler
 /// runs first, records the context, and passes the exception on unchanged.
@@ -129,6 +210,7 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         let rsi = unsafe { (*context).Rsi as usize };
         eprintln!("BREAKPOINT rsi={rsi:#x} owner={}", rsi_owner(rsi));
         dump_rsi(rsi);
+        dump_context_paths(unsafe { &*context });
     }
     let mut frames = [std::ptr::null_mut(); 12];
     // SAFETY: twelve frames into our own stack; the array has room.

@@ -59,6 +59,11 @@ pub fn is_loaded_module(base: usize) -> bool {
         .is_some_and(|modules| modules.iter().any(|(_, start, _)| *start == base))
 }
 
+/// The main image's base, for resolving a title RVA in diagnostics.
+pub fn main_base() -> Option<usize> {
+    MODULES.get()?.first().map(|(_, base, _)| *base)
+}
+
 pub fn describe(address: usize) -> String {
     MODULES
         .get()

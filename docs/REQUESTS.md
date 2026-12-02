@@ -398,3 +398,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 `D:\LocalDumps` is still requested, and the next assert address. A hard error at mount
 time means a host drive occupies G: or T: and the file-HLE rewrite is the fallback.
 Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 44 loader tests.
+
+## 2026-12-02 - Live N0 run 9 (full path at the assert)
+
+**What.** Run the title with the expanded breakpoint path scan (stack, every register,
+and the two key buffers; UTF-16 and ASCII), to recover the full path and the
+`DStorage OpenFile` path.
+
+**Why.** Run 8 mounted G:/T: successfully but the `+0x2237178` assert stayed, and the
+old stack scan found no path. It also named `DStorage OpenFile` from `+0x28c8c21` and a
+sixth QAPI pair. The expanded scan answers whether the path changed and what `OpenFile`
+was asked to open. It is instrumentation only; the exception is still passed on.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo. The lock is
+held while it runs.
+
+**If refused.** Do not launch. Continue offline with the mount producer (`0x643d60` and
+who registers roots) and the `OpenFile` caller at `+0x28c8c21`.
+
+**Exact command (canonical launcher).**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-9'
+```
+
+**What it will teach.** `BREAKPOINT path <origin>: <full path>` lines for the stack,
+registers and key buffers; whether the path is still `D:\LocalDumps` or a G:/T: path;
+and the path `OpenFile` receives. Baseline: `23 HLE / 470 host / 72 title / 22 missing`,
+22 traps, 44 loader tests. No `D:\LocalDumps` creation, no `+0xc`.

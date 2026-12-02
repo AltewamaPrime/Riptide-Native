@@ -106,6 +106,20 @@ repeated:
 The lookup is a **virtual path/mount resolver**. The QAPI pairs remain a map, not an
 explanation for this assert. Evidence: `2026-12-02-loader-live-7.md`.
 
+## Run 8: OpenFile is named; storage is a real milestone now
+
+Live run 8 (`docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`) installed the fixed
+`G:`/`T:` mounts and called `DStorageGetFactory`'s **`OpenFile`** for the first time
+(caller `game_scarlett_master.exe+0x28c8c21`). The failure was tolerated, but the assert
+did not move.
+
+Per this ADR's first branch, naming `OpenFile` means storage is no longer just a boot
+instrument. A real DirectStorage path (file open, queue, BCPack decompression) is now
+its own milestone, not a continuation of the trap chain. It is **not implemented**: no
+file, queue, status array or completion is fabricated, and the title's tolerance of the
+failure does not make it a success. The next storage work starts with what `OpenFile`
+was asked to open and why the title continues without it.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

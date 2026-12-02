@@ -59,7 +59,10 @@ Last updated: 2026-12-02.
 | Live entry run 7 | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; `rsi` is title private heap, not an HLE object; `[rsi]=0`, `+0xc=0`; lookup is a virtual path resolver for `D:\LocalDumps`; QAPI hypothesis rejected |
 | Launcher stderr fix | `tools/run-bounded.ps1`; cargo stderr no longer terminates the launcher under `$ErrorActionPreference='Stop'`; build exit checked explicitly |
 | ADR 0011 + fixed mounts | `docs/decisions/0011-fixed-mounts.md`; `src/mounts.rs` maps `G:` to the title folder and `T:` to `<cache>/temp` with `DefineDosDeviceW`, probes both, hard-errors on failure; ADR 0010 records the rejected QAPI hypothesis |
-| Live entry run 8 request | `docs/REQUESTS.md`; not launched |
+| Live entry run 8 | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`; G:/T: mounted; assert stayed at `+0x2237178`; `DStorage OpenFile` and a sixth QAPI pair appeared |
+| Storage milestone opened | `docs/decisions/0010-storage-factory-boot-instrument.md`; `OpenFile` named in run 8, so DirectStorage/BCPack is its own milestone; no file or completion faked |
+| Path scan expanded | `examples/run.rs`; VEH scans stack, registers and key buffers for UTF-16 and ASCII path-like strings |
+| Live entry run 9 request | `docs/REQUESTS.md`; not launched |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 

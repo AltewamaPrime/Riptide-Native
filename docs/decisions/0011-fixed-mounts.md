@@ -52,6 +52,16 @@ still open.
   process exits.
 - If the mapping fails, boot stops with the error instead of reading a host drive.
 
+## Outcome of run 8 (2026-12-02)
+
+Both mounts succeeded and entry ran. The `+0x2237178` assert stayed at the same site
+with the same zeroed output; the mounts did **not** stop the failing path lookup. They
+did change activity: `DStorage OpenFile` was called for the first time
+(`+0x28c8c21`) and a sixth QAPI pair appeared. The full path was not recovered in that
+run, so whether the path itself changed is still open; the VEH now scans stack,
+registers and key buffers for it. No `D:\LocalDumps` directory was created. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`.
+
 ## Evidence
 
 - `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and

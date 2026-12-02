@@ -745,3 +745,23 @@ repeated.
 
 Tests: `riptide-loader` 44 (2 mounts, including a real G:/T: map/probe/unmap), clippy
 clean. Run 8 requested; not launched.
+
+## 2026-12-02 - Run 8: mounts succeed, assert stays, OpenFile named
+
+**Mounts.** G: mapped to the title folder and T: to `<cache>/temp`; both probes passed
+and entry ran. The `+0x2237178` assert stayed at the same site with the same zeroed
+`rsi`; the mounts did not stop the failing path lookup. The full path was not recovered
+by that run's stack scan.
+
+**New activity.** `DStorage OpenFile` was called from `+0x28c8c21` and failed; a sixth
+QAPI pair (`b884675d-…`) appeared. Both were tolerated before the same assert. Per ADR
+0010, naming `OpenFile` changes storage from a boot instrument to its own DirectStorage/
+BCPack milestone; no file, queue or completion is faked.
+
+**Instrumentation.** The VEH now scans the stack (0x4000), every general register
+(0x200 each) and the key buffers (`0x74539f6`, `0x678d1bb`) for UTF-16 and ASCII
+path-like strings, so a run can log the full path. It still passes the exception on.
+
+No `D:\LocalDumps` was created, no `+0xc` was written. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`. Tests: 44, clippy clean. Run 9
+requested; not launched.

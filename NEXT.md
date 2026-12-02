@@ -18,15 +18,18 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Run 8 is requested in `docs/REQUESTS.md`; do not launch it on your own.** The fixed
-`G:`/`T:` mounts are implemented and tested (`src/mounts.rs`, ADR 0011); the title folder
-is `G:`, `<cache>/temp` is `T:`, both mapped with `DefineDosDeviceW` and probed. If
-approved, launch through `tools/run-bounded.ps1` with cache `riptide-live-8`, then write
-`docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` with the first failure line,
-parsed, bound, and the `virtual drive mounted` lines.
+**Run 9 is requested in `docs/REQUESTS.md`; do not launch it on your own.** Run 8 mounted
+G:/T: and the assert stayed at `+0x2237178`; it also called `DStorage OpenFile` for the
+first time and a sixth QAPI pair appeared. The VEH now scans the stack, registers and
+key buffers for the full path; run 9 answers whether the path changed and what
+`OpenFile` was asked to open.
 
-If refused: continue offline with the mount producer; do not create `D:\LocalDumps` and
-do not write `+0xc`.
+If refused: take the mount producer apart (`0x643d60` initialises the cache; find who
+registers roots) and the `OpenFile` caller at `+0x28c8c21` offline. Do not create
+`D:\LocalDumps` and do not write `+0xc`.
+
+Storage is now its own milestone (ADR 0010): a real `OpenFile`/queue/BCPack path, not a
+fake. It is not started until the path/OpenFile questions are answered.
 
 ## Acceptance
 
@@ -40,9 +43,9 @@ do not write `+0xc`.
 
 | result | number | evidence |
 |---|---|---|
+| Live run 8 + mounts | G:/T: mounted; assert same `+0x2237178`; `OpenFile` and sixth QAPI pair; path not yet recovered | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` |
 | Fixed G:/T: mounts | `DefineDosDeviceW` maps title folder → G:, `<cache>/temp` → T:, probes both; 2 tests | `src/mounts.rs`; ADR 0011 |
 | Run 7 + QAPI rejection | `rsi` private/heap; lookup is a path resolver for `D:\LocalDumps`; QAPI registry hypothesis rejected | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; ADR 0010 |
-| Live run 6 + VEH | storage factory accepted; no storage method; assert moves to `+0x2237178` | `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md` |
 
 ## Rules for this session
 
