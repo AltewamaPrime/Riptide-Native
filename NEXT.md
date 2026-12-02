@@ -21,26 +21,32 @@ queue mapping is logged once per distinct console key.
 Run 15 (`docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`) added the real DIRECT
 host allocator; the title then named `CreateCommandListX` (slot 73) with the same
 allocator and the console description `{kind=0 DIRECT, flags=2, nodes=1,
-barrier_batch=0}`; the assert is `+0x2478b7b`.
+barrier_batch=0}`.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 58.
+The command-list slice is implemented: a real host graphics list from slot 73, Close at
+9, Reset at 10 and 139, allocator/list kind pairing with both kinds and the caller RVA,
+and stream counters (calls/lists/draws/dispatches/copies, first twenty calls of the
+first list). The flags are decoded, not passed: `flags=2` is an unrecovered console-only
+recording hint, not the known `ENABLE_IB_CHAINING=1`.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 61.
 
 ## One next action
 
-**Implement `CreateCommandListX` (slot 73), then request run 16.** Per
-`docs/plans/N3-entry.md`:
+**Rerun run 16 when the game lock clears.** The first attempt was blocked before launch
+by an active `lift-capture` lock (PID 22804); it was not removed. The exact command:
 
-1. Create a real host graphics command list from the console description, the DIRECT
-   allocator and the null pipeline; keep the console description on the wrapper.
-2. `Reset`/`Close` forward to the host; before either, compare the list kind with the
-   allocator's kind and fail loudly with both kinds if they differ. A COMPUTE list
-   against a DIRECT allocator is a pairing error, not a host `E_INVALIDARG`.
-3. The next command/resource method the title names after it.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-16' `
+  -RealDevice
+```
 
-A command list is not itself GPU memory. The first resource that is (texture, buffer,
-swapchain) gets the N3 resource policy written before it is wrapped. Do not launch run
-16 until the command-list slice is testable; then request it with cache
-`riptide-live-16` (and `-RealDevice`).
+Run 16 names the first recording method the title calls after `CreateCommandListX` and
+`Reset` (draw, dispatch, copy, pipeline, barrier, heaps, root signature), and the
+`D3D12-LIST`/`D3D12-STREAM` lines give the first stream counts. The first texture,
+buffer or swapchain still gets the N3 resource policy written before it is wrapped.
 
 ## Acceptance
 
@@ -54,9 +60,9 @@ swapchain) gets the N3 resource policy written before it is wrapped. Do not laun
 
 | result | number | evidence |
 |---|---|---|
-| Live run 15 + allocator | real DIRECT host allocator; next `CreateCommandListX` (slot 73, DIRECT desc, same allocator); assert `+0x2478b7b` | `docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`; `docs/plans/N3-entry.md` |
-| Live run 14 + fences/queues | five shared host fences; four real host COMPUTE queues; next `CreateCommandAllocator` (slot 9, DIRECT); assert `+0x2478b34` | `docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`; `docs/plans/N3-entry.md` |
-| Live run 13 + real device/queue | real host device; heap kinds 1/2/3 answered; direct queue accepted; assert moved to `+0x2478826` | `docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`; ADR 0013 |
+| Run 16 attempt 1 | `LOCK HELD` (PID 22804, lift-capture); runner built; no title launched | `docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md` |
+| Command list + counters | real host graphics list from slot 73; Close/Reset 9/10/139; allocator/list kind check; flags decoded; stream counters | `crates/riptide-loader/src/hle/d3d12_xs.rs`; `docs/plans/N3-entry.md` |
+| Live run 15 + allocator | real DIRECT host allocator; next `CreateCommandListX` (slot 73, DIRECT desc); assert `+0x2478b7b` | `docs/evidence/2026-12-02/2026-12-02-loader-live-15.md` |
 
 ## Rules for this session
 

@@ -125,6 +125,12 @@ const IID_ID3D12_COMMAND_ALLOCATOR: Guid = Guid {
     data3: 0x4b09,
     data4: [0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24],
 };
+const IID_ID3D12_GRAPHICS_COMMAND_LIST: Guid = Guid {
+    data1: 0x5b16_0d0f,
+    data2: 0xac1b,
+    data3: 0x4185,
+    data4: [0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55],
+};
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
@@ -303,7 +309,6 @@ macro_rules! missing_device {
 }
 
 missing_device!(create_command_list, "Device.CreateCommandList");
-missing_device!(create_command_list_x, "Device.CreateCommandListX");
 missing_device!(check_feature_support, "Device.CheckFeatureSupport");
 missing_device!(create_descriptor_heap, "Device.CreateDescriptorHeap");
 missing_device!(create_root_signature, "Device.CreateRootSignature");
@@ -934,6 +939,27 @@ unsafe impl Sync for AllocatorVTable {}
 
 static ALLOCATOR_VTABLE: OnceLock<AllocatorVTable> = OnceLock::new();
 static ALLOCATOR_MAPPINGS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+static ALLOCATOR_OBJECTS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn allocator_registry() -> &'static Mutex<HashSet<usize>> {
+    ALLOCATOR_OBJECTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// The console kind, host kind and host allocator of one of our allocator
+/// wrappers, or `None` for a pointer that is not ours.
+fn allocator_info(pointer: *mut c_void) -> Option<(u32, u32, *mut c_void)> {
+    if pointer.is_null()
+        || !allocator_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(&(pointer as usize))
+    {
+        return None;
+    }
+    // SAFETY: the registry says this is one of our allocator objects.
+    let allocator = unsafe { &*(pointer as *mut AllocatorObject) };
+    Some((allocator.kind, allocator.host_kind, allocator.host))
+}
 
 type HostCreateCommandAllocator =
     unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
@@ -986,6 +1012,10 @@ extern "system" fn allocator_release(this: *mut AllocatorObject) -> u32 {
     let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     let left = previous - 1;
     if left == 0 {
+        allocator_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(this as usize));
         // SAFETY: the last reference releases the host allocator and the wrapper.
         let host = unsafe { (*this).host };
         if !host.is_null() {
@@ -1125,6 +1155,10 @@ extern "system" fn create_command_allocator(
         device: this,
     });
     let pointer = Box::into_raw(allocator);
+    allocator_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pointer as usize);
     // SAFETY: checked non-null.
     unsafe { out.write(pointer as *mut c_void) };
     eprintln!(
@@ -1283,6 +1317,579 @@ extern "system" fn create_command_queue_x(
         "CreateCommandQueueX",
         out,
     )
+}
+
+// ---- the console command list ---------------------------------------------
+
+/// The console `CreateCommandListX` description: list kind, flags, node count
+/// and the console barrier-batch size. Only the kind maps to the host call; the
+/// others are decoded and logged.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommandListDesc {
+    kind: u32,
+    flags: u32,
+    nodes: u32,
+    barrier_batch: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CommandListDesc>() == 16);
+
+/// The console list prefix. The title's inline writers check the put pointer and
+/// limits at `+0x18..+0x40`; all zero sends every command through the table.
+/// The console layout runs to `+0x560`; `newer` keeps our fields clear of the
+/// title's writes at `+0x544..+0x564`.
+#[repr(C)]
+struct ListObject {
+    vtable: *const usize,
+    bits: u32,
+    refs: AtomicU32,
+    kind: u32,
+    flags: u32,
+    put: [u64; 5],
+    reserved: [u32; 64],
+    graphics_root_headers: [u32; 128],
+    compute_root_headers: [u32; 128],
+    pipeline_shadow: [u32; 8],
+    newer: [u32; 256],
+    desc: CommandListDesc,
+    host: *mut c_void,
+    device: *mut DeviceObject,
+    allocator: *mut c_void,
+    allocator_kind: u32,
+    _pad: u32,
+    calls: AtomicU64,
+}
+
+const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
+const _: () = assert!(std::mem::offset_of!(ListObject, put) == 0x18);
+const _: () = assert!(std::mem::offset_of!(ListObject, desc) == 0x960);
+const _: () = assert!(std::mem::offset_of!(ListObject, calls) == 0x990);
+
+struct ListVTable([usize; 160]);
+// SAFETY: function addresses only.
+unsafe impl Sync for ListVTable {}
+
+static LIST_VTABLE: OnceLock<ListVTable> = OnceLock::new();
+static LIST_FLAGS_LOGGED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+
+static LIST_COUNT: AtomicU64 = AtomicU64::new(0);
+static LIST_CALL_TOTAL: AtomicU64 = AtomicU64::new(0);
+static DRAW_CALLS: AtomicU64 = AtomicU64::new(0);
+static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
+static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+static FIRST_LIST: AtomicUsize = AtomicUsize::new(0);
+
+type HostCreateCommandList = unsafe extern "system" fn(
+    *mut c_void,
+    u32,
+    u32,
+    *mut c_void,
+    *mut c_void,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+type HostListClose = unsafe extern "system" fn(*mut c_void) -> i32;
+type HostListReset = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+fn describe_caller() -> String {
+    crate::boot::describe(crate::thunks::caller())
+}
+
+/// The stream counts the "no per-draw rebuild" design rests on: calls per list,
+/// lists and frames, draws, dispatches and copies. A frame marker does not exist
+/// until `PresentX` is implemented, so `frames` stays 0 and `lists_per_frame` is
+/// reported as unavailable rather than divided by zero.
+fn log_stream_totals(context: &str) {
+    let lists = LIST_COUNT.load(Ordering::Relaxed);
+    let calls = LIST_CALL_TOTAL.load(Ordering::Relaxed);
+    let draws = DRAW_CALLS.load(Ordering::Relaxed);
+    let dispatches = DISPATCH_CALLS.load(Ordering::Relaxed);
+    let copies = COPY_CALLS.load(Ordering::Relaxed);
+    let frames = FRAMES.load(Ordering::Relaxed);
+    let per_frame = if frames == 0 {
+        "n/a (no frame marker yet)".to_string()
+    } else {
+        format!("{:.2}", lists as f64 / frames as f64)
+    };
+    eprintln!(
+        "D3D12-STREAM {context}: lists={lists} lists_per_frame={per_frame} frames={frames} calls={calls} draws={draws} dispatches={dispatches} copies={copies}"
+    );
+}
+
+/// Decode the console list flags instead of forwarding them: the host
+/// `CreateCommandList` has no flags argument. The recovered console enum is
+/// `NONE = 0`, `ENABLE_IB_CHAINING = 1`; other bits are console-only recording
+/// hints and are recorded as unrecovered, not passed anywhere.
+fn log_list_flags_once(flags: u32) {
+    let first = LIST_FLAGS_LOGGED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(flags);
+    if !first {
+        return;
+    }
+    match flags {
+        0 => eprintln!("D3D12-LIST flags=0x0 (D3D12CONS_COMMAND_LIST_FLAG_NONE)"),
+        1 => eprintln!("D3D12-LIST flags=0x1 (D3D12CONS_COMMAND_LIST_FLAG_ENABLE_IB_CHAINING)"),
+        other => eprintln!(
+            "D3D12-LIST flags=0x{other:x}: bit 1 is not in the recovered console enum (NONE=0, ENABLE_IB_CHAINING=0x1); console-only recording hint, not passed to host CreateCommandList"
+        ),
+    }
+}
+
+fn list_call(this: *mut ListObject, name: &'static str) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let calls = unsafe { (*this).calls.fetch_add(1, Ordering::Relaxed) } + 1;
+    LIST_CALL_TOTAL.fetch_add(1, Ordering::Relaxed);
+    if FIRST_LIST.load(Ordering::Relaxed) == this as usize && calls <= 20 {
+        let from = describe_caller();
+        eprintln!("D3D12-LIST first-list call {calls} {name} from {from}");
+    }
+}
+
+extern "system" fn list_query(
+    _this: *mut ListObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        note_missing("List.QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn list_add_ref(this: *mut ListObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
+}
+
+extern "system" fn list_release(this: *mut ListObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    let left = previous - 1;
+    if left == 0 {
+        // SAFETY: the last reference releases the host list and the wrapper.
+        let host = unsafe { (*this).host };
+        if !host.is_null() {
+            unsafe { host_release(host) };
+        }
+        unsafe { drop(Box::from_raw(this)) };
+    }
+    left
+}
+
+extern "system" fn list_parent_device(this: *mut ListObject) -> *mut c_void {
+    if this.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    device_add_ref(device);
+    device as *mut c_void
+}
+
+extern "system" fn list_get_type(this: *mut ListObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null.
+    unsafe { (*this).kind }
+}
+
+extern "system" fn list_close(this: *mut ListObject) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    list_call(this, "Close");
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("List.Close");
+        return E_NOTIMPL;
+    }
+    let close = unsafe { host_method::<HostListClose>(host, 9) };
+    // SAFETY: a host command list.
+    let hr = unsafe { close(host) };
+    // SAFETY: checked non-null.
+    let kind = unsafe { (*this).kind };
+    eprintln!(
+        "D3D12-LIST close kind={kind} ({}) hr={hr:#x}",
+        queue_kind_name(kind)
+    );
+    log_stream_totals("after close");
+    hr
+}
+
+/// The console reset at slot 139 (and the older slot 10). The list kind and the
+/// allocator kind must agree before the host sees the call: a COMPUTE list
+/// reset against a DIRECT allocator is a pairing error that would otherwise
+/// surface as a host failure or a hang much later.
+extern "system" fn list_reset(
+    this: *mut ListObject,
+    allocator: *mut c_void,
+    pipeline: *mut c_void,
+) -> i32 {
+    if this.is_null() || allocator.is_null() {
+        return E_INVALIDARG;
+    }
+    list_call(this, "Reset");
+    let Some((allocator_kind, _, host_allocator)) = allocator_info(allocator) else {
+        let from = describe_caller();
+        eprintln!("D3D12-LIST reset allocator is not a real allocator from {from} -> E_INVALIDARG");
+        return E_INVALIDARG;
+    };
+    // SAFETY: checked non-null.
+    let list_kind = unsafe { (*this).kind };
+    if list_kind != allocator_kind {
+        let from = describe_caller();
+        eprintln!(
+            "D3D12-LIST kind mismatch list={list_kind} ({}) allocator={allocator_kind} ({}) from {from} -> E_INVALIDARG",
+            queue_kind_name(list_kind),
+            queue_kind_name(allocator_kind)
+        );
+        tracing::error!(
+            list_kind,
+            allocator_kind,
+            from = %from,
+            "D3D12-LIST kind mismatch"
+        );
+        return E_INVALIDARG;
+    }
+    if !pipeline.is_null() {
+        note_missing("List.Reset initial pipeline");
+        return E_NOTIMPL;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("List.Reset");
+        return E_NOTIMPL;
+    }
+    let reset = unsafe { host_method::<HostListReset>(host, 10) };
+    // SAFETY: a host command list, the host allocator and a null pipeline.
+    let hr = unsafe { reset(host, host_allocator, std::ptr::null_mut()) };
+    if hr < 0 {
+        eprintln!("D3D12-LIST reset failed kind={list_kind} hr={hr:#x}");
+    } else {
+        // SAFETY: checked non-null; keep the allocator the list now uses.
+        unsafe {
+            (*this).allocator = allocator;
+            (*this).allocator_kind = allocator_kind;
+        }
+    }
+    hr
+}
+
+extern "system" fn list_draw(
+    this: *mut ListObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "DrawInstanced");
+    DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    note_missing("List.DrawInstanced");
+    E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn list_draw_indexed(
+    this: *mut ListObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "DrawIndexedInstanced");
+    DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    note_missing("List.DrawIndexedInstanced");
+    E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn list_dispatch(
+    this: *mut ListObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "Dispatch");
+    DISPATCH_CALLS.fetch_add(1, Ordering::Relaxed);
+    note_missing("List.Dispatch");
+    E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn list_copy(
+    this: *mut ListObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "Copy");
+    COPY_CALLS.fetch_add(1, Ordering::Relaxed);
+    note_missing("List.Copy");
+    E_NOTIMPL as u32 as u64
+}
+
+macro_rules! missing_list {
+    ($name:ident, $label:literal) => {
+        extern "system" fn $name(
+            this: *mut ListObject,
+            _a: usize,
+            _b: usize,
+            _c: usize,
+            _d: usize,
+            _e: usize,
+            _f: usize,
+        ) -> u64 {
+            list_call(this, $label);
+            note_missing($label);
+            E_NOTIMPL as u32 as u64
+        }
+    };
+}
+
+missing_list!(list_resolve, "List.ResolveSubresource");
+missing_list!(list_topology, "List.IASetPrimitiveTopology");
+missing_list!(list_viewports, "List.RSSetViewports");
+missing_list!(list_scissors, "List.RSSetScissorRects");
+missing_list!(list_blend, "List.OMSetBlendFactor");
+missing_list!(list_stencil, "List.OMSetStencilRef");
+missing_list!(list_pipeline, "List.SetPipelineState");
+missing_list!(list_barrier, "List.ResourceBarrier");
+missing_list!(list_begin_query, "List.BeginQuery");
+missing_list!(list_end_query, "List.EndQuery");
+missing_list!(list_resolve_query, "List.ResolveQueryData");
+missing_list!(list_heaps, "List.SetDescriptorHeaps");
+missing_list!(list_compute_root, "List.SetComputeRootSignature");
+missing_list!(list_graphics_root, "List.SetGraphicsRootSignature");
+missing_list!(list_compute_table, "List.SetComputeRootDescriptorTable");
+missing_list!(list_graphics_table, "List.SetGraphicsRootDescriptorTable");
+missing_list!(list_compute_constant, "List.SetComputeRoot32BitConstant");
+missing_list!(list_graphics_constant, "List.SetGraphicsRoot32BitConstant");
+missing_list!(list_compute_constants, "List.SetComputeRoot32BitConstants");
+missing_list!(
+    list_graphics_constants,
+    "List.SetGraphicsRoot32BitConstants"
+);
+missing_list!(list_barrier_group, "List.BarrierGroup");
+missing_list!(list_allocate_upload, "List.AllocateUploadMemory");
+
+extern "system" fn list_missing_unknown(
+    this: *mut ListObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "Unknown");
+    note_missing("List.Unknown");
+    E_NOTIMPL as u32 as u64
+}
+
+fn list_vtable() -> &'static ListVTable {
+    LIST_VTABLE.get_or_init(|| {
+        let mut table = [list_missing_unknown as *const () as usize; 160];
+        table[0] = list_query as *const () as usize;
+        table[1] = list_add_ref as *const () as usize;
+        table[2] = list_release as *const () as usize;
+        table[7] = list_parent_device as *const () as usize;
+        table[8] = list_get_type as *const () as usize;
+        table[9] = list_close as *const () as usize;
+        table[10] = list_reset as *const () as usize;
+        table[12] = list_draw as *const () as usize;
+        table[13] = list_draw_indexed as *const () as usize;
+        table[14] = list_dispatch as *const () as usize;
+        table[15] = list_copy as *const () as usize;
+        table[16] = list_copy as *const () as usize;
+        table[17] = list_copy as *const () as usize;
+        table[19] = list_resolve as *const () as usize;
+        table[20] = list_topology as *const () as usize;
+        table[21] = list_viewports as *const () as usize;
+        table[22] = list_scissors as *const () as usize;
+        table[23] = list_blend as *const () as usize;
+        table[24] = list_stencil as *const () as usize;
+        table[25] = list_pipeline as *const () as usize;
+        table[26] = list_barrier as *const () as usize;
+        table[28] = list_begin_query as *const () as usize;
+        table[29] = list_end_query as *const () as usize;
+        table[30] = list_resolve_query as *const () as usize;
+        table[32] = list_heaps as *const () as usize;
+        table[33] = list_compute_root as *const () as usize;
+        table[34] = list_graphics_root as *const () as usize;
+        table[35] = list_compute_table as *const () as usize;
+        table[36] = list_graphics_table as *const () as usize;
+        table[37] = list_compute_constant as *const () as usize;
+        table[38] = list_graphics_constant as *const () as usize;
+        table[39] = list_compute_constants as *const () as usize;
+        table[40] = list_graphics_constants as *const () as usize;
+        table[139] = list_reset as *const () as usize;
+        table[146] = list_barrier_group as *const () as usize;
+        table[148] = list_allocate_upload as *const () as usize;
+        ListVTable(table)
+    })
+}
+
+extern "system" fn create_command_list_x(
+    this: *mut DeviceObject,
+    desc: *const CommandListDesc,
+    allocator: *mut c_void,
+    pipeline: *mut c_void,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || allocator.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    let Some(host_type) = host_queue_type(requested.kind) else {
+        eprintln!(
+            "D3D12-LIST unsupported console kind={} source=CreateCommandListX",
+            requested.kind
+        );
+        return E_INVALIDARG;
+    };
+    let Some((allocator_kind, _, host_allocator)) = allocator_info(allocator) else {
+        let from = describe_caller();
+        eprintln!(
+            "D3D12-LIST allocator is not a real allocator (list kind={} ({})) from {from} -> E_INVALIDARG",
+            requested.kind,
+            queue_kind_name(requested.kind)
+        );
+        return E_INVALIDARG;
+    };
+    if requested.kind != allocator_kind {
+        let from = describe_caller();
+        eprintln!(
+            "D3D12-LIST kind mismatch list={} ({}) allocator={allocator_kind} ({}) from {from} -> E_INVALIDARG",
+            requested.kind,
+            queue_kind_name(requested.kind),
+            queue_kind_name(allocator_kind)
+        );
+        tracing::error!(
+            list_kind = requested.kind,
+            allocator_kind,
+            from = %from,
+            "D3D12-LIST kind mismatch"
+        );
+        return E_INVALIDARG;
+    }
+    if !pipeline.is_null() {
+        note_missing("List.CreateCommandListX initial pipeline");
+        return E_NOTIMPL;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    eprintln!(
+        "D3D12-LIST desc kind={} ({}) flags={:#x} nodes={} barrier_batch={} -> host type={} ({}) node_mask=0",
+        requested.kind,
+        queue_kind_name(requested.kind),
+        requested.flags,
+        requested.nodes,
+        requested.barrier_batch,
+        host_type,
+        queue_kind_name(host_type)
+    );
+    log_list_flags_once(requested.flags);
+    if requested.barrier_batch != 0 {
+        eprintln!(
+            "D3D12-LIST barrier batching requested ({}) ; the host has no equivalent and barriers are emitted at their calls until the policy is measured",
+            requested.barrier_batch
+        );
+    }
+    if device.host.is_null() {
+        note_missing("Device.CreateCommandListX");
+        return E_NOTIMPL;
+    }
+    let create = unsafe { host_method::<HostCreateCommandList>(device.host, 12) };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device, the host allocator, a null initial pipeline and
+    // the host graphics-list interface. The console IID is not forwarded.
+    let hr = unsafe {
+        create(
+            device.host,
+            0,
+            host_type,
+            host_allocator,
+            std::ptr::null_mut(),
+            &IID_ID3D12_GRAPHICS_COMMAND_LIST,
+            &mut host,
+        )
+    };
+    if hr < 0 || host.is_null() {
+        eprintln!(
+            "D3D12-LIST host create failed kind={} hr={:#x}",
+            requested.kind, hr as u32
+        );
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let list = Box::new(ListObject {
+        vtable: list_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        kind: requested.kind,
+        flags: requested.flags,
+        put: [0; 5],
+        reserved: [0; 64],
+        graphics_root_headers: [0; 128],
+        compute_root_headers: [0; 128],
+        pipeline_shadow: [0; 8],
+        newer: [0; 256],
+        desc: requested,
+        host,
+        device: this,
+        allocator,
+        allocator_kind,
+        _pad: 0,
+        calls: AtomicU64::new(0),
+    });
+    let pointer = Box::into_raw(list);
+    let _ = FIRST_LIST.compare_exchange(0, pointer as usize, Ordering::Relaxed, Ordering::Relaxed);
+    LIST_COUNT.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: checked non-null.
+    unsafe { out.write(pointer as *mut c_void) };
+    eprintln!(
+        "D3D12-LIST created host={host:p} kind={} ({}) allocator_kind={} ({}); put/limits zero, every inline record takes the table",
+        requested.kind,
+        queue_kind_name(requested.kind),
+        allocator_kind,
+        queue_kind_name(allocator_kind)
+    );
+    log_stream_totals("after create");
+    S_OK
 }
 
 fn device_vtable() -> &'static DeviceVTable {
@@ -1452,6 +2059,10 @@ mod tests {
         assert_eq!(std::mem::offset_of!(FenceObject, flags), 0x18);
         assert_eq!(std::mem::offset_of!(AllocatorObject, kind), 0x10);
         assert_eq!(std::mem::offset_of!(AllocatorObject, host_kind), 0x14);
+        assert_eq!(std::mem::offset_of!(ListObject, kind), 0x10);
+        assert_eq!(std::mem::offset_of!(ListObject, put), 0x18);
+        assert_eq!(std::mem::offset_of!(ListObject, desc), 0x960);
+        assert_eq!(std::mem::offset_of!(ListObject, calls), 0x990);
         assert_eq!(std::mem::size_of::<CustomHeapProperties>(), 20);
         assert_eq!(std::mem::size_of::<CommandQueueDesc>(), 16);
         assert_eq!(std::mem::size_of::<CommandQueueDescX>(), 16);
@@ -1590,5 +2201,94 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CommandQueueDescX, flags), 4);
         assert_eq!(std::mem::offset_of!(CommandQueueDescX, engine_or_pipe), 8);
         assert_eq!(std::mem::offset_of!(CommandQueueDescX, queue), 12);
+    }
+
+    #[test]
+    fn the_console_list_description_is_the_documented_layout() {
+        assert_eq!(std::mem::size_of::<CommandListDesc>(), 16);
+        assert_eq!(std::mem::offset_of!(CommandListDesc, kind), 0);
+        assert_eq!(std::mem::offset_of!(CommandListDesc, flags), 4);
+        assert_eq!(std::mem::offset_of!(CommandListDesc, nodes), 8);
+        assert_eq!(std::mem::offset_of!(CommandListDesc, barrier_batch), 12);
+    }
+
+    #[test]
+    fn a_null_or_foreign_allocator_is_refused_before_the_host() {
+        let desc = CommandListDesc {
+            kind: 2,
+            flags: 2,
+            nodes: 1,
+            barrier_batch: 0,
+        };
+        let instrument = std::ptr::from_ref(device()).cast_mut();
+        let mut list: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            create_command_list_x(
+                instrument,
+                &desc,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut list
+            ),
+            E_INVALIDARG
+        );
+        assert!(list.is_null());
+        assert_eq!(
+            create_command_list_x(
+                instrument,
+                &desc,
+                std::ptr::dangling_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut list
+            ),
+            E_INVALIDARG
+        );
+        assert!(list.is_null());
+    }
+
+    #[test]
+    fn a_list_and_allocator_kind_mismatch_names_both() {
+        let allocator = Box::new(AllocatorObject {
+            vtable: std::ptr::null(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            kind: 0,
+            host_kind: 0,
+            host: std::ptr::null_mut(),
+            device: std::ptr::null_mut(),
+        });
+        let allocator = Box::into_raw(allocator);
+        allocator_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(allocator as usize);
+        let desc = CommandListDesc {
+            kind: 2,
+            flags: 2,
+            nodes: 1,
+            barrier_batch: 0,
+        };
+        let instrument = std::ptr::from_ref(device()).cast_mut();
+        let mut list: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            create_command_list_x(
+                instrument,
+                &desc,
+                allocator as *mut c_void,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut list
+            ),
+            E_INVALIDARG
+        );
+        assert!(list.is_null());
+        allocator_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(allocator as usize));
+        // SAFETY: the registry no longer holds it and nothing else does.
+        unsafe { drop(Box::from_raw(allocator)) };
     }
 }

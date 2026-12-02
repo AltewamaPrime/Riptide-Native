@@ -1,7 +1,7 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; fence, console queue and allocator slices
-  implemented, run 15 next requirement
+- Status: entry design, 2026-12-02; fence, console queue, allocator and command-list
+  slices implemented, run 16 blocked by the game lock
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
 - Predecessor: ADR 0012 boot device; decision ADR 0013
 
@@ -167,6 +167,45 @@ kind-pairing check. The first object that holds actual GPU memory is still later
 resource or swapchain), and the N3 resource policy is written before wrapping it.
 
 No run 16 is requested until the command-list slice exists.
+
+## Implemented: `CreateCommandListX`, Close/Reset and the stream counters
+
+Device slot 73 creates a real host `ID3D12GraphicsCommandList` over the console
+description `{kind, flags, nodes, barrier_batch}` and the DIRECT allocator. The wrapper
+keeps the console prefix: `kind` at `+0x10`, put/limits at `+0x18..+0x40` all zero (so
+every inline record reaches the table), the console layout through `+0x560`, and our
+fields from `+0x960` (description, host list, allocator, call count).
+
+- **Kind mapping.** The console list kind maps to the host `D3D12_COMMAND_LIST_TYPE`;
+  host node mask 0. `nodes` is the console multi-node count (1 here); `barrier_batch=0`
+  means no explicit batching.
+- **Flags are decoded, not passed.** The host `CreateCommandList` has no flags argument.
+  The recovered console enum is `NONE=0`, `ENABLE_IB_CHAINING=1`; the observed `flags=2`
+  is neither, so it is logged as an unrecovered console-only recording hint. If a later
+  measurement shows it changes barrier promotion or batching, the barrier policy must
+  account for it; it cannot be slipped into a host call.
+- **Pairing check.** `Reset` compares the list kind with the allocator's console kind
+  before the host call and fails `E_INVALIDARG` with both kinds and the caller RVA on a
+  mismatch. `CreateCommandListX` does the same check, so a COMPUTE list cannot be built
+  over a DIRECT allocator.
+- **Close/Reset.** `Close` (slot 9) forwards to host slot 9. `Reset` forwards to host
+  slot 10 from both the older slot 10 and the measured console slot 139. A non-null
+  initial pipeline is a named failure until PSOs are real.
+- **Stream counters.** Calls per list, lists created, draws, dispatches and copies are
+  counted; the first list's first twenty calls are logged with callers. `frames` stays
+  0 until `PresentX` is implemented, so `lists_per_frame` is reported as unavailable
+  rather than divided by zero. The known recording slots are named failures for this
+  slice (draw, dispatch, copy, pipeline, barrier, heaps, root signatures).
+
+## Run 16: blocked by the game lock
+
+The first run-16 attempt rebuilt the runner
+(`sha256=719D2454179BB98C85F99B567FFECACF9F4B721E010F8E8801C2A0B72BB30062`) and stopped
+at `LOCK HELD` before `Start-Process`. The lock is active (PID 22804,
+`lift-capture`), so it was not removed. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`. No title ran; the
+command-list slice has no live evidence yet. Rerun the canonical command when the lock
+clears.
 
 ## Design inputs
 

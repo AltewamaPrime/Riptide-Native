@@ -963,3 +963,34 @@ rewriting another API. The difference from the translator is memory placement an
 compilation, not the API surface. The command IR remains the frame/replay record.
 
 Tests: 58, clippy clean. No run 16 requested until `CreateCommandListX` exists.
+
+## 2026-12-02 - Command list slice; run 16 blocked by the lock
+
+**Command list.** `CreateCommandListX` (slot 73) now creates a real host
+`ID3D12GraphicsCommandList` from the console description and the DIRECT allocator. The
+wrapper keeps the console prefix (kind at `+0x10`, put/limits zero at `+0x18..+0x40` so
+every inline record takes the table) and the console description at `+0x960`. `Close`
+(slot 9) and `Reset` (slots 10 and 139) forward to the host. `Reset` and
+`CreateCommandListX` compare the list kind with the allocator's kind first and fail with
+both kinds and the caller RVA; a COMPUTE list over a DIRECT allocator cannot reach the
+host.
+
+**Flags decoded, not passed.** The host `CreateCommandList` has no flags argument. The
+recovered console enum is `NONE=0`, `ENABLE_IB_CHAINING=1`; the observed `flags=2` is
+neither, so it is logged as an unrecovered console-only recording hint.
+`barrier_batch=0` means no explicit batching. If a later measurement shows the bit
+changes barrier promotion or batching, the barrier policy must account for it.
+
+**Stream counters.** Calls per list, lists created, draws, dispatches, copies and the
+first list's first twenty calls (with callers) are recorded now; `frames` stays 0 until
+`PresentX`, so `lists_per_frame` is reported as unavailable. The known recording slots
+are named failures for this slice.
+
+**Run 16 attempt 1: blocked.** The canonical launcher rebuilt the runner
+(`sha256=719D2454179BB98C85F99B567FFECACF9F4B721E010F8E8801C2A0B72BB30062`) and stopped
+at `LOCK HELD` before `Start-Process`. The lock is active (PID 22804, `lift-capture`), so
+it was not removed. No title launched; evidence in
+`docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`. The command-list slice has
+no live evidence yet; rerun when the lock clears.
+
+Tests: 61, clippy clean.
