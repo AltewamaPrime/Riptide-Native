@@ -13,6 +13,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, bail};
 use riptide_loader::boot::BootResolver;
@@ -27,7 +28,14 @@ use windows_sys::Win32::System::Memory::{
 };
 
 const STATUS_BREAKPOINT: i32 = 0x8000_0003_u32 as i32;
+const STATUS_ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
+const STATUS_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
+const STATUS_STACK_OVERFLOW: i32 = 0xC000_00FD_u32 as i32;
+const STATUS_INT_DIVIDE_BY_ZERO: i32 = 0xC000_0094_u32 as i32;
+const STATUS_PRIVILEGED_INSTRUCTION: i32 = 0xC000_0096_u32 as i32;
+const FIRST_CHANCE_LIMIT: usize = 64;
 const BREAKPOINT_DUMP: usize = 0x40;
+static FIRST_CHANCE: AtomicUsize = AtomicUsize::new(0);
 
 fn memory_kind(address: usize) -> String {
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -193,7 +201,34 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         return EXCEPTION_CONTINUE_SEARCH;
     }
     let record = unsafe { (*info).ExceptionRecord };
-    if record.is_null() || unsafe { (*record).ExceptionCode } != STATUS_BREAKPOINT {
+    if record.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    let code = unsafe { (*record).ExceptionCode };
+    if matches!(
+        code,
+        STATUS_ACCESS_VIOLATION
+            | STATUS_ILLEGAL_INSTRUCTION
+            | STATUS_STACK_OVERFLOW
+            | STATUS_INT_DIVIDE_BY_ZERO
+            | STATUS_PRIVILEGED_INSTRUCTION
+    ) {
+        // The title's own crash handler catches the fault later; log the
+        // first-chance record here, before it is transformed into a dump. The
+        // resource watch's guard/AV handler is registered in front of this one,
+        // so its handled faults never reach this line.
+        let seen = FIRST_CHANCE.fetch_add(1, Ordering::Relaxed);
+        if seen < FIRST_CHANCE_LIMIT {
+            let at = unsafe { (*record).ExceptionAddress as usize };
+            let info0 = unsafe { (*record).ExceptionInformation[0] };
+            let info1 = unsafe { (*record).ExceptionInformation[1] };
+            eprintln!(
+                "EXCEPTION first code={code:#010x} rip={at:#x} {} info0={info0:#x} info1={info1:#x}",
+                riptide_loader::boot::describe(at)
+            );
+        }
+    }
+    if code != STATUS_BREAKPOINT {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     let context = unsafe { (*info).ContextRecord };

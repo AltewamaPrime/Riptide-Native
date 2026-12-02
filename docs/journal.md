@@ -1238,3 +1238,27 @@ next wall is still the title's initialisation, not the descriptor writes.
 
 Tests: 76 (75 at run time; one commit_range test added after), clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`.
+
+
+## 2026-12-02 - Run 35: the init stop is a QAPI assert, not a first-chance fault
+
+The first-chance VEH now logs AV, illegal instruction, stack overflow, divide-by-zero and
+privileged instruction, capped at 64 and passed on unchanged; the resource watch stays in
+front of it. Run 35 produced **zero** `EXCEPTION` lines. The title stops at one breakpoint
+in its own dump path (`game_scarlett_master.exe+0xcc2834`) after three QAPI providers are
+refused from `+0x55de08c`:
+`973a344e-24bf-4d0f-8457-56c534892b29`,
+`e349bd1a-fc20-4e40-b99c-4178cc6b409f`,
+`b884675d-b738-4a9c-815d-9a9a1e0c6c9b`.
+
+The descriptor shadow repeats at a different placement (`0x4d0000`): 10 MiB backed, all
+2,560 pages / 327,680 slots written, max index 327,679, free-list samples, no tail write,
+no boundary AV. The stream still has no `ExecuteCommandLists`.
+
+The next wall is the initialisation QAPI/assert, not the descriptor model. Copy-on-bind is
+chosen and waits for the title to name `SetDescriptorHeaps` or
+`SetGraphicsRootDescriptorTable`; their argument layout is not known yet, so it is not
+guessed.
+
+Tests: 76, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-35.md`.
