@@ -30,4 +30,4 @@ pub use header::{
     HeaderError, MARK_BOTTOM_LEVEL, MARK_COMPACTED, MARK_PACKED, MARK_REHYDRATED, NODE_BYTES,
     StructureHeader,
 };
-pub use pages::{LineCounts, PageDirectory, PageEntry, ParseError, Resolved};
+pub use pages::{LineCounts, PAGE, PageDirectory, PageEntry, ParseError, Resolved};

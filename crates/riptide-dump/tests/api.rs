@@ -1,7 +1,7 @@
 //! Public API reachability for the types `PageDirectory` exposes.
 
 use riptide_dump::{
-    LineCounts, MARK_BOTTOM_LEVEL, MARK_COMPACTED, MARK_PACKED, MARK_REHYDRATED, NODE_BYTES,
+    LineCounts, MARK_BOTTOM_LEVEL, MARK_COMPACTED, MARK_PACKED, MARK_REHYDRATED, NODE_BYTES, PAGE,
     PageDirectory,
 };
 
@@ -28,4 +28,9 @@ fn header_constants_are_nameable_by_consumers() {
     assert_eq!(MARK_COMPACTED, 0x0004);
     assert_eq!(MARK_REHYDRATED, 0x0002);
     assert_eq!(MARK_PACKED, 0x0100);
+}
+
+#[test]
+fn page_size_is_nameable_by_consumers() {
+    assert_eq!(PAGE, 64 * 1024);
 }
