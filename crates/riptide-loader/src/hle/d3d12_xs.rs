@@ -1422,21 +1422,27 @@ fn log_stream_totals(context: &str) {
 /// `CreateCommandList` has no flags argument. The recovered console enum is
 /// `NONE = 0`, `ENABLE_IB_CHAINING = 1`; other bits are console-only recording
 /// hints and are recorded as unrecovered, not passed anywhere.
+fn console_list_flags_note(flags: u32) -> String {
+    match flags {
+        0 => "flags=0x0 (D3D12CONS_COMMAND_LIST_FLAG_NONE)".to_string(),
+        1 => "flags=0x1 (D3D12CONS_COMMAND_LIST_FLAG_ENABLE_IB_CHAINING)".to_string(),
+        other => {
+            let chaining = if other & 0x1 != 0 { "set" } else { "clear" };
+            format!(
+                "flags=0x{other:x}: known bit 0x1 (ENABLE_IB_CHAINING) is {chaining}; the other set bits are unrecovered console-only recording hints, not passed to host CreateCommandList"
+            )
+        }
+    }
+}
+
 fn log_list_flags_once(flags: u32) {
     let first = LIST_FLAGS_LOGGED
         .get_or_init(|| Mutex::new(HashSet::new()))
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .insert(flags);
-    if !first {
-        return;
-    }
-    match flags {
-        0 => eprintln!("D3D12-LIST flags=0x0 (D3D12CONS_COMMAND_LIST_FLAG_NONE)"),
-        1 => eprintln!("D3D12-LIST flags=0x1 (D3D12CONS_COMMAND_LIST_FLAG_ENABLE_IB_CHAINING)"),
-        other => eprintln!(
-            "D3D12-LIST flags=0x{other:x}: bit 1 is not in the recovered console enum (NONE=0, ENABLE_IB_CHAINING=0x1); console-only recording hint, not passed to host CreateCommandList"
-        ),
+    if first {
+        eprintln!("D3D12-LIST {}", console_list_flags_note(flags));
     }
 }
 
@@ -1702,6 +1708,8 @@ missing_list!(
 );
 missing_list!(list_barrier_group, "List.BarrierGroup");
 missing_list!(list_allocate_upload, "List.AllocateUploadMemory");
+missing_list!(list_sync_top, "List.SyncTopOfPipeX");
+missing_list!(list_sync_bottom, "List.SyncBottomOfPipeX");
 
 extern "system" fn list_missing_unknown(
     this: *mut ListObject,
@@ -1756,6 +1764,8 @@ fn list_vtable() -> &'static ListVTable {
         table[139] = list_reset as *const () as usize;
         table[146] = list_barrier_group as *const () as usize;
         table[148] = list_allocate_upload as *const () as usize;
+        table[131] = list_sync_top as *const () as usize;
+        table[132] = list_sync_bottom as *const () as usize;
         ListVTable(table)
     })
 }
@@ -2210,6 +2220,17 @@ mod tests {
         assert_eq!(std::mem::offset_of!(CommandListDesc, flags), 4);
         assert_eq!(std::mem::offset_of!(CommandListDesc, nodes), 8);
         assert_eq!(std::mem::offset_of!(CommandListDesc, barrier_batch), 12);
+    }
+
+    #[test]
+    fn console_list_flags_are_decoded_without_passing_the_unknown_bits() {
+        assert!(console_list_flags_note(0).contains("NONE"));
+        assert!(console_list_flags_note(1).contains("ENABLE_IB_CHAINING"));
+        let observed = console_list_flags_note(0x6);
+        assert!(observed.contains("0x6"));
+        assert!(observed.contains("ENABLE_IB_CHAINING"));
+        assert!(observed.contains("clear"));
+        assert!(observed.contains("unrecovered"));
     }
 
     #[test]

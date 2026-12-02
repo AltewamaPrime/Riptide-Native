@@ -26,27 +26,34 @@ barrier_batch=0}`.
 The command-list slice is implemented: a real host graphics list from slot 73, Close at
 9, Reset at 10 and 139, allocator/list kind pairing with both kinds and the caller RVA,
 and stream counters (calls/lists/draws/dispatches/copies, first twenty calls of the
-first list). The flags are decoded, not passed: `flags=2` is an unrecovered console-only
-recording hint, not the known `ENABLE_IB_CHAINING=1`.
+first list). The flags are decoded, not passed: `flags=0x2`/`0x6` are unrecovered
+console-only hints, not the known `ENABLE_IB_CHAINING=0x1`.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 61.
+Run 16 (`docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`) accepted the slice:
+581 lists created/closed, DIRECT and COMPUTE, with the kind pairing held. The first
+list's calls were `SyncBottomOfPipeX` (131/132), `SyncTopOfPipeX`, `Close`; there was no
+`Reset`. Stream counts: **lists=581, calls=591, draws=0, dispatches=0, copies=0** — no
+recording call has arrived. The assert is frame pacing: `SetFrameIntervalX` (slot 78)
+was handled, `ScheduleFrameEventX` (slot 79) failed at `+0x2478dee`.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 62.
 
 ## One next action
 
-**Rerun run 16 when the game lock clears.** The first attempt was blocked before launch
-by an active `lift-capture` lock (PID 22804); it was not removed. The exact command:
+**Implement frame pacing (slots 78-81), then request run 17.** Per
+`docs/plans/N3-entry.md`:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
-  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
-  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-16' `
-  -RealDevice
-```
+1. `SetFrameIntervalX` (slot 78): keep and log the console interval.
+2. `ScheduleFrameEventX` (slot 79): accept the scheduled event; the title asserts on
+   failure here.
+3. `WaitFrameEventX` (slot 80): the frame boundary; increment the frame counter so
+   `lists_per_frame` becomes real.
+4. `GetFrameStatisticsX` (slot 81): zero statistics.
 
-Run 16 names the first recording method the title calls after `CreateCommandListX` and
-`Reset` (draw, dispatch, copy, pipeline, barrier, heaps, root signature), and the
-`D3D12-LIST`/`D3D12-STREAM` lines give the first stream counts. The first texture,
-buffer or swapchain still gets the N3 resource policy written before it is wrapped.
+The first recording call remains the next unknown after pacing. The first texture,
+buffer or swapchain still gets the N3 resource policy written before it is wrapped. Do
+not launch run 17 until the pacing slice is testable; then request it with cache
+`riptide-live-17` (and `-RealDevice`).
 
 ## Acceptance
 
@@ -60,9 +67,9 @@ buffer or swapchain still gets the N3 resource policy written before it is wrapp
 
 | result | number | evidence |
 |---|---|---|
+| Live run 16 + command lists | 581 lists created/closed; first list SyncBottom/SyncTop/Close; 591 calls, 0 draws/dispatches/copies; next frame pacing | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md` |
 | Run 16 attempt 1 | `LOCK HELD` (PID 22804, lift-capture); runner built; no title launched | `docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md` |
 | Command list + counters | real host graphics list from slot 73; Close/Reset 9/10/139; allocator/list kind check; flags decoded; stream counters | `crates/riptide-loader/src/hle/d3d12_xs.rs`; `docs/plans/N3-entry.md` |
-| Live run 15 + allocator | real DIRECT host allocator; next `CreateCommandListX` (slot 73, DIRECT desc); assert `+0x2478b7b` | `docs/evidence/2026-12-02/2026-12-02-loader-live-15.md` |
 
 ## Rules for this session
 

@@ -994,3 +994,29 @@ it was not removed. No title launched; evidence in
 no live evidence yet; rerun when the lock clears.
 
 Tests: 61, clippy clean.
+
+## 2026-12-02 - Run 16: 581 lists, frame pacing is the next requirement
+
+**The list slice ran.** The title created 581 command lists and closed every one; DIRECT
+and COMPUTE allocators matched every list kind, and no mismatch fired. The first list's
+first calls were the two console pipeline syncs and Close:
+
+`SyncBottomOfPipeX` (slot 132), `SyncTopOfPipeX` (slot 131), `Close` (slot 9).
+
+No `Reset` was called in this phase: the title creates a list per use and closes it. The
+stream counters after the loop are **lists=581, calls=591, draws=0, dispatches=0,
+copies=0**; no recording call has arrived. The first list is DIRECT with `flags=0x2`; the
+later lists are COMPUTE with `flags=0x6`. Both are unrecovered console-only bits, not
+passed to the host; the trace now names the sync slots instead of `List.Unknown`.
+
+**The assert is frame pacing.** `SetFrameIntervalX` (device slot 78) returned
+`E_NOTIMPL` and was handled; `ScheduleFrameEventX` (slot 79) failed and the title hit
+`+0x2478dee`. `Device.QueryInterface` at `+0x2481cd5` asked for console IID
+`37c55d5a-b6af-efb0-6476-b2652a2dfdef`, got `E_NOINTERFACE`, and proceeded; it is
+optional for now. The queryable interfaces behind the title's pacing path are not yet
+needed.
+
+**Next.** Frame pacing slots 78-81: `SetFrameIntervalX`, `ScheduleFrameEventX`,
+`WaitFrameEventX` (which makes `lists_per_frame` real), `GetFrameStatisticsX`. The first
+recording call remains the unknown after pacing. Tests: 62, clippy clean; no run 17
+until the pacing slice exists.

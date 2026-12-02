@@ -1,7 +1,7 @@
 # N3 entry: the first real device and queue
 
 - Status: entry design, 2026-12-02; fence, console queue, allocator and command-list
-  slices implemented, run 16 blocked by the game lock
+  slices implemented, run 16 complete, frame pacing next
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
 - Predecessor: ADR 0012 boot device; decision ADR 0013
 
@@ -197,15 +197,54 @@ fields from `+0x960` (description, host list, allocator, call count).
   rather than divided by zero. The known recording slots are named failures for this
   slice (draw, dispatch, copy, pipeline, barrier, heaps, root signatures).
 
-## Run 16: blocked by the game lock
+## Run 16 attempt 1: blocked by the game lock
 
 The first run-16 attempt rebuilt the runner
 (`sha256=719D2454179BB98C85F99B567FFECACF9F4B721E010F8E8801C2A0B72BB30062`) and stopped
 at `LOCK HELD` before `Start-Process`. The lock is active (PID 22804,
 `lift-capture`), so it was not removed. Evidence:
-`docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`. No title ran; the
-command-list slice has no live evidence yet. Rerun the canonical command when the lock
-clears.
+`docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`. The lock cleared and run
+16 then ran; see below.
+
+## Run 16: 581 lists, frame pacing is the next requirement
+
+Run 16 (`docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`) accepted the command
+list: 581 lists were created and closed, DIRECT and COMPUTE, with the allocator kind
+matching every time. The first list's calls were:
+
+```text
+1  slot 132 SyncBottomOfPipeX  caller +0x2478ba4
+2  slot 131 SyncTopOfPipeX     caller +0x2478bc5
+3  slot 9   Close              caller +0x2478bd0
+```
+
+No `Reset` was called; the title creates a list per use and closes it. The stream
+counters after the loop: **lists=581, calls=591, draws=0, dispatches=0, copies=0**. No
+recording call has arrived yet. The first list is DIRECT with `flags=0x2`; the later ones
+are COMPUTE with `flags=0x6`.
+
+The assert is frame pacing, not a recording call:
+
+```text
+call [rax+0x270]  ; slot 78, SetFrameIntervalX (returned E_NOTIMPL, handled)
+call [rax+0x278]  ; slot 79, ScheduleFrameEventX (fails, assert +0x2478dee)
+```
+
+`Device.QueryInterface` at `+0x2481cd5` asked for the console IID
+`37c55d5a-b6af-efb0-6476-b2652a2dfdef`; it returned `E_NOINTERFACE` and the title
+proceeded, so it is optional for now.
+
+Next requirements, in order:
+
+1. **`SetFrameIntervalX` (slot 78):** keep the console interval and log it.
+2. **`ScheduleFrameEventX` (slot 79):** accept the scheduled event; the title asserts on
+   failure here.
+3. **`WaitFrameEventX` (slot 80):** the frame boundary; increment the frame counter and
+   make `lists_per_frame` real.
+4. **`GetFrameStatisticsX` (slot 81):** zero statistics.
+
+The first recording call remains the next unknown after pacing. No run 17 is requested
+until the pacing slice exists.
 
 ## Design inputs
 
