@@ -228,6 +228,12 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "void XErrorReport(HRESULT hr, const char* message); victory-hle xgameruntime.rs:263-271; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "DStorageGetFactory",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT DStorageGetFactory(const GUID* iid, void** out); victory-hle dstorage.rs:38-64; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
         function: "bind",
         arity: 3,
         convention: Convention::System,

@@ -1,0 +1,71 @@
+# 0010: The storage factory is a boot instrument until I/O is real
+
+- Status: accepted
+- Date: 2026-12-02
+- Deciders: maintainer, lead engineer
+- Related: ADR 0009 (input object), ADR 0008 (dynamic dependencies)
+
+## Context
+
+Live run 5 (`docs/evidence/2026-12-02/2026-12-02-loader-live-5.md`) called
+`XCRDAPI.dll!DStorageGetFactory` from `game_scarlett_master.exe+0x1d8e4f5`. The import
+trap returned `E_NOTIMPL` and a null factory; the title checked both at
+`+0x1d8e4fc..+0x1d8e503` and asserted at `+0x1d8e505`. The next instruction after a
+successful create calls factory vtable `+0x40` with `0x02000000`, which the translator's
+table identifies as `SetStagingBufferSize`.
+
+`DStorageGetFactory` cannot honestly fail while the title is alive: the title treats a
+failed create or a null factory as fatal. But the full DirectStorage path (files,
+status arrays, queues, decompression, I/O) is N2/N4 work. Implementing it now would mix
+a boot requirement with the streaming architecture.
+
+## Decision
+
+### 1. Factory creation succeeds with a real COM object
+
+`DStorageGetFactory(iid, out)` accepts the factory IID
+`{62959d11-d45f-4884-a0a3-f7862ea243ae}`, returns `S_OK`, and writes a static object
+whose first word is a 16-slot table matching the console factory. `QueryInterface`
+clears its out pointer, logs the IID and returns `E_NOINTERFACE`; `AddRef` returns 1;
+`Release` returns 0. An unknown IID is logged and returns `E_NOINTERFACE`.
+
+`SetStagingBufferSize(size)` is real: it records the value in an atomic and returns
+`S_OK`. It configures memory only; it performs no I/O.
+
+### 2. Every I/O method fails by name
+
+`OpenFile`, `CreateStatusArray`, `CreateQueue`, CPU-affinity/debug setters and the
+legacy queue slot log
+
+```text
+MISSING-DSTORAGE <method> from <module>+0x<rva> -> <failure>
+```
+
+once per method and return `E_NOTIMPL` or zero. No file, queue, status array or
+completion is fabricated.
+
+### 3. Instrument, not architecture
+
+The factory exists to pass the create check and to name the first storage method the
+title uses. It is not the streaming layer: N2/N4 own placement, queues and decompression.
+Each slot is replaced when a live run names it; the table is deleted when the real
+factory lands.
+
+### 4. Failure stays loud
+
+No `S_OK` is returned from a method whose work did not happen. `SetStagingBufferSize` is
+the only method that succeeds, because recording a size is the whole contract.
+
+## Consequences
+
+- Run 6 gets past factory creation and `SetStagingBufferSize`, then names the first real
+  storage call (likely `OpenFile` or `CreateQueue`) or another assert.
+- `XCRDAPI.dll!DStorageGetFactory` moves from missing to HLE with a signature claim.
+- The streaming work remains N2/N4 and is not implied by this object.
+
+## Evidence
+
+- `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).
+- `victory-hle/src/modules/dstorage.rs:38-64` (factory IID and create),
+  `:258-275` (factory vtable order).
+- `crates/riptide-loader/src/hle/dstorage.rs`.

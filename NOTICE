@@ -76,5 +76,14 @@ crates/riptide-loader/src/hle/gameinput.rs
   IUnknown and the timestamp are real; readings, devices and callbacks are
   named failures until implemented (ADR 0009).
 
+crates/riptide-loader/src/hle/dstorage.rs
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/dstorage.rs:38-64, 258-275
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: DStorageGetFactory and the 16-slot factory shape are ported;
+  IUnknown and SetStagingBufferSize are real; files, queues and status
+  arrays are named failures until implemented (ADR 0010).
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

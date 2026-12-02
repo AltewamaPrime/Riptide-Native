@@ -296,3 +296,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
   -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
   -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5'
 ```
+
+## 2026-12-02 - Live N0 run 6 (first storage method)
+
+**What.** Run the title once more now that `DStorageGetFactory` returns a real factory,
+to name the first real storage method the title calls.
+
+**Why.** Run 5 got past `GameInputCreate` (first input method `RegisterDeviceCallback`
+was tolerated) but asserted at `+0x1d8e505` because `DStorageGetFactory` returned
+`E_NOTIMPL` and a null factory (`2026-12-02-loader-live-5.md`). The factory now exists;
+`SetStagingBufferSize` is real, and every file/queue/status method logs
+`MISSING-DSTORAGE <method> from <module>+0x<rva>` once and fails. Run 6 names the first
+one, which is the next implementable piece.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. Do not guess the storage method order; the run is the
+authority.
+
+**Exact command (canonical launcher).** It always rebuilds, hashes the runner, refuses a
+mismatch before the lock and again before launch, records the hash in
+`loader-report.txt`, and releases the lock in `finally`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-6'
+```
+
+**What it will teach.** The first `MISSING-DSTORAGE` method and its caller, or a new
+assert address if factory contents are checked beyond the IUnknown and staging size.
+Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 41 loader tests.

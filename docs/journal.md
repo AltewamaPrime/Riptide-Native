@@ -610,3 +610,27 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`. No title
 process ran; run 5 remains unperformed.
 
 Tests: `riptide-loader` 35, clippy clean.
+
+## 2026-12-02 - Run 5 after the lock cleared: input named, storage is next
+
+**Launch.** The leftover lock disappeared on its own. The approved run was executed
+through `tools/run-bounded.ps1`: it rebuilt, recorded runner
+`sha256=1C735790555FE1755805A8CC1AD52DB193A0DE8DD1840F2309D2C9029D600BCC`, checked it
+before the lock and again before launch, and released the lock in `finally`.
+
+**Result.** `GameInputCreate` passed. The first input method was
+`RegisterDeviceCallback` from `+0x592586e`; its failure was **tolerated**. The fatal
+surface was `XCRDAPI.dll!DStorageGetFactory` from `+0x1d8e4f5`: the trap returned
+`E_NOTIMPL` and a null factory, and the title asserted at `+0x1d8e505` — a third new
+address. The five runtime-area queries repeated and were tolerated. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-5.md`.
+
+**Storage factory.** `src/hle/dstorage.rs` now binds `DStorageGetFactory`: real factory
+IID `{62959d11-d45f-4884-a0a3-f7862ea243ae}`, real static COM object with the 16-slot
+table, working `IUnknown`, and `SetStagingBufferSize` stores the value and returns
+`S_OK`. `OpenFile`, `CreateStatusArray`, `CreateQueue` and the rest log
+`MISSING-DSTORAGE <method> from <module>+0x<rva>` once and fail. ADR 0010 records it as a
+boot instrument, not the streaming layer.
+
+Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps, all title DLLs 0.
+Tests: `riptide-loader` 41 (6 dstorage), clippy clean. Run 6 requested; not launched.

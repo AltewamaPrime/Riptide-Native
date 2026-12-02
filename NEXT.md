@@ -7,47 +7,45 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader: four live runs done; run 5 is blocked by a leftover lock file.** Run 4 got
-past the six runtime exports and five area queries, then called `GameInputCreate` and
-asserted at `+0x5925915`. The input object now exists (ADR 0009): real `IUnknown` and
-timestamp, named `MISSING-GAMEINPUT` failures for every input method. Bind-only is
-**22 HLE / 470 host / 72 title / 23 missing**, 23 traps, title DLLs 0.
+**N0 loader: five live runs; input and storage creation are past.** Run 5 passed
+`GameInputCreate`, named the first input method (`RegisterDeviceCallback`, tolerated),
+then asserted at `+0x1d8e505` because `DStorageGetFactory` failed. The storage factory
+is now HLE (ADR 0010): real COM factory, working `IUnknown` and
+`SetStagingBufferSize`, named `MISSING-DSTORAGE` failures for every I/O method.
 
-Run 5 did **not** launch. `tools/run-bounded.ps1` rebuilt and hashed the runner, then
-stopped at `LOCK HELD`. The lock file exists but no process holds it (exclusive open
-succeeds; empty file created 06:02:13; no game/runner process). It is under the
-45-minute stale threshold, so it was not removed. Evidence:
-`docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`.
+Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps, all title DLLs at 0.
+Runner hash for the last run:
+`1C735790555FE1755805A8CC1AD52DB193A0DE8DD1840F2309D2C9029D600BCC`. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-5.md`.
 
 ## One next action
 
-**The coordinator clears the leftover `game.lock` (or confirms it stale).** Then run
-the exact canonical command in `docs/REQUESTS.md` with cache `riptide-live-5`. Do not
-delete another tool's lock file unilaterally, and do not launch while the file exists.
+**Do not launch a sixth instance on your own.** Run 6 is requested in
+`docs/REQUESTS.md`. If approved, launch it **only** through
+`tools/run-bounded.ps1` with cache `riptide-live-6`; it rebuilds and hashes first,
+refuses a mismatch before the lock and again before launch, records the hash in
+`loader-report.txt`, and releases the lock in `finally`. Then write
+`docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`: first failure, then parsed, then
+bound.
 
-`tools/run-bounded.ps1` always rebuilds, hashes, refuses a mismatch before the lock and
-again before launch, records the hash in `loader-report.txt`, and releases the lock in
-`finally`. Use it for every run; the inline command is gone.
-
-If the lock stays, continue offline: no input method order is guessed, and no input is
-fabricated.
+If refused: do not launch. Do not guess the storage method order; the run names it. Do
+not fabricate file, queue or status-array objects.
 
 ## Acceptance
 
 - The live report is first failure, then parsed, then bound, with caller module+RVA.
-- `MISSING-GAMEINPUT` names the first input method; it is not counted as implemented.
-- The runner hash in the evidence equals the hash in `loader-report.txt` and
-  `runner-sha256.txt`.
-- Missing count falls only for real implementations with claims (23 now).
+- `MISSING-DSTORAGE` names the first storage method; it is not counted as implemented.
+- The runner hash in the evidence equals `runner-sha256.txt` and the report line.
+- Missing count falls only for real implementations with claims (22 now).
 - No game data enters the repository; cache/log paths are outside it.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
-| Canonical launcher + hash guard | build → hash → lock → recheck → launch; run 5 blocked, not launched | `tools/run-bounded.ps1`; `2026-12-02-loader-run5-blocked.md` |
-| Live run 4 + input object | runtime works; five area GUIDs; input call; assert moves to `+0x5925915`; 24 -> 23 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md` |
-| Live run 3 + six runtime exports | six lookups in one block; exports implemented | `docs/evidence/2026-12-02/2026-12-02-loader-live-3.md` |
+| Live run 5 + storage factory | input create passed; first input method tolerated; DStorage fatal at `+0x1d8e505`; 23 -> 22 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` |
+| Canonical launcher + hash guard | rebuild → hash → lock → recheck → launch; blocked attempt recorded | `tools/run-bounded.ps1`; `2026-12-02-loader-run5-blocked.md` |
+| Live run 4 + input object | runtime works; five area GUIDs; input call; assert moved to `+0x5925915` | `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md` |
 
 ## Rules for this session
 
@@ -59,8 +57,8 @@ fabricated.
 - **The lock file is the arbiter.** If it exists and cannot be created new, do not
   launch. Under 45 minutes it is not stale; ask the coordinator to clear it.
 - **A static import census is a lower bound (ADR 0008).**
-- **The input object is an instrument (ADR 0009).** No fabricated input; each method is
-  replaced when a run names it.
+- **Input and storage objects are instruments (ADRs 0009, 0010).** No fabricated input
+  or I/O; each method is replaced when a run names it.
 - **The first failure is the result.** A new assert address is progress; same address
   means check the table contents, not just the pointers.
 - **N2 is core and has no copy fallback.** Temporal ring question parked until N4/N5 or
