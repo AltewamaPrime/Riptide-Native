@@ -201,6 +201,39 @@ fn validation_errors_make_no_host_call() {
         },
         Some(Buffer {
             bytes: &count_bytes,
+            offset: 2,
+        }),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExecuteError::CountMisaligned { offset: 2 }));
+
+    let err = execute_indirect(
+        &mut host,
+        sig,
+        1,
+        Buffer {
+            bytes: &args,
+            offset: 2,
+        },
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        ExecuteError::Indirect(IndirectError::Misaligned { .. })
+    ));
+
+    let count_bytes = 5u32.to_le_bytes();
+    let err = execute_indirect(
+        &mut host,
+        sig,
+        2,
+        Buffer {
+            bytes: &args,
+            offset: 0,
+        },
+        Some(Buffer {
+            bytes: &count_bytes,
             offset: 0,
         }),
     )
