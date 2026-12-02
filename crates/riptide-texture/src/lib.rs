@@ -327,7 +327,8 @@ impl Layout {
             && (1..=MAX_MIPS).contains(&d.mips)
             && d.element_bytes.is_power_of_two()
             && d.element_bytes <= 16
-            && matches!(d.block, 1 | 4)
+            && (d.block == 1
+                || (d.dimension == Dimension::Tex2d && matches!(d.element_bytes, 8 | 16)))
             && d.samples.is_power_of_two()
             && d.samples <= 8
             && (d.samples == 1
