@@ -113,6 +113,9 @@ echo {1}
     Assert-Run 1 'undated.md: missing date' -Check
 
     Write-Output 'PASS evidence-index self-test'
+    # The last Assert-Run expects a stale exit (1); without an explicit exit the
+    # dot-sourced pwsh -Command step inherits that $LASTEXITCODE.
+    exit 0
 }
 finally {
     if (Test-Path -LiteralPath $root) {
