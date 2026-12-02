@@ -19,11 +19,20 @@ Read `PROCESS.md` and this file at the start of every turn.
   issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
   by someone else; open a claim issue before a new slice and keep its status current.
   The protocol is pinned in #12; **#51/#57/#61/#63/#66 are closed**; our active claim is
-  **#77 LLVM 7-compatible bitcode rewrite for `xbox.TypedLoad.i32`** (blocked on the
-  writer), and **#56 wire the submit recorder + first live submit** stays blocked on #77
-  and #60. The contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner
-  self-AV**, **#19 DStorage (#4)**, **#60 submit recorder**, **#69/#70/#71 shader front-end
-  prep** and the PSO builder **#44**; do not take them.
+
+  **#77 writer plan / converter for `xbox.TypedLoad.i32`** (the writer port is contributor
+
+  claim **#91**; the converter is ours), and **#56 wire the submit recorder + first live
+
+  submit** stays blocked on #77 and the downstream order. Contributors own **#14 Slot 41**,
+
+  **#15 Proton launcher**, **#16 runner self-AV**, **#19 DStorage (#4)**, **#60 submit
+
+  recorder** (merged), **#69/#70/#71/#74 shader front-end prep**, **#88/#89/#90 draw /
+
+  ExecuteIndirect / census**, and the PSO builder **#44**; do not take them. #52 stays
+
+  blocked.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
   `tools/run-bounded.ps1`. No game data in the repository.
 
@@ -126,34 +135,28 @@ module. The only `xbox.*` name outside the 48 host-accepted shaders is
 `SHADER-CONSOLE-ONLY intrinsic="xbox.TypedLoad.i32" ... E_NOTIMPL`, no
 `Invalid record`/`Program aborted`, upload refused, dump deleted, 0 draws.
 
-**Next slice: an LLVM 7-compatible bitcode writer (claim #77), not started.** The
-translator lowers `xbox.TypedLoad.i32` (opcode 138) to `bufferLoad.f32` (68) + format
-conversion (typed) or `rawBufferLoad` (139) (raw/structured). Three LLVM 15 rewrites and
-the **control** (re-emitting the unmodified module) all return `E_FAIL`; the host parses
-the bitcode but cannot use LLVM 15 output (`35 14` vs the console's `21 0C`). The
-translator's `emit/bitcode.rs` is a **full re-emitter**, not a patcher: it writes a new
-DXIL module from its own IR (`BC C0 DE`, LLVM 3.7 bitcode, unabbreviated records) and
-never parses the console bitcode. Size before starting: writer 1,279 lines/42,014 B;
-optimizer 2,228/86,278; census 174/6,164 = **3,681 lines/134,456 B**. Using it needs the
-full module IR or a new patcher, so it is the bigger slice and is **not started**. A
-contributor could port `bitcode.rs` with synthetic round-trip tests; we own the first
-integration. This is **not** the GFX10 path and does not need the 36,096-byte native
-program. Scope is 2 call sites of 1 intrinsic; the other 29 `xbox.*` names are accepted.
+**Writer plan with numbers (claim #77), not started.** The 7.0.1 control proved no stock
+`llvm-as` emits `BC C0 DE 21 0C`; `21 0C` is the **DXIL-fixed LLVM 3.7** format. The
+decision is **(a) generic writer + converter**:
+- **Writer port (contributor claim #91):** `emit/bitcode.rs` 1,279 lines; needed Writer +
+  IR + `write()` + block/VBR tables ~1,046 logic + 233 tests; add a generic triple/data
+  layout (~10-20) and `InsertValue` (~30-50); no `opt.rs`/`census.rs`, no GFX10 front end.
+  Target `BC C0 DE 21 0C`.
+- **Converter (mine):** console DXIL 3.7 -> writer `Module`; ~1,200-2,500 lines with a small
+  3.7 reader, or ~800-1,500 mapping + an LLVM binding. First integration and the host probe
+  are mine.
+- **(b) fallback:** a targeted patcher of the original 3.7 module is ~900-1,800 lines
+  (targeted reader + in-place edit); take it if the writer port stalls or the converter
+  exceeds ~2,500 lines.
+Plan: `docs/plans/N3-typed-load-writer.md`.
 
-The missing control is now run: LLVM 7.0.1's `llvm-as` emits `BC C0 DE 35 14`, not the
-original `BC C0 DE 21 0C`, and the host returns `E_FAIL` again (run 98). So `21 0C` is the
-**DXIL-fixed LLVM 3.7** format, not LLVM 7.0.1's; no stock `llvm-as` emits it. The writer
-port is **proven necessary** and must target LLVM 3.7/DXIL with unabbreviated records.
-#56 stays blocked by this and #60; #52 stays blocked.
-Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-97).
+**Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
+**#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
+the host list), then the submit recorder **#56**. Do not duplicate #88/#89/#90 or #60/#69/#70/
+#71/#74. #52 stays blocked.
+Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
-**Next-slice split (maintainer decision):** @Quat3rnion claims the host-side
-submit/recording module (queue slot 35 `ExecuteCommandLists`, slot 32 `PresentX`
-naming, the recorder, fake-device tests, local Proton check). We keep only the
-`d3d12_xs.rs` wiring and the gated Windows live verification of the first submit; do not
-duplicate his module. He stays out of `d3d12_xs.rs` until his module lands. Our claim is
-**#56** (blocked until his module exists; the slot-62 compute-PSO wall also blocks the
-run).
+
 
 Process: the `0x5c8f990` `int3` bridge is a **named temporary deviation** (ADR 0023);
 #52 removes it and stays blocked behind the submit slice. It is not the permanent

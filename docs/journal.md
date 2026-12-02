@@ -1890,3 +1890,17 @@ port is proven necessary and must target LLVM 3.7/DXIL with unabbreviated record
 (translator bitcode.rs, 1,279 lines). The writer is a discrete module with tests; a
 contributor could port it with synthetic round-trip tests, and we do the first
 integration. Pre-pass/allow list unchanged; 48 PSOs; 0 draws; 0 dumps.
+
+
+## 2026-12-02 - #77: writer port plan, numbers, and the contributor split
+
+Numbered the two routes before porting. emit/bitcode.rs is 1,279 lines: Writer+IR+write()+
+block/VBR tables ~1,046 logic plus 233 tests; opt.rs 2,228 and census.rs 174 are not needed.
+The input is the translator's Module (generic DXIL SSA, not GFX10); only the hard-coded
+dxil-ms-dx triple/data layout (~10-20 lines) and the missing InsertValue op (~30-50) need
+work. So the writer is a discrete/generic port: contributor claim #91. The converter
+(console DXIL 3.7 -> writer Module) is mine: ~1,200-2,500 with a small 3.7 reader, or
+~800-1,500 mapping plus an LLVM binding. Decision (a) writer+converter, total ~2,500-3,800,
+critical path the converter; (b) a targeted patcher ~900-1,800 is the fallback. Downstream
+order: when host-valid, #88 -> #89 -> #56; #52 blocked; #88/#89/#90 are contributors'. Not
+started. Plan: docs/plans/N3-typed-load-writer.md.

@@ -1,0 +1,84 @@
+# N3: typed-load lowering through a generic DXIL 3.7 writer (2026-12-02, #77)
+
+The 7.0.1 control proved no stock `llvm-as` emits the host's `BC C0 DE 21 0C`
+format. The translator's `emit/bitcode.rs` does. This plan numbers the two
+routes and picks one before any port.
+
+## 1. Writer inventory (`victory-shader/src/emit/bitcode.rs`, 1,279 lines)
+
+| part | lines (approx.) | needed for the two calls |
+| --- | ---: | --- |
+| IR types + `Module`/builder (`Ty`, `TypeDef`, `Const`, `V`, `Op`, `Inst`, `Block`, `Term`, `Func`, `Global`, `Md`) | 551 (1-551) | yes, the converter targets it |
+| `write()` (module/type/constants/functions/metadata) | 408 (552-960) | yes |
+| `Writer` (VBR, blocks, records, `BC C0 DE`) | 80 (965-1044) | yes |
+| tests | 233 (1046-1279) | port with the writer (synthetic round-trips) |
+
+`bitcode/opt.rs` (2,228 lines) and `bitcode/census.rs` (174) are
+translation-specific and **not** needed for writing.
+
+The **input IR is the translator's own `Module`**, a generic DXIL SSA form (types,
+constants, functions, instructions, metadata), not the GFX10 front end. The
+writer needs two small additions for the console module:
+
+- parameterize the hard-coded `dxil-ms-dx` triple/data layout at `write()` line
+  609 (the console module is `dxil-ms-xb2`): **~10-20 lines**;
+- add an `InsertValue` op and its `write()` record (the console IR builds the
+  `ResRet` aggregate with `insertvalue`; the writer's `Op` has no such op):
+  **~30-50 lines**.
+
+So the writer is a **discrete, generic DXIL 3.7 writer**: ~1,046 logic lines
+(+233 tests) plus ~40-70 lines of parameterization. It does not depend on
+`lower.rs`/GFX10; the metadata is the generic `mds`/`named` list.
+
+## 2. Converter: console DXIL 3.7 -> writer `Module` (mine)
+
+The console module uses **abbreviated records**; the writer reads its own
+`Module`, not LLVM IR. Two ways:
+
+- **LLVM 15/22 C API**: parse the console bitcode into an LLVM module and map
+  types/values/instructions/metadata to the writer's `Module`. Mapping is
+  **~800-1,500 lines**, plus a Rust LLVM binding/dependency (llvm-sys/inkwell,
+  version-locked; the loader is Windows-only).
+- **Small 3.7 reader**: parse blocks/abbreviations/value IDs/metadata directly
+  into the writer's `Module`. Reader **~1,200-2,500 lines**; mapping
+  **~600-1,200 lines**; no external dependency.
+
+Estimate the converter at **~1,200-2,500 lines** on the reader path (and it is
+the front-end-specific piece I own).
+
+## 3. The two routes
+
+### (a) Writer + converter
+
+- Writer port: 1,279 lines (incl. 233 tests) + ~40-70 parameterization =
+  **~1,320 lines**, contributor-owned, runs in parallel.
+- Converter: **~1,200-2,500 lines**, mine.
+- Total: **~2,500-3,800 lines**; my critical path is the converter.
+
+### (b) Targeted patcher of the original 3.7 module
+
+- Targeted 3.7 reader (blocks/abbreviations/string table/call records):
+  **~600-1,200 lines**.
+- In-place editor (append `dx.op.bufferLoad.f32`, repoint the function name,
+  change opcode 138 -> 68, keep/replace the fourth operand): **~300-600 lines**.
+- Total: **~900-1,800 lines**, mine, one-off; preserves the console
+  `dxil-ms-xb2` triple and metadata; no front-end/converter.
+
+## 4. Decision
+
+**Take (a)**, because the writer is a discrete, generic DXIL 3.7 writer and its
+port can proceed in parallel with the converter; the converter is the
+front-end-specific piece this slice owns. The writer is not coupled to GFX10, so
+it is a legitimate contributor port.
+
+- **Contributor claim**: port `emit/bitcode.rs` (Writer + IR + `write()` + tables
+  + the 233 test lines), add the generic triple/data layout and `InsertValue`,
+  with synthetic round-trip tests. No `opt.rs`/`census.rs`; no `lower.rs`/GFX10.
+- **Mine**: the DXIL -> writer-IR converter and the first integration (the two
+  call sites), plus the host probe (49 PSOs target).
+- **(b) fallback**: if the writer port stalls or the converter exceeds ~2,500
+  lines, the targeted patcher (~900-1,800) is the smaller one-off; it preserves
+  the console module and needs no writer.
+
+The pre-pass and allow list stay unchanged until a lowered blob is host-valid.
+#56/#52 remain blocked; #60/#79 are merged.
