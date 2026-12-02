@@ -126,6 +126,11 @@ reuse, and until then the object is a static aliased pool, not a proven ring.
 
 ## Scope note (2026-12-02, run 68)
 
+> **Superseded by the 2026-12-02 #13 probes (runs 78/81).** The title does set the word:
+> the deferred mapping callback `0x56a2a60` writes it at `0x56a2aca`. The word is the
+> **0x283 pool sub-block cursor**, not a missing trace session; see the amendment at the
+> end of this file and `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
+
 The `+0x247af2d` assert is not a D3D12 slot. Run 68 read `low=0`, `high=0x4000000`,
 `span=0x4000000`, `global=0`; the check is `64 MiB <= 2 MiB`. The global at
 `game_scarlett_master.exe+0x75e6ff0` is a trace-session pointer in `.data` BSS, zero at
@@ -136,3 +141,18 @@ This is a **canary for a missing console loader/runtime trace session**, not a p
 size policy. Scope it as a boot instrument (trace/telemetry or loader fixup), not as an
 N1/N2 ring-heap/page-table change; see ADR 0021. Do not force a 2 MiB split through the
 renderer or the page table for it.
+
+## Amendment 2026-12-02 (#13): N2 is un-parked - the global is the 0x283 pool cursor
+
+The translator probe measured the 0x283 pool's host block at `0x21d02000000` (114 MiB)
+and the global `0x21d04010000` at **+0x2010000** inside it. The native probe measured the
+same pool at `0xd49400000`; the port-relative sub-block is `0xd4b410000`. The title's
+deferred callback `0x56a2a60` aligns its argument to 64 KiB and advances the cursor; it
+writes `[0x75e6ff0]` and the range's `[r8]` itself. Run 81 invoked it at all 1024 64 KiB
+boundaries; it wrote `0xd4b410000` and advanced the cursor to `0xd4f410000`, and the
+`+0x247af2d` assert was not reached.
+
+This is the **N2 pool sub-block cursor**, not a trace resource and not a page-table size
+policy. N2 is un-parked for this slice; no copy fallback. The dispatcher is gated by
+`RIPTIDE_POOL_DISPATCH` while the registration hook is diagnostic; making it default is
+the next step.

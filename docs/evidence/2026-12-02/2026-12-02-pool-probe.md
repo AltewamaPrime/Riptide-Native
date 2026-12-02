@@ -66,3 +66,39 @@ RIPTIDE_VIEW_EQUALITY=1 tools\run-bounded.ps1 -Cache ...\riptide-live-78 -RealDe
 The gap is the N2 0x283 pool's 64 MiB host-block mapping/cursor and the mapping callback
 `0x56a2a60`, not the 0x10000 allocation, not a guard page and not a queue dispatch. Do not
 fake the block or write `0x84010000` by hand.
+
+
+## Run 81: the pool cursor dispatch
+
+The native runner was extended with a diagnostic cursor dispatcher. On the title's
+registration of `0x56a2a60` (hook at `0x247ad64`), it invokes the title callback at every
+64 KiB boundary of the live range, with a chain whose next handler returns the **actual**
+0x283 pool sub-block base (`pool_283_base() + 0x2010000`). The callback writes the title's
+global and cursor; the runner never writes `0x75e6ff0` itself.
+
+```text
+POOL-CURSOR start pool=0xd49400000 block=0xd4b410000 offset=0x2010000 size=0x4000000 arg=... cursor=0x0 context=0x898 unit=0x10000 callback=0x7ff8cf242a60
+POOL-CURSOR i=1 boundary=0x0 chunk=0x10000 ... ret=0xd4b410000 cursor=0xd4b420000 global=0xd4b410000
+POOL-CURSOR i=1024 boundary=0x3ff0000 chunk=0x10000 ... ret=0xd4f400000 cursor=0xd4f410000 global=0xd4b410000
+POOL-CURSOR done count=1024 cursor=0x0 global=0xd4b410000
+TRACE-WATCH title+0x75e6ff0=0xd4b410000 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+```
+
+- 1024 boundaries and 1024 callback invocations; every one is logged with boundary,
+  chunk, block, size, context, arg, status and the callback's return.
+- The callback fired and wrote the global: `0xd4b410000`, the port-relative value inside
+  the 0x283 block (`0xd49400000 + 0x2010000`); the final cursor is `0xd4f410000`
+  (`block + 0x4000000`).
+- No `BREAKPOINT span`, no `+0x247af2d`, and no first-chance exception in the run.
+- The `POOL-CURSOR done` line prints the pre-loop `cursor` variable (0); the live final
+  cursor is the `i=1024` line. This is a logging artifact only.
+
+Command (cache `...\riptide-live-81`):
+
+```text
+RIPTIDE_TRACE_WATCH=1 RIPTIDE_XMEM_TRACE=1 RIPTIDE_HOOK_TRACE=1 RIPTIDE_POOL_TRACE=1
+RIPTIDE_POOL_DISPATCH=1 RIPTIDE_VIEW_EQUALITY=1 tools\run-bounded.ps1 -RealDevice
+```
+
+The cursor dispatcher is gated by `RIPTIDE_POOL_DISPATCH` for this instrumented run; the
+next step is to make the N2 cursor path the default once the hook is no longer diagnostic.

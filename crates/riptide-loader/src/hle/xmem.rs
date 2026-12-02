@@ -43,6 +43,10 @@ const PAGE: usize = PAGE_SIZE as usize;
 const FRAMES: usize = PAGE >> 12;
 
 static MAIN_BASE: AtomicUsize = AtomicUsize::new(0);
+/// The host base of the title's 0x283 40-bit pool (`0x89700000` bytes). The
+/// pool cursor dispatcher uses it; it is the allocation's own base, not a
+/// literal address.
+static POOL_283_BASE: AtomicUsize = AtomicUsize::new(0);
 static SPACE: OnceLock<Mutex<AddressSpace>> = OnceLock::new();
 static PHYSICAL: OnceLock<Mutex<Physical>> = OnceLock::new();
 /// Base -> size of every reservation this layer made, so `XMemFree*` can
@@ -100,6 +104,11 @@ fn space() -> std::sync::MutexGuard<'static, AddressSpace> {
 /// page table is the source of truth; callers only read it.
 pub fn query_page(address: u64) -> riptide_mem::PageState {
     space().query(address)
+}
+
+/// The host base of the 0x283 pool, once the title has allocated it.
+pub fn pool_283_base() -> usize {
+    POOL_283_BASE.load(Ordering::Acquire)
 }
 
 fn reservations() -> std::sync::MutexGuard<'static, HashMap<usize, Reservation>> {
@@ -335,6 +344,11 @@ extern "system" fn xmem_virtual_alloc(
                 pool_state(sub),
                 pool_state(expected)
             );
+        }
+        // The 0x283 pool is the 2199 MB 40-bit region; keep its base for the
+        // trace cursor's host block. First allocation wins.
+        if size == 0x8970_0000 && flags & 0x283 == 0x283 {
+            let _ = POOL_283_BASE.compare_exchange(0, start, Ordering::AcqRel, Ordering::Acquire);
         }
     }
     let _ = asked;

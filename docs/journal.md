@@ -1738,3 +1738,15 @@ Native run 78: the 0x283 pool is at `0xd49400000`; both the translator-relative
 flat reservation. `0x56a2a60` is registered at `0x247ad64` but never invoked; global 0;
 span `0x4000000`. The gap is the N2 pool's 64 MiB host-block mapping/cursor and the
 mapping callback, not a guard page or a queue dispatch. No fake block.
+
+
+## 2026-12-02 - #13 run 81: the pool cursor dispatch works
+
+The diagnostic cursor dispatcher invokes the title's registered callback `0x56a2a60` at
+all 1024 64 KiB boundaries of the 0x4000000 range, with a chain whose next handler returns
+the actual 0x283 sub-block base `0xd4b410000` (`pool_283_base() + 0x2010000`). The title
+callback wrote `title+0x75e6ff0=0xd4b410000` and advanced the cursor to `0xd4f410000`;
+the `+0x247af2d` assert was not reached and no first-chance exception occurred. The
+`POOL-CURSOR done` line prints the pre-loop cursor (0); the live final cursor is the
+`i=1024` line. N2 is un-parked in ADR 0003/0004; the dispatcher is still gated by
+`RIPTIDE_POOL_DISPATCH` and the registration hook, and making it default is next.

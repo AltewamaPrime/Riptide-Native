@@ -101,28 +101,20 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The two probes are in: the 0x283 pool is one flat commit; the trace sub-block has no
-64 MiB boundary/cursor, so the mapping callback never runs.** See
-`docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
+**The N2 pool cursor works in run 81.** The dispatcher invokes the title callback
+`0x56a2a60` at all 1024 64 KiB boundaries with the real 0x283 sub-block base
+(`0xd4b410000`); the callback writes `title+0x75e6ff0 = 0xd4b410000` and advances the
+cursor to `0xd4f410000`. No `BREAKPOINT span`, no `+0x247af2d`, no first-chance exception.
+See `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
 
-- Translator probe: `title+0x75e6ff0 = 0x21d04010000`, arrays `0xd0191ec00`/`0xd0191ed80`;
-  the global is inside a 114 MiB `copystat` block at `0x21d02000000` (**+0x2010000**).
-  The block serves the 0x283 `XMemVirtualAlloc` (`+0x1e1d4db`, size `0x89700000`).
-- Native run 78: the 0x283 pool is at `0xd49400000`; both `0xd4b410000` (the
-  translator-relative sub-block) and `0xd84010000` (the older expectation) are already
-  `MEM_COMMIT/PAGE_READWRITE`. `0x56a2a60` is registered at `0x247ad64` but never invoked;
-  global 0; span still `0x4000000`.
-- So the fix is the **N2 0x283 pool's 64 MiB host-block mapping/cursor** and the mapping
-  callback `0x56a2a60`, not a guard page, not a queue dispatch, and not the 0x10000
-  allocation.
+The dispatcher is still gated by `RIPTIDE_POOL_DISPATCH` and the registration hook. Next:
+make the N2 cursor path the default (not a diagnostic-only env), keep the boundary and
+callback logs, and add a bounded run without the dispatch flag to prove it. Do not fake
+the block or write `0x84010000` by hand.
 
-Next, implement the pool sub-block mapping/cursor and invoke the registered mapping
-callback at the 64 MiB boundary. Do not fake the block or write `0x84010000` by hand.
-No new run until the code and tests are in.
-
-No slot 41, no storage (#19/#24/#25), no #28-#31; no fake session, no 2 MiB split, no
-renderer change, no blind resume. Keep the first-chance VEH first and
-`RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
+N2 is un-parked in ADR 0003/0004. No slot 41, no storage (#19/#24/#25), no #28-#34; no
+fake session, no 2 MiB split, no renderer change, no blind resume. Keep the first-chance
+VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
 
 ## Acceptance
 

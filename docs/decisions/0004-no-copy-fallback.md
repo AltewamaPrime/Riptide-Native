@@ -9,6 +9,10 @@
 - Amendment 2026-12-02: the XMem trace exists (ADR 0003). It is the primary contract;
   the A/B/C snapshots are optional and only for temporal content. The no-copy decision
   and the trace-replay acceptance are unchanged.
+- Amendment 2026-12-02 (#13): N2's first live slice is the 0x283 pool's 64 KiB sub-block
+  cursor and the registered mapping callback (`0x56a2a60`, writes `0x75e6ff0`). It is a
+  pool cursor, not a trace resource; no copy fallback. See ADR 0003's amendment and
+  `docs/evidence/2026-12-02/2026-12-02-pool-probe.md`.
 
 ## Context
 
