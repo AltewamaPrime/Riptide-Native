@@ -48,7 +48,9 @@ Last updated: 2026-12-02.
 | ADR 0008: dynamic console dependencies | `docs/decisions/0008-dynamic-console-dependencies.md`; census is a lower bound; stable pseudo handles; named null exports |
 | Live entry run 4 | `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md`; six exports real, five `MISSING-QAPI` pairs, `GameInputCreate` called, new assert at `+0x5925915` |
 | `GameInputCreate` HLE object | `src/hle/gameinput.rs`; real COM object and timestamp; every input method logs `MISSING-GAMEINPUT` and fails; ADR 0009 |
-| Live entry run 5 request | `docs/REQUESTS.md`; not launched |
+| Canonical launcher + runner-hash guard | `tools/run-bounded.ps1`; rebuilds first, hashes, refuses mismatch before lock and before launch, passes `--runner-hash` into `loader-report.txt` |
+| Run 5 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`; lock file present but not held; under 45-minute rule, not removed; no title launched |
+| Live entry run 5 request | `docs/REQUESTS.md`; blocked on a leftover `game.lock` |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -57,7 +59,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran four times; virtual-memory config, six runtime initialisation exports and the input object implemented; dynamic loads answered by kernel HLE; bind-only is 22 HLE / 470 host / 72 title / 23 missing; run 5 requested | `2026-12-02-loader-live-4.md`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran four times; virtual-memory config, six runtime initialisation exports and the input object implemented; bind-only is 22 HLE / 470 host / 72 title / 23 missing; run 5 blocked by a leftover lock file, not launched | `2026-12-02-loader-run5-blocked.md`; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked

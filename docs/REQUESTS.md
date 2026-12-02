@@ -279,3 +279,20 @@ try {
 Baseline: `22 HLE / 470 host / 72 title / 23 missing`, 23 traps, 35 loader tests. The
 five `MISSING-QAPI` pairs from run 4 are recorded in first-seen order and are not the
 immediate blocker.
+
+**Run 5 attempt 1, 2026-12-02: blocked, not launched.** `tools/run-bounded.ps1`
+rebuilt the runner (`sha256=1C735790555FE1755805A8CC1AD52DB193A0DE8DD1840F2309D2C9029D600BCC`)
+and stopped at `LOCK HELD` before `Start-Process`. The lock file exists but no process
+holds it (exclusive open succeeds; empty file created 06:02:13; no game/runner process).
+It is under the 45-minute stale threshold, so it was not removed. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`.
+
+**Canonical command (use this from now on).** It always rebuilds, hashes the runner,
+refuses a hash change before the lock and again before launch, records the hash in
+`loader-report.txt`, and releases the lock in `finally`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
+  -Exe 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe' `
+  -Cache 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5'
+```

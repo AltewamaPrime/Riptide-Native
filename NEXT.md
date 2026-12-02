@@ -7,54 +7,57 @@ end of every work session.
 
 ## Current milestone
 
-**N0 loader: four live runs, each one layer deeper.** Run 4 showed the six runtime
-exports working (`InitializeApiImplEx2` ran), five runtime areas named by GUID (all
-`NOT_SUPPORTED`, tolerated), and then `GameInputCreate` called from
-`game_scarlett_master.exe+0x59258c8`. Its failure produced a **new** assert at
-`+0x5925915`. Input is on the boot path, so `GameInput.dll #1` is now HLE: a real COM
-object with working `IUnknown`/timestamp and named failures for every input method
-(ADR 0009).
+**N0 loader: four live runs done; run 5 is blocked by a leftover lock file.** Run 4 got
+past the six runtime exports and five area queries, then called `GameInputCreate` and
+asserted at `+0x5925915`. The input object now exists (ADR 0009): real `IUnknown` and
+timestamp, named `MISSING-GAMEINPUT` failures for every input method. Bind-only is
+**22 HLE / 470 host / 72 title / 23 missing**, 23 traps, title DLLs 0.
 
-Bind-only: **22 HLE / 470 host / 72 title / 23 missing**, 23 traps, all title DLLs at 0.
-Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md`. ADR 0008: a static
-census is a lower bound; ADR 0009: the input object is a boot instrument.
+Run 5 did **not** launch. `tools/run-bounded.ps1` rebuilt and hashed the runner, then
+stopped at `LOCK HELD`. The lock file exists but no process holds it (exclusive open
+succeeds; empty file created 06:02:13; no game/runner process). It is under the
+45-minute stale threshold, so it was not removed. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`.
 
 ## One next action
 
-**Do not launch a fifth instance on your own.** Run 5 is requested in
-`docs/REQUESTS.md` (one instance, 120 s, lock-aware, **rebuild first**). If approved,
-run that exact command, release the lock in `finally`, and write
-`docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` with the first failure line
-first, then parsed, then bound.
+**The coordinator clears the leftover `game.lock` (or confirms it stale).** Then run
+the exact canonical command in `docs/REQUESTS.md` with cache `riptide-live-5`. Do not
+delete another tool's lock file unilaterally, and do not launch while the file exists.
 
-If refused: do not launch. Do not guess input method order; the run names it. Do not
-fabricate readings or devices to move the assert.
+`tools/run-bounded.ps1` always rebuilds, hashes, refuses a mismatch before the lock and
+again before launch, records the hash in `loader-report.txt`, and releases the lock in
+`finally`. Use it for every run; the inline command is gone.
+
+If the lock stays, continue offline: no input method order is guessed, and no input is
+fabricated.
 
 ## Acceptance
 
 - The live report is first failure, then parsed, then bound, with caller module+RVA.
 - `MISSING-GAMEINPUT` names the first input method; it is not counted as implemented.
-- The five `MISSING-QAPI` pairs stay in first-seen order and are not treated as the
-  blocking layer until a run shows they are.
+- The runner hash in the evidence equals the hash in `loader-report.txt` and
+  `runner-sha256.txt`.
 - Missing count falls only for real implementations with claims (23 now).
 - No game data enters the repository; cache/log paths are outside it.
-- Rebuild the release runner before every launch; a stale binary is not a run.
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
-| Live run 4 + input object | runtime exports work; five area GUIDs; GameInputCreate called; assert moves to `+0x5925915`; 24 -> 23 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md` |
-| Live run 3 + six runtime exports | six `MISSING-EXPORT` lookups in one block, then same assert; exports implemented | `docs/evidence/2026-12-02/2026-12-02-loader-live-3.md` |
-| Live run 2 + kernel-loader HLE | dynamic `xgameruntime.dll` load answered; pseudo handles | `docs/evidence/2026-12-02/2026-12-02-loader-live-2.md` |
+| Canonical launcher + hash guard | build → hash → lock → recheck → launch; run 5 blocked, not launched | `tools/run-bounded.ps1`; `2026-12-02-loader-run5-blocked.md` |
+| Live run 4 + input object | runtime works; five area GUIDs; input call; assert moves to `+0x5925915`; 24 -> 23 missing | `docs/evidence/2026-12-02/2026-12-02-loader-live-4.md` |
+| Live run 3 + six runtime exports | six lookups in one block; exports implemented | `docs/evidence/2026-12-02/2026-12-02-loader-live-3.md` |
 
 ## Rules for this session
 
 - **No blocking question dialogs.** Access, a long run or a direction change goes into
   `docs/REQUESTS.md`; end the turn and the coordinator answers.
-- **One bounded instance per approval.** Rebuild, take the lock with `CreateNew`,
-  launch, release it in `finally`. Do not queue the next run while the current one is
-  unanswered.
+- **One bounded instance per approval.** Always launch through
+  `tools/run-bounded.ps1`; it rebuilds and hashes first. Never launch a binary the
+  build did not just produce.
+- **The lock file is the arbiter.** If it exists and cannot be created new, do not
+  launch. Under 45 minutes it is not stale; ask the coordinator to clear it.
 - **A static import census is a lower bound (ADR 0008).**
 - **The input object is an instrument (ADR 0009).** No fabricated input; each method is
   replaced when a run names it.

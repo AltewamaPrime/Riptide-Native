@@ -1,4 +1,4 @@
-﻿//! Maps, binds and starts the title. This is the live runner: it launches the
+//! Maps, binds and starts the title. This is the live runner: it launches the
 //! user's own executable in this process and writes a loader report.
 //!
 //! ```text
@@ -49,21 +49,25 @@ fn main() -> Result<()> {
     let mut exe = None;
     let mut cache = None;
     let mut no_entry = false;
+    let mut runner_hash = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--exe" => exe = args.next().map(PathBuf::from),
             "--cache" => cache = args.next().map(PathBuf::from),
             "--no-entry" => no_entry = true,
-            other => bail!("unknown argument {other}; usage: --exe <path> --cache <dir>"),
+            "--runner-hash" => runner_hash = args.next(),
+            other => bail!(
+                "unknown argument {other}; usage: --exe <path> --cache <dir> [--no-entry] [--runner-hash <sha256>]"
+            ),
         }
     }
     let exe = exe.ok_or_else(|| anyhow::anyhow!("missing --exe"))?;
     let cache = cache.ok_or_else(|| anyhow::anyhow!("missing --cache"))?;
-    run(&exe, &cache, no_entry)
+    run(&exe, &cache, no_entry, runner_hash)
 }
 
-fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
+fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) -> Result<()> {
     std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = prepare(&bytes)?;
@@ -108,6 +112,9 @@ fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
 
     let report_path = cache.join("loader-report.txt");
     let mut report = File::create(&report_path)?;
+    if let Some(hash) = &runner_hash {
+        writeln!(report, "runner sha256={hash}")?;
+    }
     writeln!(
         report,
         "mode: {}",

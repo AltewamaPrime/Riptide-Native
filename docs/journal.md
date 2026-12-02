@@ -591,3 +591,22 @@ is fabricated. ADR 0009 records that this is a boot instrument, not the input la
 Bind-only: **22 HLE / 470 host / 72 title / 23 missing**, 23 traps, all title DLLs 0.
 `GameInput.dll #1` moved from missing to HLE. Tests: `riptide-loader` 35 (5 gameinput),
 clippy clean. Run 5 requested; not launched.
+
+## 2026-12-02 - Run 5 blocked; stale-binary launcher made structural
+
+**Launcher.** `tools/run-bounded.ps1` is now the canonical launch path. It always runs
+`cargo build --release` first, computes the runner's SHA-256, refuses a hash change
+before taking the lock, takes `game.lock` with `CreateNew`, rechecks the hash
+immediately before `Start-Process`, passes `--runner-hash` so `loader-report.txt` names
+the exact binary, and releases the lock in `finally`. The cache guard refuses paths
+inside the repository. The run 4 false start cannot recur through this path.
+
+**Run 5 attempt 1 blocked.** The launcher rebuilt and hashed the runner
+(`sha256=1C735790555FE1755805A8CC1AD52DB193A0DE8DD1840F2309D2C9029D600BCC`) and stopped at
+`LOCK HELD` before launching. The lock file exists but no process holds it: exclusive
+open succeeds, it is empty, created 06:02:13, and no game/runner/RT probe process is
+running. It is under the documented 45-minute stale threshold, so it was not removed.
+Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`. No title
+process ran; run 5 remains unperformed.
+
+Tests: `riptide-loader` 35, clippy clean.
