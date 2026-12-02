@@ -53,7 +53,7 @@ jobs:
         run: cargo check --workspace --locked
 
       - name: Test host-buildable crates
-        run: cargo test --locked -p riptide-dump -p riptide-mem -p riptide-pe -p riptide-pack -p riptide-render
+        run: cargo test --locked --workspace --exclude riptide-loader
 
       - name: Clippy host-buildable crates
-        run: cargo clippy --locked -p riptide-dump -p riptide-mem -p riptide-pe -p riptide-pack -p riptide-render --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings
