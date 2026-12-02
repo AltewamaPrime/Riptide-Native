@@ -206,6 +206,10 @@ fn address_range(flags: u64) -> (usize, usize) {
     (1 << 32, (1 << bits) - 1)
 }
 
+fn trace_xmem() -> bool {
+    std::env::var_os("RIPTIDE_XMEM_TRACE").is_some_and(|value| value == "1")
+}
+
 extern "system" fn xmem_virtual_alloc(
     base: *mut c_void,
     size: usize,
@@ -213,6 +217,15 @@ extern "system" fn xmem_virtual_alloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    let trace = trace_xmem();
+    let caller = crate::thunks::caller();
+    if trace {
+        eprintln!(
+            "XMEM-VIRTUAL request base={base:p} size={size:#x} kind={kind:#x} flags={flags:#x} protect={protect:#x} thread={:?} from={}",
+            std::thread::current().id(),
+            crate::boot::describe(caller)
+        );
+    }
     let (lowest, highest) = address_range(flags);
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
         LowestStartingAddress: lowest as *mut c_void,
@@ -233,6 +246,12 @@ extern "system" fn xmem_virtual_alloc(
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
             if !base.is_null() {
                 model_reserve(base as usize, size, false);
+            }
+            if trace {
+                eprintln!(
+                    "XMEM-VIRTUAL result replace-placeholder -> {base:p} size={size:#x} from={}",
+                    crate::boot::describe(caller)
+                );
             }
             return base;
         }
@@ -270,6 +289,18 @@ extern "system" fn xmem_virtual_alloc(
             constrained as u32,
         )
     };
+    if trace {
+        let error = if at.is_null() {
+            format!(" last_error={:?}", std::io::Error::last_os_error())
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "XMEM-VIRTUAL result request base={base:p} size={size:#x} -> {at:p} kind={kind:#x} protect={protect:#x}{error} thread={:?} from={}",
+            std::thread::current().id(),
+            crate::boot::describe(caller)
+        );
+    }
     if !at.is_null() {
         let start = at as usize;
         if model_reserve(start, size, placeholder) && kind & MEM_COMMIT != 0 && !placeholder {
@@ -281,17 +312,39 @@ extern "system" fn xmem_virtual_alloc(
 }
 
 extern "system" fn xmem_alloc_default(size: usize, attributes: u64) -> *mut c_void {
+    let trace = trace_xmem() && size >= 0x100_0000;
+    let caller = crate::thunks::caller();
+    if trace {
+        eprintln!(
+            "XMEM-ALLOC request size={size:#x} attributes={attributes:#x} from={}",
+            crate::boot::describe(caller)
+        );
+    }
     if attributes & (1 << 33) != 0 {
-        return xmem_virtual_alloc(
+        let at = xmem_virtual_alloc(
             std::ptr::null_mut(),
             size,
             MEM_RESERVE | MEM_COMMIT,
             GRAPHICS | ADDRESS_32BIT,
             PAGE_READWRITE,
         );
+        if trace {
+            eprintln!(
+                "XMEM-ALLOC result size={size:#x} -> {at:p} from={}",
+                crate::boot::describe(caller)
+            );
+        }
+        return at;
     }
     // SAFETY: our own process heap; a zero size is a request for a valid block.
-    unsafe { HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size.max(1)) }
+    let at = unsafe { HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size.max(1)) };
+    if trace {
+        eprintln!(
+            "XMEM-ALLOC result size={size:#x} -> {at:p} from={}",
+            crate::boot::describe(caller)
+        );
+    }
+    at
 }
 
 extern "system" fn xmem_free_default(address: *mut c_void, attributes: u64) {
@@ -320,10 +373,30 @@ fn hooks() -> Option<(*const usize, *const usize)> {
     let export = unsafe { GetProcAddress(base as _, c"__XMemAllocationHooks__".as_ptr().cast()) }?;
     // SAFETY: the export is two routine pointers.
     let hooks = export as *const usize;
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        // SAFETY: the export is two routine pointers, readable while mapped.
+        let alloc = unsafe { *hooks };
+        let free = unsafe { *hooks.add(1) };
+        tracing::info!(
+            base,
+            export = export as usize,
+            alloc,
+            free,
+            "xmem allocation hooks"
+        );
+    }
     Some((hooks, hooks.wrapping_add(1)))
 }
 
 extern "system" fn xmem_alloc(size: usize, attributes: u64) -> *mut c_void {
+    if trace_xmem() {
+        eprintln!(
+            "XMEM-ALLOC-CALL size={size:#x} attributes={attributes:#x} hook={} thread={:?}",
+            hooks().is_some(),
+            std::thread::current().id()
+        );
+    }
     if let Some((alloc, _)) = hooks() {
         // SAFETY: the title's own routine of this type.
         let alloc: extern "system" fn(usize, u64) -> *mut c_void =

@@ -829,3 +829,57 @@ global is **0x0**, not the translator's `0x84010000`; the arrays differ too
 Recorded, not forced. The task queue provider is necessary but not sufficient: the trace
 buffer base/callback completion (or a title allocation at `0x84010000`) is still missing.
 No fake session, no 2 MiB split, no renderer change.
+
+
+## Runs 76/77: the 0x10000 allocation is not the trace base
+
+Run 76 (`RIPTIDE_HOOK_TRACE=1`, `RIPTIDE_QUEUE_TRACE=1`, `RIPTIDE_XMEM_TRACE=1`,
+`RIPTIDE_VIEW_EQUALITY=1`, real device, lock held, cache
+`C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-76`) hooked the title's
+deferred-filter registration and filter body with software `int3` breakpoints.
+
+```text
+HOOK installed filter-register,filter at ...+0x5c8f990 / ...+0x56a2a60
+XMEM-VIRTUAL request base=0x0 size=0x10000 kind=0x20401000 flags=0x283 protect=0x42404 thread=ThreadId(4) from=game_scarlett_master.exe+0x24786be
+XMEM-VIRTUAL result request base=0x0 size=0x10000 -> 0xdd2b00000 ... thread=ThreadId(4)
+HOOK filter-register rip=...+0x5c8f990 tid=4888 rcx=0x898 rdx=...+0x56a2a60 r8=0xd9819ff760
+TRACE-WATCH title+0x75e6ff0=0x0 count=2 array0=0xd0191ec00 array1=0xd0191ed80
+BREAKPOINT span low=0x0 high=0x4000000 span=0x4000000 global=0x0 span_plus_global=0x4000000 limit=0x1fffff
+```
+
+No `HOOK filter` line: `0x56a2a60` is registered but never called. No `GUARD first` and no
+`GUARD-UNWATCHED` line: no guard-page violation occurs. The only non-breakpoint exception
+is `DBG_PRINTEXCEPTION_C` (`0x40010006`). The `0x10000` result `0xdd2b00000` is stored at
+`title+0x75e7020`/`0x75e7028`, not at `0x75e6ff0`.
+
+Static writer proof: `0x75e6ff0` is written only by `0x56a2aca` inside `0x56a2a60`
+(`[0x75e6ff0] = rax`, then `[r8] = rcx` moves the commit cursor); the only other store is
+the shutdown zero at `0x248d944`.
+
+Run 77 (same flags, cache `...\riptide-live-77`) added `XMemAlloc` call logging and the
+hook-found line. `XMEM-ALLOC-CALL` never appears: the title does not call `XMemAlloc` on
+this path in our run. The `0x10000` XMem line is unchanged.
+
+### Translator run 73 comparison
+
+The translator's own XMem log has the **same** `0x10000` allocation:
+
+```text
+title memory asked for as protection 0x42404, kind 0x203000, flags 0x283: 1 times, 0 MB, last 0xdd2b00000+0x10000
+```
+
+At 15:36:12.352847 it logs `xmem allocation hooks found=true`; at 15:36:12.353038 it logs
+`victory_gpu::copystat: a block of ours of 64 MB or more made: ... mb=64`; then the watch
+prints `title+0x75e6ff0 = 0x84010000`, `0xa9439a8 = 0x191ec00`,
+`0xa9439b0 = 0x191ed80`.
+
+Therefore `0x84010000` is the base of a **64 MiB host block made by the GPU side**, not the
+`0x10000` XMem allocation. Our port makes no such 64 MiB host block in the trace path before
+the assert, so the deferred filter never runs and the span stays 64 MiB.
+
+This corrects ADR 0021's "the title image cannot set it nonzero": the writer is the deferred
+trace callback, and the base it stores is the 64 MiB GPU-side block. It also means the
+assert is gated by the trace region's commit cursor, not directly by the global.
+
+No fake value, no 2 MiB split, no renderer change. The next instrument is the 64 MiB host
+shadow for the trace resource and the callback dispatch, not another XMem placement run.

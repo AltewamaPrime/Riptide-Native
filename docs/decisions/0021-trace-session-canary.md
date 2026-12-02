@@ -162,3 +162,24 @@ queue, fence, allocator or XMem response differs before the call.
 
 Next: implement/verify the task queue provider and check the trace registration; no
 blind resume, no session object, no memory split, no renderer change.
+
+
+## Addendum 2026-12-02 (runs 76/77): the writer is the deferred trace callback
+
+The earlier "the title image cannot set it nonzero" is wrong: a `.text` scan keyed on
+RIP-relative memory operands missed the store inside `0x56a2a60`, which writes
+`[title+0x75e6ff0]` through a register (`0x56a2aca: mov [0x75e6ff0], rax`). A software
+breakpoint on `0x56a2a60` shows it is the **deferred trace callback** registered at
+`0x247ad64` via `0x5c8f990`; it is never invoked in our run, and no guard-page exception
+occurs.
+
+The `0x10000` `XMemVirtualAlloc` at `+0x24786be` is **not** the trace base: it returns
+`0xdd2b00000` in both our port and the translator and is stored at
+`title+0x75e7020`/`0x75e7028`. Translator run 73's `0x84010000` appears immediately after
+`victory_gpu::copystat: a block of ours of 64 MB or more made ... mb=64`. The base is the
+**64 MiB GPU-side host block**, allocated after the trace resource is prepared.
+
+The canary's span depends on the trace region's commit cursor (the struct at
+`[r8]`), not directly on the global. Our port makes no 64 MiB host block on this path, so
+the cursor stays 0 and the span stays 64 MiB. The next slice is the 64 MiB host shadow and
+the callback dispatch; do not force the global or split the memory model.

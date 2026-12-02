@@ -19,15 +19,17 @@ use anyhow::{Context, Result, bail};
 use riptide_loader::boot::BootResolver;
 use riptide_loader::{UnimplementedPolicy, prepare, win};
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
-    RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
+    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+    EXCEPTION_POINTERS, RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
 };
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD,
-    PAGE_NOACCESS, VirtualQuery,
+    PAGE_NOACCESS, VirtualProtect, VirtualQuery,
 };
 
 const STATUS_BREAKPOINT: i32 = 0x8000_0003_u32 as i32;
+const STATUS_GUARD_PAGE_VIOLATION: i32 = 0x8000_0001_u32 as i32;
+const STATUS_SINGLE_STEP: i32 = 0x8000_0004_u32 as i32;
 const STATUS_ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
 const STATUS_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
 const STATUS_STACK_OVERFLOW: i32 = 0xC000_00FD_u32 as i32;
@@ -36,6 +38,69 @@ const STATUS_PRIVILEGED_INSTRUCTION: i32 = 0xC000_0096_u32 as i32;
 const FIRST_CHANCE_LIMIT: usize = 64;
 const BREAKPOINT_DUMP: usize = 0x40;
 static FIRST_CHANCE: AtomicUsize = AtomicUsize::new(0);
+static GUARD_TRACE: AtomicUsize = AtomicUsize::new(0);
+static EXCEPTION_TRACE: AtomicUsize = AtomicUsize::new(0);
+
+/// The title's deferred-filter registration and filter body. A software
+/// breakpoint names the thread and the arguments that register or run the
+/// trace guard handler; it is diagnostic only (`RIPTIDE_HOOK_TRACE=1`).
+const HOOK_RVAS: [usize; 2] = [0x5c8f990, 0x56a2a60];
+const HOOK_NAMES: [&str; 2] = ["filter-register", "filter"];
+static HOOK_ADDRESS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+static HOOK_ORIGINAL: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+static HOOK_REINSERT: AtomicUsize = AtomicUsize::new(0);
+static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
+
+fn set_byte(address: usize, byte: u8) {
+    let mut old = 0u32;
+    // SAFETY: our own title image; the one byte is made writable for the write.
+    unsafe {
+        VirtualProtect(
+            address as *const _,
+            1,
+            windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+            &mut old,
+        );
+        (address as *mut u8).write_volatile(byte);
+        VirtualProtect(address as *const _, 1, old, &mut old);
+    }
+}
+
+/// Patches `int3` into the title's filter registration and filter body. The
+/// vectored handler restores the byte, single-steps it, and patches it back.
+fn install_title_hooks(base: usize) {
+    for (index, rva) in HOOK_RVAS.iter().enumerate() {
+        let address = base + rva;
+        // SAFETY: the mapped title image holds the byte.
+        let original = unsafe { (address as *const u8).read_volatile() } as usize;
+        HOOK_ADDRESS[index].store(address, Ordering::Release);
+        HOOK_ORIGINAL[index].store(original, Ordering::Release);
+        set_byte(address, 0xCC);
+    }
+    eprintln!(
+        "HOOK installed {} at {:x} / {:x}",
+        HOOK_NAMES.join(","),
+        base + HOOK_RVAS[0],
+        base + HOOK_RVAS[1]
+    );
+}
+
+fn hook_at(rip: usize) -> Option<usize> {
+    (0..HOOK_RVAS.len()).find(|&index| HOOK_ADDRESS[index].load(Ordering::Acquire) == rip)
+}
+
+fn restore_hook(index: usize) -> usize {
+    let address = HOOK_ADDRESS[index].load(Ordering::Acquire);
+    let original = HOOK_ORIGINAL[index].load(Ordering::Acquire) as u8;
+    set_byte(address, original);
+    HOOK_REINSERT.store(address, Ordering::Release);
+    address
+}
+
+fn reinsert_hook(address: usize) {
+    set_byte(address, 0xCC);
+    HOOK_REINSERT.store(0, Ordering::Release);
+}
 
 fn memory_kind(address: usize) -> String {
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -205,6 +270,89 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         return EXCEPTION_CONTINUE_SEARCH;
     }
     let code = unsafe { (*record).ExceptionCode };
+    let context = unsafe { (*info).ContextRecord };
+    if code == STATUS_SINGLE_STEP {
+        let target = HOOK_REINSERT.swap(0, Ordering::AcqRel);
+        if target != 0 {
+            if !context.is_null() {
+                // SAFETY: the context the system passes, to continue from.
+                unsafe { (*context).EFlags &= !0x100 };
+            }
+            reinsert_hook(target);
+            eprintln!("HOOK single-step resume {target:#x}");
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if code == STATUS_BREAKPOINT && !context.is_null() {
+        // SAFETY: the context the system passes.
+        let rip = unsafe { (*context).Rip as usize };
+        if let Some(index) = hook_at(rip) {
+            let hits = HOOK_HITS.fetch_add(1, Ordering::Relaxed);
+            if hits < 16 {
+                // SAFETY: the context and the title's registers are readable.
+                unsafe {
+                    eprintln!(
+                        "HOOK {} rip={rip:#x} {} tid={} rcx={:#x} rdx={:#x} r8={:#x} r9={:#x} rsp={:#x}",
+                        HOOK_NAMES[index],
+                        riptide_loader::boot::describe(rip),
+                        windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                        (*context).Rcx,
+                        (*context).Rdx,
+                        (*context).R8,
+                        (*context).R9,
+                        (*context).Rsp,
+                    );
+                }
+            }
+            let address = restore_hook(index);
+            // SAFETY: the context the system passes, to run the original byte.
+            unsafe {
+                (*context).Rip = address as u64;
+                (*context).EFlags |= 0x100;
+            }
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    if code == STATUS_GUARD_PAGE_VIOLATION {
+        let seen = GUARD_TRACE.fetch_add(1, Ordering::Relaxed);
+        if seen < 32 {
+            // SAFETY: the record is valid for this dispatch.
+            unsafe {
+                eprintln!(
+                    "GUARD first code={code:#010x} rip={:#x} {} at={:#x} access={} tid={}",
+                    (*record).ExceptionAddress as usize,
+                    riptide_loader::boot::describe((*record).ExceptionAddress as usize),
+                    (*record).ExceptionInformation[1],
+                    (*record).ExceptionInformation[0],
+                    windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                );
+            }
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if code != STATUS_BREAKPOINT
+        && code != STATUS_ACCESS_VIOLATION
+        && code != STATUS_ILLEGAL_INSTRUCTION
+        && code != STATUS_STACK_OVERFLOW
+        && code != STATUS_INT_DIVIDE_BY_ZERO
+        && code != STATUS_PRIVILEGED_INSTRUCTION
+    {
+        let seen = EXCEPTION_TRACE.fetch_add(1, Ordering::Relaxed);
+        if seen < 32 {
+            // SAFETY: as above.
+            unsafe {
+                eprintln!(
+                    "EXCEPTION-OTHER code={code:#010x} rip={:#x} {} info0={:#x} info1={:#x} tid={}",
+                    (*record).ExceptionAddress as usize,
+                    riptide_loader::boot::describe((*record).ExceptionAddress as usize),
+                    (*record).ExceptionInformation[0],
+                    (*record).ExceptionInformation[1],
+                    windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                );
+            }
+        }
+    }
     if matches!(
         code,
         STATUS_ACCESS_VIOLATION
@@ -406,6 +554,9 @@ fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) ->
         modules.push((name.clone(), dll.base(), dll.info().size_of_image as usize));
     }
     riptide_loader::boot::set_modules(modules);
+    if std::env::var_os("RIPTIDE_HOOK_TRACE").is_some_and(|value| value == "1") {
+        install_title_hooks(main.base());
+    }
     if std::env::var_os("RIPTIDE_TRACE_WATCH").is_some_and(|value| value == "1") {
         let base = main.base();
         std::thread::spawn(move || {

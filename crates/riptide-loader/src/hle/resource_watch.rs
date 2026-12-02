@@ -76,6 +76,7 @@ static REPORTER: Once = Once::new();
 static DESC_LOGICAL_BASE: AtomicU64 = AtomicU64::new(0);
 static DESC_LOGICAL_END: AtomicU64 = AtomicU64::new(0);
 static DESC_AV_LOGGED: AtomicBool = AtomicBool::new(false);
+static GUARD_UNWATCHED: AtomicU64 = AtomicU64::new(0);
 
 static UPLOADS: AtomicU64 = AtomicU64::new(0);
 static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -442,6 +443,16 @@ unsafe extern "system" fn guard_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             }
             slot.failures.fetch_add(1, Ordering::Relaxed);
             return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // No watch covers the fault: every covered page returns above.
+        {
+            let seen = GUARD_UNWATCHED.fetch_add(1, Ordering::Relaxed);
+            if seen < 16 {
+                eprintln!(
+                    "GUARD-UNWATCHED at={at:#x} rip={rip:#x} write={write} thread={:?}",
+                    std::thread::current().id()
+                );
+            }
         }
     } else if code == STATUS_ACCESS_VIOLATION && write {
         for slot in &WATCHES {

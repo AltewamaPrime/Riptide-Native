@@ -71,6 +71,10 @@ struct Task {
     callback: usize,
 }
 
+fn trace_queue() -> bool {
+    std::env::var_os("RIPTIDE_QUEUE_TRACE").is_some_and(|value| value == "1")
+}
+
 impl Task {
     fn new(context: *mut c_void, callback: Callback) -> Task {
         Task {
@@ -80,6 +84,15 @@ impl Task {
     }
 
     fn run(self, canceled: bool) {
+        if trace_queue() {
+            eprintln!(
+                "QUEUE-TRACE run callback={:#x} {} context={:#x} canceled={canceled} thread={:?}",
+                self.callback,
+                crate::boot::describe(self.callback),
+                self.context,
+                std::thread::current().id()
+            );
+        }
         // SAFETY: built from a `Callback` in `new`.
         let callback: Callback = unsafe { std::mem::transmute(self.callback) };
         callback(self.context as *mut c_void, canceled);
@@ -213,6 +226,15 @@ impl Queue {
 
     fn submit(self: &Arc<Self>, port: u32, delay_ms: u32, task: Task) -> HRESULT {
         static NEXT_DELAYED: AtomicU64 = AtomicU64::new(0);
+        if trace_queue() {
+            eprintln!(
+                "QUEUE-TRACE submit q={:#x} port={port} delay={delay_ms} callback={:#x} context={:#x} thread={:?}",
+                Arc::as_ptr(self) as usize,
+                task.callback,
+                task.context,
+                std::thread::current().id()
+            );
+        }
         if port > COMPLETION {
             return E_INVALIDARG;
         }
@@ -298,6 +320,14 @@ pub fn XTaskQueueCreate(work: u32, completion: u32, out: *mut *const Queue) -> H
     let queue = Queue::new([Port::new(work), Port::new(completion)]);
     // SAFETY: checked non-null; the title passes room for a handle.
     unsafe { out.write(Arc::into_raw(queue)) };
+    if trace_queue() {
+        // SAFETY: `out` was checked non-null and just written.
+        let handle = unsafe { *out as usize };
+        eprintln!(
+            "QUEUE-TRACE create work={work:?} completion={completion:?} -> {handle:#x} thread={:?}",
+            std::thread::current().id()
+        );
+    }
     S_OK
 }
 
@@ -366,6 +396,13 @@ pub fn XTaskQueueDispatch(handle: *const Queue, port: u32, timeout_ms: u32) -> b
     if port.mode != Mode::Manual {
         return false;
     }
+    if trace_queue() {
+        eprintln!(
+            "QUEUE-TRACE dispatch q={handle:p} port={:#x} timeout={timeout_ms} thread={:?}",
+            Arc::as_ptr(port) as usize,
+            std::thread::current().id()
+        );
+    }
     match port.take(timeout_ms, || queue.terminated.load(Ordering::Acquire)) {
         Some(task) => {
             task.run(false);
@@ -382,6 +419,13 @@ pub fn XTaskQueueSubmitDelayedCallback(
     context: *mut c_void,
     callback: Option<Callback>,
 ) -> HRESULT {
+    if trace_queue() {
+        eprintln!(
+            "QUEUE-TRACE submit q={handle:p} port={port} delay={delay_ms} callback={:#x} {} context={context:p}",
+            callback.map_or(0, |c| c as usize),
+            callback.map_or_else(|| "none".to_string(), |c| crate::boot::describe(c as usize))
+        );
+    }
     match (queue(handle), callback) {
         (Some(queue), Some(callback)) => queue.submit(port, delay_ms, Task::new(context, callback)),
         _ => E_INVALIDARG,
@@ -640,6 +684,13 @@ pub fn XAsyncSchedule(block: *mut AsyncBlock, delay_ms: u32) -> HRESULT {
         return E_INVALIDARG;
     };
     let context = Box::into_raw(Box::new(Work { call, block }));
+    if trace_queue() {
+        eprintln!(
+            "QUEUE-TRACE async-schedule block={block:p} queue={handle:p} delay={delay_ms} work={:#x} thread={:?}",
+            work as *const () as usize,
+            std::thread::current().id()
+        );
+    }
     let hr = queue.submit(WORK, delay_ms, Task::new(context.cast(), work));
     if hr < 0 {
         // Refused, so the task never runs.

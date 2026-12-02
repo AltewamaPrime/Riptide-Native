@@ -16,10 +16,11 @@ Read `PROCESS.md` and this file at the start of every turn.
   maintainer overrides later; they do not unblock the work at 4am.
 - **Public claim before work.** At the start of every turn run `tools/claims.ps1`
   (or `gh issue list --state open --json number,title,labels`) and inspect every
-  issue labelled `claim`. Do not start a sliced/file claimed by someone else; open
-  a claim issue before a new slice and keep its status current. The protocol is
-  pinned in #12; our current claim is **#13 Trace buffer base**. The contributor's
-  **#14 Slot 41** is theirs - do not take it.
+  issue labelled `claim` **or titled `[claim] ...`**. Do not start a slice/file claimed
+  by someone else; open a claim issue before a new slice and keep its status current.
+  The protocol is pinned in #12; our current claim is **#13 Trace buffer base**. The
+  contributor owns **#14 Slot 41**, **#15 Proton launcher**, **#16 runner self-AV** and
+  **#19 DStorage (#4)**; do not take them.
 - One title instance; check `public-v082/tools/game.lock`; launch only through
   `tools/run-bounded.ps1`. No game data in the repository.
 
@@ -100,26 +101,31 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The task queue provider is in; the trace global is still zero.** The real `073b7dcb`
-queue/XAsync provider is ported from the translator's `xasync.rs`, with claims and
-tests; 98 tests pass. Native run 74 shows the registration is now asynchronous:
-`count=2`, arrays `0xd0191ec00`/`0xd0191ed80` (nonzero). But `title+0x75e6ff0` stays
-**0x0** (translator `0x84010000`) and `+0x247af2d` is still reached. Recorded, not forced.
+**The 0x10000 callback allocation is not the trace base; the trace base is a 64 MiB GPU-side
+host block.** Runs 76/77 instrumented the exact writer and the allocation:
 
-The task queue was necessary but not sufficient. Next, find what writes the trace buffer
-base / completes the callback:
+- The `XMemVirtualAlloc` at `+0x24786be` is `base=0 size=0x10000 kind=0x20401000
+  flags=0x283 protect=0x42404` on ThreadId(4), result **`0xdd2b00000`**; it is stored at
+  `title+0x75e7020`/`0x75e7028`, not at `0x75e6ff0`.
+- `title+0x75e6ff0` is written only by `0x56a2aca` inside `0x56a2a60` (the deferred trace
+  callback); a software hook shows the callback is **registered** at `0x247ad64` but
+  **never invoked**, and no guard-page exception occurs.
+- The translator's run 73 has the same `0x10000 -> 0xdd2b00000` XMem line; its
+  `0x84010000` appears immediately after `victory_gpu::copystat: a block of ours of 64 MB
+  or more made ... mb=64`, followed by the trace arrays. So the base is the GPU side's
+  **64 MiB host block**, not the 0x10000 XMem allocation.
+- Our port makes no 64 MiB host block in the trace path; the span stays
+  `low=0 high=0x4000000`, so `+0x247af2d` fires before that block exists.
 
-1. The title likely allocates the trace buffer at `0x84010000` (or receives it from XMem)
-   inside the registration callback. With the queue now running, log the queue
-   create/submit/dispatch calls and the callback's `XMemVirtualAlloc`/`VirtualAlloc`
-   result; the global is zero because that allocation/base is not produced.
-2. Compare with the translator's `xasync`/`xmem` behavior and the `0x5c8f990` ->
-   `0x4deb500` path. Do not force `0x84010000`; if the value differs, record it.
-3. No fake session, no 2 MiB split, no renderer change, no blind resume, no slot 41.
-4. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
-   copy; 0 draws, 0 executed binds, 0 descriptors copied.
+Next, instrument/implement the **64 MiB host shadow for the trace resource** in the D3D12
+resource path (`hle/d3d12_xs.rs` / `hle/resource_watch.rs`), and the trace callback dispatch
+that commits it. The assert's span depends on the trace region's commit cursor, not on the
+global directly; do not fake `0x84010000` and do not skip the check.
 
-No run is approved by this file; request one with the lock free.
+Per the maintainer, no new diagnostic run until #17/#18/#7/#8 merge and this tree is clean;
+pull before the next run. No slot 41, no storage (#19), no other claims; no fake session, no
+2 MiB split, no renderer change, no blind resume. Keep the first-chance VEH first and
+`RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
 
 ## Acceptance
 
@@ -133,9 +139,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Task queue provider + run 74 | Real `073b7dcb` XTaskQueue/XAsync provider from the translator's `xasync.rs`; 98 tests, clippy; run 74 trace count 2, arrays `0xd0191ec00`/`0xd0191ed80`, but global `0x0` (translator `0x84010000`) and `+0x247af2d` still reached. Necessary, not sufficient | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0022 |
-| Static call-site + run 73 | `0x247942b` on the only success path; translator executes it; global `0x84010000`, count 2, arrays `0x191ec00`/`0x191ed80`; async registration skips the assert | same evidence; ADR 0021 |
-| VEH experiment negative | `entry_fault`/`breakpoint_context` return `CONTINUE_SEARCH`; VEH last still stops at `+0x247af2d`; translator's last VEH saw no breakpoint | same evidence; ADR 0021 |
+| Callback allocation + runs 76/77 | Hook proves `0x56a2a60` is registered at `0x247ad64` but never invoked; no guard faults; `0x10000` XMem is `0xdd2b00000` (same as translator) and is not the base. Translator's `0x84010000` follows a 64 MiB `victory_gpu::copystat` block, so the base is the GPU-side 64 MiB host block. No 64 MiB block in our trace path; assert span still `0x4000000` | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 addendum |
+| Task queue provider + run 74 | Real `073b7dcb` XTaskQueue/XAsync provider from the translator's `xasync.rs`; 98 tests, clippy; run 74 trace count 2, arrays `0xd0191ec00`/`0xd0191ed80`, but global `0x0` and `+0x247af2d` still reached. Necessary, not sufficient; #10 collision noted | same evidence; ADR 0022 |
+| Static call-site + run 73 | `0x247942b` on the only success path; translator executes it; global `0x84010000`, count 2, arrays `0x191ec00`/`0x191ed80` | same evidence; ADR 0021 |
 
 ## Rules for this session
 

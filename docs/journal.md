@@ -1693,3 +1693,22 @@ completion (or a title allocation at `0x84010000`) is still missing. The differe
 recorded, not forced. ADR 0022 accepts the task queue as the boot instrument; the next
 step is the trace buffer base/callback, not a fake session, 2 MiB split or slot 41. No
 bind copy; 0 draws.
+
+
+## 2026-12-02 - The 0x10000 allocation is not the trace base; a claim collision we own
+
+Runs 76/77 hooked the title's deferred-filter registration and filter body. The filter
+`0x56a2a60` is registered at `0x247ad64` but never invoked; no guard-page exception occurs;
+the `0x10000` XMem allocation at `+0x24786be` returns `0xdd2b00000`, exactly as in the
+translator, and is stored at `title+0x75e7020`/`0x75e7028`. The only store to
+`0x75e6ff0` is inside the filter (`0x56a2aca`), plus the shutdown zero. Translator run 73's
+`0x84010000` appears immediately after a `victory_gpu::copystat` "block of ours of 64 MB or
+more ... mb=64" line: the trace base is a 64 MiB GPU-side host block, not the 0x10000
+allocation. Our port makes no 64 MiB block on that path before the assert, so the span
+stays 64 MiB. ADR 0021 gets an addendum; the next step is the 64 MiB host shadow and the
+callback dispatch, with no forced global.
+
+Claim collision we own: the contributor had #10 for the QAPI task queue at 15:45, before our
+`bb1eb25`; he closed it as superseded. That is the third collision (slot 41, the initialiser
+trace, the task queue), and the reason the board is now mandatory: check labels **and**
+`[claim]` titles before starting a slice. #4 DStorage is his under #19; we do not take it.
