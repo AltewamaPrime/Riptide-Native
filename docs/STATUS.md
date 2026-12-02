@@ -52,7 +52,9 @@ Last updated: 2026-12-02.
 | Run 5 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md`; lock file present but not held; under 45-minute rule, not removed; no title launched |
 | Live entry run 5 | `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md`; runner hash recorded; first input method `RegisterDeviceCallback` tolerated; `DStorageGetFactory` fatal; new assert at `+0x1d8e505` |
 | Storage factory HLE object | `src/hle/dstorage.rs`; real COM factory, working `IUnknown` and `SetStagingBufferSize`, named `MISSING-DSTORAGE` failures; ADR 0010 |
-| Live entry run 6 request | `docs/REQUESTS.md`; not launched |
+| Run 6 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`; active `victory-rtcache.exe run ... --execute` holds the lock; no title launched |
+| ADR 0010 storage scoping | `docs/decisions/0010-storage-factory-boot-instrument.md`; OpenFile/CreateQueue makes storage its own milestone; otherwise factory suffices |
+| Live entry run 6 request | `docs/REQUESTS.md`; blocked on an active RT run |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -61,7 +63,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran five times; virtual-memory config, six runtime exports, input object and storage factory implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 6 requested | `2026-12-02-loader-live-5.md`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran five times; virtual-memory config, six runtime exports, input object and storage factory implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 6 blocked by an active RT run, not launched | `2026-12-02-loader-run6-blocked.md`; `docs/REQUESTS.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked

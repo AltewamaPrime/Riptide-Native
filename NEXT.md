@@ -20,16 +20,20 @@ Runner hash for the last run:
 
 ## One next action
 
-**Do not launch a sixth instance on your own.** Run 6 is requested in
-`docs/REQUESTS.md`. If approved, launch it **only** through
-`tools/run-bounded.ps1` with cache `riptide-live-6`; it rebuilds and hashes first,
-refuses a mismatch before the lock and again before launch, records the hash in
-`loader-report.txt`, and releases the lock in `finally`. Then write
+**Run 6 did not launch: the lock is held by an active title run**
+(`victory-rtcache.exe run <title> --console series-x --execute`, PID 1556). It is fresh,
+not stale; do not remove it. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`.
+
+When the lock clears, run the exact canonical command in `docs/REQUESTS.md` with cache
+`riptide-live-6` (or `riptide-live-6b` if the cache exists). It rebuilds and hashes
+first, refuses a mismatch before the lock and again before launch, records the hash, and
+releases the lock in `finally`. Then write
 `docs/evidence/2026-12-02/2026-12-02-loader-live-6.md`: first failure, then parsed, then
 bound.
 
-If refused: do not launch. Do not guess the storage method order; the run names it. Do
-not fabricate file, queue or status-array objects.
+If refused or still blocked: do not launch. Do not guess the storage method order; the
+run names it. Do not fabricate a file, queue, status array or completion.
 
 ## Acceptance
 

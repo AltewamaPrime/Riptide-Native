@@ -634,3 +634,21 @@ boot instrument, not the streaming layer.
 
 Bind-only: **23 HLE / 470 host / 72 title / 22 missing**, 22 traps, all title DLLs 0.
 Tests: `riptide-loader` 41 (6 dstorage), clippy clean. Run 6 requested; not launched.
+
+## 2026-12-02 - Run 6 blocked by an active RT run
+
+The canonical launcher rebuilt and hashed the runner
+(`sha256=5A877AABF9C258AA910C1DECAB5FBEDE0BDEB810EA4957171C646507B306D210`) and stopped
+at `LOCK HELD` before launching. The holder is active:
+`victory-rtcache.exe run <title> --console series-x --execute` (PID 1556, started
+06:18:01, 305 s CPU), lock content `23016 m2c-fallback`. It is fresh and not stale, so
+it was not removed and no title process ran. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`.
+
+**ADR 0010 scoping.** The storage factory is a boot instrument only. If run 6 names
+`OpenFile` or `CreateQueue`, storage stops being an instrument and becomes its own
+DirectStorage/BCPack milestone; if the assert moves without a storage method, the
+factory object alone was enough and storage stays deferred. Neither branch permits a
+fabricated file, queue or completion. Commit `3b6e0d3`.
+
+Tests: `riptide-loader` 41, clippy clean.

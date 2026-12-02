@@ -328,3 +328,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 **What it will teach.** The first `MISSING-DSTORAGE` method and its caller, or a new
 assert address if factory contents are checked beyond the IUnknown and staging size.
 Baseline: `23 HLE / 470 host / 72 title / 22 missing`, 22 traps, 41 loader tests.
+
+**Run 6 attempt 1, 2026-12-02: blocked, not launched.** `tools/run-bounded.ps1`
+rebuilt and hashed the runner (`sha256=5A877AABF9C258AA910C1DECAB5FBEDE0BDEB810EA4957171C646507B306D210`)
+and stopped at `LOCK HELD` before `Start-Process`. The lock is active:
+`victory-rtcache.exe run <title> --console series-x --execute` (PID 1556, started
+06:18:01, 305 s CPU), lock content `23016 m2c-fallback`. It is not stale and was not
+removed. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md`.
+Rerun the canonical command above when the lock clears.
