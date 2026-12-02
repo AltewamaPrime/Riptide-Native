@@ -2234,3 +2234,15 @@ global/Half mapping and per-lane packed-half lowering, and the loader's two name
 run: the 49th/50th/51st rebuild (digests 97db9185/f4e45424/2c60c318), the 52nd/53rd pass;
 53 host PSOs, 0 failed, 0 draws. The title then crashes (breakpad); the next slice is the
 first failure after the PSOs or the draw path.
+
+
+## 2026-12-03 - #77: the post-53-PSO crash is the title's assert on device slot 0x250
+
+The crash is EXCEPTION_BREAKPOINT (0x80000003) at the title's game_scarlett_master.exe+0x1e6c2c5:
+call [device_vtable+0x250] (slot 74) returned E_NOTIMPL and the title's jns falls into its own
+int3. The last recorded HLE is device slot +0x1E8 (61) Device.Unknown E_NOTIMPL at +0x12b981e,
+ignored; the slot-74 record was deduped. Last success: Device.CreateRootSignature S_OK. The
+ignored HRESULTs are Device.CreateQueryHeap and slot-0x1E8 Device.Unknown. #56 is not confirmed:
+no Queue.ExecuteCommandLists call; the gate is the device slot 0x250 resource method (and
+0x1E8), not the submit. Rebuild is content-scoped (3 rebuilt, 2 untouched; the debug probe is
+hash-scoped). The VEH stack was the analysis; no minidump; dump removed, upload refused.

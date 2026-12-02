@@ -1086,3 +1086,61 @@ the breakpad upload is refused and the dump removed, as designed.
 
 Counts: **53 default host PSOs, 0 draws**. The 50th/51st are no longer
 probe-only; the DXC reference remains a path probe, not the delivery.
+
+
+## Crash naming (the 53-PSO default run)
+
+The run after the 53rd PSO ends in the title's assert, not an access violation and
+not a submit call.
+
+1. **Exception**: `EXCEPTION_BREAKPOINT` (`0x80000003`) at the title's `int3`
+   (`BREAKPOINT rip=0x7ff8cba0c2c5 game_scarlett_master.exe+0x1e6c2c5`). The only
+   `EXCEPTION-OTHER` lines are `0x40010006` (DBG_PRINTEXCEPTION_C, Breakpad's
+   debug-string prints), not the crash. No `0xC0000005`, no `0xE06D7363`, no
+   `0xC0000409`, no stack overflow.
+2. **Fault**: `0x7ff8cba0c2c5` = `game_scarlett_master.exe+0x1e6c2c5`, the title's
+   `int3` (BREAKPOINT frame 4). Frames 0-3 are the loader's breakpoint/VEH handler;
+   frames 5-10 are title; frame 11 is system. The VEH stack is the captured stack; no
+   minidump analysis was needed.
+3. **Last HLE slot**: **device vtable `+0x250` (slot 74)** at `0x1e6c2bb`, result
+   `E_NOTIMPL` (`0x80004001`). The title asserts on the negative HRESULT:
+
+   ```text
+   0x1e6c2a0 mov rcx,[rip+0x68eda59]   ; device
+   0x1e6c2a7 mov rdx,[rip+0x53537fa]   ; arg1
+   0x1e6c2ae lea r9,[rip+0x5353a13]    ; arg3
+   0x1e6c2b5 mov r8d,esi               ; arg2 (0x185c0 at the breakpoint)
+   0x1e6c2b8 mov rax,[rcx]
+   0x1e6c2bb call [rax+0x250]          ; device slot 74
+   0x1e6c2c1 test eax,eax
+   0x1e6c2c3 jns 0x1e6c2c6
+   0x1e6c2c5 int3                       ; title assert
+   ```
+
+   The slot is served by `device_missing_unknown`; the SDK header puts the
+   `ID3D12Device8` resource group at this offset (the header repeats the
+   `GetResourceAllocationInfo` declarations, so `0x250` is the hard identity).
+   The last **recorded** HLE slot is device vtable `+0x1E8` (slot 61) at
+   `+0x12b981e`, also `E_NOTIMPL` (`Device.Unknown`, recorded once); the title
+   ignored it. The first-only dedup suppressed the slot-74 record. The BEHAVIOR
+   ring shows `call #15` / `last4 #3` as that slot; `call #14` is the last success.
+4. **Last successful D3D12**: `BEHAVIOR call #14 Device.CreateRootSignature` `S_OK`
+   (the `D3D12-ROOT-SIG object=0x25ef984f860 ... bytes=92`); the last command list
+   close was `S_OK` (585 lists). Ignored HRESULTs: `Device.CreateQueryHeap`
+   `E_NOTIMPL` (call #7) and the slot-`0x1E8` `Device.Unknown` `E_NOTIMPL` (call
+   #15). The slot-`0x250` `E_NOTIMPL` was not ignored: it is the assert.
+5. **#56 check: not confirmed.** The crash slot is a device method, not
+   `Queue.ExecuteCommandLists` (queue slot 10); the title never called the submit
+   slot. Do not wire #56 on this evidence; the gate is the device vtable slot(s).
+6. **Dump policy**: the loader's VEH captured the stack; no minidump analysis. The
+   title's Breakpad wrote the dump, the upload was refused (`NET-REFUSE`), and the
+   cache's `temp` directory is empty (no retained dump).
+
+## Rebuild scope
+
+The production rebuild is content-scoped: `prepare` runs the whole-container
+pre-pass and rebuilds only when the DXIL bitcode contains a lowerable console
+intrinsic. In this run 3 of the 5 new PSOs rebuilt (49th typed load, 50th and 51st
+packed half) and 2 passed untouched (52nd and 53rd); the 48 earlier PSOs never
+parsed. The debug `RIPTIDE_SHADER_PROBE` override is the only hash-scoped gate
+(`RIPTIDE_SHADER_PROBE_HASH`). This is not "rebuild every console shader".
