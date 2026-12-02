@@ -676,3 +676,27 @@ module and RVA. A refused signature is a failure, not a successful run.
 console layout. Its `list.rs:2143-2149,2168-2180` maps single-pass dispatch
 (`0x69`) to `DISPATCH` (`0x2`) without a payload change. The PC `d3d12.h` enum
 keeps `DRAW=0`, `DRAW_INDEXED=1`, `DISPATCH=2`, and `DISPATCH_MESH=10`.
+
+
+## 2026-12-02 - Block the title's breakpad crash upload?
+
+**What.** Decide whether the loader should stop the title's breakpad handler from
+uploading a minidump. Run 87 shows the title POSTing a 21.8 MB dump to
+`https://submit.backtrace.io/paradise/<token>/minidump` and getting HTTP 200 after the
+root-signature throw.
+
+**Why.** The upload is the title's own crash behavior, but it sends host state and game
+memory off the machine on every fatal throw. The loader currently forwards the host
+`WinHttp*` calls unchanged, so the upload succeeds.
+
+**Cost.** One HLE/forwarding change plus one bounded run. Options: (a) return a failure
+for the upload URL while leaving the rest of `WinHttp` alone; (b) block the crash
+reporter's HTTP host entirely; (c) leave it and record it. Blocking may make the title
+retry or wait; it must be measured, not assumed.
+
+**Default if no answer.** Take (c) for the submit slice: record the upload in the run
+evidence and do not change network behavior until the root-signature wall and the submit
+wiring are settled. Re-audit before any run that is not a short bounded probe.
+
+**Recommendation.** (a), as a separate claim after #56: it is narrow, names the URL, and
+keeps ordinary host HTTP working. Do not bundle it with the submit recorder.
