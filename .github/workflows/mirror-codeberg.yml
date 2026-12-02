@@ -1,0 +1,42 @@
+name: Mirror to Codeberg
+
+# GitHub is the primary copy. This pushes every branch and tag to Codeberg so the
+# project survives GitHub being unavailable. It runs on push, not on a schedule,
+# so the mirror is current to the last push rather than up to N hours stale.
+#
+# Needs one repository secret: CODEBERG_TOKEN, a Codeberg access token with
+# write:repository scope (Settings -> Applications -> Generate new token).
+
+on:
+  push:
+    branches: [master]
+    tags: ["*"]
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-codeberg
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push branches and tags to Codeberg
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+        run: |
+          if [ -z "$CODEBERG_TOKEN" ]; then
+            echo "CODEBERG_TOKEN is not set; add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          git remote add codeberg "https://nixito:${CODEBERG_TOKEN}@codeberg.org/nixito/Riptide-Native.git"
+          git push codeberg --all
+          git push codeberg --tags

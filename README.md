@@ -57,6 +57,14 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 4. `docs/ARCHITECTURE.md` - how the parts fit.
 5. `docs/journal.md` - why the current design exists.
 
+## Mirrors
+
+GitHub is the primary copy. Every push to `master` is mirrored to
+[Codeberg](https://codeberg.org/nixito/Riptide-Native) by
+`.github/workflows/mirror-codeberg.yml`, so there is a second copy in a different
+jurisdiction that is current to the last push. Issues are not mirrored by git;
+file them on GitHub.
+
 ## Licence
 
 GPL-3.0-or-later. We reuse GPL-3.0 code from the Riptide/foxhound lineage (loader,
