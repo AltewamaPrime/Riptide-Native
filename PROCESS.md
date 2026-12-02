@@ -25,9 +25,8 @@ pinned in issue #12.
 
 - **At the start of every turn, read the open claims:**
   `gh issue list --state open --json number,title,labels` and inspect every issue whose
-  labels include `claim`. `tools/claims.ps1` prints the same table.
-- **If a file or slice is claimed by someone else, do not start it.** Comment on their
-  claim instead.
+  labels include `claim` **or** whose title starts with `[claim]`. `tools/claims.ps1`
+  prints the same table and adds the missing `claim` label to a title-only claim.
 - **Before a new slice, open a claim issue** titled `[claim] <scope>`, labelled `claim`,
   with Owner, Status, Scope, Files, Acceptance, Stop condition and Related. Put the
   claim number in `NEXT.md`.

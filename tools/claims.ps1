@@ -3,8 +3,11 @@
 #   powershell -File tools/claims.ps1          # table of open claims
 #   powershell -File tools/claims.ps1 -Json    # raw gh JSON
 #
-# A claim's body carries Owner, Status, Scope, Files, Acceptance, Stop condition
-# and Related. The protocol is pinned in issue #12 and documented in PROCESS.md.
+# A claim is either labelled `claim` or titled `[claim] ...`. The tool adds the
+# label when the title has the prefix but the label is missing, so both the
+# label filter and this listing see it. A claim's body carries Owner, Status,
+# Scope, Files, Acceptance, Stop condition and Related. The protocol is pinned
+# in issue #12 and documented in PROCESS.md.
 param(
     [switch]$Json
 )
@@ -22,15 +25,33 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-if ($Json) {
-    $raw
-    exit 0
+function LabelNames($issue) {
+    @($issue.labels | ForEach-Object { $_.name })
+}
+
+function IsClaim($issue) {
+    (LabelNames $issue) -contains 'claim' -or $issue.title -match '^\s*\[claim\]'
 }
 
 $parsed = $raw | ConvertFrom-Json
-$claims = @($parsed | Where-Object {
-    @($_.labels | ForEach-Object { $_.name }) -contains 'claim'
-})
+$claims = @($parsed | Where-Object { IsClaim $_ })
+
+# A title-only claim is still a claim; make the label match the title.
+foreach ($claim in $claims) {
+    if ((LabelNames $claim) -notcontains 'claim') {
+        try {
+            gh issue edit $claim.number --add-label claim | Out-Null
+            Write-Output "added label 'claim' to #$($claim.number)"
+        } catch {
+            Write-Output "could not add label 'claim' to #$($claim.number): $($_.Exception.Message)"
+        }
+    }
+}
+
+if ($Json) {
+    gh issue list --state open --json number,title,labels,body
+    exit $LASTEXITCODE
+}
 
 if ($claims.Count -eq 0) {
     Write-Output 'No open claim issues.'

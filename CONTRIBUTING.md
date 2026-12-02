@@ -35,8 +35,9 @@ document it).
 2. **Check the claims before you pick anything:**
    `powershell -File tools/claims.ps1` (or
    `gh issue list --state open --json number,title,labels` and inspect every issue
-   labelled `claim`). A claimed slice or file belongs to its owner; do not start it.
-   Comment on their claim instead.
+   labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
+   owner; do not start it. Comment on their claim instead. The tool adds the `claim`
+   label when a title has the `[claim]` prefix but the label is missing.
 3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
    testable without the game) or the current milestone's next unchecked task in
    `docs/PLAN.md`.
