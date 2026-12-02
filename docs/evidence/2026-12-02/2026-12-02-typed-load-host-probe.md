@@ -193,3 +193,68 @@ A validator-clean **unchanged** re-emission is rejected by the host. The writer'
 re-emission is therefore sufficient to fail, without the lowering. This is exactly
 what the control was for, and it is why route (b) ? patch the original bytes ? is
 the next step.
+
+
+## Route (b): in-place patch of the original module
+
+`riptide-dxil::patch_typed_load` walks the original bitstream with positions and
+rewrites only the console declaration and two constants. The console typed load
+is a single 4-parameter `ResRet.i32` declaration ? the *same* signature as
+`dx.op.bufferLoad.i32` (opcode 68, handle, index, offset) ? so no function-body
+record changes and no value IDs move.
+
+What changed in the 24,804-byte file:
+
+```text
+value symbol table, value 6:
+  "xbox.TypedLoad.i32" (18 chars) -> "dx.op.bufferLoad.i32" (20 chars)
+  (the block stays 104 words; the +12 bits fit its padding)
+constants (function-local, bit records at 20263..20303):
+  id 74: 138 -> 68    (sign-rotated 0x114 -> 0x88, same VBR width)
+  id 75: 65  -> 0     (0x82 0x01 -> 0x80 0x00, padded VBR keeps 16 bits)
+changed 32-bit words:
+  570..607  (byte 0x08E8..0x097C) the shifted value symbol table
+  633..634  (byte 0x09E4..0x09E8) the two INTEGER constants
+```
+
+```text
+original sha256 FC67AC0E0408D52D7A634A13EC778E429B9223FE58C1EE3FE32A540F3E4F2A6C
+patched  sha256 467E97DB1F5EC0B47EDBF56C3BE5EB0D8A4E173A03212014A29D39148417E0C6
+size 24804 -> 24804
+dxc -dumpbin -> exit 0
+%57 = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %2, i32 %56, i32 0)
+%96 = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %2, i32 %95, i32 0)
+```
+
+Route (b) also gained a unit test for the padded VBR (a shorter value must not
+move the stream).
+
+## Host: still E_FAIL
+
+```text
+SHADER-PROBE lowered=24804 original=38248
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6
+D3D12-PSO compute failed hr=0x80004005 -> E_FAIL
+48 PSO objects created
+```
+
+(The run used the pre-scoping bypass; the patched module has no `xbox.*` name, so
+the normal pre-pass would also pass. The bypass now needs
+`RIPTIDE_SHADER_PROBE_ALLOW_CONSOLE=1`.)
+
+## What this rules out
+
+The host rejects a module that is byte-identical to the console original except
+for the declaration name and two constants. Together with the unchanged
+re-emission control that also fails, this rules out:
+
+- the writer's re-emission as the *only* cause (a near-byte-identical module
+  fails too);
+- the `xbox.TypedLoad.i32` name / opcode 138 / format 65 alone;
+- the two lowering candidates (both validator-clean, both rejected).
+
+The failure is now at the level of the shader/PSO as the host compiles it, not
+the module text we changed. Remaining suspects: the PSO creation context the
+loader passes for this call (root signature/flags/PSO desc), or a console-only
+construct the DXIL validator does not reject but the host's shader compiler
+does. Per the instruction, stop here and record instead of guessing further.

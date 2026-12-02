@@ -165,11 +165,11 @@ result type) the offline DXIL validator, but `CreateComputePipelineState` still 
 E_FAIL (0x80004005) on call #48; 48 PSOs. The debug layer is unavailable here
 (0x887A002D, no elevation; Agility opt-in ignored). The structured lowering (`rawBufferLoad.i32` at `index * 48`) is `dxc -dumpbin`-clean
 but the host still returns E_FAIL on call #48; both reasoned lowerings are rejected.
-The unchanged re-emission control also fails (E_FAIL 0x80004005), so the writer's
-re-emission is sufficient to fail and fallback (b) is mandatory. Next: patch the
-original 3.7 bytes (rename the 4-parameter ResRet.i32 declaration to
-`dx.op.bufferLoad.i32`, set the two call constants to 68/0), validate with dxc, then
-the host. Writer port #91
+The unchanged re-emission control and the route-(b) in-place patch (rename the
+4-parameter ResRet.i32 declaration to `dx.op.bufferLoad.i32`, constants 68/0; 24,804 B
+unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on call #48.
+Stop and decide: full in-place insertion editor (structured call) or investigate the
+PSO context the loader passes for call #48. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

@@ -183,6 +183,12 @@ impl FunctionBody {
         };
         let module_count = module_values.len() as u32;
         let base = value_base + constants.defs.len() as u32;
+        if trace_enabled() {
+            eprintln!(
+                "body module_values={module_count} value_base={value_base} local_constants={} base={base}",
+                constants.defs.len()
+            );
+        }
         let mut body = Self {
             value_base: base,
             constants,

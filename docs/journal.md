@@ -2038,3 +2038,19 @@ calls, two typed-load sites. The host still returns E_FAIL 0x80004005 on call #4
 route (b) - patching the original 3.7 bytes - is mandatory. First patch: rename the
 single 4-parameter ResRet.i32 declaration to dx.op.bufferLoad.i32 (same signature) and
 set the two call constants to 68 and 0, leaving the function body untouched.
+
+
+## 2026-12-02 - #77: route (b) minimal patch is validator-clean but the host still fails
+
+Added riptide-dxil::patch_typed_load: a position-aware walker patches the original 3.7
+bitstream in place. The console typed load is a single 4-parameter ResRet.i32
+declaration with the same signature as dx.op.bufferLoad.i32, so the patch renames value
+6 in the value symbol table (18 -> 20 chars, the block stays 104 words) and changes its
+opcode/offset constants from 138/65 to 68/0 (bit records at 20263..20303, padded VBR).
+The file stays 24,804 bytes; only words 570..607 and 633..634 change; dxc -dumpbin
+passes and the calls read dx.op.bufferLoad.i32(68, handle, index, 0). The host still
+returns E_FAIL 0x80004005 on call #48 with 48 PSOs. With the unchanged re-emission
+control also failing, the writer and the console name/opcode are not the only causes;
+the rejection is at the shader/PSO level. Stop and record; the next step is either the
+full in-place insertion editor or an investigation of the PSO context the loader passes
+for call #48.

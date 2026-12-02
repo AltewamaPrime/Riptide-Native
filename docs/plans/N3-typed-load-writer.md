@@ -195,3 +195,15 @@ ResRet.i32 declaration to dx.op.bufferLoad.i32 (same signature) and set the two 
 constants to opcode 68 and offset 0, leaving every function-body byte untouched. If the
 validator accepts it, the host probe follows; otherwise the structured insertion
 editor is next.
+
+
+### Route (b) minimal patch: validator-clean, host E_FAIL (2026-12-02)
+
+riptide-dxil::patch_typed_load rewrites the original 3.7 bitstream in place: rename the
+single 4-parameter ResRet.i32 declaration to dx.op.bufferLoad.i32 (same signature) and
+set its opcode/offset constants to 68/0. 24,804 bytes stay 24,804; dxc -dumpbin passes;
+the two calls read dx.op.bufferLoad.i32(68, handle, index, 0). The host still returns
+E_FAIL 0x80004005 on call #48. With the unchanged re-emission control also failing, the
+writer and the console name/opcode are not the only causes; the rejection is at the
+shader/PSO level. Stop and decide: full in-place insertion editor (structured call) or
+investigate the PSO context the loader passes for call #48.

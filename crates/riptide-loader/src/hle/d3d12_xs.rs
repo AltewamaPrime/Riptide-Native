@@ -1634,7 +1634,8 @@ extern "system" fn create_compute_pipeline_state_x(
     // The probe is an explicit one-shot override for the known hash, so it may
     // carry the console name (the unchanged re-emission control). The normal
     // path still denies console-only intrinsics.
-    if probed {
+    let allow_console = std::env::var_os("RIPTIDE_SHADER_PROBE_ALLOW_CONSOLE").is_some();
+    if probed && allow_console {
         eprintln!("SHADER-PROBE pre-pass bypassed (control)");
     } else if let Err(console) = crate::hle::shader::pre_pass(cs) {
         eprintln!(
