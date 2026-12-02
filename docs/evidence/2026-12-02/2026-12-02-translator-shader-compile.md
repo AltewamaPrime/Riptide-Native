@@ -88,7 +88,8 @@ root inside the repo (`36-41`). Key and invalidation are as in §1: any change
 to translator sources or the listed switches/host settings changes every key;
 a damaged or older entry is deleted and re-translated
 (`shader_cache.rs:188-207`); failures are not stored (443-446). Root is
-`cache_dir/shaders` (`apps/victory/src/run.rs:207`).
+`cache_dir/shaders` (`apps/victory/src/run.rs:207`; created by
+`shader_cache.rs:26-35`).
 
 **b) Host pipeline library.** A real `ID3D12PipelineLibrary1`, serialized to
 `host-pipelines.bin` and memory-mapped (`pipeline/library.rs:26-48,485`,
@@ -148,11 +149,7 @@ host/driver-bound.
 | MS (mesh) | translated; mesh pipeline stream (`emit/mod.rs:63-75`; `host.rs:949-1013`) |
 | GS | **not** translated from the title; only our rectangle-list GS is synthesized (`rect.rs:1-37`; `host.rs:711-719`) |
 | HS/DS (tessellation) | **not** translated: `HostPipeline::new` refuses every stage except vertex/pixel/mesh/compute (`host.rs:426-435`; `pipeline.rs:12-16`) |
-| AS (amplification) | stage name is recognized in stream parsing (`pipeline.rs:721-731`) but there is no `HwStage::As` and `translate` refuses it (`emit/mod.rs:546-552`) |
-
-Console `Ls/Hs/Es/Gs` records are parsed by `native_programs`
-(`native.rs:84-91`) but `io::raise` has no arms for them
-(`io.rs:199-245`), so parsing them is not support.
+| AS (amplification) | stage name is recognized in stream parsing (`pipeline.rs:721-731`) but there is no `HwStage::As` and `translate` refuses it (`emit/mod.rs:546-552`); console `Ls/Hs/Es/Gs` records parse (`native.rs:84-91`) but `io::raise` has no arms (`io.rs:199-245`) |
 
 ## 6. Reusable vs new for N3
 
@@ -167,10 +164,9 @@ Console `Ls/Hs/Es/Gs` records are parsed by `native_programs`
 - Cache plumbing: `victory-pipeline`'s `Converter` + content-addressed
   `Cache` (`victory-pipeline/src/lib.rs:1-22`, `cache.rs`), and the naming
   hash (`pipeline/library.rs:577-599`).
-- Warm/record schema: `known.rs`'s serialization of shader refs and
-  `GraphicsState` (`known.rs:331+`), as a starting point for pack records.
-- Optional validation: `dxil.dll` validator wrapper
-  (`emit/validator.rs:1-6,164-190`) and host PSO checks (`emit/host.rs:1-2`).
+- Warm/record schema and validation: `known.rs:331+` (shader refs +
+  `GraphicsState`) as a pack-record starting point; `emit/validator.rs:1-6`
+  (dxil.dll) and `emit/host.rs:1-2` as gates.
 
 **Must be new:**
 - `.hsh` pack container, index and versioning: no existing format or reader.
@@ -178,42 +174,37 @@ Console `Ls/Hs/Es/Gs` records are parsed by `native_programs`
   an in-memory `HashMap` (`pipeline.rs:104-124`); `known-shaders.bin` dedups
   only identical containers (`known.rs:110`). No chunk/PSO/root-signature
   dedup exists.
-- Offline root-signature and PSO serialization: root blob is built and thrown
-  away (`host.rs:1020-1058`); PSO descs are local structs (`616,720,855,878,
-  949`) built from runtime state.
-- Portability key: pack must be keyed by translator fingerprint **and** GPU
-  capability set, because emission depends on host facts and env switches
-  (`emit/mod.rs:411-432`).
+- Offline root-signature and PSO serialization: the root blob is built, hashed
+  into the library name and dropped (`host.rs:596,1020-1058`); PSO descs are
+  local structs (`616,720,855,878,949`) built from runtime state.
+- Portability key and rejection policy: pack must be keyed by translator
+  fingerprint **and** GPU capability set (`emit/mod.rs:411-432`), and the
+  D3D12 library blob cannot be shipped across adapters/drivers
+  (`library.rs:8-9,518-537`), so a pack stores DXIL + descs and compiles
+  locally, or stores a per-machine library blob.
 - Per-title coverage probing: the pack builder must get the containers the
   title passes at creation (`docs/architecture.md:24-26`); `victory translate`
   only scans files as a warm-up (`apps/victory/src/translate.rs:396-399`).
-- Pack validation/rejection policy: the D3D12 library blob cannot be shipped
-  across adapters/drivers (`library.rs:8-9,518-537`), so a pack either stores
-  DXIL + descs and compiles locally, or stores a per-machine library blob.
 
 ## 7. Licensing and coupling
 
 - `victory-shader` depends only on `thiserror`, `zlib-rs`, `blake3`; `windows`
   is optional/feature-gated (`crates/victory-shader/Cargo.toml:10-33`).
   Workspace licence is GPL-3.0-or-later, `publish = false`
-  (`Cargo.toml:11-12`); riptide-native ships GPLv3 (`LICENSE`), so code reuse
-  is licence-compatible.
-- It is not a generic DXBC→DXIL compiler. It assumes the console ABI: root
-  parameters arrive in user SGPRs, user data at `b0 space 0`, descriptors
-  through SM 6.6 heaps, root CBV/SRV/UAV at the title's root-parameter
-  indices (`emit/mod.rs:7-62`; `resource.rs:1-13`). Any non-title DXIL input
-  is out of scope.
-- It probes the running host during cache keying
-  (`shader_cache.rs:49`, `emit::host_settings`), and switches are read from
-  process env (`emit/mod.rs:411-432`). Offline emission must pin these per
-  target GPU or the pack is silently wrong.
+  (`Cargo.toml:11-12`); riptide-native ships GPLv3 (`LICENSE`), so reuse is
+  licence-compatible. It is not a generic DXBC→DXIL compiler: root parameters
+  arrive in user SGPRs, user data at `b0 space 0`, descriptors through SM 6.6
+  heaps, root CBV/SRV/UAV at the title's root-parameter indices
+  (`emit/mod.rs:7-62`; `resource.rs:1-13`).
+- It probes the running host during cache keying (`shader_cache.rs:49`,
+  `emit::host_settings`) and reads switches from process env
+  (`emit/mod.rs:411-432`). Offline emission must pin these per target GPU.
 - PSO/library pieces are Windows/D3D12-only (`pipeline/host.rs`,
   `pipeline/library.rs` use `windows`; `shader_cache.rs` is `#[cfg(windows)]`
-  in `victory-gpu`). A pack builder that wants PSOs needs a live D3D12 device
-  on the user's machine.
+  in `victory-gpu`), so a PSO pack needs a live D3D12 device.
 - Fingerprint duplication: `shader_cache.rs:46-122` re-derives what
-  `emit::translation_fingerprint` already defines (`emit/mod.rs:411-432`).
-  N3 should consume one canonical fingerprint, not both.
+  `emit::translation_fingerprint` defines (`emit/mod.rs:411-432`). N3 should
+  consume one canonical fingerprint.
 - Asset policy: translations are derived game data and must stay outside the
   repository, under `cache_dir` (`victory-pipeline/src/lib.rs:1-10`;
   `public-v082/docs/asset-policy.md:3,11-15,37-41`). A `.hsh` pack must be
@@ -237,31 +228,25 @@ Console `Ls/Hs/Es/Gs` records are parsed by `native_programs`
 | Root signature build | `pipeline/host.rs:1015-1058` | yes, but persist the blob | device-dependent static sampler ordering |
 | PSO descs | `pipeline/host.rs:616,720,855,878,949` | logic reusable; serialization new | needs runtime graphics state |
 | Rectangle GS | `emit/rect.rs:1-37` | yes | per-pipeline VS+PS product |
-| DXIL validation | `emit/validator.rs:1-6,164` | yes, pack gate | needs `dxil.dll` on the build machine |
-| Warm/replay | `known.rs:93-253`; `apps/victory/src/warm.rs` | partial | file-scan replay, not creation-time interception |
 
 ## What is UNVERIFIED
 
 - Whether the emitted DXIL is accepted by the D3D12 validator for every class;
-  no validator or GPU run was made here (only source read). `emit/validator.rs`
-  exists but was not executed.
+  no validator or GPU run was made here. `emit/validator.rs` exists but was
+  not executed.
 - Whether `ID3D12PipelineLibrary` serialization is portable between two
-  machines with the same GPU and driver; the docs only state that the host
-  rejects another adapter/driver (`library.rs:8-9`), not that a same-GPU blob
-  loads.
-- The real warm library size for this title (comments cite 1.3-1.5 GB); it
-  was not measured here.
-- Whether all shaders N3 needs are reachable offline. Translation happens at
+  machines with the same GPU and driver; the docs only say the host rejects
+  another adapter/driver (`library.rs:8-9`).
+- The real warm library size (comments cite 1.3-1.5 GB); not measured here.
+- Whether all shaders N3 needs are reachable offline: translation happens at
   pipeline creation from bytes the title passes, "wherever it loaded them
-  from" (`docs/architecture.md:24-26`); a pack builder needs either creation
-  interception or a container census, and neither was measured.
-- Whether GTA VI uses HS/DS/GS/AS pipelines that the translator currently
-  refuses. No census was run.
-- Completeness of the host/switch fingerprint: `shader_cache.rs:46-122` lists
-  switches by hand; a newly added switch that is not listed would let a stale
-  translation be served.
-- The exact PSO subobject set the title uses for mesh and stream pipelines;
-  only the test layout at `pipeline.rs:917-951` was read.
-- Whether an offline pack can be produced without a live D3D12 device: the
-  root signature needs `D3D12SerializeVersionedRootSignature`
-  (`host.rs:1045`), so at least that call needs a Windows D3D12 runtime.
+  from" (`docs/architecture.md:24-26`); a pack builder needs creation
+  interception or a container census, neither measured.
+- Whether GTA VI uses HS/DS/GS/AS pipelines that the translator refuses. No
+  census was run.
+- Completeness of the switch fingerprint: `shader_cache.rs:46-122` lists
+  switches by hand; an unlisted new switch would serve a stale translation.
+- The exact PSO subobject set the title uses for mesh and stream pipelines
+  (only the test layout at `pipeline.rs:917-951` was read), and whether an
+  offline pack can be built without a live D3D12 device: the root signature
+  needs `D3D12SerializeVersionedRootSignature` (`host.rs:1045`).

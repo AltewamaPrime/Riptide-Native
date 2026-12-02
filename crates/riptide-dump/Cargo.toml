@@ -1,0 +1,11 @@
+[package]
+name = "riptide-dump"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Offline reader for a Riptide title-memory arena capture"
+
+[lints]
+workspace = true
