@@ -11,6 +11,7 @@ pub mod dstorage;
 pub mod files;
 pub mod gameinput;
 pub mod kernel;
+pub mod page_pool;
 pub(crate) mod record;
 pub mod resource_watch;
 pub mod shader;

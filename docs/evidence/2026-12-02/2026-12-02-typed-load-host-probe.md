@@ -1144,3 +1144,89 @@ intrinsic. In this run 3 of the 5 new PSOs rebuilt (49th typed load, 50th and 51
 packed half) and 2 passed untouched (52nd and 53rd); the 48 earlier PSOs never
 parsed. The debug `RIPTIDE_SHADER_PROBE` override is the only hash-scoped gate
 (`RIPTIDE_SHADER_PROBE_HASH`). This is not "rebuild every console shader".
+
+
+## `RegisterPagePool` (device slot 74 / `0x250`)
+
+### Translator reference
+
+`public-v082` @ `70fb13b` (`GPL-3.0-or-later`), `crates/victory-gpu/src/resource.rs`;
+the table is `device.rs:540-541` (`f[74] = resource::register_page_pool`,
+`f[75] = resource::unregister_page_pool`):
+
+```rust
+/// Device method 0x250: `(address, page count, handle out)`.
+pub(crate) extern "system" fn register_page_pool(
+    _: This,
+    address: u64,
+    pages: u32,
+    out: *mut usize,
+) -> HRESULT {
+    if out.is_null() || pages == 0 || !address.is_multiple_of(KIB_64) {
+        return E_INVALIDARG;
+    }
+    tracing::debug!(address = format_args!("{address:#x}"), pages, "page pool");
+    let mut pools = page_pools();
+    pools.push(Some((address, pages)));
+    // SAFETY: checked non-null; the title passes room for a handle.
+    unsafe { out.write(pools.len()) };
+    S_OK
+}
+```
+
+The translator's `create_at_address` (slot `0x428`) takes any non-zero address and
+**never consults `PAGE_POOLS`**; the pool is a handle/bookkeeping record, not a
+placement contract. The contributor's contract note is #295 (open); this implementation
+does not block on it.
+
+### Our contract
+
+Call: `(this, address, pages, out)`; the disassembly at `+0x1e6c2bb` puts the base in
+`rdx`, `0x185c0` pages in `r8d`, and the handle pointer in `r9`.
+
+**Followed:** the signature, the non-null `out`, `pages != 0`, the 64 KiB alignment, the
+1-based handle, the `Vec<Option<...>>` table and the `unregister` pairing.
+
+**Different:**
+- The whole range must lie in a modeled GPU VA (`xmem::modeled_range`: 32, 40 or
+  41..47 bits); an out-of-model pool returns `E_INVALIDARG`, not a blanket `S_OK`.
+- The record is `PagePool { base, pages, bytes, alignment, bits }`; the call has no
+  `kind`, so the recorded kind is the modeled width (40 here) and the 64 KiB page.
+- The placed-resource path (`create_placed_resource_x`, slot 133) requires a 40-bit
+  address to be inside a registered pool and logs the pool; the early 32-bit
+  write-heavy resource is unaffected. The translator's `create_at_address` does not do
+  this, so its success is not a placement contract; ours is.
+- A pool outside the model fails at registration, not at the title's later assert.
+
+### Implementation
+
+`hle/page_pool.rs` (table, `register`/`unregister`/`get`/`containing`, tests),
+`xmem::modeled_range`, the device table slots 74/75, and the 40-bit placed-resource
+check. The pool tests are 3; the loader suite is 168.
+
+### Run
+
+```text
+D3D12-PAGE-POOL register handle=1 base=0xe1c800000 pages=99776
+  bytes=6538919936 end=0xfa2400000 alignment=0x10000 bits=40
+```
+
+The pool is 6.09 GiB at 60.4 GB, 64 KiB aligned, wholly inside the 40-bit model. The
+title passes it. Then:
+
+```text
+BEHAVIOR call #14 Device.CreateConstantBufferView hr=0x0
+BEHAVIOR call #15 Device.CreateRootSignature hr=0xffffffff887a0005
+BREAKPOINT rip=0x7ff8cc014606 game_scarlett_master.exe+0x2474606
+```
+
+The next assert is **not** the ignored slot 61. It is the title's error helper `int3` at
+`+0x2474606` after `Device.CreateRootSignature` (slot 16) returned `0x887A0005`
+(`DXGI_ERROR_DEVICE_REMOVED`). The last success is
+`Device.CreateConstantBufferView` (`call #14`). The ignored `Device.Unknown` slot 61
+(`call #13`) and `Device.CreateQueryHeap` (`call #5`, `E_NOTIMPL`) are before it and
+not the gate. The root-signature host call needs the device-removed reason next.
+
+Counts in this run: 53 PSOs, 585 lists, 0 draws, 0 dispatches, 0 copies. The title's
+Breakpad wrote `T:\8f23350d-...dmp`, the upload was refused (`NET-REFUSE`), and the
+cache `temp` is empty: no dump retained, no upload.

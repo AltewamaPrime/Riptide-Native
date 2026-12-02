@@ -2246,3 +2246,16 @@ ignored HRESULTs are Device.CreateQueryHeap and slot-0x1E8 Device.Unknown. #56 i
 no Queue.ExecuteCommandLists call; the gate is the device slot 0x250 resource method (and
 0x1E8), not the submit. Rebuild is content-scoped (3 rebuilt, 2 untouched; the debug probe is
 hash-scoped). The VEH stack was the analysis; no minidump; dump removed, upload refused.
+
+
+## 2026-12-03 - #77: RegisterPagePool implemented; the next assert is the root sig
+
+The translator (public-v082 70fb13b, GPL-3.0-or-later) validates only out/pages/64 KiB
+alignment, records (address, pages) and writes a 1-based handle; its create_at_address never
+consults the pools. Our hle/page_pool.rs records base/pages/bytes/alignment/bits, requires the
+range in xmem::modeled_range (32/40/41..47), and create_placed_resource_x requires a 40-bit
+address inside a registered pool. Run: handle=1 base=0xe1c800000 pages=99776 bytes=6538919936
+end=0xfa2400000 alignment=0x10000 bits=40; the title passes it. Next assert: the title's error
+helper int3 at +0x2474606 after Device.CreateRootSignature (slot 16) returned 0x887A0005
+(DXGI_ERROR_DEVICE_REMOVED); last success Device.CreateConstantBufferView; the ignored slot 61
+is not the gate. 53 PSOs, 585 lists, 0 draws; no dump retained, upload refused.

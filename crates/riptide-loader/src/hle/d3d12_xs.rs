@@ -2656,6 +2656,58 @@ extern "system" fn device_missing_unknown(
     E_NOTIMPL as u32 as u64
 }
 
+/// Console `RegisterPagePool` (device method `0x250`): `(address, pages, out)`.
+/// The translator records `(address, pages)` after a 64 KiB alignment check and
+/// never consults the table. This port also requires the whole range in a
+/// modeled VA; the placement path uses the table for 40-bit addresses.
+extern "system" fn register_page_pool(
+    _this: *mut DeviceObject,
+    address: u64,
+    pages: u32,
+    out: *mut usize,
+) -> i32 {
+    if out.is_null() {
+        eprintln!(
+            "D3D12-PAGE-POOL reject address={address:#x} pages={pages} out=null -> E_INVALIDARG"
+        );
+        return E_INVALIDARG;
+    }
+    match crate::hle::page_pool::register(address, pages) {
+        Ok(handle) => {
+            let pool = crate::hle::page_pool::get(handle).expect("just-registered pool");
+            // SAFETY: checked non-null; the title passes room for a handle.
+            unsafe { *out = handle };
+            eprintln!(
+                "D3D12-PAGE-POOL register handle={handle} base={:#x} pages={} bytes={} end={:#x} alignment={:#x} bits={}",
+                pool.base,
+                pool.pages,
+                pool.bytes,
+                pool.end(),
+                pool.alignment,
+                pool.bits
+            );
+            S_OK
+        }
+        Err(error) => {
+            eprintln!(
+                "D3D12-PAGE-POOL reject address={address:#x} pages={pages}: {error} -> E_INVALIDARG"
+            );
+            E_INVALIDARG
+        }
+    }
+}
+
+/// Console `UnregisterPagePool` (device method `0x258`).
+extern "system" fn unregister_page_pool(_this: *mut DeviceObject, handle: usize) -> i32 {
+    if crate::hle::page_pool::unregister(handle) {
+        eprintln!("D3D12-PAGE-POOL unregister handle={handle}");
+        S_OK
+    } else {
+        eprintln!("D3D12-PAGE-POOL unregister handle={handle}: unknown -> E_INVALIDARG");
+        E_INVALIDARG
+    }
+}
+
 /// The console `GetCustomHeapProperties` result: 20 bytes, returned through
 /// the hidden first argument as the title's caller expects.
 #[repr(C)]
@@ -6006,6 +6058,24 @@ extern "system" fn create_placed_resource_x(
     if address == 0 {
         return refuse_placement(address, &requested, "title address is zero");
     }
+    // A 40-bit placed address is in the console's page-pool space. The early
+    // 32-bit resource (the write-heavy span) is unaffected. After the title
+    // registers a page pool, a 40-bit placement outside every pool is a broken
+    // pool, not a resource to fake.
+    if address >= (1u64 << 32) {
+        match crate::hle::page_pool::containing(address) {
+            Some((handle, pool)) => eprintln!(
+                "D3D12-PAGE-POOL resource va={address:#x} pool={handle} base={:#x} bytes={}",
+                pool.base, pool.bytes
+            ),
+            None => {
+                eprintln!(
+                    "D3D12-PAGE-POOL resource va={address:#x} outside every registered pool -> E_INVALIDARG"
+                );
+                return E_INVALIDARG;
+            }
+        }
+    }
     if class == ResourceClass::WriteHeavy {
         return create_gpu_local_resource(this, address, &requested, layout, clear, out);
     }
@@ -6506,6 +6576,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[70] = create_placed_srv as *const () as usize;
         table[71] = create_placed_uav as *const () as usize;
         table[73] = create_command_list_x as *const () as usize;
+        table[74] = register_page_pool as *const () as usize;
+        table[75] = unregister_page_pool as *const () as usize;
         table[78] = set_frame_interval as *const () as usize;
         table[79] = schedule_frame_event as *const () as usize;
         table[80] = wait_frame_event as *const () as usize;

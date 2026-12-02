@@ -185,10 +185,15 @@ The post-53-PSO crash is named: EXCEPTION_BREAKPOINT (0x80000003) at the title's
 game_scarlett_master.exe+0x1e6c2c5; call [device_vtable+0x250] (slot 74) returned E_NOTIMPL and
 the title's jns falls into its own int3. The last recorded HLE is device slot +0x1E8 (61)
 Device.Unknown E_NOTIMPL (ignored); last success is Device.CreateRootSignature S_OK. #56 is NOT
-confirmed (no Queue.ExecuteCommandLists call). Next: the device slot 0x250 resource method (and
-0x1E8), not the submit. Rebuild is content-scoped (3/2); the debug probe is hash-scoped.
-Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow list stay
-unchanged.
+confirmed (no Queue.ExecuteCommandLists call). `RegisterPagePool` (slot 0x250) is implemented
+per the translator (public-v082 70fb13b, GPL-3.0) plus the modeled-VA range check and a 40-bit
+placement link; run: handle=1 base=0xe1c800000 pages=99776 bytes=6538919936 bits=40, and the
+title passes it. **Next assert:** the title's error helper int3 at +0x2474606 after
+Device.CreateRootSignature (slot 16) returned 0x887A0005 (DXGI_ERROR_DEVICE_REMOVED); last
+success Device.CreateConstantBufferView; the ignored slot 61 is not the gate. Next: the
+root-sig device-removed reason. Rebuild is content-scoped (3/2); the debug probe is
+hash-scoped. Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow
+list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

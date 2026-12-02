@@ -334,6 +334,20 @@ fn address_range(flags: u64) -> (usize, usize) {
     (1 << 32, (1 << bits) - 1)
 }
 
+/// The smallest modeled VA width (32/40/41..47 bits) that wholly contains
+/// `[start, end)`. `RegisterPagePool` uses it so a pool outside the spaces the
+/// loader models fails at registration, not at the title's later assert.
+pub(crate) fn modeled_range(start: u64, end: u64) -> Option<u16> {
+    let mut ranges = vec![(0u64, 1u64 << 32, 32u16), (1u64 << 32, 1u64 << 40, 40u16)];
+    for bits in 41u16..=47 {
+        ranges.push((1u64 << 32, 1u64 << bits, bits));
+    }
+    ranges
+        .into_iter()
+        .find(|&(low, high, _)| start >= low && end <= high)
+        .map(|(_, _, bits)| bits)
+}
+
 fn trace_xmem() -> bool {
     std::env::var_os("RIPTIDE_XMEM_TRACE").is_some_and(|value| value == "1")
 }
