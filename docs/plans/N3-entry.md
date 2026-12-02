@@ -1,7 +1,7 @@
 # N3 entry: the first real device and queue
 
-- Status: entry design, 2026-12-02; fence and console queue slice implemented, run 14
-  next
+- Status: entry design, 2026-12-02; fence, console queue and allocator slices
+  implemented, run 15 next requirement
 - Trigger: live run 12 (`docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`)
 - Predecessor: ADR 0012 boot device; decision ADR 0013
 
@@ -128,6 +128,45 @@ Next requirement, in this order:
    is named.
 
 No run 15 is requested until the allocator slice exists.
+
+## Implemented: `CreateCommandAllocator`
+
+Slot 9 creates a real host `ID3D12CommandAllocator` from the console list kind. The
+wrapper keeps the console header, the console kind at `+0x10`, the host type next to it,
+and the host pointer. `Reset` (slot 8) forwards to the host; the console's extra
+allocation-callback method (slot 9) fails by name. The mapping is logged once:
+
+```text
+D3D12-ALLOCATOR map console kind=0 (DIRECT) -> host type=0 (DIRECT)
+```
+
+**Queue-kind pairing.** Host allocators are bound to a list type at creation, so the
+mapping is per kind, not just a pass-through. When command lists land,
+`CreateCommandListX`/`Reset` must compare the list kind with the allocator's kind
+(console and host) before calling the host, and fail loudly with both kinds if they
+differ. A COMPUTE list reset against a DIRECT allocator is a pairing error, not a host
+`E_INVALIDARG` to be mistaken for a title bug.
+
+## Run 15 result: the next requirement is `CreateCommandListX`
+
+Run 15 (`docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`) accepted the real
+DIRECT allocator and immediately asked for its list:
+
+```text
+call [rax+0x248]   ; return +0x2478b77 -> CreateCommandListX (slot 73)
+                  ; desc={kind=0 DIRECT, flags=2, nodes=1, barrier_batch=0}
+                  ; allocator = the DIRECT allocator just created, pipeline = null
+MISSING-D3D12 Device.CreateCommandListX ... -> E_NOTIMPL
+```
+
+The allocator kind and list kind agree (both DIRECT), so the pairing check the next
+slice adds will pass here. The next requirement is **`CreateCommandListX` (slot 73)**:
+create the real host graphics command list from the console description, the allocator
+and the null pipeline, keep the console description, and add `Reset`/`Close` with the
+kind-pairing check. The first object that holds actual GPU memory is still later (a
+resource or swapchain), and the N3 resource policy is written before wrapping it.
+
+No run 16 is requested until the command-list slice exists.
 
 ## Design inputs
 

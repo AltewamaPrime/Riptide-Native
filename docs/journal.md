@@ -939,3 +939,27 @@ backs command lists but is not itself a GPU-memory resource. The first object th
 holds actual GPU memory will be a resource or swapchain, named when asked.
 
 Tests: 56, clippy clean. No run 15 requested until `CreateCommandAllocator` exists.
+
+## 2026-12-02 - Run 15: real allocator; the port is a D3D12 implementation
+
+**Allocator.** `CreateCommandAllocator` (slot 9) now creates a real host
+`ID3D12CommandAllocator` from the console list kind and keeps the console kind at
+`+0x10` with the host type next to it. `Reset` forwards to the host; the console's extra
+allocation-callback method fails by name. The mapping is logged once
+(`D3D12-ALLOCATOR map console kind=0 (DIRECT) -> host type=0 (DIRECT)`). Host
+allocators are per list type; the next slice must compare a list's kind with its
+allocator's kind before calling the host and fail loudly with both kinds if they differ.
+
+**Run 15.** The DIRECT allocator was accepted. The title then called
+`CreateCommandListX` (slot 73, `[rax+0x248]`, caller `+0x2478b77`) with the console
+description `{kind=0 DIRECT, flags=2, nodes=1, barrier_batch=0}`, the same allocator,
+a null pipeline and an out pointer; it asserted at `+0x2478b7b`. That is the next
+requirement; no command list or GPU-memory resource exists yet.
+
+**What 'native' means now.** The title issues its own D3D12 calls and we answer with
+real host objects. `docs/ARCHITECTURE.md` now says it plainly: from N3 the port is a
+D3D12 implementation with a real memory model and AOT shaders, not a translator
+rewriting another API. The difference from the translator is memory placement and shader
+compilation, not the API surface. The command IR remains the frame/replay record.
+
+Tests: 58, clippy clean. No run 16 requested until `CreateCommandListX` exists.

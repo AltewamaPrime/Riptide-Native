@@ -119,6 +119,12 @@ const IID_ID3D12_FENCE: Guid = Guid {
     data3: 0x4b91,
     data4: [0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76],
 };
+const IID_ID3D12_COMMAND_ALLOCATOR: Guid = Guid {
+    data1: 0x6102_dee4,
+    data2: 0xaf59,
+    data3: 0x4b09,
+    data4: [0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24],
+};
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
@@ -296,8 +302,8 @@ macro_rules! missing_device {
     };
 }
 
-missing_device!(create_command_allocator, "Device.CreateCommandAllocator");
 missing_device!(create_command_list, "Device.CreateCommandList");
+missing_device!(create_command_list_x, "Device.CreateCommandListX");
 missing_device!(check_feature_support, "Device.CheckFeatureSupport");
 missing_device!(create_descriptor_heap, "Device.CreateDescriptorHeap");
 missing_device!(create_root_signature, "Device.CreateRootSignature");
@@ -904,6 +910,231 @@ extern "system" fn create_fence(
     S_OK
 }
 
+// ---- the console command allocator ----------------------------------------
+
+/// The console allocator object: table, bits, references, then the console list
+/// kind at `+0x10` (the title reads it there) and the host type next to it.
+#[repr(C)]
+struct AllocatorObject {
+    vtable: *const usize,
+    bits: u32,
+    refs: AtomicU32,
+    kind: u32,
+    host_kind: u32,
+    host: *mut c_void,
+    device: *mut DeviceObject,
+}
+
+const _: () = assert!(std::mem::offset_of!(AllocatorObject, kind) == 0x10);
+const _: () = assert!(std::mem::offset_of!(AllocatorObject, host_kind) == 0x14);
+
+struct AllocatorVTable([usize; 24]);
+// SAFETY: function addresses only.
+unsafe impl Sync for AllocatorVTable {}
+
+static ALLOCATOR_VTABLE: OnceLock<AllocatorVTable> = OnceLock::new();
+static ALLOCATOR_MAPPINGS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+
+type HostCreateCommandAllocator =
+    unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
+type HostAllocatorReset = unsafe extern "system" fn(*mut c_void) -> i32;
+
+fn log_allocator_mapping(kind: u32, host: u32) {
+    let first = ALLOCATOR_MAPPINGS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(kind);
+    if !first {
+        return;
+    }
+    eprintln!(
+        "D3D12-ALLOCATOR map console kind={kind} ({}) -> host type={host} ({})",
+        queue_kind_name(kind),
+        queue_kind_name(host)
+    );
+}
+
+extern "system" fn allocator_query(
+    _this: *mut AllocatorObject,
+    iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if !iid.is_null() {
+        note_missing("Allocator.QueryInterface");
+    }
+    E_NOINTERFACE
+}
+
+extern "system" fn allocator_add_ref(this: *mut AllocatorObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
+}
+
+extern "system" fn allocator_release(this: *mut AllocatorObject) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: checked non-null; the object lives for the call.
+    let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    let left = previous - 1;
+    if left == 0 {
+        // SAFETY: the last reference releases the host allocator and the wrapper.
+        let host = unsafe { (*this).host };
+        if !host.is_null() {
+            unsafe { host_release(host) };
+        }
+        unsafe { drop(Box::from_raw(this)) };
+    }
+    left
+}
+
+extern "system" fn allocator_parent_device(this: *mut AllocatorObject) -> *mut c_void {
+    if this.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return std::ptr::null_mut();
+    }
+    device_add_ref(device);
+    device as *mut c_void
+}
+
+extern "system" fn allocator_reset(this: *mut AllocatorObject) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Allocator.Reset");
+        return E_NOTIMPL;
+    }
+    let reset = unsafe { host_method::<HostAllocatorReset>(host, 8) };
+    // SAFETY: a host allocator and no arguments.
+    let hr = unsafe { reset(host) };
+    if hr < 0 {
+        // SAFETY: checked non-null.
+        let kind = unsafe { (*this).kind };
+        eprintln!("D3D12-ALLOCATOR reset failed kind={kind} hr={hr:#x}");
+    }
+    hr
+}
+
+/// The console's extra allocation-callback method is not a host D3D12 method.
+/// Name it rather than inventing a callback.
+extern "system" fn allocator_allocation_callback(
+    _this: *mut AllocatorObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    note_missing("Allocator.AllocationCallback");
+    E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn allocator_missing_unknown(
+    _this: *mut AllocatorObject,
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    note_missing("Allocator.Unknown");
+    E_NOTIMPL as u32 as u64
+}
+
+fn allocator_vtable() -> &'static AllocatorVTable {
+    ALLOCATOR_VTABLE.get_or_init(|| {
+        let mut table = [allocator_missing_unknown as *const () as usize; 24];
+        table[0] = allocator_query as *const () as usize;
+        table[1] = allocator_add_ref as *const () as usize;
+        table[2] = allocator_release as *const () as usize;
+        table[7] = allocator_parent_device as *const () as usize;
+        table[8] = allocator_reset as *const () as usize;
+        table[9] = allocator_allocation_callback as *const () as usize;
+        AllocatorVTable(table)
+    })
+}
+
+extern "system" fn create_command_allocator(
+    this: *mut DeviceObject,
+    kind: u32,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    let Some(host_type) = host_queue_type(kind) else {
+        eprintln!("D3D12-ALLOCATOR unsupported console kind={kind} source=CreateCommandAllocator");
+        return E_INVALIDARG;
+    };
+    log_allocator_mapping(kind, host_type);
+    eprintln!(
+        "D3D12-ALLOCATOR request kind={kind} ({}) source=CreateCommandAllocator",
+        queue_kind_name(kind)
+    );
+    if device.host.is_null() {
+        note_missing("Device.CreateCommandAllocator");
+        return E_NOTIMPL;
+    }
+    let create = unsafe { host_method::<HostCreateCommandAllocator>(device.host, 9) };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device and its own allocator interface.
+    let hr = unsafe {
+        create(
+            device.host,
+            host_type,
+            &IID_ID3D12_COMMAND_ALLOCATOR,
+            &mut host,
+        )
+    };
+    if hr < 0 || host.is_null() {
+        eprintln!(
+            "D3D12-ALLOCATOR host create failed kind={kind} hr={:#x}",
+            hr as u32
+        );
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let allocator = Box::new(AllocatorObject {
+        vtable: allocator_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        kind,
+        host_kind: host_type,
+        host,
+        device: this,
+    });
+    let pointer = Box::into_raw(allocator);
+    // SAFETY: checked non-null.
+    unsafe { out.write(pointer as *mut c_void) };
+    eprintln!(
+        "D3D12-ALLOCATOR created host={host:p} kind={kind} ({}) host_type={host_type} ({})",
+        queue_kind_name(kind),
+        queue_kind_name(host_type)
+    );
+    S_OK
+}
+
 /// The shared queue construction: both device entry points produce the same
 /// console-headed object around a real host queue. The host gets the mapped
 /// `D3D12_COMMAND_QUEUE_DESC`; the console IID is not forwarded.
@@ -1073,6 +1304,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[36] = create_fence as *const () as usize;
         table[39] = create_query_heap as *const () as usize;
         table[48] = create_command_queue_x as *const () as usize;
+        table[73] = create_command_list_x as *const () as usize;
         DeviceVTable(table)
     })
 }
@@ -1218,6 +1450,8 @@ mod tests {
         assert_eq!(std::mem::offset_of!(QueueObject, desc), 0x18);
         assert_eq!(std::mem::offset_of!(FenceObject, value), 0x10);
         assert_eq!(std::mem::offset_of!(FenceObject, flags), 0x18);
+        assert_eq!(std::mem::offset_of!(AllocatorObject, kind), 0x10);
+        assert_eq!(std::mem::offset_of!(AllocatorObject, host_kind), 0x14);
         assert_eq!(std::mem::size_of::<CustomHeapProperties>(), 20);
         assert_eq!(std::mem::size_of::<CommandQueueDesc>(), 16);
         assert_eq!(std::mem::size_of::<CommandQueueDescX>(), 16);
@@ -1317,6 +1551,25 @@ mod tests {
             E_NOTIMPL
         );
         assert!(fence.is_null());
+    }
+
+    #[test]
+    fn the_instrument_allocator_creation_fails_by_name() {
+        let mut allocator: *mut c_void = std::ptr::null_mut();
+        let instrument = std::ptr::from_ref(device()).cast_mut();
+        assert_eq!(
+            create_command_allocator(instrument, 0, std::ptr::null(), &mut allocator),
+            E_NOTIMPL
+        );
+        assert!(allocator.is_null());
+    }
+
+    #[test]
+    fn allocators_use_the_same_kind_table_as_queues() {
+        for kind in 0..=3 {
+            assert_eq!(host_queue_type(kind), Some(kind));
+        }
+        assert_eq!(host_queue_type(u32::MAX), None);
     }
 
     #[test]

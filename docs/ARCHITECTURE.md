@@ -9,18 +9,22 @@ decision, not a measurement. Measurements live in `docs/evidence/`.
 ## The shape in ten lines
 
 1. The title's original x86-64 code runs natively in our process (N0).
-2. An in-process runtime implements the Xbox platform surface it calls.
-3. The graphics calls become a typed command IR, recorded once, not re-translated per
-   frame.
-4. Title memory is a 40-bit address space of 64 KiB pages that we allocate and map
+2. An in-process runtime implements the Xbox platform surface it calls, and the Xbox
+   D3D12 calls become real host D3D12 objects behind a switch.
+3. The difference from the translator is memory placement and shader compilation, not
+   the API surface: from N3 the port is a D3D12 implementation with a real memory model
+   and AOT shaders, not a translator rewriting another API.
+4. The graphics calls also become a typed command IR, recorded once, not re-translated
+   per frame.
+5. Title memory is a 40-bit address space of 64 KiB pages that we allocate and map
    (N1).
-5. The ring heap the title submits through is placed by us at the addresses and
+6. The ring heap the title submits through is placed by us at the addresses and
    lifetimes it expects (N2).
-6. Shaders and pipeline state are compiled offline into a content-addressed pack (N3).
-7. The renderer executes the IR on host D3D12 with those PSOs and our descriptors (N4).
-8. Offline mode replays a captured frame to an image with zero errors (N4).
-9. Live mode presents the running title through our swapchain (N5).
-10. N6 is tuning, memory caps, visual fixes and a settings UI.
+7. Shaders and pipeline state are compiled offline into a content-addressed pack (N3).
+8. The renderer executes the IR on host D3D12 with those PSOs and our descriptors (N4).
+9. Offline mode replays a captured frame to an image with zero errors (N4).
+10. Live mode presents the running title through our swapchain (N5).
+11. N6 is tuning, memory caps, visual fixes and a settings UI.
 
 ## Process and trust boundary
 
@@ -56,7 +60,7 @@ against, plus a renderer behind it.
 | component | owns | does not own |
 |---|---|---|
 | `riptide-loader` | mapping the title image and sibling DLLs, import binding, TLS, entry, crash reports | graphics, title memory policy |
-| `riptide-runtime` | the Xbox platform API surface; translating a title call into a typed command or a platform answer | the command IR's execution, host D3D12 objects |
+| `riptide-runtime` | the Xbox platform API surface; answering a title call with a real host D3D12 object or a platform answer, and recording frame commands in the IR | the command IR's execution, renderer resource policy |
 | `riptide-cmd` | the typed command IR; the only place that knows both guest handles and host handles | allocation policy, shader compilation |
 | `riptide-mem` | the 40-bit title address space, page directory, continuing allocator, arena backing, ring heap placement | D3D12 resources, descriptors |
 | `riptide-dump` | reading an offline capture (`pages.txt`, `arena-*.bin`) | live allocation |
@@ -79,6 +83,13 @@ Rules:
   gives it; nothing it reads is copied into the tree.
 
 ## The command IR
+
+**The port is a D3D12 implementation, not a translator.** Runs 13-14 showed the title
+issuing its own device, queue, fence and allocator calls; the runtime answers with real
+host D3D12 objects. What separates us from the translator is no longer the API surface
+(both are D3D12) but the memory model (placed 40-bit pages in `riptide-mem`) and the
+shader path (the AOT pack from `riptide-shader`). The command IR remains the frame and
+replay record, not the definition of the API.
 
 The translator's evidence is that the title issues D3D12 calls and the layer records
 them (`foxhound-polish/crates/victory-gpu/src/replay/record.rs:2036-2042` records

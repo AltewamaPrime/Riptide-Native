@@ -16,27 +16,31 @@ end of every work session.
 Run 14 (`docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`) added the fence and
 console-queue slice: five shared host fences (`flags=0x1`) and four real host COMPUTE
 queues from `CreateCommandQueueX` (console engines 1, 2, 3 and engine 0/queue 1). The
-queue mapping is logged once per distinct console key. The title then named
-`CreateCommandAllocator` (slot 9, type DIRECT) from `+0x2478b30`; the assert is
-`+0x2478b34`.
+queue mapping is logged once per distinct console key.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 56.
+Run 15 (`docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`) added the real DIRECT
+host allocator; the title then named `CreateCommandListX` (slot 73) with the same
+allocator and the console description `{kind=0 DIRECT, flags=2, nodes=1,
+barrier_batch=0}`; the assert is `+0x2478b7b`.
+
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 58.
 
 ## One next action
 
-**Implement `CreateCommandAllocator` (slot 9), then request run 15.** Per
+**Implement `CreateCommandListX` (slot 73), then request run 16.** Per
 `docs/plans/N3-entry.md`:
 
-1. `CreateCommandAllocator`: a real host `ID3D12CommandAllocator` from the console list
-   type (`DIRECT` here) behind a console-headed object with real `IUnknown`, `Reset`
-   and the list type kept alongside.
-2. The next command/resource method the title names after it (likely
-   `CreateCommandList`, slot 12).
+1. Create a real host graphics command list from the console description, the DIRECT
+   allocator and the null pipeline; keep the console description on the wrapper.
+2. `Reset`/`Close` forward to the host; before either, compare the list kind with the
+   allocator's kind and fail loudly with both kinds if they differ. A COMPUTE list
+   against a DIRECT allocator is a pairing error, not a host `E_INVALIDARG`.
+3. The next command/resource method the title names after it.
 
-An allocator backs command lists but is not itself a GPU-memory resource. No resource,
-heap, descriptor or swapchain until the title names one. Do not launch run 15 until the
-allocator slice is testable; then request it with cache `riptide-live-15`
-(and `-RealDevice`).
+A command list is not itself GPU memory. The first resource that is (texture, buffer,
+swapchain) gets the N3 resource policy written before it is wrapped. Do not launch run
+16 until the command-list slice is testable; then request it with cache
+`riptide-live-16` (and `-RealDevice`).
 
 ## Acceptance
 
@@ -50,9 +54,9 @@ allocator slice is testable; then request it with cache `riptide-live-15`
 
 | result | number | evidence |
 |---|---|---|
+| Live run 15 + allocator | real DIRECT host allocator; next `CreateCommandListX` (slot 73, DIRECT desc, same allocator); assert `+0x2478b7b` | `docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`; `docs/plans/N3-entry.md` |
 | Live run 14 + fences/queues | five shared host fences; four real host COMPUTE queues; next `CreateCommandAllocator` (slot 9, DIRECT); assert `+0x2478b34` | `docs/evidence/2026-12-02/2026-12-02-loader-live-14.md`; `docs/plans/N3-entry.md` |
 | Live run 13 + real device/queue | real host device; heap kinds 1/2/3 answered; direct queue accepted; assert moved to `+0x2478826` | `docs/evidence/2026-12-02/2026-12-02-loader-live-13.md`; ADR 0013 |
-| Live run 12 + N3 entry | device created; `GetCustomHeapProperties` then `CreateCommandQueue` named; same assert; N3 entry written | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; `docs/plans/N3-entry.md` |
 
 ## Rules for this session
 
