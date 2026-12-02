@@ -22,5 +22,22 @@ crates/riptide-loader
   Changes: crate renamed riptide-loader; only prepare() is ported so far;
   the Windows-only TLS-slot test that needs load() is not included yet.
 
+crates/riptide-loader/src/hle/xmem.rs
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/xmem.rs
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: the 13-export ABI is rewritten over riptide-mem's AddressSpace;
+  the 3 GiB page cache, lazy/soft views and write-watch shortcuts are not
+  ported; statistics are provisional.
+
+crates/riptide-loader/src/boot.rs (HOST_ALIASES)
+  Source: same checkout
+  Upstream: crates/victory-hle/src/modules/d3d12x.rs (behavioural reference)
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: D3D12SerializeVersionedRootSignature is a checked host alias to
+  the PC d3d12.dll export, not a port; device creation stays ours.
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

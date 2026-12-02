@@ -453,3 +453,35 @@ provenance), whether `accept` is called and by whom, and whether TLS/entry work.
 refused, the fallback is offline `xmem` implementation, not a launch.
 
 No title launch.
+
+## 2026-12-02 - xmem HLE over riptide-mem; 38 -> 25 missing, none stubbed
+
+**xmem.** `crates/riptide-loader/src/hle/xmem.rs` now binds 13 exports over
+`riptide_mem::AddressSpace`: reservation, commit, physical allocation, mapping,
+refcount and release are the model's, while Windows supplies the bytes (placeholder, a
+pagefile-backed section, `MapViewOfFile3`). Every export has a `SignatureClaim` in
+`src/bind.rs`. `set_main_base` is wired so `XMemAlloc` can reach the title's own
+`__XMemAllocationHooks__`.
+
+**Serializer alias.** `d3d12_xs.dll!D3D12SerializeVersionedRootSignature` routes to the
+checked host export `d3d12.dll!D3D12SerializeVersionedRootSignature`, under a signature
+claim and `HOST_ALIASES`; it is counted as host, not HLE. A pure serializer with no
+device or console handle. If the first live run disagrees, it moves to an owned
+implementation.
+
+**Scoreboard.** Bind-only: main **13 HLE / 477 host / 72 title / 25 missing**; all four
+title DLLs at **0 missing**. The 38 -> 25 drop is 12 main `xmem` imports, one serializer
+alias, plus the title DLLs' `xmem` uses. First missing is
+`d3d12_xs.dll!D3D12ConfigureVirtualMemoryX`.
+
+**Classification.** `docs/evidence/2026-12-02/2026-12-02-missing-classification.md`
+lists all 25 with the translator reference and why each is deferred. None is a stub:
+9 `AcpHal`, 5 `chad`, 5 `xapu` (audio), 2 `d3d12_xs` (device), 2 `xg_xs` (resource
+model), 1 `XCRDAPI` (storage), 1 `GameInputCreate` (COM object graph). `accept` stays
+the only deliberate loud failure and is bound, not missing.
+
+**No launch.** The lock is free, but the first live request is unanswered and the
+coordinator said not to queue a second one. The next offline surface is
+`GameInputCreate`.
+
+Tests: `riptide-loader` 19 (6 xmem, 2 HLE), clippy clean.

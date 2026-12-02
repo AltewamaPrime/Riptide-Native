@@ -1,0 +1,86 @@
+//! The console HLE modules this loader implements itself.
+//!
+//! A module lists the DLL names it serves and the exports it provides. The
+//! loader checks these before host/title exports; an HLE export without a
+//! `SignatureClaim` in `bind.rs` is a build-time test failure, not a silent
+//! name match.
+
+pub mod xmem;
+
+pub use xmem::set_main_base;
+
+use std::sync::OnceLock;
+
+use riptide_pe::ImportSymbol;
+
+pub struct HleExport {
+    pub name: &'static str,
+    pub address: usize,
+}
+
+pub struct HleModule {
+    pub dlls: &'static [&'static str],
+    pub exports: Vec<HleExport>,
+}
+
+static MODULES: OnceLock<Vec<HleModule>> = OnceLock::new();
+
+fn modules() -> &'static [HleModule] {
+    MODULES.get_or_init(|| vec![xmem::module()])
+}
+
+/// The address of an HLE export for `dll!symbol`, if this module set serves it.
+pub fn resolve(dll: &str, symbol: &ImportSymbol) -> Option<usize> {
+    for module in modules() {
+        if !module
+            .dlls
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(dll))
+        {
+            continue;
+        }
+        let wanted = match symbol {
+            ImportSymbol::Name { name, .. } => name.as_str(),
+            ImportSymbol::Ordinal(ordinal) => {
+                // The console modules export by name, not ordinal; skip.
+                let _ = ordinal;
+                continue;
+            }
+        };
+        if let Some(export) = module
+            .exports
+            .iter()
+            .find(|export| export.name.eq_ignore_ascii_case(wanted))
+        {
+            return Some(export.address);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_hle_export_has_a_signature_claim() {
+        for module in modules() {
+            for export in &module.exports {
+                assert!(
+                    crate::bind::claim(export.name).is_some(),
+                    "{} has no SignatureClaim",
+                    export.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xmem_resolves_by_name_case_insensitively() {
+        let symbol = ImportSymbol::Name {
+            hint: 0,
+            name: "xmEMAlloc".into(),
+        };
+        assert!(resolve("XMEM.DLL", &symbol).is_some());
+    }
+}

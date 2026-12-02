@@ -184,6 +184,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "riptide-mem",
  "riptide-pe",
  "thiserror",
  "tracing",

@@ -54,6 +54,90 @@ pub struct SignatureClaim {
 /// with no entry is not routed to HLE.
 pub const CLAIMS: &[SignatureClaim] = &[
     SignatureClaim {
+        function: "XMemAlloc",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemAlloc(size_t, uint64_t) -> void*; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemFree",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemFree(void*, uint64_t); victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemAllocDefault",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemAllocDefault(size_t, uint64_t) -> void*; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemFreeDefault",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemFreeDefault(void*, uint64_t); victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemIsToolsMemAvailable",
+        arity: 0,
+        convention: Convention::System,
+        checked_by: "XMemIsToolsMemAvailable() -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemAllocatePhysicalPages",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "XMemAllocatePhysicalPages(uint64_t, size_t*, size_t*) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemFreePhysicalPages",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemFreePhysicalPages(size_t, const size_t*) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemMapPhysicalPages",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "XMemMapPhysicalPages(void*, size_t, const size_t*) -> void*; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemMapPhysicalPagesScatter",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "XMemMapPhysicalPagesScatter(void* const*, size_t, const size_t*) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemVirtualAlloc",
+        arity: 5,
+        convention: Convention::System,
+        checked_by: "XMemVirtualAlloc(void*, size_t, uint32_t, uint64_t, uint32_t) -> void*; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemVirtualQuery",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "XMemVirtualQuery(HANDLE, const void*, BasicInformation*) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemGetWorkingSetStatistics",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemGetWorkingSetStatistics(uint32_t, WorkingSet*) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XMemTransferMemory",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XMemTransferMemory(uint32_t, size_t) -> BOOL; victory-hle xmem.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "D3D12SerializeVersionedRootSignature",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); host d3d12.dll export checked 2026-12-02; pure serializer, no device or handle",
+    },
+    SignatureClaim {
         function: "bind",
         arity: 3,
         convention: Convention::System,

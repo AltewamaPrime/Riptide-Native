@@ -63,6 +63,7 @@ fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
     let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = prepare(&bytes)?;
     let main = win::load(&prepared, cache)?;
+    riptide_loader::hle::set_main_base(main.base());
     let title_dir = exe
         .parent()
         .ok_or_else(|| anyhow::anyhow!("the executable has no parent folder"))?;
@@ -140,7 +141,11 @@ fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
             title_report.missing.len()
         )?;
         for missing in &title_report.missing {
-            writeln!(report, "missing: {name}!{}!{}", missing.dll, missing.symbol)?;
+            writeln!(
+                report,
+                "missing: {name} wants {}!{}",
+                missing.dll, missing.symbol
+            )?;
         }
     }
     for missing in &main_report.missing {

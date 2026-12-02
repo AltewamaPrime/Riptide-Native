@@ -13,6 +13,8 @@
 pub mod bind;
 #[cfg(windows)]
 pub mod boot;
+#[cfg(windows)]
+pub mod hle;
 pub mod plan;
 mod prepare;
 #[cfg(windows)]

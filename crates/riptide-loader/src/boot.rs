@@ -70,6 +70,16 @@ const OURS: &[&str] = &[
     "gameinput.dll",
 ];
 
+/// Console imports whose contract is the same as a PC DLL's export. Each entry
+/// is `(console dll, symbol, host dll)` and is routed only when a signature
+/// claim exists for the symbol. This is a deliberate, checked stand-in, not a
+/// generic "try the host" fallback.
+const HOST_ALIASES: &[(&str, &str, &str)] = &[(
+    "d3d12_xs.dll",
+    "D3D12SerializeVersionedRootSignature",
+    "d3d12.dll",
+)];
+
 pub struct BootResolver {
     /// Host module base addresses, kept alive for the process.
     host: Mutex<HashMap<String, usize>>,
@@ -128,6 +138,34 @@ impl ImportResolver for BootResolver {
                 address: accept_stub as *const () as usize,
                 provenance: Provenance::Hle,
             };
+        }
+
+        if let Some(address) = crate::hle::resolve(&lower, symbol) {
+            return Resolution::Found {
+                address,
+                provenance: Provenance::Hle,
+            };
+        }
+
+        // A console name whose contract is the host DLL's export, only with a
+        // signature claim and only for a named import.
+        if let ImportSymbol::Name { name, .. } = symbol
+            && let Some((_, _, host_dll)) = HOST_ALIASES
+                .iter()
+                .find(|(dll, function, _)| *dll == lower && function.eq_ignore_ascii_case(name))
+            && crate::bind::claim(name).is_some()
+            && let Some(module) = self.host_module(host_dll)
+        {
+            let address = CString::new(name.as_str()).ok().and_then(|name| {
+                // SAFETY: valid module and NUL-terminated name.
+                unsafe { GetProcAddress(module as _, name.as_ptr().cast()) }
+            });
+            if let Some(address) = address {
+                return Resolution::Found {
+                    address: address as *const () as usize,
+                    provenance: Provenance::Host,
+                };
+            }
         }
 
         if OURS.contains(&lower.as_str()) {
