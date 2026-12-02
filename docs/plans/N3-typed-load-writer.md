@@ -336,3 +336,14 @@ PSV0. Call #49 (the 50th PSO, 11,840 B, blake3 `caa78b8c`) stops at
 `xbox.V_PK_MAX_F16`/`xbox.V_PK_MIN_F16` (`E_NOTIMPL`). Next: loader-side container rebuild for the
 lowered module, then the 50th shader's intrinsics. The recompile is not required by this
 evidence.
+
+
+### Default loader path: 49 without the probe (2026-12-02)
+
+The loader now parses the console container with the named `parse_console` (`parse` stays
+strict), replaces only the DXIL part with the DXC-shaped header + lowered bitcode,
+`replace_part` writes the retail digest, `riptide-verify` checks it, and the full 9-part
+container (SFI0 ISG1 OSG1 PSV0 RTS0 STAT ILDN HASH DXIL) is submitted. Default run: 49 host
+PSOs, 0 failed, 0 draws; rebuilt 31,956 B, digest 97db9185..., original flags 0x900010. The
+50th PSO (call #49, 11,840 B, blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 /
+xbox.V_PK_MIN_F16; next is the DXC half2 min/max reference.

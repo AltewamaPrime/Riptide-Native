@@ -2201,3 +2201,15 @@ DXC-shaped DXIL part (28,340 B, digest 421b97ed) creates the 49th host PSO: 49 c
 0 draws. The writer/converter are host-consumable and the raw UAV formats are accepted. The next
 call (#49, the 50th PSO, 11,840 B, blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 /
 xbox.V_PK_MIN_F16 with E_NOTIMPL. Added examples/checksum for the retail digest.
+
+
+## 2026-12-02 - #77: default loader path creates the 49th PSO (49 default)
+
+The loader now parses the console container with the named `parse_console` (`parse` stays
+strict), replaces only the DXIL part with the DXC-shaped header + lowered bitcode, lets
+`replace_part` write the retail digest, runs `riptide-verify`, and submits the full 9-part
+container (SFI0 ISG1 OSG1 PSV0 RTS0 STAT ILDN HASH DXIL). The default run, with no
+`RIPTIDE_SHADER_PROBE*`, creates the 49th host PSO: 49 created, 0 failed, 0 draws; rebuilt
+31,956 B, digest 97db9185..., original flags 0x900010. The 50th PSO (call #49, 11,840 B,
+blake3 caa78b8c) stops at xbox.V_PK_MAX_F16 / xbox.V_PK_MIN_F16. Next: a DXC half2 min/max
+reference with -enable-16bit-types.

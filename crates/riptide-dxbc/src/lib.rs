@@ -132,10 +132,34 @@ impl ErrorKind {
 
 type ConsoleExtras = (Option<Xdat>, Option<Range<usize>>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConsoleLayout {
+    /// DXC/PC: only the program-header alias at `base` is accepted.
+    Strict,
+    /// Console: also accept the program record that starts at the XDAT table
+    /// end and ends at the bitcode end.
+    Console,
+}
+
 impl Container {
-    /// Parse the container at the start of `bytes`. Ignore bytes after its
+    /// Parse a PC container at the start of `bytes`. Ignore bytes after its
     /// declared size. PC DXIL has no XDAT prefix or indexed `xbop` record.
+    /// The XDAT program record stays strict; use `parse_console` for the
+    /// console layout.
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        Self::parse_with(bytes, ConsoleLayout::Strict)
+    }
+
+    /// Parse a console container: the strict rules plus the XDAT program
+    /// record that starts at the XDAT table end and ends at the bitcode end.
+    /// That record describes the program already in the part, not a second
+    /// payload. Title data stays out of the repository; the synthetic fixture
+    /// in `tests/container.rs` pins the layout.
+    pub fn parse_console(bytes: &[u8]) -> Result<Self, ParseError> {
+        Self::parse_with(bytes, ConsoleLayout::Console)
+    }
+
+    fn parse_with(bytes: &[u8], layout: ConsoleLayout) -> Result<Self, ParseError> {
         use ErrorKind::*;
 
         let (bytes, parts) = parse_layout(bytes)?;
@@ -174,7 +198,7 @@ impl Container {
             return Err(BitcodeMagic.at(start));
         }
 
-        let (xdat, xbop) = parse_xdat(bytes, base, &bitcode_range, program_end)?;
+        let (xdat, xbop) = parse_xdat(bytes, base, &bitcode_range, program_end, layout)?;
         let mut original = Vec::new();
         original
             .try_reserve_exact(size)
@@ -280,6 +304,7 @@ fn parse_xdat(
     base: usize,
     bitcode: &Range<usize>,
     program_end: usize,
+    layout: ConsoleLayout,
 ) -> Result<ConsoleExtras, ParseError> {
     use ErrorKind::*;
 
@@ -334,9 +359,15 @@ fn parse_xdat(
         }
         if size != 0 {
             // The program record can describe the DXIL header and bitcode
-            // already present in the part.
-            let is_program_alias = kind == XDAT_PROGRAM_KIND && start == base;
-            if !is_program_alias
+            // already present in the part. The strict layout accepts only the
+            // header alias at `base`; the console layout also accepts the
+            // record that starts at the XDAT table end and ends at the
+            // bitcode end (the 112-byte header's tail plus the bitcode).
+            let is_program_record = kind == XDAT_PROGRAM_KIND
+                && start <= bitcode.start
+                && end == bitcode.end
+                && (start == base || (layout == ConsoleLayout::Console && start >= table_end));
+            if !is_program_record
                 && (start < table_end || (start < bitcode.end && bitcode.start < end))
             {
                 return Err(XdatEntryOverlap.at(at + 4));

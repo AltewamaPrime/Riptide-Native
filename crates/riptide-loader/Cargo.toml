@@ -22,6 +22,9 @@ blake3.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 riptide-bcpack = { path = "../riptide-bcpack" }
+riptide-dxbc = { path = "../riptide-dxbc" }
+riptide-dxil = { path = "../riptide-dxil" }
+riptide-verify = { path = "../riptide-verify" }
 windows-sys.workspace = true
 zlib-rs.workspace = true
 

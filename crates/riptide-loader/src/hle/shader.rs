@@ -12,6 +12,8 @@
 //! the host is proven to accept it; the pre-pass then fails named instead of
 //! handing the bitcode to the host.
 
+use riptide_dxbc::Container;
+
 /// `xbox.*` names the host accepted across the 48 successful XboxBvhBuilder
 /// compute PSOs, plus the metadata kind (not an intrinsic).
 pub const SUPPORTED_XBOX_INTRINSICS: &[&str] = &[
@@ -115,6 +117,110 @@ pub fn pre_pass(bitcode: &[u8]) -> Result<(), ConsoleOnly> {
     Ok(())
 }
 
+/// A container the loader may submit.
+#[derive(Debug)]
+pub enum Prepared {
+    /// No host-visible rewrite was needed; submit the original bytes.
+    Unchanged,
+    /// The DXIL part was replaced; submit these bytes.
+    Rebuilt(Vec<u8>),
+}
+
+/// Why [`prepare`] could not produce a submit container.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PrepareError {
+    ConsoleOnly(ConsoleOnly),
+    Container(riptide_dxbc::ParseError),
+    Module(riptide_dxil::Error),
+    Replace(riptide_dxbc::ReplaceError),
+    Verify(Vec<riptide_verify::Diagnostic>),
+}
+
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ConsoleOnly(console) => {
+                write!(formatter, "console-only intrinsic {:?}", console.intrinsic)
+            }
+            Self::Container(error) => write!(formatter, "container: {error}"),
+            Self::Module(error) => write!(formatter, "module: {error}"),
+            Self::Replace(error) => write!(formatter, "replace: {error}"),
+            Self::Verify(diagnostics) => {
+                write!(formatter, "verify: {} diagnostic(s)", diagnostics.len())
+            }
+        }
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+/// Prepare a submitted container. The whole-container scan keeps the accepted
+/// shaders on the original path; a lowerable console intrinsic scopes the
+/// rewrite to the DXIL part. That part is replaced whole (24-byte program
+/// header + bitcode), so the rest of the container, including PSV0, stays
+/// byte-identical. `replace_part` writes DXC's retail digest, and the result
+/// is checked by `riptide-verify` before the host sees it.
+pub fn prepare(container: &[u8]) -> Result<Prepared, PrepareError> {
+    let console = match pre_pass(container) {
+        Ok(()) => return Ok(Prepared::Unchanged),
+        Err(console) => console,
+    };
+    if console.lowering.is_none() {
+        return Err(PrepareError::ConsoleOnly(console));
+    }
+    let parsed = Container::parse_console(container).map_err(PrepareError::Container)?;
+    let bitcode = &container[parsed.bitcode_range.clone()];
+    let console = match pre_pass(bitcode) {
+        Ok(()) => return Ok(Prepared::Unchanged),
+        Err(console) => console,
+    };
+    if console.lowering.is_none() {
+        return Err(PrepareError::ConsoleOnly(console));
+    }
+    let module = riptide_dxil::Module::parse(bitcode).map_err(PrepareError::Module)?;
+    let lowered = riptide_dxil::lower_target(
+        &module,
+        riptide_dxil::TypedLoadLowering::Lower,
+        "dxil-ms-dx",
+        &module.data_layout,
+    )
+    .map_err(PrepareError::Module)?;
+    if let Err(console) = pre_pass(&lowered) {
+        return Err(PrepareError::ConsoleOnly(console));
+    }
+    let program = dxc_dxil_part(parsed.program_version, parsed.dxil_version, &lowered);
+    let rebuilt = parsed
+        .replace_part(*b"DXIL", &program)
+        .map_err(PrepareError::Replace)?;
+    match riptide_verify::verify(&rebuilt) {
+        Ok(report) => eprintln!("SHADER-VERIFY ok: {report}"),
+        Err(diagnostics) => {
+            for diagnostic in &diagnostics {
+                eprintln!("SHADER-VERIFY {diagnostic}");
+            }
+            return Err(PrepareError::Verify(diagnostics));
+        }
+    }
+    Ok(Prepared::Rebuilt(rebuilt))
+}
+
+/// The DXC-shaped DXIL part payload: 24-byte program header + bitcode, padded
+/// to four bytes. The program and DXIL versions come from the original part.
+fn dxc_dxil_part(program_version: u32, dxil_version: u32, bitcode: &[u8]) -> Vec<u8> {
+    let mut program = Vec::with_capacity(24 + bitcode.len() + 3);
+    program.extend_from_slice(&program_version.to_le_bytes());
+    let words = 6 + bitcode.len().div_ceil(4);
+    program.extend_from_slice(&(words as u32).to_le_bytes());
+    program.extend_from_slice(b"DXIL");
+    program.extend_from_slice(&dxil_version.to_le_bytes());
+    program.extend_from_slice(&0x10u32.to_le_bytes());
+    program.extend_from_slice(&(bitcode.len() as u32).to_le_bytes());
+    program.extend_from_slice(bitcode);
+    program.resize(program.len().next_multiple_of(4), 0);
+    program
+}
+
 fn encode(text: &str) -> Vec<u8> {
     text.bytes()
         .map(|byte| {
@@ -193,5 +299,28 @@ mod tests {
         let error = pre_pass(&blob("xbox.NewThing.i32", 0)).unwrap_err();
         assert!(error.intrinsic.starts_with("xbox.NewThing.i32"));
         assert_eq!(error.lowering, None);
+    }
+}
+
+#[cfg(test)]
+mod prepare_tests {
+    use super::*;
+
+    const PC: &[u8] = include_bytes!("../../../riptide-dxbc/tests/fixtures/cs_6_0.dxbc");
+
+    #[test]
+    fn leaves_a_clean_pc_container_unchanged() {
+        assert!(matches!(prepare(PC), Ok(Prepared::Unchanged)));
+    }
+
+    #[test]
+    fn dxc_part_round_trips_the_original_bitcode() {
+        let parsed = Container::parse_console(PC).unwrap();
+        let bitcode = &PC[parsed.bitcode_range.clone()];
+        let program = dxc_dxil_part(parsed.program_version, parsed.dxil_version, bitcode);
+        let rebuilt = parsed.replace_part(*b"DXIL", &program).unwrap();
+        let after = Container::parse(&rebuilt).unwrap();
+        assert_eq!(after.verify_checksum(), Ok(()));
+        assert_eq!(&rebuilt[after.bitcode_range.clone()], bitcode);
     }
 }

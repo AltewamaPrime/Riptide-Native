@@ -99,6 +99,98 @@ fn replacing_an_unknown_part_returns_its_fourcc() {
     );
 }
 
+const CONSOLE_112_END: usize = 220;
+
+/// The console layout: a 112-byte program/XDAT header, an 8-byte wrapper, the
+/// bitcode, and the `xbop` record. The program record starts at the XDAT table
+/// end and ends at the bitcode end; `parse` rejects it, `parse_console`
+/// accepts it. No title data: every payload is synthetic.
+fn console_112_fixture() -> Vec<u8> {
+    let bitcode = b"BC\xc0\xdeTEST";
+    let mut bytes = vec![0; CONSOLE_112_END];
+    bytes[0..4].copy_from_slice(b"DXBC");
+    bytes[4..20].fill(0x5a);
+    word(&mut bytes, 20, 1);
+    word(&mut bytes, 24, CONSOLE_112_END as u32);
+    word(&mut bytes, 28, 2);
+    word(&mut bytes, 32, 40);
+    word(&mut bytes, 36, 52);
+    bytes[40..44].copy_from_slice(b"SFI0");
+    word(&mut bytes, 44, 4);
+    bytes[48..52].copy_from_slice(b"demo");
+    bytes[52..56].copy_from_slice(b"DXIL");
+    word(&mut bytes, 56, 160);
+    let base = DXIL;
+    word(&mut bytes, base, 0x0005_0065);
+    word(&mut bytes, base + 4, 40); // 160-byte part payload
+    bytes[base + 8..base + 12].copy_from_slice(b"DXIL");
+    word(&mut bytes, base + 12, 0x105);
+    word(&mut bytes, base + 16, 0x70); // 112: wrapper and bitcode start
+    word(&mut bytes, base + 20, bitcode.len() as u32);
+    bytes[base + 24..base + 28].copy_from_slice(b"XDAT");
+    word(&mut bytes, base + 28, 5);
+    word(&mut bytes, base + 32, 0x24);
+    for (i, (kind, offset, size)) in [
+        (0x07u32, 96u32, 32u32),
+        (0x0a, 128, 8),
+        (0x0d, 136, 8),
+        (0x0d, 144, 8),
+        (0x0d, 152, 8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = base + 36 + i * 12;
+        word(&mut bytes, at, kind);
+        word(&mut bytes, at + 4, offset);
+        word(&mut bytes, at + 8, size);
+    }
+    word(&mut bytes, base + 112, 0x10);
+    word(&mut bytes, base + 116, bitcode.len() as u32);
+    bytes[base + 120..base + 128].copy_from_slice(bitcode);
+    bytes[base + 128..base + 136].copy_from_slice(b"xbopdemo");
+    bytes[base + 136..base + 144].copy_from_slice(b"tail0001");
+    bytes[base + 144..base + 152].copy_from_slice(b"tail0002");
+    bytes[base + 152..base + 160].copy_from_slice(b"tail0003");
+    bytes
+}
+
+#[test]
+fn strict_parse_rejects_the_console_program_record() {
+    expect_error(
+        &console_112_fixture(),
+        ErrorKind::XdatEntryOverlap,
+        DXIL + 40,
+    );
+}
+
+#[test]
+fn parse_console_accepts_the_112_byte_layout() {
+    let bytes = console_112_fixture();
+    let parsed = Container::parse_console(&bytes).unwrap();
+    assert_eq!(parsed.bitcode_range, DXIL + 120..DXIL + 128);
+    assert_eq!(parsed.xbop, Some(DXIL + 128..DXIL + 136));
+    let xdat = parsed.xdat.unwrap();
+    assert_eq!(xdat.prefix_range, DXIL + 24..DXIL + 120);
+    assert_eq!(xdat.entries[0].data_range, DXIL + 96..DXIL + 128);
+}
+
+#[test]
+fn replacing_dxil_on_the_console_layout_keeps_other_parts_and_refreshes_the_digest() {
+    let original = console_112_fixture();
+    let parsed = Container::parse_console(&original).unwrap();
+    let mut program = original[DXIL..DXIL + 24].to_vec();
+    word(&mut program, 4, 8); // 24-byte header + 8-byte bitcode = 8 words
+    word(&mut program, 16, 0x10);
+    program.extend_from_slice(b"BC\xc0\xdeHOST");
+    let output = parsed.replace_part(*b"DXIL", &program).unwrap();
+    assert_eq!(&output[40..52], &original[40..52]);
+    let repacked = Container::parse(&output).unwrap();
+    assert_eq!(repacked.bitcode_range, DXIL + 24..DXIL + 32);
+    assert_eq!(repacked.verify_checksum(), Ok(()));
+    assert_ne!(repacked.digest, [0x5a; 16]);
+}
+
 #[test]
 fn parses_console_layout_with_bounded_compiler_options() {
     let bytes = console_fixture();

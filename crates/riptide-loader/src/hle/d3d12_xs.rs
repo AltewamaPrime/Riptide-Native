@@ -1849,11 +1849,14 @@ extern "system" fn create_compute_pipeline_state_x(
         let name = format!("{}.bin", &hash.to_hex()[..16]);
         let _ = std::fs::write(std::path::Path::new(&dir).join(name), cs);
     }
-    // A one-shot probe for the lowered blob: replace the console bitcode with
-    // the host-valid rewrite for the known failing source hash only.
+    // A one-shot debug override, scoped to one source hash. The production
+    // path below is hash-independent: `prepare` rebuilds the container when
+    // (and only when) it replaces the DXIL part.
     let mut probe: Option<Vec<u8>> = None;
+    let probe_hash = std::env::var("RIPTIDE_SHADER_PROBE_HASH")
+        .unwrap_or_else(|_| "5e68767498c57eb6".to_owned());
     if let Ok(path) = std::env::var("RIPTIDE_SHADER_PROBE")
-        && hash.to_hex().starts_with("5e68767498c57eb6")
+        && hash.to_hex().starts_with(&probe_hash)
     {
         match std::fs::read(&path) {
             Ok(bytes) => {
@@ -1868,26 +1871,50 @@ extern "system" fn create_compute_pipeline_state_x(
         }
     }
     let probed = probe.is_some();
-    if let Some(bytes) = &probe {
-        cs = bytes;
-    }
-    // The probe is an explicit one-shot override for the known hash, so it may
-    // carry the console name (the unchanged re-emission control). The normal
-    // path still denies console-only intrinsics.
     let allow_console = std::env::var_os("RIPTIDE_SHADER_PROBE_ALLOW_CONSOLE").is_some();
+    let mut replacement: Option<Vec<u8>> = None;
     if probed && allow_console {
         eprintln!("SHADER-PROBE pre-pass bypassed (control)");
-    } else if let Err(console) = crate::hle::shader::pre_pass(cs) {
-        eprintln!(
-            "SHADER-CONSOLE-ONLY intrinsic={:?} lowering={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
-            console.intrinsic,
-            console.lowering,
-            head.root_signature,
-            head.cs,
-            head.cs_len,
-            &hash.to_hex()[..16]
-        );
-        return E_NOTIMPL;
+        replacement = probe.take();
+    } else {
+        let input = probe.as_deref().unwrap_or(cs);
+        match crate::hle::shader::prepare(input) {
+            Ok(crate::hle::shader::Prepared::Unchanged) => {}
+            Ok(crate::hle::shader::Prepared::Rebuilt(bytes)) => {
+                eprintln!(
+                    "SHADER-REBUILD original={} rebuilt={} blake3={}",
+                    head.cs_len,
+                    bytes.len(),
+                    &hash.to_hex()[..16]
+                );
+                replacement = Some(bytes);
+            }
+            Err(crate::hle::shader::PrepareError::ConsoleOnly(console)) => {
+                eprintln!(
+                    "SHADER-CONSOLE-ONLY intrinsic={:?} lowering={:?} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_NOTIMPL",
+                    console.intrinsic,
+                    console.lowering,
+                    head.root_signature,
+                    head.cs,
+                    head.cs_len,
+                    &hash.to_hex()[..16]
+                );
+                return E_NOTIMPL;
+            }
+            Err(error) => {
+                eprintln!(
+                    "SHADER-PREPARE {error} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_FAIL",
+                    head.root_signature,
+                    head.cs,
+                    head.cs_len,
+                    &hash.to_hex()[..16]
+                );
+                return E_FAIL;
+            }
+        }
+    }
+    if let Some(bytes) = &replacement {
+        cs = bytes;
     }
     let root_signature = head.root_signature as *mut c_void;
     let mut device = HostPipelineDevice { host, iid };

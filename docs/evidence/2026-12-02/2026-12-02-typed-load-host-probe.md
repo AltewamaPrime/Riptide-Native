@@ -915,3 +915,59 @@ launcher refuses the upload and removes the dump, as designed.
 
 Counts for this run: 49 real host PSOs (the 49th delivered by the probe
 container), 0 draws. The earlier bind-0 DXC reference remains a path probe.
+
+
+## The default loader path creates the 49th PSO (no probe)
+
+### Contract
+
+The loader parses the console container with the named `parse_console`
+(`crates/riptide-dxbc/src/lib.rs`), replaces only the `DXIL` part with the
+DXC-shaped 24-byte header + bitcode, lets `replace_part` write DXC's retail
+digest, runs `riptide-verify` on the result, and submits the **full 9-part
+container**:
+
+```text
+SFI0 ISG1 OSG1 PSV0 RTS0 STAT ILDN HASH DXIL
+```
+
+No probe-specific part and no probe environment variable. `Container::parse`
+stays strict; `parse_console` is the only relaxation, pinned by the synthetic
+112-byte XDAT fixture in `crates/riptide-dxbc/tests/container.rs`:
+
+- strict `parse` rejects the console program record (`XdatEntryOverlap`),
+- `parse_console` accepts it (bitcode range and `xbop`),
+- `replace_part` keeps the other parts byte-identical and refreshes the digest.
+
+The loader lowering uses the title's original entry flags (`0x900010`); no
+constant is mutated. Only the two `xbox.TypedLoad.i32` calls are lowered.
+
+### Default run (no `RIPTIDE_SHADER_PROBE*`)
+
+```text
+D3D12-PSO compute call #48 ... blake3=5e68767498c57eb6 bytes=38248
+SHADER-VERIFY ok: checksum: ok (DXC retail 97db918584268161945bb57af349827d)
+SHADER-REBUILD original=38248 rebuilt=31956 blake3=5e68767498c57eb6
+D3D12-PSO compute object=0x1d479586400 ... -> created
+objects=49 failed=0 rebuilds=1 verify_ok=1 prepare_fail=0 console_only=1
+```
+
+The rebuilt container is 31,956 B with digest `97db9185...`: the full 9-part
+console container from `shader-49.bin` with the DXIL part replaced by the
+lowered module. `riptide-verify` reports the retail checksum, all 9 parts
+(including RTS0/STAT/ILDN/HASH) and the module `dxil-ms-dx` cs 6.5. The host
+creates the PSO.
+
+### The 50th shader
+
+The same run reaches call #49 (the 50th PSO, 11,840 B, blake3
+`caa78b8ca62bc3d6`) and stops by name:
+
+```text
+SHADER-CONSOLE-ONLY intrinsic="xbox.V_PK_MAX_F16Marxbox.V_PK_MIN_F16" lowering=None -> E_NOTIMPL
+```
+
+`prepare` did not rebuild it: no lowering is known for those two intrinsics.
+
+Counts: **49 real host PSOs, 0 draws, 49 default**. The 49th is no longer
+probe-delivered; the bind-0 DXC reference remains a path probe only.
