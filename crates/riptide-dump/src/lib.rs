@@ -26,5 +26,8 @@ mod header;
 mod pages;
 
 pub use dump::{Dump, Error, Scan, ScanEntry};
-pub use header::{HeaderError, StructureHeader};
+pub use header::{
+    HeaderError, MARK_BOTTOM_LEVEL, MARK_COMPACTED, MARK_PACKED, MARK_REHYDRATED, NODE_BYTES,
+    StructureHeader,
+};
 pub use pages::{LineCounts, PageDirectory, PageEntry, ParseError, Resolved};
