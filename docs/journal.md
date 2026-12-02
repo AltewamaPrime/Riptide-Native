@@ -1712,3 +1712,16 @@ Claim collision we own: the contributor had #10 for the QAPI task queue at 15:45
 `bb1eb25`; he closed it as superseded. That is the third collision (slot 41, the initialiser
 trace, the task queue), and the reason the board is now mandatory: check labels **and**
 `[claim]` titles before starting a slice. #4 DStorage is his under #19; we do not take it.
+
+
+## 2026-12-02 - #13 static half: the 64 MiB block is the 0x283 pool, the filter is a mapping callback
+
+The translator's `copystat` 64 MiB line is its own host allocation, not the title's
+0x10000 XMem call (both sides get 0xdd2b00000 for that). The title call it serves is the
+`XMemVirtualAlloc` of the 0x283 40-bit pool at `game_scarlett_master.exe+0x1e1d4db`
+(size `0x89700000`, flags `0x283`); the translator backs that pool with 64 MiB host
+blocks, one at 0x84010000. Our xmem reserves the pool as one region at 0xd49400000 with
+no 64 MiB split. The deferred filter `0x56a2a60` checks a status/VA word and calls the
+next handler to map a page, so the trigger is a memory mapping/commit callback, not a
+guard-page fault and not a task-queue callback. No fake block; next is to log the
+translator's block name/address and our pool sub-block maps after #17 lands.

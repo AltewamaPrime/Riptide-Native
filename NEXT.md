@@ -101,31 +101,30 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The 0x10000 callback allocation is not the trace base; the trace base is a 64 MiB GPU-side
-host block.** Runs 76/77 instrumented the exact writer and the allocation:
+**Static half done: the 64 MiB block is the 0x283 pool's host block, and the filter is
+a memory-mapping callback.** See `docs/evidence/2026-12-02/2026-12-02-trace-static.md`.
 
-- The `XMemVirtualAlloc` at `+0x24786be` is `base=0 size=0x10000 kind=0x20401000
-  flags=0x283 protect=0x42404` on ThreadId(4), result **`0xdd2b00000`**; it is stored at
-  `title+0x75e7020`/`0x75e7028`, not at `0x75e6ff0`.
-- `title+0x75e6ff0` is written only by `0x56a2aca` inside `0x56a2a60` (the deferred trace
-  callback); a software hook shows the callback is **registered** at `0x247ad64` but
-  **never invoked**, and no guard-page exception occurs.
-- The translator's run 73 has the same `0x10000 -> 0xdd2b00000` XMem line; its
-  `0x84010000` appears immediately after `victory_gpu::copystat: a block of ours of 64 MB
-  or more made ... mb=64`, followed by the trace arrays. So the base is the GPU side's
-  **64 MiB host block**, not the 0x10000 XMem allocation.
-- Our port makes no 64 MiB host block in the trace path; the span stays
-  `low=0 high=0x4000000`, so `+0x247af2d` fires before that block exists.
+- The title call is the `XMemVirtualAlloc` of the 0x283 40-bit pool
+  (`game_scarlett_master.exe+0x1e1d4db`, size `0x89700000`, flags `0x283`), not the
+  0x10000 allocation at `+0x24786be` and not a trace-specific resource. The
+  translator backs that pool with 64 MiB host blocks; one is at `0x84010000`, so the
+  port-relative expectation is `0xd84010000` if the block sits at the same offset.
+- Our xmem reserves the pool as one `VirtualAlloc2` region at `0xd49400000` with no
+  64 MiB host-block split, so the block the filter maps does not exist.
+- The deferred filter `0x56a2a60` is **not** a guard-page fault and **not** an
+  XTaskQueue callback: no guard/AV occurs, the queue is never submitted, and the
+  filter checks a status/VA word and calls the next handler to map a page. It is the
+  title's memory mapping/commit callback for the 64 MiB range.
 
-Next, instrument/implement the **64 MiB host shadow for the trace resource** in the D3D12
-resource path (`hle/d3d12_xs.rs` / `hle/resource_watch.rs`), and the trace callback dispatch
-that commits it. The assert's span depends on the trace region's commit cursor, not on the
-global directly; do not fake `0x84010000` and do not skip the check.
+Next, after #17 lands and we pull: log the translator's `copystat` block name/address
+and the title call under it, and log our 0x283 pool sub-block maps. Do not add a
+translator-specific 64 MiB block to make the global nonzero; no guard page or queue
+dispatch is the fix.
 
-Per the maintainer, no new diagnostic run until #17/#18/#7/#8 merge and this tree is clean;
-pull before the next run. No slot 41, no storage (#19), no other claims; no fake session, no
-2 MiB split, no renderer change, no blind resume. Keep the first-chance VEH first and
-`RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy, 0 draws.
+No new diagnostic run until #17 is in. No slot 41, no storage (#19), no #24/#25 or
+#28-#31; no fake session, no 2 MiB split, no renderer change, no blind resume. Keep
+the first-chance VEH first and `RIPTIDE_VIEW_EQUALITY=1` for new views; no bind copy,
+0 draws.
 
 ## Acceptance
 
