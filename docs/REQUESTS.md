@@ -558,3 +558,56 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-bounded.ps1 `
 `D3D12-DEVICE`/`D3D12-HEAP`/`D3D12-QUEUE` lines, and the next `MISSING-D3D12` method —
 the first real resource need. Baseline: `31 HLE / 463 host / 72 title / 21 missing`,
 21 traps, 52 loader tests.
+
+## 2026-12-02 - Write-heavy backing for the 174 MB span (decided)
+
+**Question.** What backs run 19's 174 MiB write-heavy buffer (the translator's
+constants/skinning span) after ADR 0015 refused title-memory placement?
+
+**Options.**
+
+1. GPU-local resource with a watched, counted sync: real DEFAULT resource; page-watch
+   uploads dirty pages; copy-back only when a CPU read is observed. Cost: a page-watch
+   subsystem; CPU writes still cross PCIe.
+2. In-place zero-copy: exact, smallest, but this exact span measured 18.9 -> 7.6 fps
+   (GPU reads host memory over PCIe).
+3. Unconditional per-frame sync: GPU-local plus upload/copy-back over the declared
+   range. Correct, known cost, no guard subsystem.
+4. Hold the resource; implement `ExecuteCommandLists`/descriptors first.
+
+**Recommendation.** Option 1.
+
+**Cost.** One bounded title run for slice 1 (creation plus page-watch telemetry); no
+frame claim. Upload and readback land with `ExecuteCommandLists`.
+
+**If no answer.** Take option 1, labelled `DECISION-DEFAULT`.
+
+**Decision (maintainer, 2026-12-02).** Option 1. Slice 1 is creation plus telemetry:
+log per interval/frame the CPU read and write pages separately from GPU writes, and
+show the upload/copy-back counters (zero until execution). ADR 0016.
+## 2026-12-02 - First descriptor heap: 1,245,184 shader-visible descriptors (open)
+
+**Question.** The title asks for a shader-visible CBV/SRV/UAV heap of 1,245,184
+descriptors; the host caps a shader-visible heap at 1,000,000 and returns `E_INVALIDARG`
+(`0x80070057`). What does the heap become?
+
+**Options.**
+
+1. **Cap at 1,000,000 (probe).** Create the host heap at the host limit, keep the console
+   count on the object, log `DESC-HEAP-CAP`, and let indices past the cap read the null
+   tail. Cheap and reversible; only safe if the title does not write past 1M. A tail write
+   would be an AV or corruption.
+2. **Virtual heap.** Give the title a CPU shadow of the full count and feed a 1,000,000
+   slot shader-visible host heap, copying only the descriptors a bind names. Correct for a
+   title that uses the tail; this is the translator's model (`descriptor.rs:2053-2103`,
+   `descriptor/host.rs:2162-2378`) and reintroduces descriptor copies.
+3. **Split heaps + handle remap.** Two host heaps, with `SetDescriptorHeaps` and root-table
+   handles remapped per index. Bigger than 2 and still a copy on bind.
+4. **Leave it failing.** No frame path until the descriptor model is redesigned.
+
+**Recommendation.** Option 1 for the next bounded run. If the tail is written (AV or a
+corrupt descriptor names the index), switch to option 2.
+
+**Cost.** One bounded run (120 s, lock held) for 1. The virtual heap is a larger slice.
+
+**If no answer.** Option 1, labelled `DECISION-DEFAULT` and `DESC-HEAP-CAP`.

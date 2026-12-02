@@ -1124,3 +1124,43 @@ The 581-list loading phase, the host increment size 32 and the pacing calls are
 unchanged; the stream counts are still lists=581, calls=591, draws=0, dispatches=0,
 copies=0. Tests: 72, clippy clean. No run 20 until ADR 0016 is approved and its slice 1
 exists.
+
+## 2026-12-02 - Run 22: the first GPU-local resource; the watch waits; the descriptor heap wall
+
+**The resource is real.** Run 22 (`docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`)
+created the 174 MiB write-heavy buffer as a committed `D3D12_HEAP_TYPE_DEFAULT` resource:
+title VA `0x239c0000`, host `0x2f2c29be260`, GPU `0x12000000`, size `0xae00000`,
+alignment `0x10000`, `created_total=1`, `refused=0`. The title VA is a key; no copy was
+made. This is the first real GPU resource the port has returned.
+
+**An ABI bug found by a dump.** The first attempt (run 20) crashed in
+`D3D12Core!GetResourceAllocationInfo` reading `0x12e180`. The host vtable thunk is
+`(this, out, visible_mask, count, descs)` - the hidden result pointer is the **second**
+argument - and the code passed `(out, this, ...)`, so the runtime used the stack as
+`this`. The dump's module list and context located it (`D3D12Core+0x24361`, `rsi` a stack
+address, `r9=0x12e180`). The call order was fixed and the resource was created.
+
+**The watch waits for the mapping.** The title creates the placed resource before mapping
+its physical pages, so the host range is `MEM_RESERVE` at creation
+(`state=0x2000 protect=0x0 type=0x40000`, three placeholder regions). The watch is now
+`watch_or_pend`: it stays pending, and `xmem::map_pages` calls `on_mapped` after
+`MapViewOfFile3`; the range is guarded only when all 174 MiB is committed. Run 22 never
+reached the mapping, so there is no `RESOURCE-WATCH armed` line and no CPU-touch count.
+That is "not reached", not "never touches".
+
+**The next wall.** The title asks for a shader-visible CBV/SRV/UAV heap of **1,245,184**
+descriptors; the host caps it at 1,000,000 and returns `E_INVALIDARG` (`0x80070057`). The
+translator's answer is a virtual descriptor heap with a 1,000,000-slot host heap, a null
+slot past it, and descriptor copies (`descriptor.rs:2053-2103`,
+`descriptor/host.rs:2162-2378`). That is a descriptor-capacity slice of its own. The run
+then dumps at the title's own handler.
+
+**Process.** The maintainer's rule is now in `PROCESS.md`, `NEXT.md` and
+`docs/REQUESTS.md`: no blocking question dialogs; decisions go in `REQUESTS.md` with a
+recommended default; reversible cheap defaults are taken and labelled. The slice-1 choice
+is recorded there (option 1).
+
+The 581-list loading phase, the host increment size 32 and the pacing calls are
+unchanged; the stream counts are still lists=581, calls=591, draws=0, dispatches=0,
+copies=0. Tests: 74, clippy clean. Next is the descriptor heap capacity; the watch is
+ready for the first run that maps the buffer.

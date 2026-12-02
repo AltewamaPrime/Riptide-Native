@@ -1,6 +1,6 @@
 # 0016: Write-heavy resources are GPU-local with a watched, counted sync
 
-- Status: proposed
+- Status: accepted (2026-12-02)
 - Date: 2026-12-02
 - Deciders: maintainer, lead engineer
 - Related: ADR 0002 (page table), ADR 0004 (no copy fallback), ADR 0015 (resource
@@ -124,25 +124,72 @@ closed without execution. Therefore:
 
 - **Slice 1 (run 20):** create the GPU-local resource for the write-heavy class, install
   the page watch over the title range, return the resource, and log read/write faults and
-  dirty pages. No upload or readback yet: no GPU work executes, so no GPU-written bytes
-  exist to serve. The run measures the real per-VA access pattern and the next call. It
-  makes no frame or image claim.
+  first-touch pages. No upload or readback yet: no GPU work executes, so no GPU-written
+  bytes exist to serve. The run measures the real per-VA access pattern and the next call.
+  It makes no frame or image claim.
+  - **As built:** one read page and one write page are counted per page for the life of
+    the watch; the handler sets a read page read-only so a later write is caught, and does
+    not re-arm. The line therefore reports first-touch pages, not per-frame dirty pages.
+    `uploads`, `upload_bytes`, `copybacks` and `copyback_bytes` are real counters and stay
+    zero until execution; the reason says `no-read-observed` or
+    `read-observed-copyback-deferred-no-execution`. `maps` counts CPU `Map` calls
+    separately. Every second before the frame marker, and on each logged frame after it,
+    the line is `RESOURCE-WATCH ...`.
 - **Slice 2 (after execution):** batch dirty pages into the host resource before use, and
-  serve observed reads. If the watch cannot be made safe (guard faults on section views,
-  concurrent faults), fall back to explicit per-frame sync over the declared range and
-  record why.
+  serve observed reads. Re-arming per submission makes the same counters per-interval. If
+  the watch cannot be made safe (guard faults on section views, concurrent faults), fall
+  back to explicit per-frame sync over the declared range and record why.
+
+## Run 22: the resource is real; the watch waits for the mapping
+
+Run 22 (`docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`) created the resource:
+
+```text
+va=0x239c0000 class=WriteHeavy kind=gpu-local
+host=0x2f2c29be260 gpu=0x12000000 size=0xae00000 align=0x10000
+created_total=1 refused=0 bytes=182452224
+```
+
+The title creates the placed resource **before** mapping its pages, so the host range is
+still `MEM_RESERVE` at creation:
+
+```text
+RESOURCE-WATCH probe ... state=0x2000 protect=0x0 type=0x40000
+RESOURCE-WATCH deferred ... requested=182452224
+RESOURCE-WATCH pending ... (pages are not committed yet; armed on XMemMapPhysicalPages)
+```
+
+`watch_or_pend` keeps the range pending; `xmem::map_pages` calls `on_mapped` after each
+`MapViewOfFile3`, and the watch arms only when the whole range is committed. No
+`RESOURCE-WATCH armed` line appears in run 22: the title never reached the mapping before
+the next call failed. **This is not evidence that the title never touches the buffer**;
+it means the touch was not reached. The watch is ready for the first run that maps it.
+
+The next wall is the descriptor heap: the title asks for a shader-visible CBV/SRV/UAV
+heap of **1,245,184** descriptors; the host caps it at 1,000,000 and returns
+`0x80070057`. The translator's answer is a virtual descriptor heap with a
+1,000,000-slot host heap and a null slot (`descriptor.rs:2053-2103`,
+`descriptor/host.rs:2162-2378`). That is a separate descriptor-capacity slice, not part
+of this resource decision.
+
+One fix from the same slice is worth recording: the host
+`GetResourceAllocationInfo` thunk is `(this, out, visible_mask, count, descs)`; the
+hidden result pointer is the second argument. The first attempt passed `(out, this, ...)`
+and crashed inside `D3D12Core`. The host call now uses the correct order.
 
 ## Consequences
 
 - The 174 MiB lives in host VRAM in addition to the title's pages.
-- Guard faults cost something; the counters from run 20 decide whether the design holds.
+- Guard faults cost something; the counters from the first run that maps the range decide
+  whether the design holds.
 - If the title never reads GPU-written pages, copy-back is zero. If it reads them, the
   count is the required copy-back, measured rather than assumed.
-- Run 20 is a measurement run. No image, frame or performance claim comes from it.
+- Runs 20-22 are measurement runs. No image, frame or performance claim comes from them.
 
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`
+- `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`
 - `victory-gpu/src/port.rs:4-24` (routine, 174 MB buffer, 17 MB a frame)
 - `victory-gpu/src/copystat.rs:186-188`, `:283-289`, `:1423-1435`
 - `victory-gpu/src/shadow.rs:4005-4076`

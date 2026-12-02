@@ -462,6 +462,7 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     if !model_map(address as usize, &numbers) {
         return std::ptr::null_mut();
     }
+    super::resource_watch::on_mapped(address as usize as u64, (n * PAGE) as u64);
     address
 }
 

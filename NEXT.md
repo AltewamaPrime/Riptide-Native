@@ -5,6 +5,18 @@ end of every work session.
 
 **Updated:** 2026-12-02.
 
+## Process (non-negotiable)
+
+Read `PROCESS.md` and this file at the start of every turn.
+
+- **No blocking question dialogs.** Not the `question` tool, not an OpenChamber answer
+  page. A decision that needs a human goes in `docs/REQUESTS.md` with the question,
+  options, recommendation, cost and default.
+- **Take reversible, cheap recommendations** and label them (`DECISION-DEFAULT`). The
+  maintainer overrides later; they do not unblock the work at 4am.
+- One title instance; check `public-v082/tools/game.lock`; launch only through
+  `tools/run-bounded.ps1`. No game data in the repository.
+
 ## Current milestone
 
 **N0 is done: the title creates its own real device and queues.** Run 13
@@ -45,45 +57,42 @@ increment size (32 for CBV/SRV/UAV), then named the first GPU-memory resource:
 descriptor heap. The resource policy is written before wrapping it:
 `docs/plans/N3-resource-policy.md` and ADR 0015.
 
-Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) ran the slot-133 slice.
-The first resource is a **174 MiB write-heavy buffer** at VA `0x162f0000`
-(`flags=0x20004`, UAV, format 0, layout 1). The classifier returned `WriteHeavy` and the
-named `RESOURCE-PLACEMENT` failure; no host resource or copy was created, and the title
-asserted at `+0x19f4f58`.
+Run 19 (`docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`) identified the first
+resource: a **174 MiB write-heavy buffer** at VA `0x162f0000`, the translator's
+constants/skinning span (`0xAE00000`, routine `+0x1e86440`). The `0xae00000` traffic line
+is an upload source, not a readback; the title writes 17 MB a frame in ~600 pieces
+(`port.rs:20-21`). CPU reads of GPU-written bytes are unproven.
 
-The buffer is the translator's 174 MB constants/skinning span: the size is exactly
-`0xAE00000`, and the call returns inside the routine `port.rs:4-5` identifies at
-`+0x1e86440`. The `copied from 0x...+0xae00000` traffic line is an **upload source**
-(`copystat.rs:186-188`, `:1423-1435`), not a readback; the title writes 17 MB a frame in
-~600 pieces (`port.rs:20-21`). CPU reads of GPU-written bytes are unproven: the
-translator's copy-back is defensive because it has no read hook
-(`riptide-journal.md:222-240`).
+Run 22 (`docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`) implemented ADR 0016
+slice 1 and created a real 174 MiB GPU-local resource: VA `0x239c0000`, host
+`0x2f2c29be260`, GPU `0x12000000`, size `0xae00000`, alignment `0x10000`. The page watch
+is pending because the title creates the resource before mapping its pages (`MEM_RESERVE`);
+it arms on `XMemMapPhysicalPages` and requires the whole range. No CPU touch was reached.
+The next wall is the first descriptor heap: **1,245,184** shader-visible CBV/SRV/UAV
+descriptors; the host caps at 1,000,000 and returns `E_INVALIDARG`.
 
-Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 72.
+Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 74.
 
 ## One next action
 
-**Review and approve ADR 0016 (`docs/decisions/0016-write-heavy-backing.md`), then
-implement slice 1 and request run 20.**
+**Resolve the descriptor-heap capacity, then request run 23.** The decision block is in
+`docs/REQUESTS.md`:
 
-ADR 0016 backs write-heavy resources with a real GPU-local resource and watches CPU
-access, so uploads and copy-backs are counted and demand-driven; it does not copy back
-blindly. In-place placement stays rejected by measurement (`riptide-journal.md:355-372`:
-fps 18.9 -> 7.6), and `GPU_UPLOAD` cannot alias the title VA.
+1. **Probe the cap (recommended, labelled):** create the host heap at 1,000,000, keep the
+   console count, log `DESC-HEAP-CAP`, and let indices past the cap read the null tail.
+   This is cheap and reversible; it is only safe if the title does not write past 1M.
+2. **Virtual heap (correct if the tail is used):** a CPU shadow of the full 1,245,184
+   descriptors plus a 1,000,000-slot host heap, copying only the descriptors a bind names
+   (`descriptor.rs:2053-2103`, `descriptor/host.rs:2162-2378`). This reintroduces
+   descriptor copies and is a larger slice.
+3. **Leave it failing** and work elsewhere.
 
-Slice 1 (run 20):
+Take option 1 as the default, labelled. After the heap is accepted, the title should map
+the buffer; the pending watch arms and reports CPU read/write pages separately from GPU
+writes, with `uploads=0 upload_bytes=0 copybacks=0` until `ExecuteCommandLists` exists.
+Run 23 measures that and the next call; no frame claim.
 
-1. Create the real GPU-local committed resource for the write-heavy class (buffer,
-   174 MiB) and return it with the console description and host GPU address.
-2. Install the page watch over the title range and log/count read and write faults and
-   dirty pages. No upload or readback yet: `ExecuteCommandLists` is not reached, so no
-   GPU work consumes the data.
-3. Read the stream counters and the next call before forwarding it.
-
-Run 20 measures the real access pattern and the next call; it makes no frame claim.
-Upload/readback are slice 2, after execution exists.
-
-Check the lock first; then request run 20 with cache `riptide-live-20` (and
+Check the lock first; then request run 23 with cache `riptide-live-23` (and
 `-RealDevice`).
 
 ## Acceptance
@@ -98,9 +107,9 @@ Check the lock first; then request run 20 with cache `riptide-live-20` (and
 
 | result | number | evidence |
 |---|---|---|
+| Live run 22 + first GPU-local resource | 174 MiB DEFAULT resource at VA `0x239c0000`, host `0x2f2c29be260`, GPU `0x12000000`; watch pending (`MEM_RESERVE`, arms on map); next heap request 1,245,184 descriptors fails `E_INVALIDARG` | `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`; ADR 0016 |
+| Live runs 20-21 + allocation ABI | host `GetResourceAllocationInfo` is `(this, out, ...)`; the swapped call crashed in `D3D12Core`; fixed, resource created; watch armed on `XMemMapPhysicalPages` | `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md` |
 | Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`, identified as the translator's constants/skinning span (`0xAE00000`, routine `+0x1e86440`); class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015; ADR 0016 |
-| Live run 18 + first resource | increment size 32 accepted; `CreatePlacedResourceX` (slot 133) named; resource policy written | `docs/evidence/2026-12-02/2026-12-02-loader-live-18.md`; `docs/plans/N3-resource-policy.md` |
-| Live run 17 + pacing | 33,333 us interval, origin/flip scheduled; no wait; next descriptor increment size | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; ADR 0014 |
 
 ## Rules for this session
 

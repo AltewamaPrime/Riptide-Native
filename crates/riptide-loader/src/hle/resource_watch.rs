@@ -1,0 +1,546 @@
+//! The write-heavy resource watch (ADR 0016).
+//!
+//! A GPU-local resource is keyed by the title VA, not backed by it. The title
+//! still reads and writes that VA directly, so the first CPU touch of each page
+//! is observed with a page guard: the handler records read or write, clears the
+//! guard, and makes the page read-only after a read so a later write is caught
+//! too. The counts are a lower bound in pages: one read page and one write page
+//! per page for the life of the watch.
+//!
+//! Slice 1 only observes. Uploads and copy-backs are counters wired for slice 2;
+//! they stay zero until `ExecuteCommandLists` exists and GPU work consumes the
+//! data.
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, Once};
+use std::time::Duration;
+
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+    EXCEPTION_POINTERS,
+};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_READONLY, PAGE_READWRITE,
+    VirtualProtect, VirtualQuery,
+};
+
+const PAGE: u64 = 4096;
+const MAX_WATCHES: usize = 8;
+const STATUS_GUARD_PAGE_VIOLATION: i32 = 0x8000_0001_u32 as i32;
+const STATUS_ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
+
+struct Watch {
+    base: AtomicU64,
+    len: AtomicU64,
+    original: AtomicU32,
+    active: AtomicBool,
+    read_pages: AtomicU64,
+    write_pages: AtomicU64,
+    failures: AtomicU64,
+}
+
+impl Watch {
+    const fn new() -> Self {
+        Self {
+            base: AtomicU64::new(0),
+            len: AtomicU64::new(0),
+            original: AtomicU32::new(0),
+            active: AtomicBool::new(false),
+            read_pages: AtomicU64::new(0),
+            write_pages: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
+        }
+    }
+}
+
+static WATCHES: [Watch; MAX_WATCHES] = [const { Watch::new() }; MAX_WATCHES];
+static SETUP: Mutex<()> = Mutex::new(());
+static PENDING: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+static INSTALL: Once = Once::new();
+static REPORTER: Once = Once::new();
+
+static UPLOADS: AtomicU64 = AtomicU64::new(0);
+static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
+static COPYBACKS: AtomicU64 = AtomicU64::new(0);
+static COPYBACK_BYTES: AtomicU64 = AtomicU64::new(0);
+static MAPS: AtomicU64 = AtomicU64::new(0);
+static GPU_WRITES: AtomicU64 = AtomicU64::new(0);
+
+fn query(address: u64) -> Option<MEMORY_BASIC_INFORMATION> {
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out structure and its size.
+    let read = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    (read != 0).then_some(info)
+}
+
+fn protect(address: u64, len: u64, protection: u32) -> bool {
+    if len == 0 {
+        return false;
+    }
+    let mut old = 0u32;
+    // SAFETY: the caller passes a range inside the process's own address space.
+    unsafe { VirtualProtect(address as *const c_void, len as usize, protection, &mut old) != 0 }
+}
+
+/// Observe the first CPU touch of every page in `[address, address + len)`.
+/// Returns false when no page could be guarded; the resource is still real and
+/// the caller logs the unavailable watch.
+pub fn watch(address: u64, len: u64) -> bool {
+    if address == 0 || len == 0 {
+        return false;
+    }
+    install();
+    let base = address & !(PAGE - 1);
+    let end = address.saturating_add(len).saturating_add(PAGE - 1) & !(PAGE - 1);
+    if end <= base {
+        return false;
+    }
+    let _setup = SETUP.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(slot) = WATCHES.iter().find(|slot| {
+        !slot.active.load(Ordering::Acquire) && slot.base.load(Ordering::Acquire) == 0
+    }) else {
+        return false;
+    };
+    let Some(first) = query(base) else {
+        eprintln!("RESOURCE-WATCH probe va={base:#x} VirtualQuery failed");
+        return false;
+    };
+    eprintln!(
+        "RESOURCE-WATCH probe va={base:#x} base={:#x} allocation={:#x} region={:#x} state={:#x} protect={:#x} type={:#x}",
+        first.BaseAddress as usize,
+        first.AllocationBase as usize,
+        first.RegionSize,
+        first.State,
+        first.Protect,
+        first.Type
+    );
+    let original = first.Protect & !PAGE_GUARD;
+    slot.base.store(base, Ordering::Release);
+    slot.len.store(end - base, Ordering::Release);
+    slot.original.store(original, Ordering::Release);
+    slot.read_pages.store(0, Ordering::Relaxed);
+    slot.write_pages.store(0, Ordering::Relaxed);
+    slot.failures.store(0, Ordering::Relaxed);
+    // Publish before guarding: a concurrent first touch is then handled,
+    // not a crash, even if it lands while the range is being protected.
+    slot.active.store(true, Ordering::Release);
+    let guarded = guard_range(base, end);
+    if guarded != end - base {
+        eprintln!(
+            "RESOURCE-WATCH deferred va={base:#x} guarded={guarded} requested={} (retry on the next mapping)",
+            end - base
+        );
+        restore_range(base, end);
+        slot.active.store(false, Ordering::Release);
+        slot.base.store(0, Ordering::Release);
+        slot.len.store(0, Ordering::Release);
+        return false;
+    }
+    eprintln!(
+        "RESOURCE-WATCH armed va={base:#x} requested={} guarded={guarded} bytes={} protect={original:#x} (first touch per page; no re-arm yet)",
+        end - base,
+        end - base
+    );
+    ensure_reporter();
+    true
+}
+
+/// Watch now if the pages are committed, otherwise retry when `XMemMap*` puts
+/// a view over them. The title creates the placed resource before it maps the
+/// physical pages, so the first attempt legitimately finds MEM_RESERVE.
+pub fn watch_or_pend(address: u64, len: u64) -> bool {
+    if watch(address, len) {
+        return true;
+    }
+    let base = address & !(PAGE - 1);
+    let mut pending = PENDING.lock().unwrap_or_else(|error| error.into_inner());
+    if !pending.iter().any(|&(at, _)| at == base) {
+        pending.push((base, len));
+    }
+    false
+}
+
+/// Called after `MapViewOfFile3` replaced a placeholder. Retries every pending
+/// watch; the last mapping of a range makes the whole range guardable.
+pub fn on_mapped(_address: u64, _len: u64) {
+    let pending: Vec<(u64, u64)> = {
+        let mut pending = PENDING.lock().unwrap_or_else(|error| error.into_inner());
+        std::mem::take(&mut *pending)
+    };
+    if pending.is_empty() {
+        return;
+    }
+    for (address, len) in pending {
+        if !watch(address, len) {
+            PENDING
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push((address, len));
+        }
+    }
+}
+
+fn guard_range(base: u64, end: u64) -> u64 {
+    // First confirm the whole range is committed; guarding part of it would
+    // leave a guard with no watch if the watch is then deferred.
+    let mut at = base;
+    let mut total = 0u64;
+    while at < end {
+        let Some(info) = query(at) else {
+            eprintln!("RESOURCE-WATCH guard stop va={at:#x} VirtualQuery failed");
+            return 0;
+        };
+        let region_base = info.BaseAddress as u64;
+        let region_end = region_base.saturating_add(info.RegionSize as u64);
+        let from = at.max(region_base);
+        let to = end.min(region_end);
+        if to > from {
+            if info.State != MEM_COMMIT {
+                eprintln!(
+                    "RESOURCE-WATCH guard wait va={from:#x} len={:#x} state={:#x} protect={:#x} type={:#x}",
+                    to - from,
+                    info.State,
+                    info.Protect,
+                    info.Type
+                );
+                return 0;
+            }
+            total += to - from;
+        }
+        if region_end <= at {
+            break;
+        }
+        at = region_end;
+    }
+    if total != end - base {
+        eprintln!(
+            "RESOURCE-WATCH guard wait partial={total} requested={}",
+            end - base
+        );
+        return 0;
+    }
+    let mut at = base;
+    let mut guarded = 0u64;
+    while at < end {
+        let Some(info) = query(at) else {
+            break;
+        };
+        let region_base = info.BaseAddress as u64;
+        let region_end = region_base.saturating_add(info.RegionSize as u64);
+        let from = at.max(region_base);
+        let to = end.min(region_end);
+        if to > from {
+            let protection = (info.Protect & !PAGE_GUARD) | PAGE_GUARD;
+            if protect(from, to - from, protection) {
+                guarded += to - from;
+            } else {
+                eprintln!(
+                    "RESOURCE-WATCH guard failed va={from:#x} len={:#x} protect={protection:#x} error={:?}",
+                    to - from,
+                    std::io::Error::last_os_error().raw_os_error()
+                );
+                restore_range(base, from);
+                return guarded;
+            }
+        }
+        if region_end <= at {
+            break;
+        }
+        at = region_end;
+    }
+    eprintln!(
+        "RESOURCE-WATCH guard end va={base:#x} requested={} guarded={guarded}",
+        end - base
+    );
+    guarded
+}
+
+fn restore_range(base: u64, end: u64) {
+    let mut at = base;
+    while at < end {
+        let Some(info) = query(at) else {
+            break;
+        };
+        let region_base = info.BaseAddress as u64;
+        let region_end = region_base.saturating_add(info.RegionSize as u64);
+        let from = at.max(region_base);
+        let to = end.min(region_end);
+        if to > from && info.State == MEM_COMMIT {
+            protect(from, to - from, info.Protect & !PAGE_GUARD);
+        }
+        if region_end <= at {
+            break;
+        }
+        at = region_end;
+    }
+}
+
+/// Stop watching `address` and restore the pages. The title may have unmapped
+/// them already; a failed restore is not an error.
+pub fn unwatch(address: u64) {
+    let base = address & !(PAGE - 1);
+    let _setup = SETUP.lock().unwrap_or_else(|error| error.into_inner());
+    PENDING
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|&(at, _)| at != base);
+    for slot in &WATCHES {
+        if !slot.active.load(Ordering::Acquire) || slot.base.load(Ordering::Acquire) != base {
+            continue;
+        }
+        let len = slot.len.load(Ordering::Acquire);
+        let original = slot.original.load(Ordering::Acquire);
+        // Restore while the handler is still active, then stop.
+        protect(base, len, original);
+        slot.active.store(false, Ordering::Release);
+        eprintln!(
+            "RESOURCE-WATCH released va={base:#x} bytes={len} read_pages={} write_pages={} failures={}",
+            slot.read_pages.load(Ordering::Relaxed),
+            slot.write_pages.load(Ordering::Relaxed),
+            slot.failures.load(Ordering::Relaxed)
+        );
+        slot.base.store(0, Ordering::Release);
+        slot.len.store(0, Ordering::Release);
+        return;
+    }
+}
+
+fn install() {
+    INSTALL.call_once(|| {
+        // SAFETY: a process-wide handler; it returns search for every exception
+        // it does not own.
+        unsafe {
+            AddVectoredExceptionHandler(1, Some(guard_handler));
+        }
+    });
+}
+
+fn ensure_reporter() {
+    REPORTER.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("resource-watch".to_string())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if crate::hle::d3d12_xs::frame_count() == 0 {
+                        log_line("interval=1s");
+                    }
+                }
+            });
+    });
+}
+
+unsafe extern "system" fn guard_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
+    if info.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    // SAFETY: checked non-null.
+    let record = unsafe { (*info).ExceptionRecord };
+    if record.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    // SAFETY: the exception record is valid for the duration of the handler.
+    let (code, write, at) = unsafe {
+        (
+            (*record).ExceptionCode,
+            (*record).ExceptionInformation[0] == 1,
+            (*record).ExceptionInformation[1] as u64,
+        )
+    };
+    if code == STATUS_GUARD_PAGE_VIOLATION {
+        for slot in &WATCHES {
+            if !slot.active.load(Ordering::Acquire) {
+                continue;
+            }
+            let base = slot.base.load(Ordering::Acquire);
+            let len = slot.len.load(Ordering::Acquire);
+            if at.wrapping_sub(base) >= len {
+                continue;
+            }
+            let page = at & !(PAGE - 1);
+            let protection = if write {
+                slot.write_pages.fetch_add(1, Ordering::Relaxed);
+                PAGE_READWRITE
+            } else {
+                slot.read_pages.fetch_add(1, Ordering::Relaxed);
+                PAGE_READONLY
+            };
+            if protect(page, PAGE, protection) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            slot.failures.fetch_add(1, Ordering::Relaxed);
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+    } else if code == STATUS_ACCESS_VIOLATION && write {
+        for slot in &WATCHES {
+            if !slot.active.load(Ordering::Acquire) {
+                continue;
+            }
+            let base = slot.base.load(Ordering::Acquire);
+            let len = slot.len.load(Ordering::Acquire);
+            if at.wrapping_sub(base) >= len {
+                continue;
+            }
+            let page = at & !(PAGE - 1);
+            // Only a page this watch made read-only is ours; anything else is a
+            // real access violation and stays one.
+            let ours = query(page).is_some_and(|info| {
+                info.State == MEM_COMMIT && (info.Protect & !PAGE_GUARD) & 0xFF == PAGE_READONLY
+            });
+            if !ours {
+                continue;
+            }
+            slot.write_pages.fetch_add(1, Ordering::Relaxed);
+            if protect(page, PAGE, PAGE_READWRITE) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            slot.failures.fetch_add(1, Ordering::Relaxed);
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+    }
+    EXCEPTION_CONTINUE_SEARCH
+}
+
+/// Count a CPU `Map`/`Unmap` on a watched resource. Slice 1 only reports it;
+/// a DEFAULT resource cannot be mapped, so a map is evidence for a CPU-writable
+/// backing in slice 2.
+pub fn note_map() {
+    MAPS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Bytes moved to the GPU-local resource (slice 2).
+pub fn note_upload(pages: u64, bytes: u64) {
+    UPLOADS.fetch_add(pages, Ordering::Relaxed);
+    UPLOAD_BYTES.fetch_add(bytes, Ordering::Relaxed);
+}
+
+/// Bytes copied back to the title because a CPU read was observed (slice 2).
+pub fn note_copyback(bytes: u64) {
+    COPYBACKS.fetch_add(1, Ordering::Relaxed);
+    COPYBACK_BYTES.fetch_add(bytes, Ordering::Relaxed);
+}
+
+/// GPU writes observed in the command stream (slice 2).
+pub fn note_gpu_writes(bytes: u64) {
+    GPU_WRITES.fetch_add(bytes, Ordering::Relaxed);
+}
+
+/// The cumulative first-touch counts over every active watch.
+pub fn counts() -> (u64, u64) {
+    let mut reads = 0;
+    let mut writes = 0;
+    for slot in &WATCHES {
+        if slot.active.load(Ordering::Acquire) {
+            reads += slot.read_pages.load(Ordering::Relaxed);
+            writes += slot.write_pages.load(Ordering::Relaxed);
+        }
+    }
+    (reads, writes)
+}
+
+/// One line per frame (when the frame marker exists) and per second before it.
+/// `uploads` and `copybacks` are real counters; slice 1 has no execution, so
+/// they stay zero and the reason says why.
+pub fn log_line(context: &str) {
+    let (reads, writes) = counts();
+    let watched = WATCHES
+        .iter()
+        .filter(|slot| slot.active.load(Ordering::Acquire))
+        .count();
+    let failures: u64 = WATCHES
+        .iter()
+        .filter(|slot| slot.active.load(Ordering::Acquire))
+        .map(|slot| slot.failures.load(Ordering::Relaxed))
+        .sum();
+    let uploads = UPLOADS.load(Ordering::Relaxed);
+    let upload_bytes = UPLOAD_BYTES.load(Ordering::Relaxed);
+    let copybacks = COPYBACKS.load(Ordering::Relaxed);
+    let copyback_bytes = COPYBACK_BYTES.load(Ordering::Relaxed);
+    let maps = MAPS.load(Ordering::Relaxed);
+    let gpu_writes = GPU_WRITES.load(Ordering::Relaxed);
+    let reason = if copybacks > 0 {
+        "cpu-read-observed"
+    } else if reads > 0 {
+        "read-observed-copyback-deferred-no-execution"
+    } else {
+        "no-read-observed"
+    };
+    eprintln!(
+        "RESOURCE-WATCH {context} watched={watched} cpu_read_pages={reads} cpu_write_pages={writes} read_bytes={} write_bytes={} uploads={uploads} upload_bytes={upload_bytes} copybacks={copybacks} copyback_bytes={copyback_bytes} copyback_reason={reason} maps={maps} gpu_writes={gpu_writes} failures={failures} page=4096 first_touch=per-page",
+        reads * PAGE,
+        writes * PAGE
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Memory::{
+        MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    };
+
+    fn page() -> *mut c_void {
+        // SAFETY: a fresh one-page private allocation.
+        let page = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                PAGE as usize,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!page.is_null(), "VirtualAlloc failed");
+        page
+    }
+
+    #[test]
+    fn a_watched_page_counts_a_read_then_a_write() {
+        let first = page();
+        assert!(watch(first as u64, PAGE));
+        // SAFETY: our own committed page; the guard is handled by the watch.
+        let value = unsafe { std::ptr::read_volatile(first as *const u8) };
+        // SAFETY: the write turns the page read-only first and is handled too.
+        unsafe { std::ptr::write_volatile(first as *mut u8, value.wrapping_add(1)) };
+        // The second write must not be counted twice.
+        // SAFETY: the page is read-write again.
+        unsafe { std::ptr::write_volatile(first as *mut u8, 7) };
+        let mut reads = 0;
+        let mut writes = 0;
+        for slot in &WATCHES {
+            if slot.base.load(Ordering::Acquire) == first as u64 {
+                reads = slot.read_pages.load(Ordering::Relaxed);
+                writes = slot.write_pages.load(Ordering::Relaxed);
+            }
+        }
+        assert_eq!(reads, 1, "one read page");
+        assert_eq!(writes, 1, "one write page, counted once");
+        unwatch(first as u64);
+        // SAFETY: our allocation, released once.
+        unsafe { VirtualFree(first, 0, MEM_RELEASE) };
+    }
+
+    #[test]
+    fn a_watched_page_counts_a_direct_write() {
+        let second = page();
+        assert!(watch(second as u64, PAGE));
+        // SAFETY: our own committed page; the guard is handled by the watch.
+        unsafe { std::ptr::write_volatile(second as *mut u8, 1) };
+        let mut writes = 0;
+        for slot in &WATCHES {
+            if slot.base.load(Ordering::Acquire) == second as u64 {
+                writes = slot.write_pages.load(Ordering::Relaxed);
+            }
+        }
+        assert_eq!(writes, 1, "one write page");
+        unwatch(second as u64);
+        // SAFETY: our allocation, released once.
+        unsafe { VirtualFree(second, 0, MEM_RELEASE) };
+    }
+}

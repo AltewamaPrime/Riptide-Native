@@ -43,10 +43,10 @@ everything after this is the renderer.
 | ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules; named 8 GB hardware evidence requirement |
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
-| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-19 |
+| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-22 |
 | Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; first run 1 HLE / 476 host / 72 title / 38 missing; TLS index 2, 53,246 loads patched |
 | `xmem` HLE layer over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; 13 exports, claims in `src/bind.rs`; `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
-| Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; 31 HLE / 463 host / 72 title / **21 missing**; all title DLLs at 0 missing; first missing `chad.dll!XDspActivate` |
+| Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md`; 31 HLE / 463 host / 72 title / **21 missing**; all title DLLs at 0 missing; first missing `chad.dll!XDspActivate` |
 | `D3D12SerializeVersionedRootSignature` host alias (with claim) | `src/boot.rs` `HOST_ALIASES`; `src/bind.rs` claim; same evidence file |
 | Missing-import classification (25 implementable, none stubbed) | `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
 | Live entry run 1 (traps) | `docs/evidence/2026-12-02/2026-12-02-loader-live-1.md`; only missing call `d3d12_xs!D3D12ConfigureVirtualMemoryX` from `game_scarlett_master.exe+0x1e1cfe5`; returned `E_NOTIMPL`; title hit `STATUS_BREAKPOINT` at `+0x1e1cfe9` |
@@ -105,9 +105,9 @@ everything after this is the renderer.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran nineteen times; RPF storage, mounts, path logging, real device, queues, fences, allocators, command lists, pacing, descriptor increment/heap and the first-resource classifier done; bind-only is 31 HLE / 463 host / 72 title / 21 missing; run 19's first resource is a 174 MiB write-heavy buffer, refused | `2026-12-02-loader-live-19.md`; `docs/plans/N3-entry.md`; ADR 0015 |
-| N3: first resource | slot 133 is implemented under the policy; read-occasionally resources are placed over title pages; write-heavy resources are refused with `RESOURCE-PLACEMENT`; run 19's buffer is identified as the translator's 174 MB constants/skinning span, CPU-written (17 MB/frame) and GPU-read | `docs/plans/N3-resource-policy.md`; ADR 0015; ADR 0016; `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md` |
-| N3: write-heavy backing (ADR 0016, proposed) | GPU-local resource, watched upload/readback, no blind copy-back; slice 1 is creation plus access telemetry; upload/readback wait on `ExecuteCommandLists` | `docs/decisions/0016-write-heavy-backing.md`; `docs/plans/N3-resource-policy.md` |
+| N0: loader port | entry ran twenty-two times; RPF storage, mounts, path logging, real device, queues, fences, allocators, command lists, pacing, descriptor increment/heap and the first-resource classifier done; bind-only is 31 HLE / 463 host / 72 title / 21 missing; run 22 created a real 174 MiB GPU-local resource for the write-heavy class | `2026-12-02-loader-live-22.md`; `docs/plans/N3-entry.md`; ADR 0016 |
+| N3: first resource | slot 133 is implemented under the policy; read-occasionally resources are placed over title pages; write-heavy resources are real GPU-local committed resources, keyed by the title VA; run 22's buffer is the translator's 174 MB constants/skinning span | `docs/plans/N3-resource-policy.md`; ADR 0015; ADR 0016; `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md` |
+| N3: write-heavy backing (ADR 0016) | slice 1 creates the GPU-local resource and arms a page watch on the first mapping; run 22's pages were still `MEM_RESERVE` at creation, so the watch is pending and no CPU touch was reached; next wall is the 1,245,184-descriptor shader-visible heap (host cap 1,000,000) | `docs/decisions/0016-write-heavy-backing.md`; `docs/evidence/2026-12-02/2026-12-02-loader-live-22.md` |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked
@@ -143,7 +143,7 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | HLE signature claims | 43 claims (13 xmem + 3 d3d12_xs + 8 kernel loader + 6 xgameruntime + GameInputCreate + DStorageGetFactory + 7 file-path + bind/connect/sendto/gethostbyname) | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
-| Loader tests | 72 passed (13 modules; the d3d12_xs table covers both queues, the fence, the allocator, the command list, frame pacing, descriptor increment/heap, the heap query and the resource classifier) | `cargo test -p riptide-loader` |
+| Loader tests | 74 passed (14 modules; the d3d12_xs table covers both queues, the fence, the allocator, the command list, frame pacing, descriptor increment/heap, the heap query, the resource classifier and the GPU-local backing; the resource watch has its own guard-fault tests) | `cargo test -p riptide-loader` |
 | Bind-only main (after xmem, virtual-memory config, kernel loader, input/storage objects, path logging, device, queues, fences and the allocator) | 31 HLE / 463 host / 72 title / 21 missing (first missing `chad.dll!XDspActivate`) | `2026-12-02-loader-live-15.md` |
 | Bind-only title DLLs | all 0 missing; XboxBvhBuilder 1 HLE / 56 host; Bink 2 HLE / 58 host | same |
 | TLS redirect | index 2, 53,246 loads patched | `2026-12-02-loader-bind-only.md` |

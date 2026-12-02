@@ -2329,6 +2329,10 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     // kept in the console description for the title, not passed to the host.
     host.layout = if desc.dimension == 1 { 1 } else { 0 };
     host.flags = desc.flags & 0x1FF;
+    host.sample_count = desc.sample_count.max(1);
+    if host.sample_count == 1 {
+        host.sample_quality = 0;
+    }
     host.format = match desc.format {
         118 => 45,
         119 => 46,
@@ -2356,15 +2360,41 @@ struct ResourceAllocationInfo {
     alignment: u64,
 }
 
+/// `D3D12_HEAP_PROPERTIES` for a committed GPU-local default heap.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct HeapProperties {
+    heap_type: u32,
+    cpu_page_property: u32,
+    memory_pool_preference: u32,
+    creation_node_mask: u32,
+    visible_node_mask: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<HeapProperties>() == 20);
+const D3D12_HEAP_TYPE_DEFAULT: u32 = 1;
+const D3D12_HEAP_FLAG_NONE: u32 = 0;
+
+type HostCreateCommittedResource = unsafe extern "system" fn(
+    *mut c_void,
+    *const HeapProperties,
+    u32,
+    *const ResourceDesc,
+    u32,
+    *const c_void,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+
 type HostQueryInterface =
     unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
 type HostAllocationInfo = unsafe extern "system" fn(
-    *mut ResourceAllocationInfo,
     *mut c_void,
+    *mut ResourceAllocationInfo,
     u32,
     u32,
     *const ResourceDesc,
-) -> *mut ResourceAllocationInfo;
+);
 type HostOpenExistingHeap =
     unsafe extern "system" fn(*mut c_void, *const c_void, *const Guid, *mut *mut c_void) -> i32;
 type HostOpenExistingHeap1 = unsafe extern "system" fn(
@@ -2415,6 +2445,7 @@ unsafe impl Sync for ResourceVTable {}
 static RESOURCE_VTABLE: OnceLock<ResourceVTable> = OnceLock::new();
 static RESOURCE_MBI_LOGGED: OnceLock<()> = OnceLock::new();
 static RESOURCES_PLACED: AtomicU64 = AtomicU64::new(0);
+static RESOURCES_GPU_LOCAL: AtomicU64 = AtomicU64::new(0);
 static RESOURCES_REFUSED: AtomicU64 = AtomicU64::new(0);
 static RESOURCE_BYTES: AtomicU64 = AtomicU64::new(0);
 static DEBUG_COPIES: AtomicU64 = AtomicU64::new(0);
@@ -2451,7 +2482,8 @@ extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
     let left = previous - 1;
     if left == 0 {
         // SAFETY: the last reference releases the host resource and the wrapper.
-        let host = unsafe { (*this).host };
+        let (host, title_address) = unsafe { ((*this).host, (*this).title_address) };
+        crate::hle::resource_watch::unwatch(title_address);
         if !host.is_null() {
             unsafe { host_release(host) };
         }
@@ -2491,6 +2523,7 @@ extern "system" fn resource_map(
         return E_NOTIMPL;
     }
     let map = unsafe { host_method::<HostResourceMap>(host, 8) };
+    crate::hle::resource_watch::note_map();
     // SAFETY: a host resource, a subresource index and the title's range.
     let hr = unsafe { map(host, subresource, range, out) };
     // SAFETY: checked non-null; the out pointer was written by the host.
@@ -2605,9 +2638,145 @@ fn refuse_placement(address: u64, desc: &ResourceDesc, reason: &str) -> i32 {
     E_NOTIMPL
 }
 
-/// Device method `CreatePlacedResourceX` (slot 133): a real resource placed
-/// over the title's pages for the read-occasionally class; a named failure for
-/// write-heavy targets; never a silent committed copy.
+fn refuse_backing(address: u64, desc: &ResourceDesc, reason: &str) -> i32 {
+    let from = describe_caller();
+    RESOURCES_REFUSED.fetch_add(1, Ordering::Relaxed);
+    eprintln!(
+        "RESOURCE-BACKING {reason} va={address:#x} dimension={} width={} height={} format={} flags={:#x} from {from} -> E_NOTIMPL",
+        desc.dimension, desc.width, desc.height, desc.format, desc.flags
+    );
+    tracing::error!(
+        address = format_args!("{address:#x}"),
+        reason,
+        from = %from,
+        "RESOURCE-BACKING"
+    );
+    E_NOTIMPL
+}
+
+fn finish_resource(
+    this: *mut DeviceObject,
+    address: u64,
+    requested: ResourceDesc,
+    host_resource: *mut c_void,
+    gpu_address: u64,
+    out: *mut *mut c_void,
+) -> i32 {
+    let resource = Box::new(ResourceObject {
+        vtable: resource_vtable().0.as_ptr(),
+        bits: 0,
+        refs: AtomicU32::new(1),
+        desc: requested,
+        host: host_resource,
+        device: this,
+        title_address: address,
+        gpu_address,
+    });
+    let pointer = Box::into_raw(resource);
+    // SAFETY: checked non-null by the caller.
+    unsafe { out.write(pointer as *mut c_void) };
+    S_OK
+}
+
+/// A real GPU-local committed resource for the write-heavy class. The title VA
+/// is a key, not the backing; the first CPU touch of each title page is watched
+/// (ADR 0016), and every byte moved is counted. No copy is made here.
+fn create_gpu_local_resource(
+    this: *mut DeviceObject,
+    address: u64,
+    requested: &ResourceDesc,
+    layout: u32,
+    clear: *const c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreatePlacedResourceX");
+        return E_NOTIMPL;
+    }
+    let host_desc = host_resource_desc(requested);
+    if host_desc.flags != requested.flags {
+        eprintln!(
+            "D3D12-RESOURCE flags 0x{:x} -> host 0x{:x} (console-only bits dropped)",
+            requested.flags, host_desc.flags
+        );
+    }
+    if host_desc.format != requested.format {
+        eprintln!(
+            "D3D12-RESOURCE format {} -> host {} (console stand-in)",
+            requested.format, host_desc.format
+        );
+    }
+    let allocation = unsafe { host_method::<HostAllocationInfo>(device.host, 25) };
+    let mut info = ResourceAllocationInfo::default();
+    // SAFETY: a host device, one description and our out struct.
+    unsafe { allocation(device.host, &mut info, 0, 1, &host_desc) };
+    if info.size == 0 || info.size == u64::MAX {
+        return refuse_backing(address, requested, "host refused the resource description");
+    }
+
+    let properties = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_DEFAULT,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 1,
+        visible_node_mask: 1,
+    };
+    let create = unsafe { host_method::<HostCreateCommittedResource>(device.host, 27) };
+    let mut host_resource: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device, a default heap description, the console
+    // description and the title's clear value.
+    let hr = unsafe {
+        create(
+            device.host,
+            &properties,
+            D3D12_HEAP_FLAG_NONE,
+            &host_desc,
+            legacy_state(layout),
+            clear,
+            &IID_ID3D12_RESOURCE,
+            &mut host_resource,
+        )
+    };
+    if hr < 0 || host_resource.is_null() {
+        eprintln!("D3D12-RESOURCE host committed create failed hr={hr:#x}");
+        return refuse_backing(address, requested, "host CreateCommittedResource failed");
+    }
+    let gpu = unsafe { host_method::<HostResourceGpuAddress>(host_resource, 11) };
+    // SAFETY: a host resource.
+    let gpu_address = unsafe { gpu(host_resource) };
+
+    let watch_len = if requested.dimension == 1 && requested.width != 0 {
+        requested.width
+    } else {
+        info.size
+    };
+    let page = crate::hle::xmem::query_page(address);
+    eprintln!("D3D12-RESOURCE watch page va={address:#x} state={page:?}");
+    let watched = crate::hle::resource_watch::watch_or_pend(address, watch_len);
+    if !watched {
+        eprintln!(
+            "RESOURCE-WATCH pending va={address:#x} bytes={watch_len} (pages are not committed yet; armed on XMemMapPhysicalPages)"
+        );
+    }
+    let created = RESOURCES_GPU_LOCAL.fetch_add(1, Ordering::Relaxed) + 1;
+    RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
+    eprintln!(
+        "D3D12-RESOURCE backing va={address:#x} class=WriteHeavy kind=gpu-local host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
+        info.size,
+        info.alignment,
+        RESOURCES_REFUSED.load(Ordering::Relaxed),
+        RESOURCE_BYTES.load(Ordering::Relaxed),
+        DEBUG_COPIES.load(Ordering::Relaxed)
+    );
+    finish_resource(this, address, *requested, host_resource, gpu_address, out)
+}
+
+/// Device method `CreatePlacedResourceX` (slot 133): a real GPU-local committed
+/// resource for the write-heavy class, a real resource placed over the title's
+/// pages for the read-occasionally class; a named failure when neither can be
+/// made. Never a silent copy.
 extern "system" fn create_placed_resource_x(
     this: *mut DeviceObject,
     address: u64,
@@ -2625,23 +2794,28 @@ extern "system" fn create_placed_resource_x(
     // SAFETY: checked non-null; the description is copied out.
     let requested = unsafe { *desc };
     eprintln!(
-        "D3D12-RESOURCE request va={address:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x} console_layout=0x{:x} initial_layout=0x{layout:x}",
+        "D3D12-RESOURCE request va={address:#x} dimension={} width={} height={} depth={} mips={} format={} sample={} quality={} flags={:#x} console_layout=0x{:x} initial_layout=0x{layout:x}",
         requested.dimension,
         requested.width,
         requested.height,
         requested.depth_or_array_size,
         requested.mip_levels,
         requested.format,
+        requested.sample_count,
+        requested.sample_quality,
         requested.flags,
         requested.layout
     );
     let (class, reason) = resource_class(&requested);
     eprintln!("D3D12-RESOURCE class va={address:#x} class={class:?} reason={reason}");
-    if class != ResourceClass::ReadOccasionally {
-        return refuse_placement(address, &requested, reason);
-    }
     if address == 0 {
         return refuse_placement(address, &requested, "title address is zero");
+    }
+    if class == ResourceClass::WriteHeavy {
+        return create_gpu_local_resource(this, address, &requested, layout, clear, out);
+    }
+    if class != ResourceClass::ReadOccasionally {
+        return refuse_placement(address, &requested, reason);
     }
     let page = crate::hle::xmem::query_page(address);
     eprintln!("D3D12-RESOURCE page va={address:#x} state={page:?}");
@@ -2681,7 +2855,7 @@ extern "system" fn create_placed_resource_x(
     let allocation = unsafe { host_method::<HostAllocationInfo>(device.host, 25) };
     let mut info = ResourceAllocationInfo::default();
     // SAFETY: a host device, one description and our out struct.
-    unsafe { allocation(&mut info, device.host, 0, 1, &host_desc) };
+    unsafe { allocation(device.host, &mut info, 0, 1, &host_desc) };
     if info.size == 0 || info.size == u64::MAX {
         return refuse_placement(address, &requested, "host refused the resource description");
     }
@@ -2913,6 +3087,12 @@ fn log_frame_stream(frame: u64) {
         dispatches.saturating_sub(base_dispatches),
         copies.saturating_sub(base_copies)
     );
+    crate::hle::resource_watch::log_line(&format!("frame={frame}"));
+}
+
+/// The frame marker exists once `WaitFrameEventX` hands out an origin token.
+pub(crate) fn frame_count() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
 }
 
 /// Device method `SetFrameIntervalX`: a frame every `length` microseconds
@@ -3521,6 +3701,8 @@ mod tests {
         assert_eq!(host.layout, 1, "a buffer is ROW_MAJOR");
         assert_eq!(host.flags, 0x1, "console-only flag bits dropped");
         assert_eq!(host.format, 45, "console 118 has a host stand-in");
+        assert_eq!(host.sample_count, 1, "a console zero means one sample");
+        assert_eq!(host.sample_quality, 0, "one sample has quality zero");
         let texture = ResourceDesc {
             dimension: 3,
             layout: 0x101,
