@@ -51,7 +51,14 @@ pub enum Error {
     Unsupported(String),
     #[error("unknown value id {0}")]
     UnknownValue(u32),
+    #[error("bit width {0} exceeds 64")]
+    WidthTooLarge(u32),
+    #[error("count {0} exceeds the remaining bitstream")]
+    CountTooLarge(u64),
 }
+
+/// Upper bound for a single record/array count, before any allocation.
+const MAX_COUNT: u64 = 1 << 20;
 
 /// One operand of a decoded record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +108,9 @@ struct BitReader<'a> {
 
 impl<'a> BitReader<'a> {
     fn read(&mut self, width: u32) -> Result<u64, Error> {
+        if width > 64 {
+            return Err(Error::WidthTooLarge(width));
+        }
         let mut value = 0u64;
         for bit in 0..width {
             let byte = *self.bytes.get(self.pos / 8).ok_or(Error::Eof)?;
@@ -141,7 +151,14 @@ impl<'a> BitReader<'a> {
         self.pos = (self.pos + 31) & !31;
     }
 
+    fn remaining(&self) -> usize {
+        self.bytes.len().saturating_mul(8).saturating_sub(self.pos)
+    }
+
     fn read_bytes(&mut self, len: usize) -> Result<Vec<u8>, Error> {
+        if len as u64 > MAX_COUNT || len > self.remaining() / 8 {
+            return Err(Error::CountTooLarge(len as u64));
+        }
         let mut out = Vec::with_capacity(len);
         for _ in 0..len {
             out.push(self.read(8)? as u8);
@@ -212,7 +229,11 @@ fn read_block(
             }
             3 => {
                 let record_code = reader.vbr(6)?;
-                let count = reader.vbr(6)? as usize;
+                let count = reader.vbr(6)?;
+                if count > MAX_COUNT || count > (reader.remaining() / 6) as u64 {
+                    return Err(Error::CountTooLarge(count));
+                }
+                let count = count as usize;
                 trace!("  unabbrev code={record_code} count={count}");
                 let mut operands = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -246,7 +267,11 @@ fn read_block(
 }
 
 fn read_abbrev(reader: &mut BitReader<'_>) -> Result<Abbrev, Error> {
-    let count = reader.vbr(5)? as usize;
+    let count = reader.vbr(5)?;
+    if count > MAX_COUNT || count > (reader.remaining() as u64) {
+        return Err(Error::CountTooLarge(count));
+    }
+    let count = count as usize;
     let mut ops = Vec::new();
     let mut index = 0usize;
     while index < count {
@@ -304,7 +329,11 @@ fn read_record(reader: &mut BitReader<'_>, abbrev: &Abbrev) -> Result<Record, Er
             Encoding::Vbr(width) => values.push(Operand::Value(reader.vbr(*width)?)),
             Encoding::Char6 => values.push(Operand::Value(char6(reader.read(6)?)?)),
             Encoding::Array(element) => {
-                let count = reader.vbr(6)? as usize;
+                let count = reader.vbr(6)?;
+                if count > MAX_COUNT || count > reader.remaining() as u64 {
+                    return Err(Error::CountTooLarge(count));
+                }
+                let count = count as usize;
                 let mut array = Vec::with_capacity(count);
                 for _ in 0..count {
                     array.push(read_scalar(reader, element)?);
@@ -312,7 +341,11 @@ fn read_record(reader: &mut BitReader<'_>, abbrev: &Abbrev) -> Result<Record, Er
                 values.push(Operand::Array(array));
             }
             Encoding::Blob => {
-                let len = reader.vbr(6)? as usize;
+                let len = reader.vbr(6)?;
+                if len > MAX_COUNT || len > reader.remaining() as u64 / 8 {
+                    return Err(Error::CountTooLarge(len));
+                }
+                let len = len as usize;
                 reader.align32();
                 values.push(Operand::Blob(reader.read_bytes(len)?));
             }
@@ -593,6 +626,27 @@ mod tests {
         let module = Module::parse(&bytes).expect("module");
         assert_eq!(module.triple, "dxil-ms-xb2");
         assert_eq!(module.data_layout, "e-m:e-p:32:32");
+    }
+
+    #[test]
+    fn rejects_bit_widths_above_64() {
+        let mut reader = BitReader {
+            bytes: &[0u8; 8],
+            pos: 0,
+        };
+        assert_eq!(reader.read(65), Err(Error::WidthTooLarge(65)));
+    }
+
+    #[test]
+    fn rejects_a_count_larger_than_the_block() {
+        let mut writer = TestWriter::default();
+        writer.enter(8, 3);
+        writer.emit(3, 3); // unabbreviated record
+        writer.vbr(1, 6); // code
+        writer.vbr(68_000_000_000, 6); // count
+        writer.exit();
+        let bytes = writer.finish();
+        assert!(matches!(parse(&bytes), Err(Error::CountTooLarge(_))));
     }
 
     #[test]

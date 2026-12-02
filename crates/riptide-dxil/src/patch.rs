@@ -25,6 +25,8 @@ const TYPED_LOAD_OPCODE: u64 = 276; // 138, sign-rotated
 const FORMAT_OPERAND: u64 = 130; // 65, sign-rotated
 const BUFFER_LOAD_OPCODE: u64 = 136; // 68
 const ZERO_OPERAND: u64 = 0;
+/// Upper bound for a single record/array count, before any allocation.
+const MAX_COUNT: u64 = 1 << 20;
 
 pub fn patch_typed_load(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let mut walker = Walker {
@@ -210,6 +212,9 @@ struct Walker<'a> {
 
 impl Walker<'_> {
     fn read(&mut self, width: u32) -> Result<u64, Error> {
+        if width > 64 {
+            return Err(Error::WidthTooLarge(width));
+        }
         let mut value = 0u64;
         for bit in 0..width {
             let byte = *self.bytes.get(self.pos / 8).ok_or(Error::Eof)?;
@@ -220,6 +225,9 @@ impl Walker<'_> {
     }
 
     fn vbr(&mut self, width: u32) -> Result<u64, Error> {
+        if !(1..=32).contains(&width) {
+            return Err(Error::WidthTooLarge(width));
+        }
         let hi = 1u64 << (width - 1);
         let mask = hi - 1;
         let mut value = 0u64;
@@ -230,8 +238,15 @@ impl Walker<'_> {
             if chunk & hi == 0 {
                 return Ok(value);
             }
+            if shift + (width - 1) > 64 {
+                return Err(Error::WidthTooLarge(width));
+            }
             shift += width - 1;
         }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len().saturating_mul(8).saturating_sub(self.pos)
     }
 
     fn align32(&mut self) {
@@ -276,7 +291,11 @@ impl Walker<'_> {
                 }
                 3 => {
                     let code = self.vbr(6)?;
-                    let count = self.vbr(6)? as usize;
+                    let count = self.vbr(6)?;
+                    if count > MAX_COUNT || count > (self.remaining() / 6) as u64 {
+                        return Err(Error::CountTooLarge(count));
+                    }
+                    let count = count as usize;
                     let mut operands = Vec::with_capacity(count);
                     for _ in 0..count {
                         operands.push(Operand::Value(self.vbr(6)?));
@@ -333,7 +352,11 @@ impl Walker<'_> {
     }
 
     fn abbrev(&mut self) -> Result<Abbrev, Error> {
-        let count = self.vbr(5)? as usize;
+        let count = self.vbr(5)?;
+        if count > MAX_COUNT || count > self.remaining() as u64 {
+            return Err(Error::CountTooLarge(count));
+        }
+        let count = count as usize;
         let mut ops = Vec::new();
         let mut index = 0;
         while index < count {
@@ -390,7 +413,11 @@ impl Walker<'_> {
                 Encoding::Vbr(width) => Operand::Value(self.vbr(*width)?),
                 Encoding::Char6 => Operand::Value(decode_char6(self.read(6)?)),
                 Encoding::Array(element) => {
-                    let count = self.vbr(6)? as usize;
+                    let count = self.vbr(6)?;
+                    if count > MAX_COUNT || count > self.remaining() as u64 {
+                        return Err(Error::CountTooLarge(count));
+                    }
+                    let count = count as usize;
                     let mut array = Vec::with_capacity(count);
                     for _ in 0..count {
                         array.push(self.scalar(element)?);
@@ -398,7 +425,11 @@ impl Walker<'_> {
                     Operand::Array(array)
                 }
                 Encoding::Blob => {
-                    let len = self.vbr(6)? as usize;
+                    let len = self.vbr(6)?;
+                    if len > MAX_COUNT || len > self.remaining() as u64 / 8 {
+                        return Err(Error::CountTooLarge(len));
+                    }
+                    let len = len as usize;
                     self.align32();
                     let mut blob = Vec::with_capacity(len);
                     for _ in 0..len {
@@ -654,6 +685,15 @@ mod tests {
                 return value;
             }
             shift += width - 1;
+        }
+    }
+
+    #[test]
+    fn short_or_random_input_never_allocates_from_a_count() {
+        for len in 0..32usize {
+            let mut bytes = b"BC\xC0\xDE".to_vec();
+            bytes.extend((0..len).map(|i| (i as u8).wrapping_mul(37)));
+            let _ = patch_typed_load(&bytes);
         }
     }
 
