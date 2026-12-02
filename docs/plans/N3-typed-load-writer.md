@@ -207,3 +207,15 @@ E_FAIL 0x80004005 on call #48. With the unchanged re-emission control also faili
 writer and the console name/opcode are not the only causes; the rejection is at the
 shader/PSO level. Stop and decide: full in-place insertion editor (structured call) or
 investigate the PSO context the loader passes for call #48.
+
+
+### PSO-context check: original aborts the host reader (2026-12-02)
+
+Submitting the original 38,248-byte container unchanged to call #48 makes the host
+abort with "Invalid record (Producer: 'LLVM7.0.1' Reader: 'LLVM 7.0.1')". Context diff
+versus accepted call #1: same triple, DXIL 1.5, cs 6.5, node mask 0, flags 0, cached
+PSO null, 4-byte-aligned lengths; call #47 shares #48's root signature and is accepted.
+So the context is fine and the module records are the problem. Decision rule applied:
+do not build the insertion editor; make a host-consumable shader from the lifted IR.
+Also noted: the probe replaces a DXBC container; earlier lowered probes passed raw
+bitcode, so a future probe must be container-wrapped.

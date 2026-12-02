@@ -1609,6 +1609,12 @@ extern "system" fn create_compute_pipeline_state_x(
             head.flags
         );
     }
+    // Optional diagnostic: keep every submitted shader container, keyed by hash.
+    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") {
+        let _ = std::fs::create_dir_all(&dir);
+        let name = format!("{}.bin", &hash.to_hex()[..16]);
+        let _ = std::fs::write(std::path::Path::new(&dir).join(name), cs);
+    }
     // A one-shot probe for the lowered blob: replace the console bitcode with
     // the host-valid rewrite for the known failing source hash only.
     let mut probe: Option<Vec<u8>> = None;

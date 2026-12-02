@@ -2054,3 +2054,17 @@ control also failing, the writer and the console name/opcode are not the only ca
 the rejection is at the shader/PSO level. Stop and record; the next step is either the
 full in-place insertion editor or an investigation of the PSO context the loader passes
 for call #48.
+
+
+## 2026-12-02 - #77: the original container aborts the host reader; no editor
+
+Ran the never-run control: submitted the original 38,248-byte DXBC container unchanged to
+call #48 (probe + allow-console). The host aborts with "Invalid record (Producer:
+'LLVM7.0.1' Reader: 'LLVM 7.0.1')"; 48 PSOs, no dump. Context diff against accepted call
+#1: same triple dxil-ms-xb2, DXIL 1.5, shader model cs 6.5, node mask 0, flags 0, cached
+PSO null, 4-byte-aligned lengths; call #47 shares #48's root signature and is accepted.
+So the PSO context and shader model are fine and the module records are unreadable to the
+host. Per the decision rule, do not build the insertion editor; the next step is a
+host-consumable shader from the lifted IR. Added a shader-blob dump
+(RIPTIDE_SHADER_DUMP) and a container inspector for these comparisons; noted that the
+probe replaces a DXBC container while earlier lowered probes passed raw bitcode.

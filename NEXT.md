@@ -168,8 +168,11 @@ but the host still returns E_FAIL on call #48; both reasoned lowerings are rejec
 The unchanged re-emission control and the route-(b) in-place patch (rename the
 4-parameter ResRet.i32 declaration to `dx.op.bufferLoad.i32`, constants 68/0; 24,804 B
 unchanged, `dxc -dumpbin` clean) both fail the host with E_FAIL 0x80004005 on call #48.
-Stop and decide: full in-place insertion editor (structured call) or investigate the
-PSO context the loader passes for call #48. Writer port #91
+PSO-context check done: the original 38,248-byte container, submitted unchanged to call
+#48, aborts the host's LLVM 7.0.1 reader with "Invalid record". The context and shader
+model match accepted call #1 (cs 6.5, DXIL 1.5, node mask 0, flags 0, same root family),
+so no editor will help. Next: make a host-consumable shader from the lifted IR (recompile
+/ re-emit), and wrap future probes in a DXBC container rather than bare bitcode. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire

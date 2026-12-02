@@ -258,3 +258,61 @@ the module text we changed. Remaining suspects: the PSO creation context the
 loader passes for this call (root signature/flags/PSO desc), or a console-only
 construct the DXIL validator does not reject but the host's shader compiler
 does. Per the instruction, stop here and record instead of guessing further.
+
+
+## PSO-context investigation: the original container aborts the host reader
+
+### (1) The original 38,248-byte container, unchanged
+
+`RIPTIDE_SHADER_PROBE` was pointed at the extracted original container
+(`shader-49.bin`, 38,248 B, the same bytes call #48 receives) with
+`RIPTIDE_SHADER_PROBE_ALLOW_CONSOLE=1`, so call #48 got its own container back,
+unchanged.
+
+```text
+D3D12-PSO compute call #48 ... bytes=38248 magic=[44, 58, 42, 43] blake3=5e68767498c57eb6
+SHADER-PROBE lowered=38248 original=38248
+SHADER-PROBE pre-pass bypassed (control)
+Program aborted due to an unhandled Error:
+Invalid record (Producer: 'LLVM7.0.1' Reader: 'LLVM 7.0.1')
+48 PSO objects created; no dump (DUMPS removed=0)
+```
+
+The host's LLVM 7.0.1 **cannot read the original module's records**. This is the
+long-standing abort the pre-pass was added for. The original 49th shader is not
+host-consumable at all; no in-place patch that keeps its encoding can save it.
+
+### (2) PSO context, accepted call #1 vs call #48
+
+```text
+                    call #1 (accepted)          call #48 (rejected)
+container bytes     7,876                       38,248
+magic               DXBC                        DXBC
+root signature     0x1563ce79150               0x1562a201140
+node mask           0                           0
+flags               0x0                         0x0
+cached PSO          null / 0                    null / 0
+length % 4          0 (7,876)                   0 (38,248)
+triple              dxil-ms-xb2                 dxil-ms-xb2
+!dx.version         1.5                         1.5
+!dx.shaderModel     "cs", 6, 5                 "cs", 6, 5
+!dx.valver          (same module shape)         (same module shape)
+```
+
+Call #47 shares call #48's root signature (`0x1562a201140`) and is accepted, so
+the root signature is not the cause. The shader model (cs 6.5) and DXIL version
+(1.5) are the same as an accepted shader, so a host-unsupported shader model is
+not the cause. Node mask, flags, cached-PSO field and 4-byte alignment are
+identical. The difference is the module the host's LLVM reads.
+
+### Consequence
+
+Per the decision rule: the original fails, so **do not build the insertion
+editor**. The 49th shader needs to be made host-consumable from the lifted IR
+(recompile / re-emit at a supported form), not patched in its original encoding.
+
+Caveat recorded for that path: the probe replaces the whole `cs` blob, which is
+a **DXBC container**; the earlier lowered probes passed raw DXIL bitcode
+(`BC C0 DE`), not a container. The container path is what the title uses and
+what aborts here. A future probe of a recompiled module should be wrapped in the
+container, not passed as a bare bitcode stream.
