@@ -189,6 +189,43 @@ class MultipleErrorsTest(unittest.TestCase):
         self.assertGreaterEqual(len(errors), 4)
 
 
+class FieldTypeTest(unittest.TestCase):
+    def test_non_string_id_is_named(self):
+        errors = validate([{**_good(), "id": ["x"]}])
+        self.assertTrue(any("id: expected a string" in error for error in errors))
+
+    def test_non_string_status_is_named(self):
+        errors = validate([{**_good(), "status": ["open"]}])
+        self.assertTrue(any("status: expected a string" in error for error in errors))
+        self.assertFalse(any("unknown status" in error for error in errors))
+
+    def test_non_string_owner_is_named(self):
+        errors = validate([{**_good(), "owner": ["alice"]}])
+        self.assertTrue(any("owner: expected a string" in error for error in errors))
+
+    def test_non_string_title_is_named(self):
+        errors = validate([{**_good(), "title": {"text": "x"}}])
+        self.assertTrue(any("title: expected a string" in error for error in errors))
+
+    def test_non_string_paths_are_named(self):
+        errors = validate([{**_good(), "expected": ["ref.png"], "actual": {"a": 1}}])
+        self.assertTrue(any("expected: expected a string" in error for error in errors))
+        self.assertTrue(any("actual: expected a string" in error for error in errors))
+
+    def test_non_string_paths_with_captures_do_not_crash(self):
+        with _tmpdir() as root:
+            errors = validate(
+                [{**_good(), "expected": ["ref.png"], "actual": {"a": 1}}],
+                captures_root=root,
+            )
+        self.assertTrue(any("expected: expected a string" in error for error in errors))
+        self.assertTrue(any("actual: expected a string" in error for error in errors))
+
+    def test_non_table_entry_is_named(self):
+        errors = validate([["not", "a", "table"]])
+        self.assertTrue(any("expected a table" in error for error in errors))
+
+
 class CapturesRootTest(unittest.TestCase):
     def test_missing_file_named(self):
         with _tmpdir() as root:
