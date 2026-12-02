@@ -316,3 +316,58 @@ a **DXBC container**; the earlier lowered probes passed raw DXIL bitcode
 (`BC C0 DE`), not a container. The container path is what the title uses and
 what aborts here. A future probe of a recompiled module should be wrapped in the
 container, not passed as a bare bitcode stream.
+
+
+## Container splice experiments
+
+The probe replaces the whole `cs` blob, which is a DXBC container. Two containers
+were built from the original 38,248-byte file; every part except `DXIL` is
+byte-identical.
+
+### (a) In-place patched bitcode (24,804 B, same size)
+
+The DXIL part is: header (112 B), 8-byte wrapper (`10 00 00 00 e4 60 00 00`), the
+bitcode at part offset 120 (file offset 4,028), then `xbop`. Same size, so only the
+bitcode bytes move:
+
+```text
+shader-49-container-a.bin  size 38248  sha256 8BD5C5535EAD26B51801D4F07508096DAD69E7C1A85E2DEF2666F794444C05FD
+bitcode range 4028..28832 replaced
+only 152 bytes differ (6309..6564); digest field left as-is (798a9efc...)
+```
+
+The pre-pass still finds `xbox.TypedLoad.i32` **in the container's STAT part**,
+which is a second, 3,284-byte metadata-only module with the same declarations
+(main is a proto there). With `RIPTIDE_SHADER_PROBE_ALLOW_CONSOLE=1`:
+
+```text
+SHADER-PROBE lowered=38248 original=38248
+D3D12-PSO compute failed hr=0x80070057 -> E_INVALIDARG
+48 PSO objects
+```
+
+### (b) Writer's unchanged re-emission (27,864 B)
+
+```text
+shader-49-container-b.bin  size 41308  sha256 5735A7C1F273FB8CAAD13444F80B61212D1EE439ACB307921EF49A55BEA3EE0F
+DXIL part 34340 -> 37400; bitcode length 24804 -> 27864 (header + wrapper)
+XDAT program size 24828 -> 27888; xbop offset 24924 -> 27984 (magic "xbop" verified)
+container size 38248 -> 41308
+```
+
+```text
+SHADER-PROBE lowered=41308 original=38248
+D3D12-PSO compute failed hr=0x80070057 -> E_INVALIDARG
+48 PSO objects
+```
+
+### Outcome
+
+Both container variants fail, and with a different HRESULT than raw bitcode
+(`E_INVALIDARG` instead of `E_FAIL`). Per the matrix, the next step is the offline
+recompile of the lifted IR, not a module/container patch.
+
+Two caveats recorded: the container's stored digest is not any standard hash of
+the original bytes (MD5/SHA over plausible ranges does not match), so it and the
+`HASH` part were left untouched; and the STAT part still declares
+`xbox.TypedLoad.i32`, which a container-level cleanup would also have to rename.

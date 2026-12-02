@@ -219,3 +219,15 @@ So the context is fine and the module records are the problem. Decision rule app
 do not build the insertion editor; make a host-consumable shader from the lifted IR.
 Also noted: the probe replaces a DXBC container; earlier lowered probes passed raw
 bitcode, so a future probe must be container-wrapped.
+
+
+### Container splice: both variants E_INVALIDARG (2026-12-02)
+
+Built two containers from the original: (a) the DXIL part's bitcode replaced by the
+24,804-byte in-place patch (same size; only 152 bytes differ; container 38,248 B), and
+(b) by the writer's unchanged 27,864-byte re-emission (DXIL part 34,340 -> 37,400, XDAT
+program size 27,888, xbop offset 27,984, container 41,308 B). Both return
+E_INVALIDARG (0x80070057) at call #48; raw bitcode returned E_FAIL. Per the matrix,
+switch to the offline AOT recompile of the lifted IR. Caveats: the container digest is
+not a standard hash of the original (left untouched with the HASH part), and the STAT
+part carries a second metadata-only module that still names xbox.TypedLoad.i32.

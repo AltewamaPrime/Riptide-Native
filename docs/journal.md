@@ -2068,3 +2068,16 @@ host. Per the decision rule, do not build the insertion editor; the next step is
 host-consumable shader from the lifted IR. Added a shader-blob dump
 (RIPTIDE_SHADER_DUMP) and a container inspector for these comparisons; noted that the
 probe replaces a DXBC container while earlier lowered probes passed raw bitcode.
+
+
+## 2026-12-02 - #77: container splice experiments both return E_INVALIDARG
+
+Built two DXBC containers from the original, changing only the DXIL part's bitcode:
+(a) the 24,804-byte in-place patch (same size; only 152 bytes differ) and (b) the
+writer's unchanged 27,864-byte re-emission (DXIL part 34,340 -> 37,400; XDAT program
+size 27,888; xbop 27,984; container 38,248 -> 41,308). Both return E_INVALIDARG
+(0x80070057) at call #48, versus E_FAIL for raw bitcode; 48 PSOs. Per the matrix, the
+next step is the offline AOT recompile of the lifted IR. Notes: the pre-pass still finds
+the console name in the container's STAT part (a second metadata-only module), and the
+container digest is not any standard hash of the original bytes, so it and the HASH part
+were left untouched.
