@@ -61,3 +61,57 @@ try {
 - The bind-only baseline is `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`.
 
 **Do not launch while another run holds the lock.** The lock is the only arbiter.
+
+## 2026-12-02 - Live N0 run 2 (after virtual-memory config)
+
+**What.** Run the title once more through the loader, with the same trap instrument,
+to name the next missing call after `D3D12ConfigureVirtualMemoryX` now succeeds.
+
+**Why.** Live run 1 called exactly one missing import,
+`d3d12_xs!D3D12ConfigureVirtualMemoryX`, then asserted on `E_NOTIMPL`
+(`2026-12-02-loader-live-1.md`). That surface is now implemented for real
+(`src/hle/d3d12_xs.rs`: validate, fill host user-space range, `S_OK`). The next call
+is unknown: the list order says `D3D12XboxCreateDevice` (renderer-bound), but the title
+may reach audio, input or more XMem first. Only the run can order them.
+
+**Cost.** One title process, bounded to 120 s, one cache outside the repo, no frame
+measurement. The lock is held while it runs.
+
+**If refused.** Do not launch. Continue with the renderer-bound `D3D12XboxCreateDevice`
+only if the renderer work has started; otherwise keep the 24-item table current and
+wait.
+
+**Exact command.** Run in PowerShell. It takes `game.lock` with `CreateNew`, runs the
+release runner directly (so `Kill` stops the title, not a cargo wrapper), and releases
+the lock in `finally`, even on failure.
+
+```powershell
+$lock = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+$cache = 'C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-2'
+$runner = 'C:\Users\Nix\Desktop\VIctory-research\repos\riptide-native\target\release\examples\run.exe'
+try { $lockStream = [IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }
+catch { Write-Output "LOCK HELD: $lock"; exit 5 }
+try {
+    if (Test-Path $cache) { Remove-Item -Recurse -Force $cache }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $p = Start-Process -FilePath $runner -ArgumentList @(
+        '--exe', 'C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe',
+        '--cache', $cache
+    ) -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$cache\stdout.log" -RedirectStandardError "$cache\stderr.log"
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMEOUT 120 s' }
+    Write-Output '--- MISSING-CALL in order ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'MISSING-CALL' | ForEach-Object { $_.Line }
+    Write-Output '--- ENTRY FAULT ---'
+    Select-String -Path "$cache\stderr.log" -Pattern 'ENTRY FAULT' | ForEach-Object { $_.Line }
+    Write-Output '--- loader-report.txt ---'
+    Get-Content "$cache\loader-report.txt"
+} finally {
+    $lockStream.Dispose()
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+```
+
+**What it will teach.** The next missing import in call order, its caller
+`module+RVA`, the failure value it was given, and whether the title proceeds past it.
+`traps bound: 24` is the baseline; no missing import has been stubbed.

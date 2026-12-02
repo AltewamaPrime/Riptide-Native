@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    DebugBreak, FlushInstructionCache, IsDebuggerPresent,
+    DebugBreak, FlushInstructionCache, IsDebuggerPresent, RtlCaptureStackBackTrace,
 };
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
@@ -30,6 +30,10 @@ pub enum UnimplementedPolicy {
     /// silently continuing usually crashes later and further from the cause.
     #[default]
     Trap,
+    /// Log the first call (with its caller), count every call, and return the
+    /// import's failure value. This is an instrument: the import is still
+    /// missing, and the report must say how many traps were bound.
+    Report,
     /// Log once per import and return 0. Useful to push through bring-up.
     ReturnZero,
 }
@@ -40,7 +44,63 @@ pub struct ImportSite {
     pub dll: String,
     pub symbol: String,
     pub policy: UnimplementedPolicy,
+    /// The value the trap returns. Chosen per symbol: `E_NOTIMPL` for an
+    /// HRESULT, zero for a handle, pointer, BOOL or count.
+    pub failure: u64,
     pub calls: AtomicU64,
+}
+
+/// `E_NOTIMPL`, the HRESULT for an API nobody implements.
+pub const E_NOTIMPL: u64 = 0x8000_4001;
+
+/// The symbol's failure value on the console ABI. Everything not returning an
+/// HRESULT falls through to zero, which is the right shape for a null pointer,
+/// an invalid handle, a false BOOL or a zero count.
+pub fn failure_value(symbol: &str) -> u64 {
+    /// The console imports known to return `HRESULT`. An import from this list
+    /// that is still missing fails with `E_NOTIMPL` instead of a null handle.
+    const HRESULT: &[&str] = &[
+        "D3D12ConfigureVirtualMemoryX",
+        "D3D12XboxCreateDevice",
+        "GameInputCreate",
+        "XDspActivate",
+        "XDspConnectWithMaximumStreamLimit",
+        "XDspDeactivate",
+        "XDspDisconnect",
+        "XDspSubmitCommand",
+        "XGCreateTextureComputer",
+        "XGSuggestSwizzleMode",
+        "DStorageGetFactory",
+        "XApuConnect",
+        "XApuDisconnect",
+        "XApuDequeueResult",
+        "XApuEnqueueCommand",
+        "AcpHalAllocateShapeContexts",
+        "AcpHalCreate",
+        "AcpHalReleaseShapeContexts",
+        "ApuAlloc",
+        "ApuCreateHeap",
+    ];
+    if HRESULT.contains(&symbol) {
+        E_NOTIMPL
+    } else {
+        0
+    }
+}
+
+/// The caller's return address: the first frame that lands in a known module.
+fn caller() -> usize {
+    let mut frames = [std::ptr::null_mut(); 4];
+    // SAFETY: four frames into our own stack; the array has room for them.
+    let captured =
+        unsafe { RtlCaptureStackBackTrace(0, 4, frames.as_mut_ptr(), std::ptr::null_mut()) };
+    for frame in frames.iter().take(captured as usize) {
+        let address = *frame as usize;
+        if address != 0 && !crate::boot::describe(address).starts_with("0x") {
+            return address;
+        }
+    }
+    0
 }
 
 static UNIMPLEMENTED_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -59,6 +119,25 @@ extern "system" fn unimplemented_import(site: &'static ImportSite) -> u64 {
                 tracing::warn!(dll = %site.dll, symbol = %site.symbol, "unimplemented import called, returning 0");
             }
             0
+        }
+        UnimplementedPolicy::Report => {
+            if previous == 0 {
+                let caller = caller();
+                let from = if crate::boot::describe(caller).starts_with("0x") {
+                    "unknown".to_string()
+                } else {
+                    crate::boot::describe(caller)
+                };
+                // Both streams: the launch captures stderr, and the tracing
+                // line is enough when a crash follows immediately.
+                let line = format!(
+                    "MISSING-CALL {}!{} from {from} -> {:#x}",
+                    site.dll, site.symbol, site.failure
+                );
+                eprintln!("{line}");
+                tracing::error!(dll = %site.dll, symbol = %site.symbol, from = %from, "MISSING-CALL");
+            }
+            site.failure
         }
         UnimplementedPolicy::Trap => {
             tracing::error!(dll = %site.dll, symbol = %site.symbol, "unimplemented import called");

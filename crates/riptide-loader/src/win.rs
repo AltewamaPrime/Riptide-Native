@@ -47,6 +47,27 @@ pub struct BindReport {
     pub missing: Vec<MissingImport>,
 }
 
+/// The last imports whose IAT slots were written, for the entry-fault line.
+static LAST_BOUND: std::sync::Mutex<std::collections::VecDeque<(String, String)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+fn note_bound(dll: &str, symbol: &str) {
+    let mut last = LAST_BOUND.lock().unwrap_or_else(|error| error.into_inner());
+    if last.len() == 16 {
+        last.pop_front();
+    }
+    last.push_back((dll.to_owned(), symbol.to_owned()));
+}
+
+/// The last `n` imports bound, most recent last, as `dll!symbol`.
+pub fn last_bound(n: usize) -> Vec<String> {
+    let last = LAST_BOUND.lock().unwrap_or_else(|error| error.into_inner());
+    last.iter()
+        .skip(last.len().saturating_sub(n))
+        .map(|(dll, symbol)| format!("{dll}!{symbol}"))
+        .collect()
+}
+
 /// Writes the prepared copy into `dir` and maps it with the Windows loader.
 ///
 /// `dir` receives derived game data, so it must be outside the repository.
@@ -240,6 +261,7 @@ impl LoadedImage {
                             Provenance::Host => report.host += 1,
                             Provenance::Title => report.title += 1,
                         }
+                        note_bound(&module.dll, &entry.symbol.to_string());
                         slots.push((entry.iat_slot_rva, address));
                     }
                     Resolution::Missing => {
@@ -252,10 +274,18 @@ impl LoadedImage {
         if !unresolved.is_empty() {
             let mut block = ThunkBlock::new(unresolved.len())?;
             for (slot, dll, symbol) in unresolved {
+                let named = symbol.to_string();
+                let failure = match symbol {
+                    ImportSymbol::Ordinal(1) if dll.eq_ignore_ascii_case("gameinput.dll") => {
+                        crate::thunks::E_NOTIMPL
+                    }
+                    _ => crate::thunks::failure_value(&named),
+                };
                 let site: &'static ImportSite = Box::leak(Box::new(ImportSite {
                     dll: dll.to_owned(),
-                    symbol: symbol.to_string(),
+                    symbol: named,
                     policy,
+                    failure,
                     calls: AtomicU64::new(0),
                 }));
                 slots.push((slot, block.emit(site)?));

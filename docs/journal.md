@@ -485,3 +485,30 @@ coordinator said not to queue a second one. The next offline surface is
 `GameInputCreate`.
 
 Tests: `riptide-loader` 19 (6 xmem, 2 HLE), clippy clean.
+
+## 2026-12-02 - Live run 1: one trap call, then the title asserts
+
+**Instrument.** Every unresolved import now gets its own thunk under
+`UnimplementedPolicy::Report`: the first call prints `MISSING-CALL <dll>!<symbol> from
+<module>+0x<rva> -> <failure>` to stderr and tracing, later calls are counted, and the
+return is the symbol's failure shape (`E_NOTIMPL` for an HRESULT, zero for a pointer,
+handle, BOOL or count). The report says `traps bound: 25`; a trap is never counted as
+implemented. The entry-fault filter now also prints the last five IAT slots written.
+
+**The run.** One instance, 120 s bound, lock created new and released in `finally`.
+Result in `docs/evidence/2026-12-02/2026-12-02-loader-live-1.md`: exactly one missing
+call, `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX`, from
+`game_scarlett_master.exe+0x1e1cfe5`. It returned `E_NOTIMPL` and the title raised
+`STATUS_BREAKPOINT` (`0x80000003`) at `+0x1e1cfe9`. No second missing call; `accept`
+was not called. The first call was the first name in the missing list, so the
+classification order was good rather than lucky.
+
+**Implemented the named call.** `src/hle/d3d12_xs.rs`: validate the 0x20-byte
+configuration, fill `lowest`/`highest` from `GetSystemInfo`, return `S_OK`; no device.
+Claim added. Bind-only is now **14 HLE / 477 host / 72 title / 24 missing**, all title
+DLLs at 0. First missing is `D3D12XboxCreateDevice`, which is renderer-bound; run 2 is
+requested in `docs/REQUESTS.md` to learn whether it or another surface is actually
+called next.
+
+Tests: `riptide-loader` 23 (6 xmem, 4 d3d12_xs, 2 HLE), clippy clean. No second run
+launched.

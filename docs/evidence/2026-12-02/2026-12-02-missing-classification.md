@@ -1,17 +1,33 @@
-# Missing-import classification after xmem
+﻿# Missing-import classification after xmem
 
 - Date: 2026-12-02
-- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind3 --no-entry`
+- Command: `cargo run --release -p riptide-loader --example run -- --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind6 --no-entry`
 - Mode: bind-only. No title entry point, no title TLS callback, no title code.
-- Result: main **13 HLE / 477 host / 72 title / 25 missing**; all four title DLLs at
-  **0 missing**. The first missing is `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX`.
+- Result: main **14 HLE / 477 host / 72 title / 24 missing**; all four title DLLs at
+  **0 missing**; **24 traps bound**. The first missing is
+  `d3d12_xs.dll!D3D12XboxCreateDevice`.
 - Baseline before `xmem`: `2026-12-02-loader-bind-only.md` (1 HLE / 476 host / 72 title
   / 38 missing).
 
 The scoreboard is imports bound to a real implementation, not imports silenced. None of
-the 25 below is a stub. Each has a working reference in the translator, and each is
+the 24 below is a stub. Each has a working reference in the translator, and each is
 deferred for a named reason. `accept` remains the only deliberate failure in the whole
 image (loud stub, ADR 0006) and it is bound, not missing.
+
+## Live run 1 changed one line
+
+The first live trap run (`2026-12-02-loader-live-1.md`) called exactly one missing
+import: `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` from
+`game_scarlett_master.exe+0x1e1cfe5`. It returned `E_NOTIMPL`, and the title asserted
+at `+0x1e1cfe9` (`STATUS_BREAKPOINT`). So that surface was implemented, not stubbed:
+
+- `crates/riptide-loader/src/hle/d3d12_xs.rs`: validates the configuration, fills
+  `lowest`/`highest` from `GetSystemInfo`, returns `S_OK`; no device.
+- Claim: `D3D12ConfigureVirtualMemoryX`, arity 1.
+- Missing went 25 -> 24; HLE went 13 -> 14.
+
+The live run confirmed the table's order: the first call was the first missing name,
+and the `d3d12_xs` group was already marked on the boot path at N1.
 
 ## Bound this pass
 
@@ -19,6 +35,7 @@ image (loud stub, ADR 0006) and it is bound, not missing.
 |---|---|---|
 | 12 main `xmem.dll` names + 1 in `XboxBvhBuilder` + 2 in `Bink2Scarlett` | HLE over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; claims in `src/bind.rs` |
 | `d3d12_xs.dll!D3D12SerializeVersionedRootSignature` (main and `XboxBvhBuilder`) | checked host alias to `d3d12.dll` | `HOST_ALIASES` in `src/boot.rs`; claim in `src/bind.rs` |
+| `d3d12_xs.dll!D3D12ConfigureVirtualMemoryX` | HLE, real configuration | `src/hle/d3d12_xs.rs`; live run 1 |
 
 `D3D12SerializeVersionedRootSignature` is a pure serializer: it takes the versioned
 root-signature description and returns two `ID3DBlob`s. It creates no device, owns no
@@ -26,19 +43,19 @@ console handle, and the PC export is the same documented function. It is routed 
 `Host`, not HLE, and carries a signature claim. If the first live run disagrees, the
 fault names it and it moves to an owned implementation.
 
-## Remaining 25: all implementable, none a stub
+## Remaining 24: all implementable, none a stub
 
 | DLL | symbols | count | reference | owner / why deferred |
 |---|---|---:|---|---|
 | `AcpHal.dll` | `AcpHalCreate`, `AcpHalAllocateShapeContexts`, `AcpHalReleaseShapeContexts`, `ApuAlloc`, `ApuCreateHeap`, `ApuFree`, `ApuIsVirtualAddressValid`, `ApuMapApuAddress`, `ApuMapVirtualAddress` | 9 | `victory-hle/src/modules/audio.rs` | N1 audio. Needs the shape/heap model; a fake success would mislead the title's audio init. |
 | `chad.dll` | `XDspActivate`, `XDspDeactivate`, `XDspConnectWithMaximumStreamLimit`, `XDspDisconnect`, `XDspSubmitCommand` | 5 | `victory-hle/src/modules/dsp.rs` | N1 audio DSP. Command submission needs a real queue/consumer. |
 | `xapu.dll` | `XApuConnect`, `XApuDisconnect`, `XApuEnqueueCommand`, `XApuDequeueResult`, `XApuGetResultCount` | 5 | `victory-hle/src/modules/apu.rs` | N1 audio. Same queue/consumer dependency as `chad`. |
-| `d3d12_xs.dll` | `D3D12ConfigureVirtualMemoryX`, `D3D12XboxCreateDevice` | 2 | `victory-hle/src/modules/d3d12x.rs` (`device::configure_virtual_memory`, `device::create`) | N1/N3 renderer. These create/configure the device; there is nothing honest to return before the renderer exists. |
+| `d3d12_xs.dll` | `D3D12XboxCreateDevice` | 1 | `victory-hle/src/modules/d3d12x.rs` (`device::create`) | N1/N3 renderer. It creates the device; there is nothing honest to return before the renderer exists. |
 | `xg_xs.dll` | `XGCreateTextureComputer`, `XGSuggestSwizzleMode` | 2 | `victory-hle/src/modules/xg.rs` | N1/N3 resource model. Swizzle advice is only meaningful with the texture layout it describes. |
 | `GameInput.dll` | `#1` = `GameInputCreate` | 1 | `victory-hle/src/modules/gameinput.rs` | Implementable independently of the renderer, but it is a COM object graph (device/reading/aggregate vtables), not a function. Deferred until the boot fault list proves input is reached. |
 | `XCRDAPI.dll` | `DStorageGetFactory` | 1 | `victory-hle/src/modules/dstorage.rs` | N2/N4 streaming. The factory hands out DirectStorage queues; a null or fake factory changes the title's I/O path. |
 
-Totals: 9 + 5 + 5 + 2 + 2 + 1 + 1 = 25.
+Totals: 9 + 5 + 5 + 1 + 2 + 1 + 1 = 24.
 
 ## Rules this record fixes
 
@@ -55,9 +72,12 @@ Totals: 9 + 5 + 5 + 2 + 2 + 1 + 1 = 25.
 
 ## Next on the scoreboard
 
-The next surface with a real, self-contained implementation is `GameInputCreate`
-(COM object graph over the translator's `gameinput.rs`). The renderer and audio
-groups wait for N1/N3 by design.
+The live trap run is the authority on call order, not this table. With virtual-memory
+configuration implemented, run 2 will name the next missing call after it. The first
+name in the list is now `D3D12XboxCreateDevice`, but it is renderer-bound; the run may
+instead reach `XMemAlloc` (implemented), audio or input first. Implement in call order,
+not list order. `GameInputCreate` is only next if the run shows it is called before the
+world.
 
 ## Reproduction
 
@@ -65,7 +85,7 @@ groups wait for N1/N3 by design.
 $ cargo run --release -p riptide-loader --example run -- --exe <title exe> --cache <outside repo> --no-entry
 mode: bind-only
 first missing: d3d12_xs.dll!D3D12ConfigureVirtualMemoryX
-bound: hle=13 host=477 title=72 missing=25
+bound: hle=14 host=477 title=72 missing=24
 title xboxbvhbuilder.dll: hle=1 host=56 title=0 missing=0
 title amd_fidelityfx_loader_xbox.dll: hle=0 host=22 title=0 missing=0
 title libhttpclient.gdk.dll: hle=0 host=198 title=0 missing=0

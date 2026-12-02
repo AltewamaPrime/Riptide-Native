@@ -39,5 +39,14 @@ crates/riptide-loader/src/boot.rs (HOST_ALIASES)
   Changes: D3D12SerializeVersionedRootSignature is a checked host alias to
   the PC d3d12.dll export, not a port; device creation stays ours.
 
+crates/riptide-loader/src/hle/d3d12_xs.rs
+  Source: same checkout
+  Upstream: crates/victory-gpu/src/device.rs:197-230 (behavioural reference)
+  Commit: 91fa02e8aacdc7a4d6c33a4dc8cd1303936ecba0 (2026-12-01)
+  Licence: GPL-3.0-or-later
+  Changes: D3D12ConfigureVirtualMemoryX is reimplemented in the loader;
+  the range is the concrete host user-space range, not the translator's
+  GPU virtual-address abstraction; device creation is not included.
+
 No game files, game-derived binaries or assets are part of this repository.
 The title is supplied by the user at runtime. See CONTRIBUTING.md.

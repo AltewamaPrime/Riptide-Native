@@ -1,4 +1,4 @@
-//! Maps, binds and starts the title. This is the live runner: it launches the
+﻿//! Maps, binds and starts the title. This is the live runner: it launches the
 //! user's own executable in this process and writes a loader report.
 //!
 //! ```text
@@ -30,6 +30,11 @@ unsafe extern "system" fn entry_fault(info: *const EXCEPTION_POINTERS) -> i32 {
                 "ENTRY FAULT rip={rip:#x} {}",
                 riptide_loader::boot::describe(rip)
             );
+            let code = unsafe { (*record).ExceptionCode };
+            eprintln!("ENTRY FAULT code={code:#010x}");
+            for import in riptide_loader::win::last_bound(5) {
+                eprintln!("ENTRY FAULT last import {import}");
+            }
         }
     }
     EXCEPTION_CONTINUE_SEARCH
@@ -92,11 +97,11 @@ fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
     unsafe { SetUnhandledExceptionFilter(Some(entry_fault)) };
     let resolver = BootResolver::new(dlls.clone());
 
-    let main_report = main.bind_imports(&resolver, UnimplementedPolicy::Trap)?;
+    let main_report = main.bind_imports(&resolver, UnimplementedPolicy::Report)?;
     let mut title_reports = Vec::new();
     for (name, dll) in &dlls {
         let report = dll
-            .bind_imports(&resolver, UnimplementedPolicy::Trap)
+            .bind_imports(&resolver, UnimplementedPolicy::Report)
             .with_context(|| format!("binding {name}"))?;
         title_reports.push((name.clone(), report));
     }
@@ -131,6 +136,7 @@ fn run(exe: &Path, cache: &Path, no_entry: bool) -> Result<()> {
         main_report.title,
         main_report.missing.len()
     )?;
+    writeln!(report, "traps bound: {}", main_report.missing.len())?;
     for (name, title_report) in &title_reports {
         writeln!(
             report,

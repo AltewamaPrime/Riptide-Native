@@ -138,6 +138,12 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "HRESULT D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3DBlob**, ID3DBlob**); host d3d12.dll export checked 2026-12-02; pure serializer, no device or handle",
     },
     SignatureClaim {
+        function: "D3D12ConfigureVirtualMemoryX",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT D3D12ConfigureVirtualMemoryX(D3D12_VIRTUAL_MEMORY_CONFIG*); victory-gpu device.rs:197-230; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
         function: "bind",
         arity: 3,
         convention: Convention::System,

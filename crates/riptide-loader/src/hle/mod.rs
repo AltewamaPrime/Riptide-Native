@@ -5,6 +5,7 @@
 //! `SignatureClaim` in `bind.rs` is a build-time test failure, not a silent
 //! name match.
 
+pub mod d3d12_xs;
 pub mod xmem;
 
 pub use xmem::set_main_base;
@@ -26,7 +27,7 @@ pub struct HleModule {
 static MODULES: OnceLock<Vec<HleModule>> = OnceLock::new();
 
 fn modules() -> &'static [HleModule] {
-    MODULES.get_or_init(|| vec![xmem::module()])
+    MODULES.get_or_init(|| vec![xmem::module(), d3d12_xs::module()])
 }
 
 /// The address of an HLE export for `dll!symbol`, if this module set serves it.
