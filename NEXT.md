@@ -18,18 +18,16 @@ Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`.
 
 ## One next action
 
-**Run 9 is requested in `docs/REQUESTS.md`; do not launch it on your own.** Run 8 mounted
-G:/T: and the assert stayed at `+0x2237178`; it also called `DStorage OpenFile` for the
-first time and a sixth QAPI pair appeared. The VEH now scans the stack, registers and
-key buffers for the full path; run 9 answers whether the path changed and what
-`OpenFile` was asked to open.
+**Offline: instrument the path-taking HLE APIs and find the root producer.** Run 9
+recovered the failing lookup: **`appdata0.rpf`** under the literal **`D:\LocalDumps`**.
+G:/T: mounts did not populate that cache. Add logging wrappers for `CreateFileW/A`,
+`GetFileAttributesW/A`, `FindFirstFileW/A`, `CreateDirectoryW/A`,
+`SetCurrentDirectoryW/A`, etc. (log full path + caller, then forward to the host), and
+inspect what registers the `D:\LocalDumps` / appdata root (`0x643d60` starts the path
+cache; find its producer).
 
-If refused: take the mount producer apart (`0x643d60` initialises the cache; find who
-registers roots) and the `OpenFile` caller at `+0x28c8c21` offline. Do not create
-`D:\LocalDumps` and do not write `+0xc`.
-
-Storage is now its own milestone (ADR 0010): a real `OpenFile`/queue/BCPack path, not a
-fake. It is not started until the path/OpenFile questions are answered.
+Request run 10 only once that instrumentation or a real fix is testable. Do not create
+`D:\LocalDumps`, do not write `+0xc`, and do not fabricate `OpenFile`.
 
 ## Acceptance
 
@@ -43,9 +41,9 @@ fake. It is not started until the path/OpenFile questions are answered.
 
 | result | number | evidence |
 |---|---|---|
-| Live run 8 + mounts | G:/T: mounted; assert same `+0x2237178`; `OpenFile` and sixth QAPI pair; path not yet recovered | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` |
-| Fixed G:/T: mounts | `DefineDosDeviceW` maps title folder → G:, `<cache>/temp` → T:, probes both; 2 tests | `src/mounts.rs`; ADR 0011 |
-| Run 7 + QAPI rejection | `rsi` private/heap; lookup is a path resolver for `D:\LocalDumps`; QAPI registry hypothesis rejected | `docs/evidence/2026-12-02/2026-12-02-loader-live-7.md`; ADR 0010 |
+| Live run 9 + path recovery | `appdata0.rpf` under `D:\LocalDumps`; mounts do not populate the cache; sixth QAPI pair | `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md` |
+| Live run 8 + mounts | G:/T: mounted; assert same `+0x2237178`; `OpenFile` and sixth QAPI pair | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md` |
+| Fixed G:/T: mounts | `DefineDosDeviceW` maps title folder → G:, `<cache>/temp` → T:, probes both | `src/mounts.rs`; ADR 0011 |
 
 ## Rules for this session
 

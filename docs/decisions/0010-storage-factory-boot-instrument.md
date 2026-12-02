@@ -120,6 +120,15 @@ file, queue, status array or completion is fabricated, and the title's tolerance
 failure does not make it a success. The next storage work starts with what `OpenFile`
 was asked to open and why the title continues without it.
 
+## Run 9: six QAPI pairs, still tolerated
+
+Live run 9 (`docs/evidence/2026-12-02/2026-12-02-loader-live-9.md`) added a sixth pair,
+`b884675d-b738-4a9c-815d-9a9a1e0c6c9b` (provider == iid), alongside the five from run 4.
+All six are `NOT_SUPPORTED` and were tolerated. None is the failing path lookup:
+that lookup is `appdata0.rpf` under `D:\LocalDumps` (ADR 0011). The six-pair table is
+kept in the run-9 evidence as the map for the runtime-area layer; no area is implemented
+on speculation.
+
 ## Evidence
 
 - `docs/evidence/2026-12-02/2026-12-02-loader-live-5.md` (call path, assert site).

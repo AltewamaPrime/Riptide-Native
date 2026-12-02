@@ -33,7 +33,7 @@ Last updated: 2026-12-02.
 | ADR 0007: Whiplash comparison (D3D12, low-memory profile, wave modes) | `docs/decisions/0007-whiplash-comparison.md`; PLAN rules; named 8 GB hardware evidence requirement |
 | Binding plan: `Resolver`/`Resolution`/`BindReport`, first failure | `crates/riptide-loader/src/plan.rs`; 2 tests; loader total 10 tests |
 | `accept` caller logging requirement | `docs/decisions/0006-import-resolution.md`; `docs/BOOT_REPORT.md` |
-| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-7 |
+| Windows loader path: map, bind, TLS, entry | `crates/riptide-loader/src/{win,tls,thunks,resolve,boot}.rs`; `examples/run.rs`; loader tests; bind-only runs plus live entry runs 1-9 |
 | Bind-only run (no entry, no title code) | `docs/evidence/2026-12-02/2026-12-02-loader-bind-only.md`; first run 1 HLE / 476 host / 72 title / 38 missing; TLS index 2, 53,246 loads patched |
 | `xmem` HLE layer over `riptide_mem` | `crates/riptide-loader/src/hle/xmem.rs`; 13 exports, claims in `src/bind.rs`; `docs/evidence/2026-12-02/2026-12-02-missing-classification.md` |
 | Latest bind-only | `docs/evidence/2026-12-02/2026-12-02-missing-classification.md`; 23 HLE / 470 host / 72 title / **22 missing**; all title DLLs at 0 missing; first missing `d3d12_xs.dll!D3D12XboxCreateDevice` |
@@ -62,7 +62,7 @@ Last updated: 2026-12-02.
 | Live entry run 8 | `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`; G:/T: mounted; assert stayed at `+0x2237178`; `DStorage OpenFile` and a sixth QAPI pair appeared |
 | Storage milestone opened | `docs/decisions/0010-storage-factory-boot-instrument.md`; `OpenFile` named in run 8, so DirectStorage/BCPack is its own milestone; no file or completion faked |
 | Path scan expanded | `examples/run.rs`; VEH scans stack, registers and key buffers for UTF-16 and ASCII path-like strings |
-| Live entry run 9 request | `docs/REQUESTS.md`; not launched |
+| Live entry run 9 | `docs/evidence/2026-12-02/2026-12-02-loader-live-9.md`; path recovered: `appdata0.rpf` under `D:\LocalDumps`; G:/T: mounts do not populate the cache; sixth QAPI pair `b884675d` |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 
@@ -71,7 +71,7 @@ Last updated: 2026-12-02.
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
-| N0: loader port | entry ran seven times; virtual-memory config, six runtime exports, input object and storage factory implemented; fixed `G:`/`T:` mounts are implemented and tested; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 8 requested | `2026-12-02-loader-live-7.md`; `docs/decisions/0011-fixed-mounts.md`; `docs/REQUESTS.md` |
+| N0: loader port | entry ran nine times; runtime/input/storage objects and G:/T: mounts implemented; bind-only is 23 HLE / 470 host / 72 title / 22 missing; run 9 recovered the failing path `appdata0.rpf` under `D:\LocalDumps`; mounts do not populate that cache | `2026-12-02-loader-live-9.md`; ADR 0011; ADR 0010 |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
 
 ## Blocked

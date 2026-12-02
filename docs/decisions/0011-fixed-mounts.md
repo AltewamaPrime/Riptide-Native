@@ -62,6 +62,15 @@ run, so whether the path itself changed is still open; the VEH now scans stack,
 registers and key buffers for it. No `D:\LocalDumps` directory was created. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`.
 
+## Second rejected hypothesis: mounts do not populate the title cache
+
+Run 9 recovered the full keys: **`appdata0.rpf`** under the literal **`D:\LocalDumps`**.
+G:/T: were mounted and verified, yet the lookup still asks for the appdata package under
+`D:\LocalDumps`, not `G:\appdata0.rpf`, and the assert does not move. The per-process DOS
+devices do not populate the title's internal path cache. The roots come from the
+platform layer/config, not from the host drive mapping. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-loader-live-9.md`.
+
 ## Evidence
 
 - `crates/riptide-loader/src/mounts.rs`; unit test maps a free letter, probes it and

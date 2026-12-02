@@ -765,3 +765,26 @@ path-like strings, so a run can log the full path. It still passes the exception
 No `D:\LocalDumps` was created, no `+0xc` was written. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-8.md`. Tests: 44, clippy clean. Run 9
 requested; not launched.
+
+## 2026-12-02 - Run 9: path recovered; mounts are not the cache producer
+
+**Path.** The expanded VEH scan recovered the two keys at `+0x2237178`:
+`appdata0.rpf` in the key buffer and `D:\LocalDumps` as the root literal. The title is
+searching for its appdata package under the default root, not under the mounted package.
+The title folder has `appdata0.rpf` (8,880 bytes), and `G:` maps there, but the lookup
+never asks for `G:\appdata0.rpf`.
+
+**Second rejected hypothesis.** G:/T: mounted and probed, yet the failing site and its
+zeroed output did not move. Per-process DOS devices do not populate the title's internal
+path cache; the roots come from the platform layer/config. Recorded in ADR 0011.
+
+**New facts.** `DStorage OpenFile` was called and tolerated (`+0x28c8c21`); storage is
+now its own DirectStorage/BCPack milestone in ADR 0010, deferred and not faked. A sixth
+QAPI pair, `b884675d-b738-4a9c-815d-9a9a1e0c6c9b`, appeared and was tolerated; the
+six-pair table is in the run-9 evidence.
+
+**Next.** Instrument the path-taking HLE APIs (`CreateFileW/A`, `GetFileAttributesW/A`,
+`FindFirstFileW/A`, `CreateDirectoryW/A`, `SetCurrentDirectoryW/A`, …) to log the full
+path and caller, and identify what registers `D:\LocalDumps` / the appdata root. No run
+10 until that is testable. No `D:\LocalDumps` directory, no `+0xc` write. Tests: 44,
+clippy clean.
