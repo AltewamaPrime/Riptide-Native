@@ -94,24 +94,20 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Name the initialisation wall: three QAPI providers and the breakpoint at +0xcc2834.**
-Run 35 shows no first-chance AV, illegal instruction, stack overflow, divide-by-zero or
-privileged instruction; the title stops at its own breakpoint in the dump path after
-refusing three QAPI providers at `+0x55de08c`:
-`973a344e-24bf-4d0f-8457-56c534892b29`,
-`e349bd1a-fc20-4e40-b99c-4178cc6b409f`,
-`b884675d-b738-4a9c-815d-9a9a1e0c6c9b`. The descriptor shadow is stable (10 MiB, max
-index 327,679).
+**Reverse the console UAV/CBV wrappers.** Run 44 proves the SRV path: four null SRVs are
+created as real host descriptors in the host heap and copied to the title's shadow at the
+same index. The next calls are console slot 19 (`[rax+0x98]`, wrapper at `+0x16475f0`)
+and console slot 17 (CBV), and their arguments do not match `(resource, desc, handle)`:
 
-1. Map the three provider/IID pairs to their QAPI interfaces from the title's imports or
-   public headers; record the caller `+0x55de08c`.
-2. Implement the smallest real provider the title needs, or return a named `MISSING-QAPI`
-   if the interface is out of scope.
-3. Re-run and find the next call. Do not implement descriptor copy-on-bind until the
-   title names `SetDescriptorHeaps` or `SetGraphicsRootDescriptorTable`; their argument
-   layout is not known yet, and guessing it would violate the evidence rule.
-4. The copy-on-bind model remains chosen (ADR 0017); the first bind will measure
-   descriptors, bytes and microseconds per frame.
+- UAV: the wrapper calls `(arg1, NULL, arg2)` and keeps `arg3` for a post-call cleanup;
+  the title passes a stack pointer in `arg2`.
+- CBV: the title passes a stack pointer where the standard ABI has the resource.
+
+Do not guess another signature. Disassemble the two wrappers and their call sites, name
+the real argument order and the structure at the stack pointer, then implement the host
+call and the identity-slot copy. The handlers currently reject safely; the title then
+reaches its own breakpoint and dumps. The descriptor shadow, stream counts and device
+query are stable.
 
 No run is approved by this file; request one with the lock free.
 
@@ -127,9 +123,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
+| Live runs 36-44 + view creation | console slot 18 = standard SRV; four null SRVs become real host descriptors (host heap + copy to shadow); slot 19/17 ABI is the next wall; device query `54ec77fa?` tolerated | `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md` |
 | Live run 35 + first-chance probe | zero first-chance AV/illegal/stack/divide faults; one breakpoint at `+0xcc2834` after three QAPI misses; shadow repeats 10 MiB / 327,680 slots / max 327,679 | `docs/evidence/2026-12-02/2026-12-02-loader-live-35.md` |
 | Live run 34 + descriptor shadow | logical heap 1,245,184 slots; CPU shadow **10,485,760 bytes** / 327,680 slots; title wrote all of it, max index **327,679**; free-list samples; no tail write; no boundary AV; identity slots + copy-on-bind | `docs/evidence/2026-12-02/2026-12-02-loader-live-34.md`; ADR 0017 |
-| Live run 19 + write-heavy resource | first resource 174 MiB UAV buffer at `0x162f0000`, identified as the translator's constants/skinning span (`0xAE00000`, routine `+0x1e86440`); class WriteHeavy; `RESOURCE-PLACEMENT` refusal; no copy; assert `+0x19f4f58` | `docs/evidence/2026-12-02/2026-12-02-loader-live-19.md`; ADR 0015; ADR 0016 |
 
 ## Rules for this session
 

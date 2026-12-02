@@ -271,6 +271,16 @@ fn real_device_enabled() -> bool {
 
 // ---- the console device table ---------------------------------------------
 
+fn iid_text(iid: &[u8; 16]) -> String {
+    let data1 = u32::from_le_bytes([iid[0], iid[1], iid[2], iid[3]]);
+    let data2 = u16::from_le_bytes([iid[4], iid[5]]);
+    let data3 = u16::from_le_bytes([iid[6], iid[7]]);
+    format!(
+        "{data1:08x}-{data2:04x}-{data3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        iid[8], iid[9], iid[10], iid[11], iid[12], iid[13], iid[14], iid[15]
+    )
+}
+
 extern "system" fn device_query(
     _this: *const DeviceObject,
     iid: *const [u8; 16],
@@ -281,6 +291,9 @@ extern "system" fn device_query(
         unsafe { out.write(std::ptr::null_mut()) };
     }
     if !iid.is_null() {
+        // SAFETY: the title passes a 16-byte IID.
+        let bytes = unsafe { *iid };
+        eprintln!("D3D12-DEVICE QueryInterface iid={}", iid_text(&bytes));
         note_missing("Device.QueryInterface");
     }
     E_NOINTERFACE
@@ -346,6 +359,220 @@ missing_device!(create_root_signature, "Device.CreateRootSignature");
 missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
 missing_device!(create_query_heap, "Device.CreateQueryHeap");
+
+type HostCreateView = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64);
+static VIEWS_CREATED: AtomicU64 = AtomicU64::new(0);
+static VIEW_LOGGED: AtomicU64 = AtomicU64::new(0);
+
+/// A console device view method (`CreateShaderResourceView`,
+/// `CreateRenderTargetView`, ...). The console table is the standard D3D12 table
+/// with the view methods shifted by two slots; the title calls the console slot,
+/// and the host call uses the standard slot. The resource wrapper is real, the
+/// description is forwarded unchanged, and the destination CPU handle is the
+/// host heap's own handle for an unplaced view heap, so the host writes the real
+/// descriptor exactly where the title named it.
+fn create_view_impl(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+    host_slot: usize,
+    label: &'static str,
+) -> u64 {
+    if this.is_null() || handle == 0 {
+        eprintln!(
+            "D3D12-VIEW {label} reject this={this:p} resource={resource:p} handle={handle:#x} (null argument)"
+        );
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the title owns the wrapper for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    }
+    // A null resource is a valid null descriptor. A non-null one must be our
+    // wrapper with a real host resource.
+    let host_resource = if resource.is_null() {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: the title owns the wrapper for the call.
+        let object = unsafe { &*resource };
+        let expected = resource_vtable().0.as_ptr();
+        if object.vtable != expected || object.host.is_null() {
+            eprintln!(
+                "D3D12-VIEW {label} reject this={this:p} resource={resource:p} vtable={:p} expected={expected:p} resource_host={:#x} handle={handle:#x}",
+                object.vtable, object.host as usize
+            );
+            note_missing(label);
+            return E_INVALIDARG as u32 as u64;
+        }
+        object.host
+    };
+    // The title's CPU handle names a descriptor in its shadow. A placed heap
+    // has a separate host heap; the host must write to the host start, then the
+    // real descriptor is copied to the shadow at the same index. An unplaced
+    // heap's handle already is the host handle.
+    let record = heap_for_handle(handle);
+    let Some(record) = record else {
+        eprintln!("D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)");
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    };
+    let offset = handle - record.start;
+    let index = offset / u64::from(record.stride.max(1));
+    if record.start != record.host_start && index >= u64::from(record.host_count) {
+        eprintln!(
+            "D3D12-VIEW {label} reject handle={handle:#x} index={index} host_count={} (past the host heap)",
+            record.host_count
+        );
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    }
+    let host_handle = if record.start == record.host_start {
+        handle
+    } else {
+        record.host_start + index * u64::from(record.stride)
+    };
+    // A null resource is a null descriptor; the host does not need the title's
+    // console description (and a non-null console description with a null
+    // resource made D3D12Core write through a bad pointer in run 42).
+    let host_desc = if host_resource.is_null() {
+        std::ptr::null()
+    } else {
+        desc
+    };
+    if index < 8 {
+        eprintln!(
+            "D3D12-VIEW {label} before index={index} host_handle={host_handle:#x} desc={desc:p} host_desc={host_desc:p} resource={host_resource:p}"
+        );
+    }
+    let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
+    static VIEW_FP: AtomicU64 = AtomicU64::new(0);
+    let fp = create as usize as u64;
+    if VIEW_FP.swap(fp, Ordering::Relaxed) != fp {
+        eprintln!(
+            "D3D12-VIEW host fp={fp:#x} slot={host_slot} device={:p}",
+            device.host
+        );
+    }
+    // SAFETY: a host device, a host (or null) resource, the host description
+    // (null for a null descriptor) and a host descriptor handle. The host
+    // method returns void.
+    unsafe { create(device.host, host_resource, host_desc, host_handle) };
+    if record.start != record.host_start {
+        // SAFETY: the host heap slot and the title's shadow are both committed
+        // CPU memory, `stride` bytes each.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                host_handle as *const u8,
+                handle as *mut u8,
+                record.stride as usize,
+            )
+        };
+    }
+    let total = VIEWS_CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+    let seen = VIEW_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if seen < 4 || total.is_multiple_of(1024) {
+        let dwords = if desc.is_null() {
+            [0u32; 4]
+        } else {
+            // SAFETY: the title passes at least the standard view description.
+            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) }
+        };
+        eprintln!(
+            "D3D12-VIEW {label} n={total} resource={resource:p} host={host_resource:p} desc={desc:p} handle={handle:#x} d0={:#x} d1={:#x} d2={:#x} d3={:#x}",
+            dwords[0], dwords[1], dwords[2], dwords[3]
+        );
+    }
+    0
+}
+
+/// Console slot 17 = standard `CreateConstantBufferView`.
+extern "system" fn create_constant_buffer_view(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+) -> u64 {
+    create_view_impl(
+        this,
+        resource,
+        desc,
+        handle,
+        15,
+        "Device.CreateConstantBufferView",
+    )
+}
+
+/// Console slot 18 = standard `CreateShaderResourceView`.
+extern "system" fn create_shader_resource_view(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+) -> u64 {
+    create_view_impl(
+        this,
+        resource,
+        desc,
+        handle,
+        16,
+        "Device.CreateShaderResourceView",
+    )
+}
+
+/// Console slot 19 = standard `CreateUnorderedAccessView`.
+extern "system" fn create_unordered_access_view(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+) -> u64 {
+    create_view_impl(
+        this,
+        resource,
+        desc,
+        handle,
+        17,
+        "Device.CreateUnorderedAccessView",
+    )
+}
+
+/// Console slot 20 = standard `CreateRenderTargetView`.
+extern "system" fn create_render_target_view(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+) -> u64 {
+    create_view_impl(
+        this,
+        resource,
+        desc,
+        handle,
+        18,
+        "Device.CreateRenderTargetView",
+    )
+}
+
+/// Console slot 21 = standard `CreateDepthStencilView`.
+extern "system" fn create_depth_stencil_view(
+    this: *mut DeviceObject,
+    resource: *mut ResourceObject,
+    desc: *const c_void,
+    handle: u64,
+) -> u64 {
+    create_view_impl(
+        this,
+        resource,
+        desc,
+        handle,
+        19,
+        "Device.CreateDepthStencilView",
+    )
+}
 
 extern "system" fn device_missing_unknown(
     _this: *const DeviceObject,
@@ -1977,6 +2204,50 @@ struct DescriptorHeapObject {
     host: *mut c_void,
     device: *mut DeviceObject,
     host_count: u32,
+    host_start: u64,
+    stride: u32,
+}
+
+/// Where a view creation's CPU handle belongs. A placed heap has a console
+/// shadow start and a distinct host start; an unplaced heap has the same value
+/// for both. The registry lets a view call translate the title's handle to the
+/// host heap and copy the real descriptor back to the shadow.
+#[derive(Clone, Copy)]
+struct HeapRecord {
+    start: u64,
+    host_start: u64,
+    host_count: u32,
+    stride: u32,
+}
+
+static HEAP_REGISTRY: OnceLock<Mutex<Vec<HeapRecord>>> = OnceLock::new();
+
+fn heap_registry() -> &'static Mutex<Vec<HeapRecord>> {
+    HEAP_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn register_heap(record: HeapRecord) {
+    heap_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(record);
+}
+
+fn unregister_heap(start: u64, host_start: u64) {
+    heap_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|record| record.start != start || record.host_start != host_start);
+}
+
+fn heap_for_handle(handle: u64) -> Option<HeapRecord> {
+    let registry = heap_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.iter().copied().find(|record| {
+        let len = u64::from(record.host_count) * u64::from(record.stride);
+        handle >= record.start && handle < record.start.saturating_add(len)
+    })
 }
 
 const _: () = assert!(std::mem::offset_of!(DescriptorHeapObject, desc) == 0x10);
@@ -2045,6 +2316,7 @@ extern "system" fn heap_release(this: *mut DescriptorHeapObject) -> u32 {
     if left == 0 {
         // SAFETY: the last reference releases the host heap and the wrapper.
         let host = unsafe { (*this).host };
+        unregister_heap(unsafe { (*this).start }, unsafe { (*this).host_start });
         if !host.is_null() {
             unsafe { host_release(host) };
         }
@@ -2348,6 +2620,12 @@ extern "system" fn create_descriptor_heap(
         "D3D12-DESC placement address={:#x} size={} expected={size} placed={placed} host_start={host_start:#x} start={start:#x}",
         placement.address, placement.size
     );
+    register_heap(HeapRecord {
+        start,
+        host_start,
+        host_count,
+        stride,
+    });
     let heap = Box::new(DescriptorHeapObject {
         vtable: heap_vtable().0.as_ptr(),
         bits: 0,
@@ -2355,6 +2633,8 @@ extern "system" fn create_descriptor_heap(
         desc: requested,
         host_count,
         start,
+        host_start,
+        stride,
         host,
         device: this,
     });
@@ -3421,6 +3701,11 @@ fn device_vtable() -> &'static DeviceVTable {
         table[14] = create_descriptor_heap as *const () as usize;
         table[15] = get_descriptor_handle_increment_size as *const () as usize;
         table[16] = create_root_signature as *const () as usize;
+        table[17] = create_constant_buffer_view as *const () as usize;
+        table[18] = create_shader_resource_view as *const () as usize;
+        table[19] = create_unordered_access_view as *const () as usize;
+        table[20] = create_render_target_view as *const () as usize;
+        table[21] = create_depth_stencil_view as *const () as usize;
         table[26] = get_custom_heap_properties as *const () as usize;
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
@@ -3790,6 +4075,23 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn a_placed_heap_record_translates_its_cpu_handle() {
+        let record = HeapRecord {
+            start: 0x1000_0000,
+            host_start: 0x2000_0000,
+            host_count: 16,
+            stride: 32,
+        };
+        register_heap(record);
+        let found = heap_for_handle(0x1000_0000 + 5 * 32).expect("owned handle");
+        assert_eq!(found.host_start, 0x2000_0000);
+        assert_eq!(found.stride, 32);
+        assert!(heap_for_handle(0x1000_0000 + 16 * 32).is_none());
+        unregister_heap(0x1000_0000, 0x2000_0000);
+        assert!(heap_for_handle(0x1000_0000).is_none());
     }
 
     #[test]

@@ -1262,3 +1262,32 @@ guessed.
 
 Tests: 76, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-loader-live-35.md`.
+
+
+## 2026-12-02 - Runs 36-44: null SRVs become real host descriptors; the UAV/CBV ABI is next
+
+The first-chance VEH and the `D3D12-DEVICE QueryInterface` line named the device probe:
+`54ec77fa-1377-44e6-8c32-88fd5f44c84c` (a modern standard device interface). The title
+tolerates `E_NOINTERFACE` and continues. Its last unmapped call before the dump was
+console device slot 18 at `+0x164efb`; the wrapper at `+0x164ee0` passes
+`(resource, desc, handle)`, so console slot 18 is the standard `CreateShaderResourceView`
+(the console table is +2 in this range).
+
+The first four calls have `resource = 0`: the title initialises the heap with **null
+SRVs** at consecutive shadow slots. Giving D3D12Core the shadow handle directly made the
+host write into the runner (`D3D12Core+0x22e00`, `and [rsi], 0`) or null. Run 44 added a
+heap registry: for a placed heap, translate `handle` to `host_start + index*32`, let the
+host write the real descriptor into the host heap, then copy the 32 bytes back to the
+shadow at the same index. The four null SRVs then succeed and the shadow holds real host
+descriptors (`nonzero` drops by four).
+
+The next calls are console slot 19 (UAV, wrapper `+0x16475f0`) and slot 17 (CBV). Their
+arguments are not the standard `(resource, desc, handle)`: the UAV wrapper calls
+`(arg1, NULL, arg2)` and keeps `arg3` for cleanup, and the title passes a stack pointer in
+the handle/resource positions. The handlers reject safely; the title then reaches its own
+breakpoint at `+0xcc2834` and dumps. The next slice reverses those two wrappers; it does
+not probe the descriptor heap again.
+
+The descriptor shadow is unchanged: 10 MiB, 327,680 slots, max 327,679, no tail write.
+Stream counts: `lists=581 calls=591 draws=0 dispatches=0 copies=0`. Tests: 77, clippy
+clean. Evidence: `docs/evidence/2026-12-02/2026-12-02-loader-live-44.md`.
