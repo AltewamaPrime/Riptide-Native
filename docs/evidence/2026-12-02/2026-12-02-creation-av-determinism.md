@@ -750,3 +750,54 @@ reference does not prove the assert is benign, it proves the working run does no
 The next diagnostic must read the translator's runtime global and/or watch the trace
 registration: a diagnostics build with `VICTORY_WATCH=0x75e6ff0` or a hardware watchpoint
 on `title_base + 0x75e6ff0`/`0x247ad10`. That is a second translator run and needs approval.
+
+
+## Static call-site answer and diagnostics run 73
+
+**Static answer.** The only nonzero return of `sub_2478440` is `0x247967a: mov sil,1`
+after `0x247942b`. Every early failure path returns zero: the first/second create `je
+0x24787a7` (`xor esi,esi`), the third-create `js 0x24787a9` with `ESI=0` from
+`0x247857c`, the device create failure `xor esi,esi`, the continuation false branches at
+`0x2478d24`/`0x2478d40`/`0x2478dee`/`0x2478e29`/`0x247934c`/`0x247936d`, and the late
+`0x2479657` with `ESI=0` from `0x2479634`. The trace call at `0x247942b` is therefore on
+the **only success path**: a true return executes it. The pre-call checks are the
+HLE-gated device/queue/fence/allocator/XMem successes; both our run and the translator
+pass them. So the translator must execute `0x247942b`; its runtime global must be
+nonzero, and the diagnostics watch was justified.
+
+**Run 73** (diagnostics build `victory-attrib.exe`, `VICTORY_WATCH`, lock held, bounded
+60 s, killed after ~31 fps):
+
+```text
+VIctory: title+0x75e6ff0 = 0x0
+VIctory: title+0xa94390c = 0x0
+VIctory: title+0xa9439a8 = 0x0
+VIctory: title+0xa9439b0 = 0x0
+VIctory: title+0xa94390c = 0x2
+VIctory: title+0x75e6ff0 = 0x84010000
+VIctory: title+0xa9439a8 = 0x191ec00
+VIctory: title+0xa9439b0 = 0x191ed80
+```
+
+No `0x247af2d`, first-chance, breakpoint or crash line. The registration ran: the trace
+count is 2, both array pointers are nonzero, and the global is **0x84010000**.
+
+The naive check with `span=64 MiB` and `global=0x84010000` would still be far above
+`0x1fffff`, so the assert cannot have been reached and passed; the post-`0x5c8f990`
+registration path must be **asynchronous** and not return to the check. The translator
+implements the QAPI task queue (`073b7dcb`, `XTaskQueue*`) in
+`victory-hle/src/modules/xasync.rs`; our HLE returns `NOT_SUPPORTED` for that provider
+(`MISSING-QAPI provider=073b7dcb` in run 72). The title's `0x5c8f990` tail-jumps into
+`0x4deb500`; with the translator's task queue the registration/worker runs and the
+caller does not reach the assert; with our stub the registration runs synchronously and
+the caller reaches it.
+
+**Offline pre-trace diff.** Device create, queues, fences, allocators, descriptor work and
+early XMem all succeed in both runs; no failed pre-trace response differs. The task queue
+provider is the named HLE difference. That is the divergence, not the port's VEH and not
+the page table.
+
+Next: implement/verify the QAPI task queue provider (`XThreadingImpl`/`XTaskQueue*`) from
+the translator's `xasync.rs`, then check that the trace registration sets the global and
+the assert is not reached. Do not blind-resume, do not fake a session, do not split the
+memory model.

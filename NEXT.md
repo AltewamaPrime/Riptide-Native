@@ -94,31 +94,25 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**The port's VEH is not the cause; find the earlier HLE response that routes the title
-into the trace registration.** `entry_fault` and `breakpoint_context` both return
-`EXCEPTION_CONTINUE_SEARCH` for `STATUS_BREAKPOINT` and never terminate. Run 72 moved the
-diagnostic VEH from first to last; the title still stopped at `+0x247af2d` with
-`span=0x4000000`, `global=0`, limit `0x1fffff`. The title's SEH consumed the assert after
-our VEH (no `ENTRY FAULT`). The first-VEH interference is ruled out.
+**The static answer and diagnostics run 73 name the divergence: the QAPI task queue.**
+`0x247942b` is on the only success path (the only nonzero return is `0x247967a: mov
+sil,1` after it). The translator executes it. Run 73 (diagnostics build
+`victory-attrib.exe`, `VICTORY_WATCH`, lock held) read `title+0x75e6ff0 = 0x84010000`,
+`title+0xa94390c = 0x2`, and array pointers `0x191ec00`/`0x191ed80`; no int3 or
+first-chance line. The registration ran and the global is nonzero.
 
-The translator's VEH is also last, and its run 71 log has no breakpoint. Since a VEH runs
-before SEH, the translator's title **does not execute the int3**: it either never reaches
-the trace registration or its runtime global was written nonzero by the translator's HLE.
-The cached image is stock at `0x247af2d` and its `.data` BSS at `0x75e6ff0` is zero, so a
-reached trace registration would fail the check. The divergence is earlier in the
-initialiser/HLE response, not the port's VEH and not the memory model.
+The naive check `64 MiB + 0x84010000 <= 2 MiB` is false, so the assert was not reached:
+the post-`0x5c8f990` registration is asynchronous and does not return to the check. The
+translator implements the QAPI task queue (`073b7dcb`, `XTaskQueue*`) in
+`victory-hle/src/modules/xasync.rs`; our HLE returns `NOT_SUPPORTED` for it. No failed
+device/queue/fence/allocator/XMem response differs before the call.
 
-1. Read the translator's runtime global/reach with a second bounded translator run using
-   a diagnostics build (`VICTORY_WATCH=0x75e6ff0`) or a hardware watchpoint on
-   `title_base + 0x75e6ff0`/`0x247ad10`. Request approval; no run is approved here.
-2. In parallel, compare the HLE responses in the initialiser before `0x247942b`
-   (`D3D12XboxCreateDevice`, queues/fences/allocators, the early XMem/device calls) with
-   the translator's. Find the response that skips the trace registration. The `0x75140`
-   check is inside `0x247ad10` and cannot be the gate if the function is not reached.
-3. Do not blind-resume at `0x247af2e`; the reference does not prove the assert is benign,
-   it proves the working run does not reach it. No session object, no 2 MiB split, no
-   renderer change.
-4. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
+1. Implement/verify the QAPI task queue provider (`XThreadingImpl`/`XTaskQueue*`) from
+   the translator's `xasync.rs`, with claims and tests; then check that the trace
+   registration sets the global and the assert is not reached.
+2. Do not blind-resume at `0x247af2e`; no fake session, no 2 MiB split, no renderer
+   change, no slot 41 implementation. The slot 41 bounded run in `#8` is not approved.
+3. Keep the first-chance VEH first; keep `RIPTIDE_VIEW_EQUALITY=1` for new views. No bind
    copy; 0 draws, 0 executed binds, 0 descriptors copied.
 
 No run is approved by this file; request one with the lock free.
@@ -135,8 +129,8 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| VEH experiment negative | `entry_fault`/`breakpoint_context` return `CONTINUE_SEARCH`, never terminate; VEH last still stops at `+0x247af2d`; title's SEH consumed it; translator's last VEH saw no breakpoint, so its title does not execute the int3. Divergence is earlier/HLE, not the VEH or memory model | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
-| Translator reference | `victory-v082ours.exe` ran 2048 frames; cached image `.data` BSS at `0x75e6ff0` zero; no `prepare` patch; the run does not reach the int3 | same evidence; ADR 0021 |
+| Static call-site + run 73 | Call `0x247942b` is on the only success path; translator executes it. Run 73: global `0x84010000`, trace count `2`, arrays `0x191ec00`/`0x191ed80`; no int3. The naive span+global would fail, so the async post-registration path skips the assert. The QAPI task queue (`073b7dcb`) is the named HLE divergence; our HLE stubs it. | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0021 |
+| VEH experiment negative | `entry_fault`/`breakpoint_context` return `CONTINUE_SEARCH`; VEH last still stops at `+0x247af2d`; translator's last VEH saw no breakpoint | same evidence; ADR 0021 |
 | Console slot 127 + resource wrapper | translator `create_committed3` is committed; host Device10 slot 76; back buffers/views, SRV `equal=true`; raw pointer wrapping | same evidence; ADRs 0019/0020 |
 
 ## Rules for this session

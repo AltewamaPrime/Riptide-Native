@@ -1652,3 +1652,25 @@ is benign, it proves the working run does not reach it. The next diagnostic is a
 translator run with a diagnostics watch or a hardware watchpoint on `0x75e6ff0`/`0x247ad10`,
 and a comparison of the pre-`0x247942b` HLE responses. VEH restored to first for the
 first-chance view. Tests 83, clippy clean. No bind copy; 0 draws.
+
+
+## 2026-12-02 - Static call-site and run 73 name the task-queue divergence
+
+The static call-site check: `0x247942b` is on the only success path. The only nonzero
+return of `sub_2478440` is `0x247967a: mov sil,1`, after the call; every early failure
+returns zero. The translator's frames prove it passes the pre-call HLE checks, so it
+executes the trace registration.
+
+Diagnostics run 73 (`victory-attrib.exe`, `VICTORY_WATCH`, lock held, bounded 60 s) read
+`title+0x75e6ff0 = 0x84010000`, trace count `0xa94390c = 2`, arrays `0xa9439a8 =
+0x191ec00` and `0xa9439b0 = 0x191ed80`; no int3/first-chance/crash. The registration ran
+and the global is nonzero. The naive `64 MiB + 0x84010000 <= 2 MiB` check is false, so
+the assert was not reached: the post-`0x5c8f990` registration is asynchronous and does
+not return to the check.
+
+The translator implements the QAPI task queue (`073b7dcb`, `XTaskQueue*`) in
+`victory-hle/src/modules/xasync.rs`; our HLE returns `NOT_SUPPORTED` for it. The offline
+pre-trace diff has no failed device/queue/fence/allocator/XMem response; the task queue
+is the named HLE divergence. Next is to implement/verify that provider and check the
+registration; no blind resume, no session object, no 2 MiB split, no slot 41. Tests 83,
+clippy clean. No bind copy; 0 draws.

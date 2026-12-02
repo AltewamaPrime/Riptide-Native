@@ -136,3 +136,29 @@ prove the assert is benign, it proves the working run does not reach it. The nex
 diagnostic is a second translator run with a diagnostics watch or a hardware watchpoint
 on `title_base + 0x75e6ff0`/`0x247ad10`; it needs approval. No session object, no memory
 split, no renderer change.
+
+
+## Diagnostics run 73: the call executes, the global is nonzero, the assert is skipped
+
+Static call-site answer: `0x247942b` is on the **only success path**. The only nonzero
+return is `0x247967a: mov sil,1` after the call; every early failure returns zero. The
+translator's frames prove it passes the pre-call HLE checks, so it executes the call.
+
+Run 73 (diagnostics build `victory-attrib.exe`, `VICTORY_WATCH`, lock held) reads:
+
+```text
+title+0x75e6ff0 = 0x84010000
+title+0xa94390c = 0x2
+title+0xa9439a8 = 0x191ec00
+title+0xa9439b0 = 0x191ed80
+```
+
+The registration ran; the trace count and arrays are set; the global is nonzero. The
+naive check `64 MiB + 0x84010000 <= 2 MiB` is false, so the assert was **not reached**:
+the post-`0x5c8f990` path is asynchronous and does not return to the check. The
+translator implements the QAPI task queue (`073b7dcb`, `XTaskQueue*`) in `xasync.rs`; our
+HLE returns `NOT_SUPPORTED` for it. That is the named HLE divergence; no failed device,
+queue, fence, allocator or XMem response differs before the call.
+
+Next: implement/verify the task queue provider and check the trace registration; no
+blind resume, no session object, no memory split, no renderer change.
