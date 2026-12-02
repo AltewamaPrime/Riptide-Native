@@ -1,0 +1,186 @@
+# Architecture
+
+What the parts are, what owns what, and how a title call becomes pixels. This is the
+map; ADRs carry the decisions and `docs/PLAN.md` carries the order.
+
+Status: design for N0-N2, direction for N3-N6. Anything not marked otherwise is a
+decision, not a measurement. Measurements live in `docs/evidence/`.
+
+## The shape in ten lines
+
+1. The title's original x86-64 code runs natively in our process (N0).
+2. An in-process runtime implements the Xbox platform surface it calls.
+3. The graphics calls become a typed command IR, recorded once, not re-translated per
+   frame.
+4. Title memory is a 40-bit address space of 64 KiB pages that we allocate and map
+   (N1).
+5. The ring heap the title submits through is placed by us at the addresses and
+   lifetimes it expects (N2).
+6. Shaders and pipeline state are compiled offline into a content-addressed pack (N3).
+7. The renderer executes the IR on host D3D12 with those PSOs and our descriptors (N4).
+8. Offline mode replays a captured frame to an image with zero errors (N4).
+9. Live mode presents the running title through our swapchain (N5).
+10. N6 is tuning, memory caps, visual fixes and a settings UI.
+
+## Process and trust boundary
+
+One process. The user supplies the title; we never ship it. The title's code is mapped
+by our loader, its imports are bound by us, and its threads run natively. The runtime
+is not a driver and not a hypervisor: it is the platform library the title links
+against, plus a renderer behind it.
+
+```
+ user-supplied title image (.exe + sibling DLLs)
+        |
+        v
+ riptide-loader  (prepare, map, bind imports, TLS, entry, crash reporting)
+        |
+        v
+ title x86-64 code  --- calls --->  riptide-runtime (Xbox platform surface)
+        |                                   |
+        |                                   +--> files/threads/time/xgameruntime (HLE)
+        |                                   |
+        |                                   +--> Xbox D3D12 surface --> riptide-cmd
+        |                                                                  |
+        |                                                                  v
+        |                                                          riptide-render
+        |                                                                  |
+        |                                                                  v
+        |                                                            host D3D12
+        v
+ riptide-mem : title address space (40-bit, 64 KiB pages, arenas, ring heap)
+```
+
+## Components and ownership
+
+| component | owns | does not own |
+|---|---|---|
+| `riptide-loader` | mapping the title image and sibling DLLs, import binding, TLS, entry, crash reports | graphics, title memory policy |
+| `riptide-runtime` | the Xbox platform API surface; translating a title call into a typed command or a platform answer | the command IR's execution, host D3D12 objects |
+| `riptide-cmd` | the typed command IR; the only place that knows both guest handles and host handles | allocation policy, shader compilation |
+| `riptide-mem` | the 40-bit title address space, page directory, continuing allocator, arena backing, ring heap placement | D3D12 resources, descriptors |
+| `riptide-dump` | reading an offline capture (`pages.txt`, `arena-*.bin`) | live allocation |
+| `riptide-shader` | Xbox shader container -> IR -> DXIL; pure, no device | PSO serialization, cache policy |
+| `riptide-pack` | the `.hsh` AOT pack: content keys, manifest, D3D12PipelineLibrary blobs | runtime execution |
+| `riptide-render` | host D3D12 resources, heaps, descriptors, PSOs, command lists, ExecuteIndirect, mesh shaders, UAVs, detiling, swapchain | title addresses, title allocation policy |
+| `apps/riptide` | CLI: `boot`, `dump-scan`, `pack-build`, `replay`, `run` | everything above |
+
+Rules:
+
+- **One owner per fact.** Only `riptide-mem` resolves a title address. Only
+  `riptide-cmd` maps a guest handle to a host handle. Only `riptide-pack` decides
+  whether a PSO is in the pack.
+- **No per-frame translation.** If a command needs work every frame, that work lives
+  in `riptide-render` and is measured, not hidden in `riptide-cmd`.
+- **Pure where possible.** `riptide-shader` and `riptide-dump` take bytes and return
+  data; they do not open a device. This is what makes offline work and contributor
+  tests possible without the title.
+- **No game material crosses the repo boundary.** `riptide-dump` reads a path the user
+  gives it; nothing it reads is copied into the tree.
+
+## The command IR
+
+The translator's evidence is that the title issues D3D12 calls and the layer records
+them (`foxhound-polish/crates/victory-gpu/src/replay/record.rs:2036-2042` records
+`Cmd::Dispatch`; the play side resubmits). The native path keeps the same fact but
+changes the execution model:
+
+- A title call that creates or changes state is applied to `riptide-runtime`'s object
+  model and, where it matters for a frame, appended to the IR as a typed command.
+- A draw/dispatch is recorded with resolved resource handles, not with a guest address
+  to re-resolve later.
+- The IR is the unit of replay (N4) and the unit of live submission (N5). It is not
+  the translator's `Cmd` enum and does not share its host-D3D12 assumptions.
+
+**UNVERIFIED:** whether the title's submissions can be captured at the D3D12 API
+boundary without losing information a raw console packet would carry. The reference
+tree has no command-stream/PM4 decoder (`grep` for command-stream/PM4 finds only audio
+packet code), so the API boundary is the only proven source today. If N4 finds a
+missing fact, the fallback is a second front end, not a rewrite of `riptide-mem`.
+
+## Title memory
+
+Title addresses are 40-bit; the dump's page directory is one entry per 64 KiB page
+(`public-v082/docs/rt-m0-gate.md:49-60`). The translator's model maps a page to a host
+copy and mirrors buffers; that is the copy model we are replacing
+(`foxhound-polish/crates/victory-gpu/src/memory.rs:1-63`).
+
+Our model:
+
+- `riptide-mem` owns a sparse 40-bit page table. A page is either absent, backed by an
+  arena, or backed by a window into a title buffer.
+- An arena is a contiguous host allocation (the dump uses 64 MiB files; the live
+  allocator may differ) with a stable identity.
+- Continuing an allocation preserves page contents even when the backing is not
+  physically contiguous; the page table is the indirection.
+- The ring heap is a separate placement problem: the title and the GPU share a ring
+  the title writes and the GPU reads. N2 owns its address range, alignment, wrap rule
+  and fences.
+
+**UNVERIFIED:** the live ring heap's exact contract. The dump proves the page
+directory, not the submission ring. N2 starts from a capture, not from this document.
+
+## Shaders and the AOT pack
+
+`riptide-shader` is the ported front end: container -> SSA IR -> structured IR ->
+DXIL, with resource/address tracing (`public-v082/docs/architecture.md:84-99`).
+The translator already caches translated shaders and builds a host
+`D3D12PipelineLibrary` keyed by a hash of the translation
+(`foxhound-polish/crates/victory-gpu/src/shader_cache.rs:1-11`,
+`.../pipeline/library.rs:1-40`). N3 turns that cache into the only path:
+
+- Key = content hash of the console shader container + the pipeline state descriptor
+  + a pack format/build version. Not the translator's source hash.
+- Value = DXIL, root signature, and the serialized PSO/library entry.
+- The pack is deterministic and content-addressed; a miss is a build error in offline
+  mode and a counted fallback in live mode.
+- `.hsh` is our container; `D3D12PipelineLibrary` is the host's blob inside it.
+
+## The renderer
+
+`riptide-render` is a native D3D12 renderer on the host:
+
+- Resources and heaps are created from the IR's declarations, not mirrored per draw.
+- Descriptors are stable host objects; a draw names a range, it does not rebuild a
+  table.
+- PSOs come from the pack; a miss is explicit.
+- Indirect work uses `ExecuteIndirect`; mesh shaders and UAVs are first-class.
+- Xbox texture layouts are detiled on upload using the ported layout code
+  (`foxhound-polish/crates/victory-formats/src/texture.rs:3-16`).
+- The swapchain is ours in live mode; offline mode renders to a texture and reads it
+  back for comparison.
+
+## Data flow: one frame, offline (N4)
+
+```
+capture (pages + arenas + command IR + shader/PSO inputs)
+  -> riptide-dump / riptide-mem   restore title memory
+  -> riptide-cmd                  load the frame's commands
+  -> riptide-pack                 resolve every PSO
+  -> riptide-render               create resources, detile, execute
+  -> host D3D12                   GPU
+  -> readback + image compare     evidence
+```
+
+## Data flow: one frame, live (N5)
+
+```
+title thread -> Xbox D3D12 call -> riptide-runtime -> riptide-cmd
+                                                   -> riptide-render -> host D3D12 -> present
+```
+
+The live path must not rebuild what the offline path can precompute. The pack, the
+page table and the ring placement are built before or during load; the per-frame path
+is submission, not translation.
+
+## Open questions
+
+1. Which Xbox D3D12 entry points does the title actually use? A census from the HLE
+   import table is the first N0 artifact.
+2. Can the command IR be recorded with resolved handles at acceptable cost, or does
+   resolution have to stay lazy? Measure in N4.
+3. What is the ring heap's real contract? N2, from a capture.
+4. Does the host `D3D12PipelineLibrary` accept our pack entries across driver
+   versions, or do we need our own PSO blob plus a library warm-up? N3.
+5. Is the API boundary sufficient for mesh shaders and ExecuteIndirect arguments the
+   title builds in memory? N4, with a fail-fast test.

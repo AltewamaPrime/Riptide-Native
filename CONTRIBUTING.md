@@ -1,0 +1,78 @@
+# Contributing
+
+## The three rules
+
+1. **No game files, game-derived binaries or assets.** Everything the renderer needs
+   from the title is supplied by the user at runtime or produced locally into a path
+   outside this repository. A pull request that adds a `.bin`, `.xvd`, extracted
+   texture, shader dump, frame capture or screenshot containing title content is
+   rejected. Logs with addresses and counts are fine; dumps of title memory are not.
+2. **No DRM circumvention.** Do not add code whose purpose is to break copy
+   protection. Loading a user-supplied executable for interoperability is the scope;
+   anything beyond that is out.
+3. **Every merged change carries an evidence line.** The commit message or the PR
+   description says how the change was verified: a command and its output, a test
+   name, or a log path under `docs/evidence/`. "Should work" is not evidence.
+
+## Build
+
+Prerequisites: Windows 10/11 x64, Rust 1.98.1 (see `rust-toolchain.toml`), a D3D12
+capable GPU and the Windows SDK.
+
+```powershell
+cargo build --locked
+cargo test --workspace
+```
+
+The first milestone does not need the game. Later milestones that do need it will say
+so in `NEXT.md`; never launch the title while another session holds the measurement
+lock (`C:\Users\Nix\Desktop\play-riptide.ps1` and the tools in `public-v082\tools`
+document it).
+
+## Picking a task
+
+1. Read `NEXT.md` and `docs/STATUS.md`.
+2. Pick an issue labelled `good-first` (bounded, offline, testable without the game)
+   or the current milestone's next unchecked task in `docs/PLAN.md`.
+3. Comment on the issue with the approach and the evidence you intend to produce.
+4. Keep the change to one milestone. If it needs a new architectural decision, write
+   an ADR in `docs/decisions/` first.
+
+## Evidence discipline
+
+Every claim in a document, commit or PR needs one of:
+
+- a `file:line` in this repository or a cited reference repository (`path:line`),
+- a commit hash,
+- a log path plus the exact command and date that produced it,
+- a primary external source (URL and date) for an API fact.
+
+If you cannot verify something, write **UNVERIFIED** next to it. Do not round a
+measurement into a claim. When a later measurement contradicts an earlier one, append
+a correction to `docs/journal.md`; never silently rewrite an entry.
+
+## Code style
+
+- Rust 2024 edition, `rustfmt`, `clippy` clean for new code.
+- One responsibility per module. New subsystems get a short doc comment that says what
+  they own and what they do not.
+- No `unwrap()` on runtime data paths; return a typed error with the offending address
+  or offset.
+- Tests that need the title are `#[ignore]` and documented; tests that need only a
+  synthetic buffer run in CI.
+
+## Commits
+
+Conventional Commits, one logical change per commit. Example:
+
+```
+feat(n1): decode pages.txt into a page directory
+
+Evidence: cargo test -p riptide-mem --test pages
+docs/evidence/2026-12-02/2026-12-02-pages-decode.log
+```
+
+## Reporting a security or legal issue
+
+Do not open a public issue for a legal takedown notice or a copy-protection concern.
+Contact the maintainer directly.

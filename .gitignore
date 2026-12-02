@@ -1,0 +1,57 @@
+# ---------------------------------------------------------------------------
+# RULE #1: no game files, no game-derived binaries, no assets.
+# The title is supplied by the user at runtime and never enters this tree.
+# See CONTRIBUTING.md and docs/decisions/0001-reuse-or-rewrite.md.
+# ---------------------------------------------------------------------------
+
+# Build output
+/target/
+**/target/
+
+# Local configuration and paths to the user's own files
+/riptide-native.toml
+/riptide.toml
+
+# Places people tend to drop game data. Keep it outside the repo.
+/game/
+/games/
+/assets/
+/data/
+/dump/
+/dumps/
+/captures/
+/extracted/
+/cache/
+/out/
+
+# Executables, libraries, symbols, packages
+*.exe
+*.dll
+*.pdb
+*.lib
+*.sys
+*.obj
+*.exp
+*.ilk
+*.xvd
+*.xvc
+*.appx
+*.msix
+
+# Capture / arena / frame artifacts (large, title-derived)
+*.bin
+*.hsh
+*.dxil
+*.cso
+frame.bin
+capture-*/
+
+# Rust
+Cargo.lock.bak
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
