@@ -7,38 +7,43 @@ end of every work session.
 
 ## Current milestone
 
-**N1 - native continuing page allocator.** N0 (boot with our loader) is planned but
-waits for a game session; N1 can run offline from the 2026-12-02 dump, so it starts
-now. See `docs/PLAN.md`.
+**N1 - native continuing page allocator.** The offline reader (N1.1) is done. N0
+(boot with our loader) is planned but waits for a game session; N1 continues offline.
+See `docs/PLAN.md`.
 
 ## One next action
 
-Build `crates/riptide-dump`: parse `pages.txt`, resolve a 40-bit title address to
-`(arena, offset)`, parse the 64-byte version-6 structure header, and prove the result
-against the real dump.
+Write **ADR 0002: `riptide-mem` ownership, the 40-bit page table, and the `XMem*` ABI
+subset**, then scaffold the device-free page table it describes.
+
+Start from `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md` (the
+`xmem.rs` model and the `memory.rs` page directory) and the verified dump map. The ADR
+must name, with `file:line`: the address ranges, the 64 KiB page / 4 KiB page-number
+rule, placeholder reserve + lazy commit, continued runs, aliases, and which `XMem*`
+entry points the title actually imports.
 
 ## Acceptance
 
-- `cargo test -p riptide-dump` passes with synthetic fixtures.
-- A run against `C:\Users\Nix\Desktop\VIctory-research\dumps\2026-12-02` resolves all
-  36,025 page-directory entries and reproduces the three known mappings in
-  `docs/evidence/2026-12-02/2026-12-02-dump-map-check.md`.
-- The header parser reads `0xcc7b80100` as version 6, marks `0x8002`, 192 elements,
-  element offset `0x300`, and total size `(dword1 + 1) * 64`.
-- The output is saved under `docs/evidence/2026-12-02/` with the command.
+- ADR 0002 is accepted and names every owned fact and every non-goal.
+- `crates/riptide-mem` builds with no D3D12/Windows-device dependency.
+- A page table test maps, continues, aliases, decommits and recommits a 40-bit range;
+  no two live pages alias unless mapped; continued pages preserve every byte;
+  recommitted pages read zero.
+- The table can represent all 36,025 page-directory entries from the 2026-12-02 dump
+  (the reader that proves the mapping is `riptide-dump`).
 
 ## Last three results
 
 | result | number | evidence |
 |---|---|---|
-| Dump page directory and three mappings verified | 46,514 lines = 36,025 pages + 8,712 built + 1,772 packed + 4 walked + 1 frame; 3/3 mappings; 3/3 headers | `docs/evidence/2026-12-02/2026-12-02-dump-map-check.md` |
-| RT gate for static BLAS | 1,395 rehydrated; 2,327,588 triangles; 0 mismatches / 15,000 rays | `public-v082/docs/rt-m0-gate.md:21-33`, `:196-236` |
+| N1.1 dump reader and independent gate scan | 36,025/36,025 pages; 2,682 headers, marks 4/251/1,395/762/270; 15+1+1 tests; clippy clean | `docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`; commit `aaacf87` |
+| Translator machinery map | loader: guest VA = process VA, no allocator/ring heap; replay: post-translation host D3D12, no PM4; shader: VS/PS/CS/MS only, library ~1.3 GB adapter-bound | three files under `docs/evidence/2026-12-02/`; ADR 0001 |
 | Translator's wall | 12.0 fps; 5,800-6,800 draws; 13.9 us/draw descriptors (8.2 us views); 55.8 ms/frame views | `public-v082/docs/riptide-hard-roads.md:10-25` |
 
 ## Rules for this session
 
 - The title is not launched for N1. If a later task needs it, take the measurement
-  lock first and say so in `NEXT.md`.
+  lock first and say so here.
 - No game data in the repo; the dump path is a runtime argument, never a fixture.
 - Every claim gets a log path. Update `docs/STATUS.md` and `docs/journal.md` before
   ending the session.

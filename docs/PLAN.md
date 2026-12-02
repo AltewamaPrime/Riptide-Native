@@ -43,21 +43,36 @@ local (not committed) screenshot path if a frame appears.
 
 ## N1 - Native continuing page allocator
 
-**Question.** Can we own the title's 64 KiB page mapping and allocation - including
-continuing a physically non-contiguous allocation - so a title address resolves to
-storage we control, without the translator's copy model?
+**Question.** Can we own title memory - the `XMem*` allocation ABI, its 64 KiB pages,
+placeholders, continued runs and aliases, plus the directory shaders use to read raw
+40-bit addresses - so a title address resolves to storage we control, without the
+translator's copy model?
+
+**Context.** The title's x86-64 runs in our process, so guest VA is process VA; there
+is no address translation to port. The translator's `memory.rs` is a mirror/cache, not
+a guest allocator, and no continuing page allocator exists in the reference tree
+(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:65-70`,
+`:148-160`).
 
 **Acceptance.**
-- A standalone allocator maps a 40-bit address space, commits/decommits/continues
-  64 KiB pages, and resolves `address -> (backing, offset)`.
+- The XMem ABI subset the title imports is implemented: `XMemAlloc/Free`,
+  `XMemAllocate/FreePhysicalPages`, `XMemMapPhysicalPages[Scatter]`,
+  `XMemVirtualAlloc/Query`, with the title's own `__XMemAllocationHooks__` honored;
+  32-bit requests stay below 4 GiB, ordinary memory below the 40-bit ceiling, 2 MiB
+  alignment when asked.
+- 64 KiB pages with 4 KiB page numbers, placeholder reservation and lazy commit, runs
+  of physically continued pages, and aliasing at another address.
+- A device-free shader-visible directory resolves `address -> (backing, offset)` for
+  the captured page set.
 - For every one of the 36,025 page-directory entries in the 2026-12-02 dump, the
-  decoder returns the same `(arena, offset)` as `pages.txt`.
-- Property tests: no two live pages alias; continuing an allocation preserves every
-  byte; decommit then recommit returns zeroed storage.
-- The allocator has no dependency on a live D3D12 device.
+  offline decoder returns the same `(arena, offset)` as `pages.txt` (done).
+- Property tests: no two live pages alias unless explicitly mapped; continuing an
+  allocation preserves every byte; decommit then recommit returns zeroed storage.
 
-**Evidence.** Test log; the 36,025/36,025 comparison; a state report for a synthetic
-40-bit layout.
+**Evidence.** Test log; the 36,025/36,025 comparison
+(`docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`); a state report for a
+synthetic 40-bit layout; the import census that names every `XMem*` entry point the
+title actually uses.
 
 **Dependencies.** Can start offline from the dump; integrates with N0 for the live
 path.
@@ -68,18 +83,23 @@ path.
 command buffers live in) at the addresses and with the lifetimes the title expects,
 so the GPU reads what the title wrote without a mirror?
 
+**Context.** No ring-heap implementation exists in the reference tree; the word does
+not appear, and the nearest allocators are generic host free-lists
+(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160`). The first
+deliverable is therefore the contract, not the code.
+
 **Acceptance.**
-- A placement trace from a capture is replayed: every allocation resolves to a ring
-  segment, every segment has a documented owner and lifetime, and no translator-side
-  copy is made.
+- A placement trace from a capture defines the ring: address range, alignment, unit,
+  wrap rule, producer/consumer fences, and owner per segment.
 - A synthetic producer/consumer test wraps the ring exactly as the title does and the
   consumer sees every byte in order.
-- The layout is written down (address range, alignment, wrap rule, fences).
+- The live path places the ring without a translator-side copy; the layout is written
+  down in `docs/ARCHITECTURE.md`.
 
 **Evidence.** Placement log with addresses/sizes; ring wrap test output; the layout
-section added to `docs/ARCHITECTURE.md`.
+section and the capture that defined it.
 
-**Dependencies.** N1.
+**Dependencies.** N1; a capture or trace that exposes the ring.
 
 ## N3 - AOT 3D shader + PSO pack
 
@@ -87,24 +107,40 @@ section added to `docs/ARCHITECTURE.md`.
 frame be compiled ahead of time into a content-addressed pack, so the live path
 compiles nothing?
 
+**Context.** The translator already translates and caches shaders and builds a host
+`D3D12PipelineLibrary`, but the library is adapter/driver-bound, about 1.3 GB, and
+some pipelines bypass it; shader coverage is VS/PS/CS/MS only, with HS/DS/GS refused
+(`docs/evidence/2026-12-02/2026-12-02-translator-shader-compile.md`). N3 reuses the
+front end and DXIL emit; the pack, its key and its coverage report are new.
+
 **Acceptance.**
-- Build a pack (`.hsh`) from a translator capture: every pipeline in the frame either
-  resolves from the pack or appears in a documented miss list with a reason.
+- Build a pack (`.hsh`) from a capture or a shader/pipeline census: every pipeline in
+  the frame either resolves from the pack or appears in a documented miss list with a
+  reason.
+- A coverage report per stage; every HS/DS/GS/amplification pipeline is either proven
+  unused by the title or listed with the work needed.
 - The pack is deterministic: two builds from the same inputs have the same root hash.
-- A D3D12PipelineLibrary is produced and loads on the target driver; a miss falls back
-  to explicit compilation and is counted.
+- A D3D12PipelineLibrary is produced and loads on the target driver; a refused blob
+  falls back to explicit compilation and is counted.
 - Pack size and load time are reported.
 
 **Evidence.** Manifest with per-pipeline hashes; hit/miss counts; two-build hash
-comparison; load log.
+comparison; load log; stage coverage table.
 
-**Dependencies.** N0; a capture produced by the translator (record path).
+**Dependencies.** N0; a capture or census that exposes the title's shader containers
+and pipeline state.
 
 ## N4 - Offline native PC DX12 3D renderer: zero-error replay
 
 **Question.** Can a captured frame's command stream run through our own D3D12
 renderer with zero errors and a matching image, including ExecuteIndirect, mesh
 shaders, UAVs and Xbox texture detiling?
+
+**Context.** The translator's replay records the *post-translation* host D3D12 calls,
+not the title's console stream (`docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38`).
+Its frame model, memory snapshot and player are references; N4's frame source is our
+runtime's own IR. Its replay never calls the detiler, because `contents.bin` is already
+host-layout (`:220-222`), so detiling needs an explicit test.
 
 **Acceptance.**
 - Three replays of one captured frame with the D3D12 debug layer on: zero errors,
@@ -113,7 +149,9 @@ shaders, UAVs and Xbox texture detiling?
 - The presented image matches the reference within a stated tolerance (hash for exact
   passes, SSIM/PSNR for the rest), with the comparison command in the log.
 - Detiling is exercised on at least one known Xbox texture layout and verified against
-  a reference decode.
+  a reference decode; a byte-perfect replay alone does not satisfy this.
+- `ExecuteIndirect` arguments and mesh-shader/UAV paths are exercised on a frame that
+  uses them, or the frame is labelled as not covering them.
 
 **Evidence.** Replay log, debug-layer output, image comparison, PIX/RGP capture if
 available, detiling test.

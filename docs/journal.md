@@ -32,3 +32,45 @@ Starting position, all from the documents above unless marked otherwise:
 
 Decisions made this session are in `docs/decisions/`. Nothing has been run against the
 title; the game was not launched.
+
+## 2026-12-02 - N1.1: dump reader, and three corrections
+
+**Correction: the structure root is a node index, not a pointer.** The first version
+of `crates/riptide-dump/src/header.rs` said the root field was a console pointer and
+deliberately did not bounds-check it. That was wrong. The gate scanner's
+`Header::parse` (`foxhound-polish` branch `ws/rt-m0`,
+`crates/victory-shader/examples/arena_scan.rs`) packs a node kind in the low 3 bits
+(4 = box16, 5 = box32) and an index in the rest, and rejects `(root & 7)` outside
+4..=5 or `(root >> 3) >= nodes`. My first independent scan, without that check, found
+2,693 headers (0x8002: 1,406). Adding the check removed exactly 11 and reproduced the
+gate: 2,682 total, 4/251/1,395/762/270 by marks. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md`. Why it matters: a
+scanner without the root check counts 11 false structures, so the gate count was
+right and my first count was not.
+
+**N1.1 is done.** `crates/riptide-dump` parses `pages.txt`, resolves a 40-bit address
+across page boundaries, reads arena bytes, parses the 64-byte header, and scans all
+37 arenas. It is pure: no device, no title. Tests: 15 unit, 1 opt-in real-dump
+integration, 1 doc test; `clippy -D warnings` clean. The real-dump run round-trips
+36,025/36,025 page entries, matches the three known mappings and headers, and
+reproduces the gate scan. Commit `aaacf87`; evidence as above.
+
+**Three mapping passes changed the architecture.**
+- The loader is not a guest loader: it maps the Xbox PE as a DLL and runs the title
+  natively, so guest VA is process VA. There is no address translation to port
+  (`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:65-70`).
+- The translator has no guest allocator and no ring heap: `memory.rs` is a page
+  mirror/cache, and its arena free-list is a host free-list
+  (`.../2026-12-02-translator-loader-memory.md:148-160`). N1 and N2 are new code.
+- The replay capture is post-translation host D3D12, not the title's console stream;
+  the title's inline packet writer is disabled, and no PM4 decoder exists. Detiling is
+  never exercised by replay because `contents.bin` is host-layout
+  (`.../2026-12-02-translator-replay-detiling.md:14-38`, `:97-121`, `:220-222`).
+- The shader pipeline library is adapter/driver-bound, about 1.3 GB, and some
+  pipelines bypass it; coverage is VS/PS/CS/MS only
+  (`.../2026-12-02-translator-shader-compile.md`).
+
+Consequences, applied to ADR 0001 and PLAN N1-N4: N1 owns the `XMem*` ABI and the
+shader-visible page table; N2 starts by defining the ring contract; N3 ships its own
+pack, not the translator library; N4's frame source is our runtime's IR, and its
+detiling acceptance needs an explicit test.

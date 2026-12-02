@@ -8,7 +8,7 @@ This is **not** a fork of the Riptide translator. It is the successor project th
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
 
-**Status: N0 (repository and evidence discipline). Nothing here renders a frame yet.**
+**Status: N1 (offline page map reader done; nothing renders a frame yet).**
 Read [NEXT.md](NEXT.md) first; it is the one file that answers "what do I do next".
 
 ## What this is not

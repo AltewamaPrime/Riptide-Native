@@ -51,30 +51,66 @@ Specifically:
    we replace, it keeps moving, and a dependency would prevent us from deleting the
    per-call path.
 2. **Reuse the loader stack**: `victory-pe` (PE32+ and import-library analysis) and
-   `victory-loader` (prepare, map, bind, TLS, entry, crash reporting).
+   `victory-loader` (prepare, map, bind, TLS, entry, crash reporting). The title's
+   x86-64 runs in our process, so a title pointer is a process VA; there is no guest
+   address translation to port (`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:65-70`).
 3. **Reuse the non-graphics HLE surface** needed to boot: files, threads, timing,
-   xgameruntime offline answers. Do not reuse the graphics HLE; it is the boundary we
-   are replacing.
+   xgameruntime offline answers, and the XMem ABI as a reference. Do not reuse the
+   graphics HLE; it is the boundary we are replacing. The translator's `memory.rs` is
+   a page mirror/cache, not a guest allocator, and the tree has no continuing page
+   allocator and no ring heap to reuse
+   (`.../2026-12-02-translator-loader-memory.md:124-160`). N1 and N2 are new code
+   built against the ABI, not ports of an allocator.
 4. **Reuse the texture-layout knowledge** in `victory-formats/src/texture.rs` (tiled
    memory to linear rows, swizzle modes, micro-tile patterns,
    `victory-formats/src/texture.rs:3-16`). Detiling is identical work in either
-   architecture.
+   architecture. Note that the translator's replay never exercises it: its
+   `contents.bin` is host-layout data, so N4 needs its own detiling test
+   (`.../2026-12-02-translator-replay-detiling.md:220-222`).
 5. **Reuse the shader front end and DXIL emitter** from `victory-shader`, and the
-   content-addressed cache / pipeline-library model from
-   `victory-gpu/src/shader_cache.rs:1-11` and `victory-gpu/src/pipeline/library.rs:1-40`.
-   N3 changes the key and makes the pack the only path; it does not reinvent DXIL
-   emission.
-6. **Reuse the replay memory-snapshot machinery**, not the D3D12 call log. The
-   translator records host calls (`victory-gpu/src/replay/record.rs:2036-2042` records
-   `Cmd::Dispatch`) and replays them; N4 needs an IR of the title's commands and our
-   own execution, but the snapshot/restore and divergence tooling is reusable.
+   content-addressed cache model from `victory-gpu/src/shader_cache.rs:1-11`. The
+   translator's `D3D12PipelineLibrary` is adapter/driver-bound, about 1.3 GB, and
+   bypasses some pipelines; it cannot ship as the pack. N3 reuses the front end and
+   DXIL emission, not the library blob
+   (`.../2026-12-02-translator-shader-compile.md`).
+6. **Reuse the replay memory-snapshot machinery as a reference and prototype, not as
+   N4's command source.** The translator records the *post-translation* host D3D12
+   calls, not the title's console stream; the title's inline packet writer is disabled
+   (`.../2026-12-02-translator-replay-detiling.md:14-38`). Its frame model
+   (`wire`), snapshot/delta (`snap`), restore/merge and player are strong N4
+   references; the frame source must be our runtime's own command IR.
 7. **Write new**: the command IR and native execution, the native resource/descriptor/
-   PSO renderer, the continuing page allocator policy, ring heap placement, the
-   `.hsh` AOT pack, the live swapchain, and the per-frame scheduling that replaces the
-   translator's deferred list translation.
+   PSO renderer, the continuing page allocator policy, ring heap placement (no
+   reference implementation exists), the `.hsh` AOT pack, the live swapchain, and the
+   per-frame scheduling that replaces the translator's deferred list translation.
 
 The dividing line is ownership: **if the translator only mirrors it, we own it; if it
 is the translator's per-call adaptation, we replace it.**
+
+## What the mapping passes changed
+
+Three read-only passes mapped the loader/memory, replay/detiling and shader
+machinery. They corrected five assumptions in the first draft:
+
+1. **Guest VA is process VA.** The loader turns the Xbox PE into a DLL and lets
+   Windows map it; no address translation exists
+   (`.../2026-12-02-translator-loader-memory.md:65-70`). N1 owns the `XMem*` ABI and
+   the shader-visible page directory, not a guest-to-host translator.
+2. **There is no guest allocator or ring heap to port.** `memory.rs` is a
+   mirror/cache; its arena free-list is a host free-list, not the title's allocator
+   (`.../2026-12-02-translator-loader-memory.md:148-160`). N1 and N2 are new.
+3. **The capture is post-translation.** The recorder hooks the host `ID3D12Device`
+   the translator created and records what the translator emits; the title's inline
+   packet writer is disabled
+   (`.../2026-12-02-translator-replay-detiling.md:14-38`). N4's command source must be
+   our runtime, not a translator capture.
+4. **The pipeline library cannot ship.** It is adapter/driver-bound, about 1.3 GB,
+   and some pipelines bypass it; shader coverage is VS/PS/CS/MS only
+   (`.../2026-12-02-translator-shader-compile.md`). N3 builds its own pack and keeps
+   the translator library as a reference.
+5. **Replay does not exercise detiling.** Its `contents.bin` is host-layout data
+   (`.../2026-12-02-translator-replay-detiling.md:220-222`), so N4's detiling
+   acceptance needs an explicit upload test.
 
 ## Alternatives considered
 
@@ -98,7 +134,11 @@ is the translator's per-call adaptation, we replace it.**
 | 1,395 static BLAS / 2,327,588 triangles / 0 mismatches | `public-v082/docs/rt-m0-gate.md:21-33`, `:196-236` |
 | Detiling code and swizzle coverage | `foxhound-polish/crates/victory-formats/src/texture.rs:3-16` |
 | Shader cache and pipeline library already exist | `foxhound-polish/crates/victory-gpu/src/shader_cache.rs:1-11`; `.../pipeline/library.rs:1-40` |
-| Replay records host commands | `foxhound-polish/crates/victory-gpu/src/replay/record.rs:2036-2042` |
+| Replay records post-translation host commands, not console packets | `foxhound-polish/crates/victory-gpu/src/replay/record.rs:2036-2042`; `docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38` |
+| Loader maps the Xbox PE as a DLL; guest VA is process VA | `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:65-70` |
+| No guest allocator or ring heap exists to reuse | `docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:148-160` |
+| Shader coverage is VS/PS/CS/MS; library is adapter-bound and ~1.3 GB | `docs/evidence/2026-12-02/2026-12-02-translator-shader-compile.md` |
+| Independent scan matches the gate: 2,682 headers, 4/251/1,395/762/270 | `docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md` |
 | Reference workspace is GPL-3.0-or-later | `foxhound-polish/Cargo.toml`, `[workspace.package]` |
 | Blocked repositories are not our parent | `public-v082/docs/riptide-hard-roads.md:178-184` |
 

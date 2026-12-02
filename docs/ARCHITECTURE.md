@@ -92,33 +92,45 @@ changes the execution model:
 - The IR is the unit of replay (N4) and the unit of live submission (N5). It is not
   the translator's `Cmd` enum and does not share its host-D3D12 assumptions.
 
-**UNVERIFIED:** whether the title's submissions can be captured at the D3D12 API
-boundary without losing information a raw console packet would carry. The reference
-tree has no command-stream/PM4 decoder (`grep` for command-stream/PM4 finds only audio
-packet code), so the API boundary is the only proven source today. If N4 finds a
-missing fact, the fallback is a second front end, not a rewrite of `riptide-mem`.
+A translator capture cannot be that source. Its recorder hooks the host
+`ID3D12Device` the translator created and records the calls the translator emits; the
+title's inline packet writer is disabled
+(`docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38`). It is a
+reference for the frame model, memory snapshot and player, not a reconstruction of
+what the title submitted.
+
+**UNVERIFIED:** whether our runtime can record the title's D3D12 calls with resolved
+handles at acceptable cost, or whether resolution has to stay lazy. No command-stream
+or PM4 decoder exists in the reference tree (`.../2026-12-02-translator-replay-detiling.md:97-121`),
+so the API boundary is the only proven source today. If N2's ring trace exposes a
+packet stream, that becomes a second front end, not a rewrite of `riptide-mem`.
 
 ## Title memory
 
 Title addresses are 40-bit; the dump's page directory is one entry per 64 KiB page
-(`public-v082/docs/rt-m0-gate.md:49-60`). The translator's model maps a page to a host
-copy and mirrors buffers; that is the copy model we are replacing
-(`foxhound-polish/crates/victory-gpu/src/memory.rs:1-63`).
+(`public-v082/docs/rt-m0-gate.md:49-60`). The title's x86-64 runs in our process, so a
+title pointer is a process VA; the page directory exists for shaders that read raw
+40-bit addresses, not for CPU address translation
+(`docs/evidence/2026-12-02/2026-12-02-translator-loader-memory.md:65-70`). The
+translator's model maps a page to a host copy and mirrors buffers; that is the copy
+model we are replacing (`foxhound-polish/crates/victory-gpu/src/memory.rs:1-63`).
 
 Our model:
 
-- `riptide-mem` owns a sparse 40-bit page table. A page is either absent, backed by an
-  arena, or backed by a window into a title buffer.
-- An arena is a contiguous host allocation (the dump uses 64 MiB files; the live
-  allocator may differ) with a stable identity.
+- `riptide-mem` implements the `XMem*` ABI the title imports: 64 KiB pages, 4 KiB page
+  numbers, placeholder reservation, lazy commit, continued runs and aliases. It owns a
+  sparse 40-bit page table for shader reads.
+- A page is either absent, backed by an arena, or backed by a window into a title
+  buffer.
+- An arena is a contiguous host allocation with a stable identity.
 - Continuing an allocation preserves page contents even when the backing is not
   physically contiguous; the page table is the indirection.
 - The ring heap is a separate placement problem: the title and the GPU share a ring
   the title writes and the GPU reads. N2 owns its address range, alignment, wrap rule
   and fences.
 
-**UNVERIFIED:** the live ring heap's exact contract. The dump proves the page
-directory, not the submission ring. N2 starts from a capture, not from this document.
+The translator has no guest allocator or ring heap to port; N1 and N2 are new
+(`.../2026-12-02-translator-loader-memory.md:148-160`).
 
 ## Shaders and the AOT pack
 
@@ -127,14 +139,20 @@ DXIL, with resource/address tracing (`public-v082/docs/architecture.md:84-99`).
 The translator already caches translated shaders and builds a host
 `D3D12PipelineLibrary` keyed by a hash of the translation
 (`foxhound-polish/crates/victory-gpu/src/shader_cache.rs:1-11`,
-`.../pipeline/library.rs:1-40`). N3 turns that cache into the only path:
+`.../pipeline/library.rs:1-40`). That library is adapter/driver-bound, about 1.3 GB,
+and some pipelines bypass it, so it cannot ship
+(`docs/evidence/2026-12-02/2026-12-02-translator-shader-compile.md`). N3 turns the
+cache into the only path:
 
+- Coverage is VS/PS/CS/MS today; HS/DS/GS and amplification are a miss list, not a
+  silent gap.
 - Key = content hash of the console shader container + the pipeline state descriptor
   + a pack format/build version. Not the translator's source hash.
 - Value = DXIL, root signature, and the serialized PSO/library entry.
 - The pack is deterministic and content-addressed; a miss is a build error in offline
   mode and a counted fallback in live mode.
-- `.hsh` is our container; `D3D12PipelineLibrary` is the host's blob inside it.
+- `.hsh` is our container; a `D3D12PipelineLibrary` blob may sit inside it as a host
+  acceleration, never as the source of truth.
 
 ## The renderer
 
@@ -153,7 +171,7 @@ The translator already caches translated shaders and builds a host
 ## Data flow: one frame, offline (N4)
 
 ```
-capture (pages + arenas + command IR + shader/PSO inputs)
+capture (our runtime's command IR + title pages/arenas + shader/PSO inputs)
   -> riptide-dump / riptide-mem   restore title memory
   -> riptide-cmd                  load the frame's commands
   -> riptide-pack                 resolve every PSO
@@ -161,6 +179,11 @@ capture (pages + arenas + command IR + shader/PSO inputs)
   -> host D3D12                   GPU
   -> readback + image compare     evidence
 ```
+
+A translator capture is a reference and a prototype input only: it holds
+post-translation host calls and host-layout memory
+(`docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38`,
+`:220-222`).
 
 ## Data flow: one frame, live (N5)
 
