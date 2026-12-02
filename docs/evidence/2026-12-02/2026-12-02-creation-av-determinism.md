@@ -208,3 +208,45 @@ and writes both SHA-256 files. Run 59's cache contains
 `runner.exe`, `runner.pdb`, `runner-sha256.txt`, and `runner-pdb-sha256.txt`. The run 49/50
 runner/PDB were lost to later builds; that is the process bug that prevented frame naming,
 and it is fixed for future dumps.
+
+
+## Run 60/61: queues, 0x4e9b660, and Device11
+
+`0x4e9b660` is a pure **HRESULT helper**:
+
+```text
+mov esi, ecx
+test ecx, ecx
+js  error-path
+mov eax, esi
+ret
+```
+
+On success it returns the same HRESULT; it does not produce a tail value. The loop after
+each `CreateCommandQueueX` does `mov esi,eax; call 0x4e9b660; test esi,esi; jns`, i.e. it
+tests the queue HRESULT, not the helper's return.
+
+The four `CreateCommandQueueX` calls now log their out handle and console key:
+
+```text
+out=... engine=1 queue=0 host=...
+out=... engine=2 queue=0 host=...
+out=... engine=3 queue=0 host=...
+out=... engine=0 queue=1 host=...
+```
+
+All four are `kind=2 (COMPUTE)`, S_OK, with distinct out handles. `Queue.GetDesc` was
+never called in the tail, so the missing console-desc storage was not the false either;
+the console description is now stored on `QueueObject` anyway for future callers.
+
+The tail then queries `ID3D12Device11` (`54ec77fa-1377-44e6-8c32-88fd5f44c84c`). Our
+device now forwards that QI to the real host device and returns the host interface. The
+`MISSING-D3D12 Device.QueryInterface` line is gone, but the assert at `+0x19f4f58`
+remains. The false is therefore **later than the four queues and the Device11 QI**.
+
+Classification so far: not a count/coverage failure of the four queues, not `0x4e9b660`,
+not the Device11 feature QI. The remaining tail is a later feature/null check; it needs a
+trace of the continuation after these calls.
+
+The 160-slot vtable dump is now behind `RIPTIDE_VTABLE_DUMP=1`; normal runs (run 60/61)
+are quiet.

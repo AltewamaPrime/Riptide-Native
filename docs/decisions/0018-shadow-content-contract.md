@@ -111,6 +111,10 @@ behaviour/continuation, not in a host-object or descriptor-format check.
   (HRESULT). The translator's `queue::create_x` returns `HRESULT`; our `S_OK` is correct.
   The continuation does not return that result directly; the final `AL=0`/assert is later
   in the continuation. No return-value change is justified from this evidence.
+- The four queues (engines 1/2/3 queue 0, engine 0 queue 1) are created with distinct out
+  handles. `0x4e9b660` is an HRESULT pass-through, not a tail value. The tail's Device11
+  QI now succeeds from the real host device, but the assert remains. The false is later
+  than the queues and the QI; it is not a queue-count/null check on these four.
 - A bind that reads a zeroed `DESC-NULL-WRITTEN` slot and complains is the named revisit
   point for the null encoding.
 

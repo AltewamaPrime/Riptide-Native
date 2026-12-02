@@ -1431,3 +1431,23 @@ beside every dump. Run 49/50's pair was lost to later builds; that process bug i
 The rare AV remains unexplained (0/50) and is not being chased further. Bind stays gated.
 Tests 80, clippy clean. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.
+
+
+## 2026-12-02 - Queues and Device11 are healthy; the tail false is later
+
+`0x4e9b660` is an HRESULT pass-through: on success it returns the same code; the loop
+calls it with the queue HRESULT and tests `esi`, not its return. The four
+`CreateCommandQueueX` calls are logged with out handles and console keys: engines 1/2/3
+queue 0 and engine 0 queue 1, all COMPUTE, all S_OK. `Queue.GetDesc` is never called, and
+the console description is now stored on the QueueObject anyway.
+
+The tail queries `ID3D12Device11` (`54ec77fa-...`). `device_query` now forwards that QI to
+the real host device and returns the host interface; the `MISSING-D3D12` line is gone, but
+`+0x19f4f58` remains. So the false is **later than the four queues and the Device11 QI**.
+Classification: not a queue count/coverage, not `0x4e9b660`, not the Device11 feature
+query. The next trace is the remaining continuation.
+
+The vtable dump is behind `RIPTIDE_VTABLE_DUMP=1`; normal runs are quiet. The rare 49/50
+AV is left unexplained; runner/PDB preservation is in the launcher. Bind stays gated.
+Tests 80, clippy clean. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018.

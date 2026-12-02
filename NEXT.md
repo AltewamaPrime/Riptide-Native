@@ -94,23 +94,20 @@ Bind-only: **31 HLE / 463 host / 72 title / 21 missing**, 21 traps. Tests: 76.
 
 ## One next action
 
-**Find the later false in the `0x24787d1` continuation.** The plain vtable read shows slot
-48 is exactly our `create_command_queue_x` thunk (`run.exe+0x2dcc0`), and the continuation
-calls it four times, checking each `HRESULT` with `jns`. The translator's
-`CreateCommandQueueX` returns `HRESULT`; our `S_OK` is correct. The continuation does not
-return slot 48 directly, and the final `AL=0`/assert is **later**, so do not change the
-queue return.
+**Trace the continuation after the four queues and the Device11 QI.** The queues are
+healthy: engines 1/2/3 queue 0 and engine 0 queue 1, distinct out handles, all S_OK.
+`0x4e9b660` is an HRESULT pass-through; the loop tests the queue HRESULT, not the helper.
+The tail queries `ID3D12Device11`, and that QI now succeeds from the real host device,
+but `+0x19f4f58` remains. The false is later than all of these; classify it as a
+count/coverage, feature, or null check by tracing the remaining calls.
 
-1. Trace the continuation after the four queue calls; the false is a later host/feature
-   call or state check. Name it before changing anything.
-2. Leave the rare run 49/50 AV unexplained. The fault context is recorded (host handle
-   correct, destination a stack-local `.rdata` pointer); do not spend runs on it. The
-   launcher now preserves the exact `run.exe` and `run.pdb` beside every dump with hashes.
-3. The probe-induced AV is retired as an artifact: the plain vtable read shows the real
-   slot. Probes stay opt-in.
-4. Do not start the bind copy until the creation path is deterministic and the
-   continuation false is named. The bind remains unproven (0 draws, 0 executed binds, 0
-   descriptors copied).
+1. Trace the continuation after the QI and name the later check. Do not change the queue
+   return or the console descriptor; both are now correct.
+2. The vtable dump stays behind `RIPTIDE_VTABLE_DUMP=1`; normal runs are quiet.
+3. The rare run 49/50 AV stays unexplained; the runner/PDB are preserved beside every
+   dump. Do not spend runs on it.
+4. No bind copy until the continuation false is named. The bind remains unproven (0 draws,
+   0 executed binds, 0 descriptors copied).
 
 No run is approved by this file; request one with the lock free.
 
@@ -126,9 +123,9 @@ No run is approved by this file; request one with the lock free.
 
 | result | number | evidence |
 |---|---|---|
-| Slot 48 plain read + continuation | slot 48 = `create_command_queue_x` at `run.exe+0x2dcc0`, expected == actual; continuation calls it four times as HRESULT; false is later; probe AV retired | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0018 |
-| AV fault context + rare AV | run 49: host handle `0x232046c0220`, shadow `0x8e40000`, host_start `0x232046c0000`, destination `run.exe+0xa6303` stack local; 0/50; unexplained/rare; runner/PDB now preserved | same evidence |
-| Live run 51 + shadow contract | 23 D3D12 calls all `hr=0x0`; assert operand `AL`; host-format shadow + copy-on-bind; `DESC-NULL-WRITTEN=10` | `docs/evidence/2026-12-02/2026-12-02-loader-live-51.md`; ADR 0018 |
+| Queues + helper + Device11 | four queues engines 1/2/3 queue 0, engine 0 queue 1, distinct out handles; `0x4e9b660` HRESULT pass-through; Device11 host QI succeeds, assert remains; false is later | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md` |
+| Slot 48 plain read | slot 48 = `create_command_queue_x` at `run.exe+0x2dcc0`, expected == actual; probe AV retired | same evidence; ADR 0018 |
+| AV fault context + rare AV | run 49: host handle `0x232046c0220`, shadow `0x8e40000`, host_start `0x232046c0000`, destination `run.exe+0xa6303`; 0/50; runner/PDB preserved | same evidence |
 
 ## Rules for this session
 

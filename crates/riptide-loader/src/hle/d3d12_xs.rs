@@ -163,6 +163,12 @@ const IID_ID3D12_DEVICE13: Guid = Guid {
     data3: 0x40f7,
     data4: [0xa1, 0x18, 0x5c, 0x81, 0x6f, 0x45, 0x69, 0x5e],
 };
+const IID_ID3D12_DEVICE11: Guid = Guid {
+    data1: 0x54ec_77fa,
+    data2: 0x1377,
+    data3: 0x44e6,
+    data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
+};
 
 const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
@@ -511,7 +517,7 @@ fn iid_text(iid: &[u8; 16]) -> String {
 }
 
 extern "system" fn device_query(
-    _this: *const DeviceObject,
+    this: *const DeviceObject,
     iid: *const [u8; 16],
     out: *mut *mut c_void,
 ) -> i32 {
@@ -519,14 +525,46 @@ extern "system" fn device_query(
         // SAFETY: checked non-null.
         unsafe { out.write(std::ptr::null_mut()) };
     }
-    if !iid.is_null() {
-        // SAFETY: the title passes a 16-byte IID.
-        let bytes = unsafe { *iid };
-        let text = iid_text(&bytes);
-        eprintln!("D3D12-DEVICE QueryInterface iid={text}");
-        record_call("Device.QueryInterface", E_NOINTERFACE as i64, text);
-        note_missing("Device.QueryInterface");
+    if iid.is_null() {
+        return E_NOINTERFACE;
     }
+    // SAFETY: the title passes a 16-byte IID.
+    let bytes = unsafe { *iid };
+    let text = iid_text(&bytes);
+    eprintln!("D3D12-DEVICE QueryInterface iid={text}");
+    let device11 = unsafe {
+        std::slice::from_raw_parts(
+            &IID_ID3D12_DEVICE11 as *const Guid as *const u8,
+            std::mem::size_of::<Guid>(),
+        )
+    };
+    if bytes == *device11.try_into().unwrap_or(&[0u8; 16]) {
+        if this.is_null() {
+            return E_NOINTERFACE;
+        }
+        // SAFETY: checked non-null; the device lives for the call.
+        let device = unsafe { &*this };
+        if !device.host.is_null() && !out.is_null() {
+            let query = unsafe { host_method::<HostQueryInterface>(device.host, 0) };
+            let mut host_interface: *mut c_void = std::ptr::null_mut();
+            // SAFETY: the host device, the standard IID and our out pointer.
+            let hr = unsafe { query(device.host, &IID_ID3D12_DEVICE11, &mut host_interface) };
+            if hr >= 0 && !host_interface.is_null() {
+                // SAFETY: checked non-null; the title receives the host interface.
+                unsafe { out.write(host_interface) };
+                record_call("Device.QueryInterface", hr as i64, format!("{text} host"));
+                return hr;
+            }
+            record_call(
+                "Device.QueryInterface",
+                hr as i64,
+                format!("{text} host-failed"),
+            );
+            return if hr < 0 { hr } else { E_NOINTERFACE };
+        }
+    }
+    record_call("Device.QueryInterface", E_NOINTERFACE as i64, text);
+    note_missing("Device.QueryInterface");
     E_NOINTERFACE
 }
 
@@ -1324,6 +1362,12 @@ struct QueueObject {
     kind: u32,
     _pad: u32,
     desc: CommandQueueDesc,
+    /// The console `CreateCommandQueueX` description (kind, flags, engine/pipe,
+    /// queue). Slot 26 returns this for an X queue; the standard queue returns
+    /// the host description.
+    console: CommandQueueDescX,
+    is_x: u32,
+    _console_pad: u32,
     host: *mut c_void,
     device: *mut DeviceObject,
 }
@@ -1475,7 +1519,44 @@ extern "system" fn queue_desc(this: *mut QueueObject, out: *mut CommandQueueDesc
         return;
     }
     // SAFETY: checked non-null; the description is copied out.
-    unsafe { out.write((*this).desc) };
+    let (desc, console, is_x) = unsafe { ((*this).desc, (*this).console, (*this).is_x) };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    let n = LOGGED.fetch_add(1, Ordering::Relaxed);
+    if n < 8 || n.is_multiple_of(1024) {
+        if is_x != 0 {
+            eprintln!(
+                "D3D12-QUEUE GetDesc kind={} ({}) flags={:#x} engine={} queue={} source=CreateCommandQueueX",
+                console.kind,
+                queue_kind_name(console.kind),
+                console.flags,
+                console.engine_or_pipe,
+                console.queue
+            );
+        } else {
+            eprintln!(
+                "D3D12-QUEUE GetDesc kind={} ({}) priority={} flags={:#x} node_mask={} source=CreateCommandQueue",
+                desc.priority,
+                queue_kind_name(desc.kind),
+                desc.flags,
+                desc.node_mask,
+                desc.kind
+            );
+        }
+    }
+    if is_x != 0 {
+        // The console X description has the same 16-byte size; copy its bytes.
+        // SAFETY: the out pointer has room for the console description.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                &console as *const CommandQueueDescX as *const u8,
+                out as *mut u8,
+                std::mem::size_of::<CommandQueueDescX>(),
+            )
+        };
+    } else {
+        // SAFETY: checked non-null; the description is copied out.
+        unsafe { out.write(desc) };
+    }
 }
 
 extern "system" fn queue_missing_unknown(
@@ -2026,6 +2107,7 @@ extern "system" fn create_command_allocator(
 fn create_queue_object(
     this: *mut DeviceObject,
     host_desc: &CommandQueueDesc,
+    console: Option<CommandQueueDescX>,
     missing_label: &'static str,
     source: &'static str,
     out: *mut *mut c_void,
@@ -2067,12 +2149,30 @@ fn create_queue_object(
         kind: host_desc.kind,
         _pad: 0,
         desc: *host_desc,
+        console: console.unwrap_or(CommandQueueDescX {
+            kind: host_desc.kind,
+            flags: host_desc.flags,
+            engine_or_pipe: 0,
+            queue: 0,
+        }),
+        is_x: console.is_some() as u32,
+        _console_pad: 0,
         host: host_queue,
         device: this,
     });
     let pointer = Box::into_raw(queue);
     // SAFETY: checked non-null.
     unsafe { out.write(pointer as *mut c_void) };
+    if let Some(console) = console {
+        eprintln!(
+            "D3D12-QUEUEX out={pointer:p} kind={} ({}) flags={:#x} engine={} queue={} host={host_queue:p}",
+            console.kind,
+            queue_kind_name(console.kind),
+            console.flags,
+            console.engine_or_pipe,
+            console.queue
+        );
+    }
     eprintln!(
         "D3D12-QUEUE created source={source} host={host_queue:p} kind={} ({}) priority={} flags={:#x} node_mask={}",
         host_desc.kind,
@@ -2120,6 +2220,7 @@ extern "system" fn create_command_queue(
     create_queue_object(
         this,
         &host_desc,
+        None,
         "Device.CreateCommandQueue",
         "CreateCommandQueue",
         out,
@@ -2164,6 +2265,7 @@ extern "system" fn create_command_queue_x(
     create_queue_object(
         this,
         &host_desc,
+        Some(requested),
         "Device.CreateCommandQueueX",
         "CreateCommandQueueX",
         out,
@@ -4418,6 +4520,9 @@ fn device_vtable() -> &'static DeviceVTable {
         table[133] = create_placed_resource_x as *const () as usize;
         static DUMPED: std::sync::Once = std::sync::Once::new();
         DUMPED.call_once(|| {
+            if std::env::var_os("RIPTIDE_VTABLE_DUMP").is_none_or(|value| value != "1") {
+                return;
+            }
             let nonnull = table.iter().filter(|&&value| value != 0).count();
             eprintln!("D3D12-VTABLE slots=160 nonnull={nonnull}");
             for (slot, &value) in table.iter().enumerate() {
