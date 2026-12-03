@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 205** · **Closed issues: 336**
+**Merged PRs: 206** · **Closed issues: 337**
 
 **Merged PRs**
+- [#614 fix(shader): reject overlapping native DXBC part ranges (#593)](https://github.com/Nixitov/Riptide-Native/pull/614)
 - [#608 fix(render): cap barrier subresource registration (#592)](https://github.com/Nixitov/Riptide-Native/pull/608)
 - [#613 fix(dxil): bound symbol-table IDs before resizing (#587)](https://github.com/Nixitov/Riptide-Native/pull/613)
 - [#610 fix(native_pack): reject aliased input and output paths (#594)](https://github.com/Nixitov/Riptide-Native/pull/610)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
 - [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
 - [#602 fix(tools): require regular visual capture files](https://github.com/Nixitov/Riptide-Native/pull/602)
-- [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
-- _... and 195 more._
+- _... and 196 more._
 
 **Closed issues**
+- [#593 fix(shader): reject overlapping parts in the native DXBC parser](https://github.com/Nixitov/Riptide-Native/issues/593)
 - [#592 fix(render): refuse oversized subresource counts in the barrier tracker](https://github.com/Nixitov/Riptide-Native/issues/592)
 - [#587 fix(dxil): bound symbol-table IDs before resizing](https://github.com/Nixitov/Riptide-Native/issues/587)
 - [#594 fix(native_pack): reject aliased input and output paths](https://github.com/Nixitov/Riptide-Native/issues/594)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#572 test(tools): add synthetic PE fixtures for pe_census, pe_exports, and hle-module-diff](https://github.com/Nixitov/Riptide-Native/issues/572)
 - [#600 \[claim\] Offline dashboard renderer tests (#571)](https://github.com/Nixitov/Riptide-Native/issues/600)
 - [#571 test(tools): test the dashboard renderer offline with injected search results](https://github.com/Nixitov/Riptide-Native/issues/571)
-- [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
-- _... and 326 more._
+- _... and 327 more._
 <!-- dashboard:end -->
 
 ## The pipeline
