@@ -69,6 +69,64 @@ class MeasurementLogTest(unittest.TestCase):
         self.assertIn(f":{line}: {rule}:", result.stderr)
         self.assertEqual(result.stdout, "")
 
+
+    def _run_fps(self, *rows):
+        source = self.root / "fps.jsonl"
+        source.write_text("".join(
+            (row if isinstance(row, str) else json.dumps(row)) + "\n" for row in rows
+        ), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, CHECKER, "--fps", source], capture_output=True, text=True
+        )
+
+    def _with_samples(self, samples):
+        row = _measurement()
+        ordered = sorted(samples)
+        n = len(ordered)
+        def rank(p):
+            return ordered[(p * n + 99) // 100 - 1]
+        edges = (8_000_000, 16_000_000, 20_000_000, 34_000_000, 50_000_000)
+        histogram = [0] * 6
+        for interval in samples:
+            histogram[sum(interval >= edge for edge in edges)] += 1
+        row.update({
+            "sample_count": n,
+            "interval_samples_ns": samples,
+            "p10_interval_ns": rank(10),
+            "p50_interval_ns": rank(50),
+            "p90_interval_ns": rank(90),
+            "max_interval_ns": max(samples),
+            "accepted_present_count": n + 1,
+            "present_stats_line": (
+                f"present_stats intervals={n} min_ns={min(samples)} "
+                f"p10_ns={rank(10)} p50_ns={rank(50)} p90_ns={rank(90)} "
+                f"max_ns={max(samples)} mean_ns={sum(samples) // n} "
+                f"histogram=[{','.join(str(value) for value in histogram)}]"
+            ),
+        })
+        return row
+
+    def test_fps_uses_per_sample_rates_not_reciprocal_intervals(self):
+        samples = [1_000_000_000 // rate for rate in range(10, 101, 10)]
+        result = self._run_fps(self._with_samples(samples))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("p10_rate_fps: 10.000 (slow side; equals interval p90)", result.stdout)
+        self.assertIn("p50_rate_fps: 50.000", result.stdout)
+        self.assertIn("max_rate_fps: 100.000", result.stdout)
+        self.assertNotIn("p10_rate_fps: 100.000", result.stdout)
+
+    def test_fps_slow_side_and_unavailable_samples(self):
+        samples = [200_000_000] + [16_666_666] * 9
+        result = self._run_fps(self._with_samples(samples))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("p10_rate_fps: 5.000", result.stdout)
+        self.assertIn("p50_rate_fps: 60.000", result.stdout)
+
+        unavailable = self._run_fps(self._with_samples([0, 20_000_000]))
+        self.assertEqual(unavailable.returncode, 0, unavailable.stderr)
+        self.assertIn("unavailable: 1", unavailable.stdout)
+        self.assertIn("p10_rate_fps: 50.000", unavailable.stdout)
+
     def test_plan_example_is_not_evidence(self):
         result = subprocess.run(
             [sys.executable, CHECKER], capture_output=True, text=True
