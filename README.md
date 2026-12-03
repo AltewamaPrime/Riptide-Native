@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 203** · **Closed issues: 334**
+**Merged PRs: 204** · **Closed issues: 335**
 
 **Merged PRs**
+- [#613 fix(dxil): bound symbol-table IDs before resizing (#587)](https://github.com/Nixitov/Riptide-Native/pull/613)
 - [#610 fix(native_pack): reject aliased input and output paths (#594)](https://github.com/Nixitov/Riptide-Native/pull/610)
 - [#598 fix(tools): bound XMem parity numbers](https://github.com/Nixitov/Riptide-Native/pull/598)
 - [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#602 fix(tools): require regular visual capture files](https://github.com/Nixitov/Riptide-Native/pull/602)
 - [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
 - [#552 fix(verify): require descriptor tables for typed views](https://github.com/Nixitov/Riptide-Native/pull/552)
-- [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
-- _... and 193 more._
+- _... and 194 more._
 
 **Closed issues**
+- [#587 fix(dxil): bound symbol-table IDs before resizing](https://github.com/Nixitov/Riptide-Native/issues/587)
 - [#594 fix(native_pack): reject aliased input and output paths](https://github.com/Nixitov/Riptide-Native/issues/594)
 - [#597 fix(tools): validate unsigned values in XMem parity inputs](https://github.com/Nixitov/Riptide-Native/issues/597)
 - [#546 \[claim\] TLS pattern disassembly boundary proof (#466)](https://github.com/Nixitov/Riptide-Native/issues/546)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#571 test(tools): test the dashboard renderer offline with injected search results](https://github.com/Nixitov/Riptide-Native/issues/571)
 - [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
 - [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
-- [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
-- _... and 324 more._
+- _... and 325 more._
 <!-- dashboard:end -->
 
 ## The pipeline
