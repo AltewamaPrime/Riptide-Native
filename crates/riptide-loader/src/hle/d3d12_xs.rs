@@ -3667,6 +3667,73 @@ fn descriptor_copy_handle(label: &'static str, handle: u64) -> Option<(u64, Heap
     Some((host_handle, record))
 }
 
+static DESC_TABLE_MIRROR: AtomicU64 = AtomicU64::new(0);
+
+/// Bind-time mirror of a descriptor table from the title's heap
+/// (`record.start`, where the title's own writer stores cells) into the
+/// shader-visible host heap (`record.host_start`). The title cell already
+/// holds host-form words (run 75/76: its first qword is the host resource's
+/// GPU VA), so the cell is copied verbatim; the title cell is kept. This is
+/// not a per-draw copy and does not back the logical shadow.
+fn mirror_table_cells(record: HeapRecord, offset: u64, count: u64) -> u64 {
+    if record.start == 0 || record.host_start == 0 || record.stride == 0 || count == 0 {
+        return 0;
+    }
+    let stride = u64::from(record.stride);
+    let bytes = count.saturating_mul(stride);
+    let span = u64::from(record.logical_count).saturating_mul(stride);
+    if !offset.is_multiple_of(stride) || offset.saturating_add(bytes) > span {
+        return 0;
+    }
+    let from = record.start.saturating_add(offset);
+    let to = record.host_start.saturating_add(offset);
+    let len = bytes as usize;
+    if from == to || !desc_readable(from as usize, len) || !desc_readable(to as usize, len) {
+        return 0;
+    }
+    // SAFETY: both ranges were checked committed and distinct; the title cell
+    // is kept.
+    unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, len) };
+    let total = DESC_TABLE_MIRROR.fetch_add(count, Ordering::Relaxed) + count;
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        let words = if desc_readable(to as usize, 32) {
+            // SAFETY: checked above.
+            unsafe { std::ptr::read_unaligned(to as *const [u32; 8]) }
+        } else {
+            [0u32; 8]
+        };
+        eprintln!(
+            "DESC-TABLE-MIRROR offset={offset:#x} cells={count} total={total} title={from:#x} host={to:#x} words={words:08x?}"
+        );
+    }
+    count
+}
+
+fn mirror_bound_table(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    slot: usize,
+    label: &'static str,
+) {
+    let Some(riptide_render::roots::TitleRoot::Table { offset }) = native
+        .binding
+        .roots()
+        .get(slot)
+        .and_then(|root| root.as_ref())
+    else {
+        return;
+    };
+    // SAFETY: the caller checked the list is non-null and live.
+    let record = unsafe { (*this).heap_record };
+    if mirror_table_cells(record, *offset, 1) == 0 {
+        eprintln!(
+            "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
+            record.start, record.host_start, record.stride, record.logical_count
+        );
+    }
+}
+
 /// Title descriptor handles whose console view had no host-compatible
 /// description and were written as a null descriptor (the named depth-53
 /// deviation). `OMSetRenderTargets` must pass a null *pointer* for those, not
@@ -10092,6 +10159,7 @@ extern "system" fn list_compute_table(
         eprintln!("NATIVE-BIND table slot={slot} {error} -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    mirror_bound_table(this, native, slot, "compute table");
     set_translated_b0(this, native, "table", false)
 }
 
@@ -10365,6 +10433,7 @@ extern "system" fn list_graphics_table(
         eprintln!("NATIVE-BIND graphics table slot={slot} {error} -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    mirror_bound_table(this, native, slot, "graphics table");
     set_translated_b0(this, native, "graphics table", true)
 }
 
@@ -15416,6 +15485,78 @@ mod tests {
         assert!(view_handle("test", tail).is_none());
         assert!(descriptor_copy_handle("test", 0x1000_0000 + 8 * 32).is_none());
         unregister_heap(0x1000_0000, 0x2000_0000);
+    }
+
+    /// The bind-time mirror copies the title-written cell into the host heap
+    /// and keeps the title cell; the cell is host-form, so the bytes match.
+    #[test]
+    fn a_bound_table_cell_mirrors_from_the_title_heap() {
+        let mut title = [0u8; 256];
+        let host = [0u8; 256];
+        for (index, byte) in title.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 8,
+            shadow_count: 4,
+            logical_count: 8,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        let offset = 6 * 32;
+        let expected = title[offset as usize..offset as usize + 32].to_vec();
+        assert_eq!(mirror_table_cells(record, offset, 1), 1);
+        assert_eq!(
+            &host[offset as usize..offset as usize + 32],
+            expected.as_slice()
+        );
+        // The title cell is kept, and nothing before the bound cell moved.
+        assert_eq!(
+            &title[offset as usize..offset as usize + 32],
+            expected.as_slice()
+        );
+        assert!(host[..offset as usize].iter().all(|&byte| byte == 0));
+    }
+
+    /// A bound range is mirrored in one bind-time copy, cell by cell.
+    #[test]
+    fn a_bound_table_range_mirrors_every_cell() {
+        let mut title = [0u8; 256];
+        let host = [0u8; 256];
+        title.fill(0x3c);
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 8,
+            shadow_count: 4,
+            logical_count: 8,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        assert_eq!(mirror_table_cells(record, 4 * 32, 2), 2);
+        assert_eq!(&host[4 * 32..6 * 32], &[0x3c; 64]);
+    }
+
+    /// A cell past the logical heap, or a range crossing the end, is refused.
+    #[test]
+    fn a_table_mirror_refuses_a_range_past_the_logical_heap() {
+        let mut title = [0u8; 256];
+        let host = [0u8; 256];
+        title.fill(0x11);
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 8,
+            shadow_count: 4,
+            logical_count: 8,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        assert_eq!(mirror_table_cells(record, 8 * 32, 1), 0);
+        assert_eq!(mirror_table_cells(record, 7 * 32, 2), 0);
+        assert!(host.iter().all(|&byte| byte == 0));
     }
 
     #[test]
