@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 177** · **Closed issues: 299**
+**Merged PRs: 178** · **Closed issues: 301**
 
 **Merged PRs**
+- [#514 fix(xmem): reclaim physical pages on free rejection and section failure](https://github.com/Nixitov/Riptide-Native/pull/514)
 - [#513 ci: run the strict evidence contract over docs/evidence (#464)](https://github.com/Nixitov/Riptide-Native/pull/513)
 - [#510 fix(cmd): reject empty shaders in offline replay](https://github.com/Nixitov/Riptide-Native/pull/510)
 - [#509 docs(render): clarify opaque comparison masks](https://github.com/Nixitov/Riptide-Native/pull/509)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#496 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/pull/496)
 - [#498 tools: add status-check.py to compare STATUS counters with the wall report (Refs #451)](https://github.com/Nixitov/Riptide-Native/pull/498)
 - [#495 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/pull/495)
-- [#494 feat(tools): audit native graphics pack coverage](https://github.com/Nixitov/Riptide-Native/pull/494)
-- _... and 167 more._
+- _... and 168 more._
 
 **Closed issues**
+- [#465 fix(loader): release the physical budget when CreateFileMappingW fails](https://github.com/Nixitov/Riptide-Native/issues/465)
+- [#461 bug(loader): free physical pages removes backing before validation](https://github.com/Nixitov/Riptide-Native/issues/461)
 - [#464 ci: run the evidence contract over docs/evidence](https://github.com/Nixitov/Riptide-Native/issues/464)
 - [#505 fix(cmd): reject empty shaders before offline IR replay](https://github.com/Nixitov/Riptide-Native/issues/505)
 - [#507 \[claim\] Document opaque alpha in comparison masks (#467)](https://github.com/Nixitov/Riptide-Native/issues/507)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#501 feat(tools): report derived FPS separately for each measurement run](https://github.com/Nixitov/Riptide-Native/issues/501)
 - [#502 fix(tools): validate measured shader-directory counts in memory reports](https://github.com/Nixitov/Riptide-Native/issues/502)
 - [#489 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/issues/489)
-- [#488 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/issues/488)
-- [#477 feat(tools): predict the next graphics PSO from pack coverage](https://github.com/Nixitov/Riptide-Native/issues/477)
-- _... and 289 more._
+- _... and 291 more._
 <!-- dashboard:end -->
 
 ## The pipeline
