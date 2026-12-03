@@ -3726,12 +3726,83 @@ fn mirror_bound_table(
     };
     // SAFETY: the caller checked the list is non-null and live.
     let record = unsafe { (*this).heap_record };
-    if mirror_table_cells(record, *offset, 1) == 0 {
+    let mirrored = mirror_table_cells(record, *offset, 1);
+    if mirrored == 0 {
         eprintln!(
             "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
             record.start, record.host_start, record.stride, record.logical_count
         );
+    } else {
+        dump_bound_table_srv(label, record, *offset);
     }
+}
+
+/// Name the resource a bound table descriptor points at and dump the title's
+/// bytes for it. The host backing is a GPU-local committed resource with no
+/// upload (`create_gpu_local_resource`: "No copy is made here"), so this is the
+/// source the loader should copy; the title VA is where the title's own fill
+/// lands.
+fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
+        return;
+    }
+    let at = record.host_start.saturating_add(offset);
+    if !desc_readable(at as usize, 32) {
+        return;
+    }
+    // SAFETY: checked above.
+    let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+    let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    let found = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|&pointer| {
+            // SAFETY: the registry holds live resource wrappers.
+            let resource = unsafe { &*(pointer as *const ResourceObject) };
+            (resource.gpu_address == gpu).then_some((resource.title_address, resource.desc))
+        });
+    let Some((title_va, desc)) = found else {
+        eprintln!(
+            "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} words={words:08x?} no-resource"
+        );
+        return;
+    };
+    let len = usize::try_from(desc.width.min(128)).unwrap_or(128);
+    let readable = desc_readable(title_va as usize, len);
+    let mut bytes = vec![0u8; len];
+    if readable {
+        // SAFETY: checked above.
+        unsafe {
+            std::ptr::copy_nonoverlapping(title_va as *const u8, bytes.as_mut_ptr(), len);
+        }
+    }
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    if std::env::var_os("RIPTIDE_WATCH_RESOURCE").is_some() {
+        static ARMED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+        let mut armed = ARMED
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if armed.insert(title_va) {
+            let ok = crate::hle::resource_watch::watch_slot(title_va);
+            eprintln!("DESC-TABLE-SRV watch va={title_va:#x} armed={ok}");
+        }
+    }
+    eprintln!(
+        "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} title_va={title_va:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} hash={:#x} all={hex} first={:02x?}",
+        desc.dimension,
+        desc.width,
+        desc.height,
+        desc.depth_or_array_size,
+        desc.mip_levels,
+        desc.format,
+        desc.flags,
+        fnv1a(&bytes),
+        &bytes[..len.min(32)]
+    );
 }
 
 /// Title descriptor handles whose console view had no host-compatible
