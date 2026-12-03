@@ -396,3 +396,67 @@ fn each_scan_note_kind_makes_coverage_incomplete() {
         );
     }
 }
+
+#[test]
+fn cli_rejects_outputs_that_resolve_to_the_census_or_a_blob() {
+    let dir = TestDir::new("path-conflicts");
+    let blobs = dir.blobs();
+    let census = dir.0.join("input.census");
+    fs::write(&census, FIXTURE).unwrap();
+    let census_before = fs::read(&census).unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_pack-build"))
+        .current_dir(&dir.0)
+        .arg("--census")
+        .arg("input.census")
+        .arg("--blobs")
+        .arg(&blobs)
+        .arg("--out")
+        .arg("./input.census")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("resolves to the census"));
+    assert_eq!(fs::read(&census).unwrap(), census_before);
+
+    let blob = blobs.join("1".repeat(64));
+    let blob_before = fs::read(&blob).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_pack-build"))
+        .arg("--census")
+        .arg(&census)
+        .arg("--blobs")
+        .arg(&blobs)
+        .arg("--out")
+        .arg(&blob)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("inside the blobs directory"));
+    assert_eq!(fs::read(&blob).unwrap(), blob_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_rejects_a_symlink_to_the_census() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TestDir::new("symlink-conflict");
+    let blobs = dir.blobs();
+    let census = dir.0.join("input.census");
+    let link = dir.0.join("link.census");
+    fs::write(&census, FIXTURE).unwrap();
+    symlink(&census, &link).unwrap();
+    let before = fs::read(&census).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_pack-build"))
+        .arg("--census")
+        .arg(&census)
+        .arg("--blobs")
+        .arg(&blobs)
+        .arg("--out")
+        .arg(&link)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("resolves to the census"));
+    assert_eq!(fs::read(&census).unwrap(), before);
+}
