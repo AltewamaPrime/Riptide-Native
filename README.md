@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 121** · **Closed issues: 214**
+**Merged PRs: 122** · **Closed issues: 215**
 
 **Merged PRs**
+- [#355 fix(tools): call triage HRESULTs non-zero, not ignored (#345)](https://github.com/Nixitov/Riptide-Native/pull/355)
 - [#353 fix(loader): reject overlapping page-pool registrations (#343)](https://github.com/Nixitov/Riptide-Native/pull/353)
 - [#351 fix(mem): bound null-page scatter traces (#342)](https://github.com/Nixitov/Riptide-Native/pull/351)
 - [#341 ci: refresh the README dashboard on every master push](https://github.com/Nixitov/Riptide-Native/pull/341)
@@ -46,10 +47,10 @@ starts from zero at N0.
 - [#334 fix(dxil): bound FUNC_DECLAREBLOCKS before allocation (#333)](https://github.com/Nixitov/Riptide-Native/pull/334)
 - [#332 feat(render): PNG capture inputs for frame_compare](https://github.com/Nixitov/Riptide-Native/pull/332)
 - [#331 docs(plans): record PresentX and back-buffer contract (#323)](https://github.com/Nixitov/Riptide-Native/pull/331)
-- [#329 ci: label \[claim\] issues from the title](https://github.com/Nixitov/Riptide-Native/pull/329)
-- _... and 111 more._
+- _... and 112 more._
 
 **Closed issues**
+- [#345 triage: do not label every non-zero HRESULT as ignored](https://github.com/Nixitov/Riptide-Native/issues/345)
 - [#343 riptide-loader: define duplicate/overlapping RegisterPagePool semantics](https://github.com/Nixitov/Riptide-Native/issues/343)
 - [#350 \[claim\] mem replay: bound null-page scatter and avoid duplicate list](https://github.com/Nixitov/Riptide-Native/issues/350)
 - [#342 riptide-mem: avoid duplicate vec!\[0; n\] for null-page scatter traces](https://github.com/Nixitov/Riptide-Native/issues/342)
@@ -59,8 +60,7 @@ starts from zero at N0.
 - [#317 \[claim\] Detile then GPU upload and exact readback (#312)](https://github.com/Nixitov/Riptide-Native/issues/317)
 - [#311 Feat: offline p10/p50 FPS view in measurement-log.py (N5)](https://github.com/Nixitov/Riptide-Native/issues/311)
 - [#335 \[claim\] capture-report: emit LF on Windows](https://github.com/Nixitov/Riptide-Native/issues/335)
-- [#314 \[claim\] PNG capture inputs for frame_compare (#309)](https://github.com/Nixitov/Riptide-Native/issues/314)
-- _... and 204 more._
+- _... and 205 more._
 <!-- dashboard:end -->
 
 ## The pipeline
