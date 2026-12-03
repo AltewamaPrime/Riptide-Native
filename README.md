@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 190** · **Closed issues: 315**
+**Merged PRs: 191** · **Closed issues: 316**
 
 **Merged PRs**
+- [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
 - [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
 - [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
 - [#538 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/pull/538)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#530 feat(tools): refresh STATUS counters from the latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/pull/530)
 - [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
 - [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
-- [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
-- _... and 180 more._
+- _... and 181 more._
 
 **Closed issues**
+- [#535 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/issues/535)
 - [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
 - [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
 - [#537 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/issues/537)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#527 fix(tools): accept exact pixel matches in reference PSNR mode](https://github.com/Nixitov/Riptide-Native/issues/527)
 - [#529 \[claim\] STATUS/README counter refresh from latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/issues/529)
 - [#451 docs(tools): generate status and README counters from the latest wall report](https://github.com/Nixitov/Riptide-Native/issues/451)
-- [#515 N3: root-cause E_INVALIDARG for the 390 translated compute PSOs (run 61)](https://github.com/Nixitov/Riptide-Native/issues/515)
-- _... and 305 more._
+- _... and 306 more._
 <!-- dashboard:end -->
 
 ## The pipeline
