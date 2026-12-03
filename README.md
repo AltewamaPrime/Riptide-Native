@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 168** · **Closed issues: 290**
+**Merged PRs: 169** · **Closed issues: 291**
 
 **Merged PRs**
+- [#495 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/pull/495)
 - [#494 feat(tools): audit native graphics pack coverage](https://github.com/Nixitov/Riptide-Native/pull/494)
 - [#493 test(mem): cover physical limit cutoff](https://github.com/Nixitov/Riptide-Native/pull/493)
 - [#492 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/pull/492)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
 - [#478 feat(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/pull/478)
 - [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
-- [#475 fix(tools): report a crashed run from its real removal bracket](https://github.com/Nixitov/Riptide-Native/pull/475)
-- _... and 158 more._
+- _... and 159 more._
 
 **Closed issues**
+- [#488 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/issues/488)
 - [#477 feat(tools): predict the next graphics PSO from pack coverage](https://github.com/Nixitov/Riptide-Native/issues/477)
 - [#468 test(mem): physical_limit only rejects usize::MAX](https://github.com/Nixitov/Riptide-Native/issues/468)
 - [#485 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/issues/485)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#469 \[claim\] repeat mode for run-wall (Nixitov/Riptide-Native#449)](https://github.com/Nixitov/Riptide-Native/issues/469)
 - [#449 test(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/issues/449)
 - [#470 \[claim\] bound RTHS vector counts in shader emit/pack (Nixitov/Riptide-Native#460)](https://github.com/Nixitov/Riptide-Native/issues/470)
-- [#460 bug(shader): pack decoder allocates from unvalidated counts](https://github.com/Nixitov/Riptide-Native/issues/460)
-- _... and 280 more._
+- _... and 281 more._
 <!-- dashboard:end -->
 
 ## The pipeline
