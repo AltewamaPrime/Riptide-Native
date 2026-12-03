@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 195** · **Closed issues: 323**
+**Merged PRs: 196** · **Closed issues: 324**
 
 **Merged PRs**
+- [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
 - [#552 fix(verify): require descriptor tables for typed views](https://github.com/Nixitov/Riptide-Native/pull/552)
 - [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
 - [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
 - [#538 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/pull/538)
 - [#534 fix(tools): normalize scatter call aliases for offline replay](https://github.com/Nixitov/Riptide-Native/pull/534)
-- [#532 fix(tools): validate measurement histogram bucket ranges](https://github.com/Nixitov/Riptide-Native/pull/532)
-- _... and 185 more._
+- _... and 186 more._
 
 **Closed issues**
+- [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
 - [#548 fix(verify): distinguish root descriptors from texture tables](https://github.com/Nixitov/Riptide-Native/issues/548)
 - [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
 - [#536 fix(texture): reject unsupported texture block factors](https://github.com/Nixitov/Riptide-Native/issues/536)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#486 \[claim\] physical limit cutoff tests (Nixitov/Riptide-Native#468)](https://github.com/Nixitov/Riptide-Native/issues/486)
 - [#535 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/issues/535)
 - [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
-- [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
-- _... and 313 more._
+- _... and 314 more._
 <!-- dashboard:end -->
 
 ## The pipeline
