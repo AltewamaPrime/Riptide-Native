@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod call_sites;
+pub mod intrinsics;
 
 use std::fmt;
 

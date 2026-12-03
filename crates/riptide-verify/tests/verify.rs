@@ -5,7 +5,9 @@ use riptide_dxbc::{
     psv0::{Psv0, RuntimeVersion},
 };
 use riptide_dxil_writer::{Module, Target, Term};
-use riptide_verify::{ArgumentShape, CallClass, CallSite, DiagnosticKind, calls, verify};
+use riptide_verify::{
+    ArgumentShape, CallClass, CallSite, DiagnosticKind, calls, intrinsics, verify,
+};
 
 const CS: &[u8] = include_bytes!("../../riptide-dxbc/tests/fixtures/cs_6_0.dxbc");
 const VS: &[u8] = include_bytes!("../../riptide-dxbc/tests/fixtures/vs_6_0.dxbc");
@@ -462,4 +464,71 @@ fn write_dxv_inputs() {
     ] {
         fs::write(dir.join(format!("{name}.dxbc")), bytes).unwrap();
     }
+}
+
+#[test]
+fn intrinsics_inventory_is_empty_for_clean_fixtures_and_aggregates_console_calls() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("intrinsics-inventory-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("control.dxbc"),
+        repack(CONTROL_60, Some(RuntimeVersion::V0)),
+    )
+    .unwrap();
+    fs::write(dir.join("bad.dxbc"), [0u8, 1, 2, 3]).unwrap();
+
+    let inventory = intrinsics::scan(&dir).unwrap();
+    assert!(inventory.symbols.is_empty());
+    assert_eq!(inventory.skipped.len(), 1);
+    assert_eq!(inventory.skipped[0].path, "bad.dxbc");
+    assert!(inventory.to_tsv().contains("skipped: 1"));
+
+    let mut module = Module::default();
+    let void = module.void();
+    let i32_ty = module.int(32);
+    let main_ty = module.func_ty(void, vec![]);
+    let test_ty = module.func_ty(void, vec![i32_ty, i32_ty, i32_ty]);
+    let console = module.function("xbox.TestOp", test_ty, None, false);
+    module.function("main", main_ty, None, true);
+    let one = module.i32(1);
+    let two = module.i32(2);
+    let zero = module.i32(0);
+    let block = module.new_block();
+    module.call(block, console, vec![one, two, zero]);
+    module.call(block, console, vec![two, zero, one]);
+    module.terminate(block, Term::Ret);
+    let cs = module.md_str("cs");
+    let six = module.i32(6);
+    let six = module.md_value(six);
+    let zero = module.md_value(zero);
+    let one = module.md_value(one);
+    let model = module.md_node(vec![Some(cs), Some(six), Some(zero)]);
+    module.named_md("dx.shaderModel", vec![model]);
+    let version = module.md_node(vec![Some(one), Some(zero)]);
+    module.named_md("dx.version", vec![version]);
+    module.named_md("dx.valver", vec![version]);
+    fs::write(
+        dir.join("xbox.dxbc"),
+        repack(&module.write(Target::host()), Some(RuntimeVersion::V0)),
+    )
+    .unwrap();
+
+    let first = intrinsics::scan(&dir).unwrap();
+    let second = intrinsics::scan(&dir).unwrap();
+    assert_eq!(first.to_tsv(), second.to_tsv());
+    assert_eq!(first.to_json(), second.to_json());
+    assert_eq!(first.skipped.len(), 1);
+    assert_eq!(first.symbols.len(), 1);
+    let symbol = &first.symbols[0];
+    assert_eq!(symbol.symbol, "xbox.TestOp");
+    assert_eq!(symbol.total, 2);
+    assert_eq!(symbol.shaders, 1);
+    assert_eq!(symbol.signatures[0].types, ["i32", "i32", "i32"]);
+    assert_eq!(symbol.signatures[0].count, 2);
+    assert_eq!(symbol.signatures[0].example, "xbox.dxbc");
+    println!("{}", first.to_tsv());
+
+    fs::remove_dir_all(dir).unwrap();
 }
