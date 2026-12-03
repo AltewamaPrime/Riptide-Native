@@ -364,20 +364,20 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-194):** the identity path is real, the graphics adapter is proven, the depth
+**#88 phase (runs 159-196):** the identity path is real, the graphics adapter is proven, the depth
 format-53 resource hosts as D32_FLOAT (40)/R32_FLOAT (41) with dependent views skipped/counted, and
 the format-86 target hosts as `86 ? 28` with a valid zero host clear (named content deviation). The
-console `SetPipelineState` wrapper calls list slot **44 (`0x160`)**, not PC slot 25; `table[44]` is now
-`list_pipeline`, which fails by name when the PSO is not a registered host pipeline. The loader's
-`Dispatch` was a stub returning `E_NOTIMPL`; it is now wired to the host `Dispatch` with a bound compute
-PSO and fails by name otherwise. Run 194: slot 44's runtime argument is `pso=0x0` (a null pipeline
-clear), so the 54 compute PSOs are bound through another console-only slot; slot **75 (`0x258`)** is
-the next candidate (its wrapper passes a byte index into a pipeline bank), with 47/48/50/70 also
-unknown. The compute dispatch still does not run; presents 68, removed 1 from another host command;
-Game Init/Frame 0. The zero-clear content deviation stays; #88 open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-console-pipeline-slot-44-and-dispatch.md`. `#344
-pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
-checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+console pipeline slots are probed: **slot 75** carries a descriptor heap/base, not a pipeline bank;
+**slots 47/70** carry a stable title pointer whose entries are title console-PSO wrappers, **none** a
+registered host PSO (`host_pso_at=[]`). The bank read was unsafe on a non-pointer argument and faulted
+in the loader (run 196, `run.exe+0x4d4b1`), so only the safe argument probes remain. Slot 44 is the
+console `SetPipelineState` wrapper with `pso=0x0` (a null clear); the host `Dispatch` is wired and
+fails by name without a bound PSO. Run 195: presents 68, `removed=1`, Game Init/Frame 0. The next gate
+is the console PSO wrapper?host PSO registration (`create_compute_pipeline_state_x` / `register_pso`
+key and the wrapper's host field), not a blind read. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-console-slot-arguments.md`. `#344 pitch_texels` is queued;
+**do not change `xg.rs`** until the title's call site for the value is checked.
+`RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 

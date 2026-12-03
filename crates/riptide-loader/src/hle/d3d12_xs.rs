@@ -8649,6 +8649,88 @@ fn check_waits(this: *mut ListObject) -> Result<(), String> {
     }
 }
 
+/// A console-only list slot whose arguments we must see before mapping it.
+/// Logs the object and every argument, then refuses by name.
+#[allow(clippy::too_many_arguments)] // the vtable's own six arguments plus the list
+fn list_probe_slot(
+    this: *mut ListObject,
+    slot: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_call(this, "ProbeSlot");
+    eprintln!(
+        "D3D12-LIST probe slot={slot} this={this:p} a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} from={}",
+        describe_caller()
+    );
+    // Only the arguments: the slots carry pointers in some calls and small
+    // flags in others, so dereferencing here is unsafe (run 196 faulted in the
+    // loader on a non-pointer). The valid bank candidates were logged by their
+    // arguments; resolving the title's PSO wrapper to the host PSO is the next
+    // step, not a blind read.
+    E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn list_probe_47(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 47, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_48(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 48, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_50(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 50, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_70(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 70, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_75(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 75, a, b, c, d, e, f)
+}
+
 extern "system" fn list_missing_unknown(
     this: *mut ListObject,
     _a: usize,
@@ -8693,6 +8775,13 @@ fn list_vtable() -> &'static ListVTable {
         // (`+0x3231e` / `[rax+0x160]`, the looped (list, PSO pointer) call);
         // the PC slot 25 is not called. Map it to the same host binding.
         table[44] = list_pipeline as *const () as usize;
+        // Console-only slots seen in the title's list wrappers: log their
+        // arguments before mapping (the PSO bank/index must not be guessed).
+        table[47] = list_probe_47 as *const () as usize;
+        table[48] = list_probe_48 as *const () as usize;
+        table[50] = list_probe_50 as *const () as usize;
+        table[70] = list_probe_70 as *const () as usize;
+        table[75] = list_probe_75 as *const () as usize;
         table[26] = list_barrier as *const () as usize;
         table[28] = list_begin_query as *const () as usize;
         table[29] = list_end_query as *const () as usize;

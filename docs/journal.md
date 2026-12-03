@@ -3243,3 +3243,20 @@ another host command; Game Init/Frame 0. The zero-clear content deviation
 stays. #88 stays open; identity, pack/profile, slot pin, allocator fix, flag-1
 deviation, #52, colour twin, placed contents, #344, #447 and the debug-layer
 gap unchanged.
+
+## 2026-12-03 - #88: console slot 75 is a descriptor heap; 47/70 are title wrappers
+
+The console-only list slots are probed. Slot 75 carries a descriptor heap/base,
+not a pipeline bank; slots 47/70 carry a stable title pointer whose entries are
+title console-PSO wrappers, none a registered host PSO (host_pso_at=[]). The
+bank read was unsafe on a non-pointer argument and faulted in the loader (run
+196, run.exe+0x4d4b1), so only the safe argument probes remain. Slot 44 is the
+console SetPipelineState wrapper with pso=0x0 (a null clear); the host Dispatch
+is wired and fails by name without a bound PSO.
+
+Run 195: presents 68, removed 1, Game Init/Frame 0; the zero-clear content
+deviation stays. The next gate is the console PSO wrapper->host PSO registration
+(create_compute_pipeline_state_x / register_pso key and the wrapper's host
+field), not a blind read. #88 stays open; identity, pack/profile, slot pin,
+allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
+and the debug-layer gap unchanged.
