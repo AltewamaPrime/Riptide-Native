@@ -364,18 +364,18 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-188):** the identity path is real (package TitleId/family/OS and the
-reference's offline console ids; reporter fields filled), the graphics adapter is proven, and the
-committed-page placed resources are created. The console depth format 53 (the typeless half of the
-reference's `(55, 53)` pair) has no number-compatible host format; it now hosts as `D32_FLOAT` (40)
-for the resource/DSV and `R32_FLOAT` (41) for the SRV, a named stand-in, and the dependent SRV/DSV of
-a depth-53 resource are null descriptors counted in the stream log (`skipped_views=6`,
-`skipped_draws=0`). Run 188: presents 63, `removed=0`, Game Init/Frame 0. The next resource is the
-format-86 render target at `0xdaf7f0000` (host `CreateCommittedResource` `E_INVALIDARG` on its
-console clear value); the clear-value conversion stays reverted. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-depth-format-53-and-skipped-views.md`. `#344 pitch_texels`
-is queued; **do not change `xg.rs`** until the title's call site for the value is checked.
-`RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+**#88 phase (runs 159-192):** the identity path is real, the graphics adapter is proven, and the
+depth format-53 resource hosts as the named `D32_FLOAT` (40) / `R32_FLOAT` (41) stand-in with its
+dependent SRV/DSV skipped and counted (run 188: presents 63, `removed=0`, `skipped_views=6`,
+`skipped_draws=0`). The format-86 render target at `0xdaf7f0000` also hosts as the named `86 ? 28`
+stand-in when its console clear value is omitted, and its RTV/SRV host at 28; but the title reads it
+through an SRV/dispatch with **no explicit `ClearRenderTargetView`** and therefore depends on the
+optimized clear the stand-in omits; the dependent work removes the device (broad view skip: 80
+presents/removed at 81; UAV-only skip: removed at 62). The clear-value conversion and the
+`ALLOW_RENDER_TARGET` drop stay reverted. The clean state is `a1d3e20` (run 188). #88 stays open.
+Evidence: `docs/evidence/2026-12-03/2026-12-03-native-format-86-clear-dependency.md`. `#344
+pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
+checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 

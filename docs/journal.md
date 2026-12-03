@@ -3189,3 +3189,21 @@ E_INVALIDARG on its console clear value); the clear-value conversion stays
 reverted. #88 stays open; identity values, pack/profile, slot pin, allocator
 fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
 debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the format-86 target depends on its optimized clear
+
+The format-86 render target at 0xdaf7f0000 hosts as the named 86 -> 28
+stand-in when its console clear value is omitted; its RTV/SRV host at 28 (the
+RTV test pins it), and the target-stand-in UAV is a null descriptor counted.
+But the title creates the target, reads it through an SRV and dispatches with
+no explicit ClearRenderTargetView for 0xdaf7f0000, so it depends on the
+optimized clear the host stand-in omits. The dependent work still removes the
+device: a broad 86-view skip reached 80 presents and removed at 81; the
+UAV-only skip removed at 62; the normal SRV/RTV host removed at 62.
+
+The clean depth-53 state a1d3e20 is restored: presents 63, removed 0,
+skipped_views 6, skipped_draws 0, Game Init/Frame 0. The clear-value conversion
+and the ALLOW_RENDER_TARGET drop stay reverted. The next gate is the format-86
+target's clear content on the host; #88 stays open. Identity, pack/profile,
+slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents,
+#344, #447 and the debug-layer gap unchanged.
