@@ -87,6 +87,42 @@ BEHAVIOR call #3 Device.B hr=0x80070057
             ],
         )
 
+    def test_missing_call_is_a_wall_and_names_the_symbol(self):
+        report = _mod.analyse(
+            """\
+D3D12-DEVICE mode=real feature=12_0
+D3D12-PSO compute object=0x1000 root=0x2000 bytes=38248
+MISSING-CALL xg_xs.dll!XGSuggestSwizzleMode from game_scarlett_master.exe+0x4eccca7 -> 0x80004001
+MISSING-CALL xg_xs.dll!XGCreateTextureComputer from game_scarlett_master.exe+0x16f7146 -> 0x80004001
+EXCEPTION first code=0xc0000005 rip=0x7ff8cb2971fb game_scarlett_master.exe+0x16f71fb info0=0x0 info1=0x500000040
+""".splitlines()
+        )
+        self.assertEqual(report["verdict"], "E_NOTIMPL wall")
+        self.assertEqual(len(report["missing_calls"]), 2)
+        text = _mod.render_text(report)
+        self.assertIn("missing calls:", text)
+        self.assertIn("xg_xs.dll!XGSuggestSwizzleMode", text)
+
+    def test_non_notimpl_missing_call_is_still_a_wall(self):
+        report = _mod.analyse(
+            "MISSING-CALL d3d12.dll!Device.Foo from game.exe+0x10 -> 0x80070057\n".splitlines()
+        )
+        self.assertEqual(report["verdict"], "MISSING-CALL wall")
+        self.assertIn("d3d12.dll!Device.Foo", _mod.render_text(report))
+
+    def test_bare_hex_breakpoint_is_kept(self):
+        report = _mod.analyse(
+            """\
+D3D12-DEVICE mode=real feature=12_0
+DEVICE-REMOVED first=true label=Device.CreateConstantBufferView reason=0x887a0001 (DXGI_ERROR_INVALID_CALL)
+BREAKPOINT rip=0x7ffe00001234 0x7ffe00001234
+""".splitlines()
+        )
+        self.assertEqual(report["verdict"], "assert-after-removal")
+        self.assertEqual(report["exception"]["module"], "0x7ffe00001234")
+        self.assertEqual(report["exception"]["offset"], "")
+        self.assertIn("exception: rip=0x7ffe00001234 0x7ffe00001234", _mod.render_text(report))
+
     def test_json_is_serialisable(self):
         report = _mod.analyse(REMOVAL.splitlines())
         encoded = json.loads(json.dumps(report))

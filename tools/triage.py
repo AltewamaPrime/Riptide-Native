@@ -18,9 +18,12 @@ REMOVAL_RE = re.compile(
     r"^DEVICE-REMOVED first=(true|false)\s+label=(\S+)\s+reason=(\S+)"
 )
 BREAKPOINT_RE = re.compile(
-    r"^BREAKPOINT rip=(0x[0-9a-fA-F]+) (\S+)\+0x([0-9a-fA-F]+)"
+    r"^BREAKPOINT rip=(0x[0-9a-fA-F]+)(?:\s+(\S+))?"
 )
 MISSING_RE = re.compile(r"^MISSING-D3D12\s+(.+?)\s+from\s+(\S+)\s+->\s+(\S+)")
+MISSING_CALL_RE = re.compile(
+    r"^MISSING-CALL\s+([^!\s]+)!(\S+)\s+from\s+(\S+)\s+->\s+(\S+)"
+)
 REBUILD_RE = re.compile(r"^SHADER-REBUILD\b")
 FENCE_RE = re.compile(r"^FENCE-ORACLE\b")
 
@@ -33,6 +36,7 @@ def analyse(lines):
     behaviors = []
     removals = []
     missing = []
+    missing_calls = []
     breakpoints = []
     devices = []
     queues = []
@@ -79,12 +83,23 @@ def analyse(lines):
             continue
         match = BREAKPOINT_RE.match(line)
         if match:
+            described = match.group(2) or ""
+            module_offset = re.match(r"^(\S+)\+0x([0-9a-fA-F]+)$", described)
+            if module_offset:
+                module = module_offset.group(1)
+                offset = f"0x{int(module_offset.group(2), 16):x}"
+            else:
+                # boot::describe() returns bare hex when RIP is outside the
+                # mapped title modules; keep that raw value rather than dropping
+                # the breakpoint.
+                module = described or "unknown"
+                offset = ""
             breakpoints.append(
                 {
                     "line": line_no,
                     "rip": match.group(1),
-                    "module": match.group(2),
-                    "offset": f"0x{int(match.group(3), 16):x}",
+                    "module": module,
+                    "offset": offset,
                 }
             )
             continue
@@ -96,6 +111,18 @@ def analyse(lines):
                     "call": match.group(1),
                     "from": match.group(2),
                     "result": match.group(3),
+                }
+            )
+            continue
+        match = MISSING_CALL_RE.match(line)
+        if match:
+            call = f"{match.group(1)}!{match.group(2)}"
+            missing_calls.append(
+                {
+                    "line": line_no,
+                    "call": call,
+                    "from": match.group(3),
+                    "result": match.group(4),
                 }
             )
             continue
@@ -126,9 +153,19 @@ def analyse(lines):
         key = (call["method"], call["hr"])
         nonzero_counts[key] = nonzero_counts.get(key, 0) + 1
 
+    def is_notimpl(result: str) -> bool:
+        if result.upper() == "E_NOTIMPL":
+            return True
+        try:
+            return parse_hr(result) == "0x80004001"
+        except ValueError:
+            return False
+
     exception = breakpoints[0] if breakpoints else None
     if first is not None and exception is not None and exception["line"] > first["line"]:
         verdict = "assert-after-removal"
+    elif missing_calls:
+        verdict = "E_NOTIMPL wall" if any(is_notimpl(item["result"]) for item in missing_calls) else "MISSING-CALL wall"
     elif any(item["result"] == "E_NOTIMPL" for item in missing) or any(
         call["hr"] == "0x80004001" for call in behaviors
     ):
@@ -165,6 +202,7 @@ def analyse(lines):
             )
         ],
         "exception": exception,
+        "missing_calls": missing_calls,
         "verdict": verdict,
     }
 
@@ -221,13 +259,20 @@ def render_text(report):
         for item in report["nonzero_hresults"]:
             lines.append(f"  {item['method']} {item['hr']} x{item['count']}")
 
+    if report["missing_calls"]:
+        lines.append("missing calls:")
+        for item in report["missing_calls"]:
+            lines.append(f"  {item['call']} from {item['from']} -> {item['result']}")
+
     exception = report["exception"]
     if exception is None:
         lines.append("exception: not present")
-    else:
+    elif exception["offset"]:
         lines.append(
             f"exception: rip={exception['rip']} {exception['module']}+{exception['offset']}"
         )
+    else:
+        lines.append(f"exception: rip={exception['rip']} {exception['module']}")
 
     lines.append(f"verdict: {report['verdict']}")
     return "\n".join(lines)
