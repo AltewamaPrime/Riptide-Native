@@ -78,6 +78,26 @@ pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostSh
     let key = native_pack_key(stage, container, node_mask, flags)
         .ok_or_else(|| format!("native stage {stage:?} has no pack key"))?;
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    if std::env::var_os("RIPTIDE_KEY_LOG").is_some() {
+        let flags_bytes = riptide_render::roots::native_pack_flags(node_mask, flags);
+        let fingerprint = riptide_shader::emit::translation_fingerprint();
+        let fp_hex: String = fingerprint
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let flags_hex: String = flags_bytes
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        eprintln!(
+            "NATIVE-PACK runtime stage={stage:?} key={key_hex} debug_assertions={} fp={fp_hex} fp_len={} flags={flags_hex} flags_len={}",
+            cfg!(debug_assertions),
+            fingerprint.len(),
+            flags_bytes.len()
+        );
+    }
     let Some(pack) = pack() else {
         return Err(format!(
             "native container {key_hex} has no translation: RIPTIDE_NATIVE_PACK is not set or the pack did not load"

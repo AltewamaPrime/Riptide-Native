@@ -3074,3 +3074,21 @@ a root signature but no PSO object; SetPipelineState and Draw stayed 0,
 presents=2, removed=0. No PSO/draw was fabricated; #88 stays open. Pack rule,
 slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents and
 #344 unchanged.
+
+## 2026-12-03 - #88: graphics PSOs created; the draw is the next gate
+
+The pack key miss was the profile: `translation_fingerprint` includes
+`debug_assertions`, and the pack tool was built debug while the loader is built
+release. The pack is now built with `cargo run --release` (same profile and
+revision); the side-by-side log shows identical keys for the exact pair
+(33bfc6ec.../bc7911f9..., fp/flags equal).
+
+`CreateGraphicsPipelineState` still returned E_INVALIDARG until the graphics
+root signature gained `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT` (0x1; flags 0x0c01).
+Run 170 then created 102 graphics PSOs (rtv=87, topology Triangle, vs 3532 /
+ps 3829), 0 failures, presents=2, removed=0.
+
+The draw is not submitted: SetPipelineState=0, Draw=0; only the clear/present
+lists are submitted. The next gate is the draw submission (or the slot-57
+preload PSO). #88 stays open. Pack rule, slot pin, allocator fix, flag-1
+deviation, #52, colour twin, placed contents and #344 unchanged.

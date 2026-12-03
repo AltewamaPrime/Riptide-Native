@@ -30,6 +30,27 @@ fn parse_key_args(args: &[String]) -> Result<(u32, u32), &'static str> {
     Ok((parse(0)?, parse(1)?))
 }
 
+fn log_key(stage: riptide_pack::Stage, key: riptide_pack::PipelineKey, flags: &[u8]) {
+    let fingerprint = riptide_shader::emit::translation_fingerprint();
+    let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let fp_hex: String = fingerprint
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let flags_hex: String = flags
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    eprintln!(
+        "NATIVE-PACK key stage={stage:?} key={key_hex} debug_assertions={} fp={fp_hex} fp_len={} flags={flags_hex} flags_len={}",
+        cfg!(debug_assertions),
+        fingerprint.len(),
+        flags.len()
+    );
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--merge") {
@@ -114,6 +135,7 @@ fn main() {
                 }
             };
             let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            log_key(stage, key, &flags);
             println!("NATIVE-PACK merged stage={:?} key={key_hex}", host.stage);
             merged += 1;
         }
@@ -195,6 +217,7 @@ fn main() {
         std::process::exit(2);
     }
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    log_key(stage, key, &flags);
     println!(
         "NATIVE-PACK ok stage={:?} entries=1 key={key_hex} dxil={} pack={} path={}",
         host.stage,

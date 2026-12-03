@@ -364,19 +364,18 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-168):** the menu records graphics state and calls device slot 57 (`0x1c8`,
-10,241 times) and the written stream at slot 86 (`0x2b0`). The 388-byte PM4 block is bypassed by slot
-86's host-shaped state (blend/raster/depth/topology/RT/sample). The UI VS/PS translate through the
-#53 AOT front end with PSV0; the graphics PSO adapter is now written:
-`HostPipelineDevice::create_graphics_pipeline` builds the host
-`D3D12_GRAPHICS_PIPELINE_STATE_DESC`, `native_bind::create_root_signature_many` merges the VS/PS
-bindings, and `register_pso` registers it. Format 87 is `DXGI_FORMAT_B8G8R8A8_UNORM` (no stand-in).
-The run's exact 1192/1452 pair is call 13 (`33bfc6ec?`/`bc7911f9?`); `native_pack --merge` reports
-the containers as duplicate keys (the pack already carries them), yet the runtime
-`prepare_with_state` still returns `PackMiss` for that key ? a pack key/flags/fingerprint mismatch.
-No `D3D12-PSO graphics object=` followed; `SetPipelineState=0`, `Draw=0`, `presents=2`,
-`removed=0`. No PSO/draw fabricated. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-and-exact-pair.md`. `#344
+**#88 phase (runs 159-170):** the menu records graphics state and calls device slot 57 (`0x1c8`)
+and the written stream at slot 86 (`0x2b0`); slot 86 carries the host-shaped state (blend/raster/
+depth/topology/RT/sample) and the shaders. The UI VS/PS translate through the #53 AOT front end with
+PSV0. The key mismatch was the profile: `translation_fingerprint` includes `debug_assertions`; the
+pack was debug and the loader release. The pack is now built with `cargo run --release` (same
+profile/revision) and the side-by-side log shows identical keys (`33bfc6ec?`/`bc7911f9?`, fp/flags
+equal). The graphics root signature also needed `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT` (`0x1`); with
+flags `0x0c01`, `CreateGraphicsPipelineState` succeeds: run 170 created **102 graphics PSOs**
+(`rtv=87`, `topology=Triangle`, `vs=3532 ps=3829`), 0 failures, `presents=2`, `removed=0`. The draw
+is not submitted yet: `SetPipelineState=0`, `Draw=0`; only the clear/present lists are submitted
+(calls 728/732). #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-created.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

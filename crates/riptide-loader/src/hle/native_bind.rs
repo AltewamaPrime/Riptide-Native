@@ -21,6 +21,7 @@ pub const ROOT_PARAMETER_TYPE_UAV: u32 = 4;
 pub const SHADER_VISIBILITY_ALL: u32 = 0;
 pub const ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED: u32 = 0x400;
 pub const ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED: u32 = 0x800;
+pub const ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT: u32 = 0x1;
 
 const IID_ROOT_SIGNATURE: [u8; 16] = [
     0x66, 0x6b, 0x4a, 0xc5, 0xdf, 0x72, 0xe8, 0x4e, 0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14,
@@ -193,7 +194,8 @@ fn create_from(
             num_static_samplers: samplers.len() as u32,
             static_samplers: samplers.as_ptr(),
             flags: ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
-                | ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+                | ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED
+                | ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
         },
     };
     let Some(serialize) = crate::hle::d3d12_xs::host_serialize_versioned_root_signature() else {
