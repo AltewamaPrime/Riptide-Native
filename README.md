@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 133** · **Closed issues: 222**
+**Merged PRs: 134** · **Closed issues: 227**
 
 **Merged PRs**
+- [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
 - [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
 - [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
 - [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#361 test(render): dispatch a synthetic compute PSO and read back its UAV](https://github.com/Nixitov/Riptide-Native/pull/361)
 - [#359 test(texture): independent Mesa 3D oracle for volume SW_4KB_S](https://github.com/Nixitov/Riptide-Native/pull/359)
 - [#358 feat(verify): check compute PSV0 against the module's declarations](https://github.com/Nixitov/Riptide-Native/pull/358)
-- [#357 ci: skip the full suite on the generated dashboard commit](https://github.com/Nixitov/Riptide-Native/pull/357)
-- _... and 123 more._
+- _... and 124 more._
 
 **Closed issues**
+- [#360 Feat: measured sub-signals under partial milestones in the README panel](https://github.com/Nixitov/Riptide-Native/issues/360)
+- [#379 \[claim\] docs: agent process checklist for compaction survival (#372)](https://github.com/Nixitov/Riptide-Native/issues/379)
+- [#386 \[claim\] pack-backed PipelineSource for the PSO builder](https://github.com/Nixitov/Riptide-Native/issues/386)
+- [#374 \[claim\] Pack-backed PipelineSource for the PSO builder (#365)](https://github.com/Nixitov/Riptide-Native/issues/374)
+- [#365 Feat: pack-backed PipelineSource for the PSO builder (N3)](https://github.com/Nixitov/Riptide-Native/issues/365)
 - [#363 Test: real swapchain + clear + present harness with back-buffer readback (N5)](https://github.com/Nixitov/Riptide-Native/issues/363)
 - [#372 Docs: agent process checklist that survives context compaction (skills unload on summarise)](https://github.com/Nixitov/Riptide-Native/issues/372)
 - [#362 Research: ahead-of-time build plan for submit -> draw -> present (N4/N5)](https://github.com/Nixitov/Riptide-Native/issues/362)
 - [#366 Test: standalone triangle draw with readback, no title (N4)](https://github.com/Nixitov/Riptide-Native/issues/366)
 - [#364 Feat: PresentX packet parse + plane-to-back-buffer mapping (fake backend) (N5)](https://github.com/Nixitov/Riptide-Native/issues/364)
-- [#354 \[claim\] triage: rename ignored HRESULT section to non-zero](https://github.com/Nixitov/Riptide-Native/issues/354)
-- [#352 \[claim\] page_pool: reject duplicate/overlapping live pools](https://github.com/Nixitov/Riptide-Native/issues/352)
-- [#345 triage: do not label every non-zero HRESULT as ignored](https://github.com/Nixitov/Riptide-Native/issues/345)
-- [#343 riptide-loader: define duplicate/overlapping RegisterPagePool semantics](https://github.com/Nixitov/Riptide-Native/issues/343)
-- [#350 \[claim\] mem replay: bound null-page scatter and avoid duplicate list](https://github.com/Nixitov/Riptide-Native/issues/350)
-- _... and 212 more._
+- _... and 217 more._
 <!-- dashboard:end -->
 
 ## The pipeline
