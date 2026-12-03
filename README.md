@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 201** · **Closed issues: 331**
+**Merged PRs: 202** · **Closed issues: 333**
 
 **Merged PRs**
+- [#598 fix(tools): bound XMem parity numbers](https://github.com/Nixitov/Riptide-Native/pull/598)
 - [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
 - [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
 - [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#552 fix(verify): require descriptor tables for typed views](https://github.com/Nixitov/Riptide-Native/pull/552)
 - [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
 - [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
-- [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
-- _... and 191 more._
+- _... and 192 more._
 
 **Closed issues**
+- [#597 fix(tools): validate unsigned values in XMem parity inputs](https://github.com/Nixitov/Riptide-Native/issues/597)
+- [#546 \[claim\] TLS pattern disassembly boundary proof (#466)](https://github.com/Nixitov/Riptide-Native/issues/546)
 - [#601 \[claim\] Synthetic PE metadata-tool tests (#572)](https://github.com/Nixitov/Riptide-Native/issues/601)
 - [#572 test(tools): add synthetic PE fixtures for pe_census, pe_exports, and hle-module-diff](https://github.com/Nixitov/Riptide-Native/issues/572)
 - [#600 \[claim\] Offline dashboard renderer tests (#571)](https://github.com/Nixitov/Riptide-Native/issues/600)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
 - [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
 - [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
-- [#548 fix(verify): distinguish root descriptors from texture tables](https://github.com/Nixitov/Riptide-Native/issues/548)
-- [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
-- _... and 321 more._
+- _... and 323 more._
 <!-- dashboard:end -->
 
 ## The pipeline
