@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 189** · **Closed issues: 314**
+**Merged PRs: 190** · **Closed issues: 315**
 
 **Merged PRs**
+- [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
 - [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
 - [#538 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/pull/538)
 - [#534 fix(tools): normalize scatter call aliases for offline replay](https://github.com/Nixitov/Riptide-Native/pull/534)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
 - [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
 - [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
-- [#519 fix(tools): protect capture inputs from manifest output](https://github.com/Nixitov/Riptide-Native/pull/519)
-- _... and 179 more._
+- _... and 180 more._
 
 **Closed issues**
+- [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
 - [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
 - [#537 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/issues/537)
 - [#450 feat(loader): instrument the 0x31d50 draw phase gate](https://github.com/Nixitov/Riptide-Native/issues/450)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#529 \[claim\] STATUS/README counter refresh from latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/issues/529)
 - [#451 docs(tools): generate status and README counters from the latest wall report](https://github.com/Nixitov/Riptide-Native/issues/451)
 - [#515 N3: root-cause E_INVALIDARG for the 390 translated compute PSOs (run 61)](https://github.com/Nixitov/Riptide-Native/issues/515)
-- [#523 fix(pack): reject incompatible pipeline kinds and stages in census input](https://github.com/Nixitov/Riptide-Native/issues/523)
-- _... and 304 more._
+- _... and 305 more._
 <!-- dashboard:end -->
 
 ## The pipeline
