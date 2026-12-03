@@ -5,8 +5,49 @@
 //! offsets: it walks the declarations, resolves each against the title's root
 //! state, and fails by name when a declaration cannot be expressed.
 
+use riptide_pack::{PipelineKey, Stage};
 use riptide_shader::RootType;
 use riptide_shader::emit::HostShader;
+use riptide_shader::native::HwStage;
+
+/// The translation-affecting bytes that join the console container in the pack
+/// key: the caller's pipeline state and the translator's own fingerprint. The
+/// offline builder and the runtime both call this, so a translator or settings
+/// change misses instead of serving an old translation.
+pub fn native_pack_flags(node_mask: u32, flags: u32) -> Vec<u8> {
+    let mut out = b"riptide-native-v1".to_vec();
+    out.extend_from_slice(&node_mask.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&riptide_shader::emit::translation_fingerprint());
+    out
+}
+
+/// The pack stage for a translated stage. The front end emits these four.
+pub fn native_pack_stage(stage: HwStage) -> Option<Stage> {
+    Some(match stage {
+        HwStage::Vs => Stage::Vs,
+        HwStage::Ps => Stage::Ps,
+        HwStage::Cs => Stage::Cs,
+        HwStage::Ms => Stage::Ms,
+        _ => return None,
+    })
+}
+
+/// The pack key: console container bytes, pipeline state and translator
+/// fingerprint.
+pub fn native_pack_key(
+    stage: HwStage,
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+) -> Option<PipelineKey> {
+    let stage = native_pack_stage(stage)?;
+    Some(PipelineKey::derive(
+        stage,
+        container,
+        &native_pack_flags(node_mask, flags),
+    ))
+}
 
 /// What the title bound at one root parameter, in the terms the translated
 /// shader's declarations use.
@@ -243,5 +284,30 @@ mod tests {
             }
         );
         assert!(error.to_string().contains("cannot be expressed"));
+    }
+
+    #[test]
+    fn the_title_cbv_is_a_descriptor_not_a_user_data_offset() {
+        // #53's image_sample instruction has its unorm bit clear, so the
+        // title's CBV holds the inverse dimensions; the binding must pass the
+        // CBV descriptor unchanged. It is a heap descriptor, not a user-data
+        // dword, so the remap only names the table offset.
+        let host = host_shader(vec![data(4, 0, RootType::Table, 0)]);
+        let dwords = map_user_data(&host, &[Some(TitleRoot::Table { offset: 0x60 })]).unwrap();
+        assert_eq!(dwords[4], 0x60);
+        assert_eq!(dwords.iter().filter(|&&word| word != 0).count(), 1);
+    }
+
+    #[test]
+    fn the_pack_key_covers_state_stage_and_container() {
+        let container = b"console-bytes";
+        let base = native_pack_key(HwStage::Cs, container, 1, 0).unwrap();
+        assert_eq!(base, native_pack_key(HwStage::Cs, container, 1, 0).unwrap());
+        assert_ne!(base, native_pack_key(HwStage::Cs, container, 2, 0).unwrap());
+        assert_ne!(base, native_pack_key(HwStage::Cs, container, 1, 1).unwrap());
+        assert_ne!(base.stage, Stage::Ps);
+        assert_eq!(native_pack_stage(HwStage::Vs), Some(Stage::Vs));
+        assert_eq!(native_pack_stage(HwStage::Ls), None);
+        assert!(native_pack_flags(1, 0) != native_pack_flags(1, 1));
     }
 }

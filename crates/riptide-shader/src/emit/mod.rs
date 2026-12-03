@@ -84,6 +84,7 @@ mod bitcode;
 mod container;
 mod lower;
 mod own_bits;
+mod pack;
 mod rect;
 mod sampler;
 mod shader;
@@ -96,6 +97,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use lower::{host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna};
+pub use pack::{PackError, decode_host_shader, encode_host_shader};
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{

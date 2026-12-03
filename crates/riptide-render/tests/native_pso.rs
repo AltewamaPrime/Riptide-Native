@@ -721,6 +721,29 @@ mod dispatch {
         assert_eq!(dwords.len(), 8);
         assert_eq!(dwords[4], 0, "b0[4] is the declared table offset");
 
+        // Pin the coordinate contract: the console sample instruction's unorm
+        // bit is clear, so the host sample is normalized and the title CBV
+        // holds the inverse dimensions (the dispatch below uses 1/8).
+        let parsed = riptide_shader::Container::parse(&container).expect("container");
+        let part = parsed
+            .part(riptide_shader::FourCC::DXIL)
+            .expect("DXIL part");
+        let programs = riptide_shader::native_programs(part.data).expect("native programs");
+        let program = programs
+            .iter()
+            .find(|program| program.stage == HwStage::Cs)
+            .expect("compute program");
+        let instructions = riptide_shader::gfx10::decode(&program.code).expect("GFX10");
+        let sample = instructions
+            .iter()
+            .find(|instruction| instruction.name() == Some("image_sample_l"))
+            .expect("image_sample_l");
+        assert_eq!(
+            sample.words[0] & (1 << 12),
+            0,
+            "the sample uses normalized coordinates"
+        );
+
         let mut device: Option<ID3D12Device> = None;
         // SAFETY: null selects the default adapter; the output is the device.
         unsafe {

@@ -12,6 +12,7 @@ blake3.workspace = true
 png.workspace = true
 riptide-pack = { path = "../riptide-pack" }
 riptide-shader = { path = "../riptide-shader" }
+riptide-verify = { path = "../riptide-verify" }
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]

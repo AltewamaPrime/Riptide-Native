@@ -2649,3 +2649,37 @@ The loader's SetComputeRoot* setters are still E_NOTIMPL and prepare still
 refuses native by name live; next is wiring them through the mapping, then
 prepare/pack. #52 stays on the bitcode path, the 219 are not batched,
 +0xf2cc4b not chased. Open: colour twin, placed contents, #344.
+
+## 2026-12-03 - #77: native pack live; #53's translated PSO; loader setters
+
+Added riptide-shader's HostShader pack encoding (magic/version, dxil, user
+data, samplers, static samplers, root slots, indexed views) with round-trip and
+truncation tests. riptide-render's native_pack bin translates offline,
+verifies with PSV0, and writes a one-entry pack; the key is
+PipelineKey::derive(stage, console container, "riptide-native-v1" + node_mask +
+pso flags + translation_fingerprint). The fingerprint includes
+debug_assertions, so the pack and the release loader must share a profile; the
+release key for #53 is 0ecc2a79... (the debug pack key 751c2e... does not
+match and was not used).
+
+The loader's native_pack module loads RIPTIDE_NATIVE_PACK once, computes the
+same key, looks up and decodes the HostShader, and verifies the DXIL; it never
+calls translate. prepare_with_state returns Prepared::Translated, the PSO path
+creates the translated root signature (b0 constants, one static sampler, heap
+flags 0xc00) and registers the PSO with the HostShader/root. Run 106:
+NATIVE-PACK loaded 2915, SHADER-TRANSLATED dxil=2680, NATIVE-ROOT created,
+NATIVE-PSO registered, pso=54 failed=0 translated=1 registered=1 removed=0
+native_refused=41, #52 accepted. The first live translated container reaches
+the host without device removal.
+
+The list vtable now implements SetPipelineState, SetDescriptorHeaps and the
+three compute-root setters through map_user_data and the recorded heap start;
+failures log NATIVE-BIND <error> -> E_NOTIMPL, never a zero. Loader unit tests
+pin table b0[4]=0x60 and constants b0[0]=9. The roots tests also pin the CBV
+contract: the sample's unorm bit is 0, so the title CBV holds inverse
+dimensions and is passed as a descriptor.
+
+The next first failure is MISSING-D3D12 Allocator.AllocationCallback from
++0x188501 -> E_NOTIMPL, then an AV at rip=0x7ff8eff3742f; +0xf2cc4b is not
+reached and not chased. The 219 are not batched; #52 stays on the bitcode
+path. Open: colour twin, placed contents, #344.

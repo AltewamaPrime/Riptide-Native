@@ -13,6 +13,7 @@
 //! handing the bitcode to the host.
 
 use riptide_dxbc::Container;
+use riptide_shader::emit::HostShader;
 
 /// `xbox.*` names the host accepted across the 48 successful XboxBvhBuilder
 /// compute PSOs, plus the metadata kind (not an intrinsic).
@@ -127,6 +128,9 @@ pub enum Prepared {
     Unchanged,
     /// The DXIL part was replaced; submit these bytes.
     Rebuilt(Vec<u8>),
+    /// A native container's pre-translated shader from the pack: submit its
+    /// DXIL and bind it through this metadata.
+    Translated(HostShader),
 }
 
 /// Why [`prepare`] could not produce a submit container.
@@ -134,9 +138,9 @@ pub enum Prepared {
 #[non_exhaustive]
 pub enum PrepareError {
     ConsoleOnly(ConsoleOnly),
-    /// A native console shader (FSSM/XBCH), not DXIL. The native translator is
-    /// a separate slice.
-    Native(&'static str),
+    /// A native console shader (FSSM/XBCH), not DXIL: the pack has no
+    /// translation for this container and pipeline state.
+    Native(String),
     Container(riptide_dxbc::ParseError),
     Module(riptide_dxil::Error),
     Replace(riptide_dxbc::ReplaceError),
@@ -185,9 +189,7 @@ fn native_blob(container: &[u8]) -> Option<&'static str> {
         let kind = u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?);
         let offset = u32::from_le_bytes(data.get(at + 4..at + 8)?.try_into().ok()?) as usize;
         if kind == 0x0d && data.get(offset..offset + 4)? == b"XBCH" {
-            return Some(
-                "FSSM/XBCH native program (the native shader translator is not implemented)",
-            );
+            return Some("FSSM/XBCH native program (pack translation required)");
         }
     }
     None
@@ -200,11 +202,23 @@ fn native_blob(container: &[u8]) -> Option<&'static str> {
 /// byte-identical. `replace_part` writes DXC's retail digest, and the result
 /// is checked by `riptide-verify` before the host sees it.
 pub fn prepare(container: &[u8]) -> Result<Prepared, PrepareError> {
+    prepare_with_state(container, 0, 0)
+}
+
+/// [`prepare`] with the compute pipeline state that joins the native pack key.
+pub fn prepare_with_state(
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+) -> Result<Prepared, PrepareError> {
     // A native FSSM/XBCH program has no LLVM bitcode for the bytecode path
-    // below to rewrite; name it before the container scan can mistake the
-    // console blob for a shader the host might accept.
-    if let Some(reason) = native_blob(container) {
-        return Err(PrepareError::Native(reason));
+    // below to rewrite; look up its pre-translated shader in the pack. The
+    // runtime never translates here.
+    if native_blob(container).is_some() {
+        return match crate::hle::native_pack::translated(container, node_mask, flags) {
+            Ok(host) => Ok(Prepared::Translated(host)),
+            Err(reason) => Err(PrepareError::Native(reason)),
+        };
     }
     let console = match pre_pass(container) {
         Ok(()) => return Ok(Prepared::Unchanged),

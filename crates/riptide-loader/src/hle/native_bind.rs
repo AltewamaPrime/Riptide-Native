@@ -1,0 +1,477 @@
+//! The translated shader's host root signature and the per-list binding state.
+//!
+//! The root signature is built from [`HostShader`] alone: `b0` user data,
+//! root descriptors in space 1, static samplers. The title's table and
+//! constants are recorded here and mapped through
+//! [`riptide_render::roots::map_user_data`]; a binding that cannot be
+//! expressed fails by name, never as a zero.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use riptide_render::roots::{RootMapError, TitleRoot, map_user_data};
+use riptide_shader::emit::HostShader;
+
+/// `D3D12_ROOT_PARAMETER_TYPE_*` values, in D3D12's order.
+pub const ROOT_PARAMETER_TYPE_32BIT_CONSTANTS: u32 = 1;
+pub const ROOT_PARAMETER_TYPE_CBV: u32 = 2;
+pub const ROOT_PARAMETER_TYPE_SRV: u32 = 3;
+pub const ROOT_PARAMETER_TYPE_UAV: u32 = 4;
+pub const SHADER_VISIBILITY_ALL: u32 = 0;
+pub const ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED: u32 = 0x400;
+pub const ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED: u32 = 0x800;
+
+const IID_ROOT_SIGNATURE: [u8; 16] = [
+    0x66, 0x6b, 0x4a, 0xc5, 0xdf, 0x72, 0xe8, 0x4e, 0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14,
+];
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct RootConstants {
+    pub shader_register: u32,
+    pub register_space: u32,
+    pub num_32bit_values: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct RootDescriptor {
+    pub shader_register: u32,
+    pub register_space: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DescriptorTable {
+    pub num_ranges: u32,
+    pub ranges: *const c_void,
+}
+
+#[repr(C)]
+pub union RootParameterData {
+    pub constants: RootConstants,
+    pub descriptor: RootDescriptor,
+    pub table: DescriptorTable,
+}
+
+#[repr(C)]
+pub struct RootParameter1 {
+    pub kind: u32,
+    pub parameter: RootParameterData,
+    pub visibility: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct StaticSamplerDesc {
+    pub filter: u32,
+    pub address_u: u32,
+    pub address_v: u32,
+    pub address_w: u32,
+    pub mip_lod_bias: f32,
+    pub max_anisotropy: u32,
+    pub comparison: u32,
+    pub border: u32,
+    pub min_lod: f32,
+    pub max_lod: f32,
+    pub shader_register: u32,
+    pub register_space: u32,
+    pub visibility: u32,
+}
+
+#[repr(C)]
+pub struct RootSignatureDesc1 {
+    pub num_parameters: u32,
+    pub parameters: *const RootParameter1,
+    pub num_static_samplers: u32,
+    pub static_samplers: *const StaticSamplerDesc,
+    pub flags: u32,
+}
+
+#[repr(C)]
+pub struct VersionedDesc {
+    pub version: u32,
+    pub desc: RootSignatureDesc1,
+}
+
+/// The translated root signature's description, without a device.
+pub fn description(host: &HostShader) -> (Vec<RootParameter1>, Vec<StaticSamplerDesc>) {
+    let mut parameters = Vec::new();
+    let dwords = host.user_data_dwords();
+    if dwords > 0 {
+        parameters.push(RootParameter1 {
+            kind: ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+            parameter: RootParameterData {
+                constants: RootConstants {
+                    shader_register: 0,
+                    register_space: 0,
+                    num_32bit_values: dwords,
+                },
+            },
+            visibility: SHADER_VISIBILITY_ALL,
+        });
+    }
+    for (slots, kind) in [
+        (&host.root_cbvs, ROOT_PARAMETER_TYPE_CBV),
+        (&host.root_srvs, ROOT_PARAMETER_TYPE_SRV),
+        (&host.root_uavs, ROOT_PARAMETER_TYPE_UAV),
+    ] {
+        for &slot in slots {
+            parameters.push(RootParameter1 {
+                kind,
+                parameter: RootParameterData {
+                    descriptor: RootDescriptor {
+                        shader_register: u32::from(slot),
+                        register_space: 1,
+                        flags: 0,
+                    },
+                },
+                visibility: SHADER_VISIBILITY_ALL,
+            });
+        }
+    }
+    let samplers = host
+        .static_samplers
+        .iter()
+        .enumerate()
+        .map(|(index, sampler)| StaticSamplerDesc {
+            filter: sampler.filter,
+            address_u: sampler.address[0],
+            address_v: sampler.address[1],
+            address_w: sampler.address[2],
+            mip_lod_bias: sampler.mip_lod_bias,
+            max_anisotropy: sampler.max_anisotropy,
+            comparison: sampler.comparison,
+            border: sampler.border,
+            min_lod: sampler.min_lod,
+            max_lod: sampler.max_lod,
+            shader_register: index as u32,
+            register_space: 0,
+            visibility: SHADER_VISIBILITY_ALL,
+        })
+        .collect();
+    (parameters, samplers)
+}
+
+type BlobPointer = unsafe extern "system" fn(*mut c_void) -> *const c_void;
+type BlobSize = unsafe extern "system" fn(*mut c_void) -> usize;
+type Release = unsafe extern "system" fn(*mut c_void) -> u32;
+type CreateRoot = unsafe extern "system" fn(
+    *mut c_void,
+    u32,
+    *const c_void,
+    usize,
+    *const [u8; 16],
+    *mut *mut c_void,
+) -> i32;
+
+fn method<F: Copy>(object: *mut c_void, slot: usize) -> F {
+    // SAFETY: a live COM object and the interface's known slot.
+    unsafe {
+        let table = *(object as *mut *const usize);
+        std::mem::transmute_copy(&*table.add(slot))
+    }
+}
+
+/// Serialize and create the translated root signature on the host device.
+pub fn create_root_signature(host_device: *mut c_void, host: &HostShader) -> Option<*mut c_void> {
+    if host_device.is_null() {
+        eprintln!("NATIVE-ROOT no host device");
+        return None;
+    }
+    let (parameters, samplers) = description(host);
+    let desc = VersionedDesc {
+        version: 2,
+        desc: RootSignatureDesc1 {
+            num_parameters: parameters.len() as u32,
+            parameters: parameters.as_ptr(),
+            num_static_samplers: samplers.len() as u32,
+            static_samplers: samplers.as_ptr(),
+            flags: ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+                | ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+        },
+    };
+    let Some(serialize) = crate::hle::d3d12_xs::host_serialize_versioned_root_signature() else {
+        eprintln!("NATIVE-ROOT no host serializer");
+        return None;
+    };
+    let mut blob = std::ptr::null_mut();
+    let mut error = std::ptr::null_mut();
+    // SAFETY: the description points at live arrays; the blob is owned below.
+    let hr = unsafe {
+        serialize(
+            (&desc as *const VersionedDesc).cast(),
+            &mut blob,
+            &mut error,
+        )
+    };
+    if hr < 0 || blob.is_null() {
+        eprintln!("NATIVE-ROOT serialize failed hr={hr:#x}");
+        return None;
+    }
+    // SAFETY: a live ID3DBlob.
+    let (bytes, len) = unsafe {
+        let pointer = method::<BlobPointer>(blob, 3)(blob);
+        let len = method::<BlobSize>(blob, 4)(blob);
+        (pointer, len)
+    };
+    let create = method::<CreateRoot>(host_device, 16);
+    let mut root = std::ptr::null_mut();
+    // SAFETY: the device and blob are live through the call.
+    let hr = unsafe { create(host_device, 0, bytes, len, &IID_ROOT_SIGNATURE, &mut root) };
+    // SAFETY: this call owns the blob reference.
+    unsafe { method::<Release>(blob, 2)(blob) };
+    if hr < 0 || root.is_null() {
+        eprintln!("NATIVE-ROOT create failed hr={hr:#x}");
+        return None;
+    }
+    eprintln!(
+        "NATIVE-ROOT created root={root:p} params={} samplers={} flags=0x{:#x}",
+        parameters.len(),
+        samplers.len(),
+        desc.desc.flags
+    );
+    Some(root)
+}
+
+/// A translated PSO: the metadata and the root signature it was created with.
+#[derive(Debug)]
+pub struct TranslatedPipeline {
+    pub host: HostShader,
+    /// The translated root signature, as a host pointer (kept as an address so
+    /// the registry is `Send`).
+    pub root: usize,
+}
+
+static PIPELINES: OnceLock<Mutex<HashMap<usize, Arc<TranslatedPipeline>>>> = OnceLock::new();
+
+fn pipelines() -> &'static Mutex<HashMap<usize, Arc<TranslatedPipeline>>> {
+    PIPELINES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn register_pso(pso: *mut c_void, host: HostShader, root: *mut c_void) {
+    pipelines()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            pso as usize,
+            Arc::new(TranslatedPipeline {
+                host,
+                root: root as usize,
+            }),
+        );
+}
+
+pub fn pipeline(pso: *mut c_void) -> Option<Arc<TranslatedPipeline>> {
+    pipelines()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(pso as usize))
+        .cloned()
+}
+
+/// One list's title bindings for the current translated pipeline.
+#[derive(Debug)]
+pub struct ListNative {
+    pub binding: BindingState,
+}
+
+impl ListNative {
+    pub fn new(pipeline: Arc<TranslatedPipeline>) -> Self {
+        Self {
+            binding: BindingState::new(pipeline),
+        }
+    }
+}
+
+/// One list's title bindings for the current translated pipeline.
+#[derive(Debug)]
+pub struct BindingState {
+    pub pipeline: Arc<TranslatedPipeline>,
+    roots: Vec<Option<TitleRoot>>,
+    heap_start: Option<u64>,
+}
+
+impl BindingState {
+    pub fn new(pipeline: Arc<TranslatedPipeline>) -> Self {
+        Self {
+            pipeline,
+            roots: Vec::new(),
+            heap_start: None,
+        }
+    }
+
+    pub fn set_heap_start(&mut self, start: u64) {
+        self.heap_start = Some(start);
+    }
+
+    fn slot(&mut self, slot: u8) -> &mut Option<TitleRoot> {
+        let index = usize::from(slot);
+        if self.roots.len() <= index {
+            self.roots.resize(index + 1, None);
+        }
+        &mut self.roots[index]
+    }
+
+    /// Record a title descriptor table. `handle` is the GPU descriptor handle;
+    /// the translated shader reads the byte offset in the bound heap.
+    pub fn record_table(&mut self, slot: u8, handle: u64) -> Result<(), String> {
+        let start = self.heap_start.ok_or_else(|| {
+            format!("title table at root {slot} before any shader-visible heap was bound")
+        })?;
+        let offset = handle.checked_sub(start).ok_or_else(|| {
+            format!(
+                "title table at root {slot} handle {handle:#x} is before the heap start {start:#x}"
+            )
+        })?;
+        *self.slot(slot) = Some(TitleRoot::Table { offset });
+        Ok(())
+    }
+
+    /// Record title root constants, growing the slot to `dest + values.len()`.
+    pub fn record_constants(&mut self, slot: u8, dest: u32, values: &[u32]) {
+        let end = dest as usize + values.len();
+        let entry = self
+            .slot(slot)
+            .get_or_insert_with(|| TitleRoot::Constants(Vec::new()));
+        let constants = match entry {
+            TitleRoot::Constants(constants) => constants,
+            other => {
+                *other = TitleRoot::Constants(Vec::new());
+                match other {
+                    TitleRoot::Constants(constants) => constants,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        if constants.len() < end {
+            constants.resize(end, 0);
+        }
+        constants[dest as usize..end].copy_from_slice(values);
+    }
+
+    /// The `b0` dwords for the current bindings.
+    pub fn dwords(&self) -> Result<Vec<u32>, RootMapError> {
+        map_user_data(&self.pipeline.host, &self.roots)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use riptide_shader::RootType;
+    use riptide_shader::emit::{StaticSampler, UserData};
+    use riptide_shader::native::HwStage;
+
+    fn host() -> HostShader {
+        HostShader {
+            stage: HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: vec![
+                UserData {
+                    index: 4,
+                    slot: 0,
+                    root: RootType::Table,
+                    dword: 0,
+                },
+                UserData {
+                    index: 0,
+                    slot: 1,
+                    root: RootType::Constants,
+                    dword: 2,
+                },
+            ],
+            samplers: Vec::new(),
+            static_samplers: vec![StaticSampler {
+                filter: 0x14,
+                address: [3, 3, 3],
+                mip_lod_bias: 0.0,
+                max_anisotropy: 1,
+                comparison: 1,
+                border: 0,
+                min_lod: 0.0,
+                max_lod: 12.0,
+            }],
+            root_cbvs: vec![0],
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+        }
+    }
+
+    fn binding_state() -> BindingState {
+        BindingState::new(Arc::new(TranslatedPipeline {
+            host: host(),
+            root: 0,
+        }))
+    }
+
+    #[test]
+    fn title_table_and_constants_land_in_b0_and_space_1() {
+        let mut state = binding_state();
+        state.set_heap_start(0x1000);
+        state.record_table(0, 0x1060).unwrap();
+        state.record_constants(1, 0, &[7, 8, 9]);
+        let dwords = state.dwords().unwrap();
+        assert_eq!(dwords.len(), 8);
+        assert_eq!(dwords[4], 0x60, "the title table offset, not a guess");
+        assert_eq!(dwords[0], 9, "the declared constants dword");
+        assert_eq!(&dwords[1..4], &[0, 0, 0]);
+
+        let (parameters, samplers) = description(&state.pipeline.host);
+        assert_eq!(std::mem::size_of::<RootParameter1>(), 32);
+        assert_eq!(std::mem::size_of::<StaticSamplerDesc>(), 52);
+        assert_eq!(std::mem::size_of::<RootSignatureDesc1>(), 40);
+        assert_eq!(std::mem::size_of::<VersionedDesc>(), 48);
+        assert_eq!(parameters[0].kind, ROOT_PARAMETER_TYPE_32BIT_CONSTANTS);
+        // SAFETY: the first parameter is the constants arm set above.
+        let constants = unsafe { parameters[0].parameter.constants };
+        assert_eq!(
+            (constants.shader_register, constants.register_space),
+            (0, 0)
+        );
+        assert_eq!(constants.num_32bit_values, 8);
+        assert_eq!(parameters[1].kind, ROOT_PARAMETER_TYPE_CBV);
+        // SAFETY: the second parameter is the root CBV arm.
+        let descriptor = unsafe { parameters[1].parameter.descriptor };
+        assert_eq!(
+            (descriptor.shader_register, descriptor.register_space),
+            (0, 1)
+        );
+        assert_eq!(samplers[0].register_space, 0);
+        assert_eq!(samplers[0].shader_register, 0);
+    }
+
+    #[test]
+    fn a_missing_or_unexpressible_binding_fails_by_name() {
+        let mut state = binding_state();
+        let error = state.dwords().unwrap_err();
+        assert!(error.to_string().contains("has not set"));
+
+        state.set_heap_start(0);
+        state.record_table(0, 0).unwrap();
+        assert!(
+            state.dwords().is_err(),
+            "the constants declaration is still unset"
+        );
+
+        let mut state = binding_state();
+        state.set_heap_start(0x1000);
+        let error = state.record_table(0, 0x100).unwrap_err();
+        assert!(error.contains("before the heap start"));
+
+        let mut host = host();
+        host.user_data = vec![UserData {
+            index: 0,
+            slot: 0,
+            root: RootType::Descriptor,
+            dword: 0,
+        }];
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline { host, root: 0 }));
+        state.set_heap_start(0);
+        let error = state.dwords().unwrap_err();
+        assert!(error.to_string().contains("cannot be expressed"));
+    }
+}

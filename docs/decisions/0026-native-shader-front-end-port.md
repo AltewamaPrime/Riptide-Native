@@ -157,6 +157,11 @@ dispatches on the RTX 5070 and writes a known 8x8 UAV (source/expected/readback
 `1..64`, no device removal). The sample instruction's `unorm` bit is clear, so
 the title's CBV holds the inverse dimensions (`1/8`), not a copy scale. See
 `docs/evidence/2026-12-03/2026-12-03-native-shader-bind-and-dispatch.md`.
+The pack path is now implemented: `encode_host_shader`/`decode_host_shader`,
+the offline `native_pack` bin and the runtime lookup. The key includes
+`cfg!(debug_assertions)`, so the pack and the loader must share a profile;
+run 106 used the release pack (`0ecc2a?`) and reached `pso=54`, `removed=0`.
+See `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md`.
 
 ## Consequences
 

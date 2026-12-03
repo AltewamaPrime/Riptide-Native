@@ -14,7 +14,9 @@ test = true
 [dependencies]
 riptide-pe = { path = "../riptide-pe" }
 riptide-mem = { path = "../riptide-mem" }
+riptide-pack = { path = "../riptide-pack" }
 riptide-render = { path = "../riptide-render" }
+riptide-shader = { path = "../riptide-shader" }
 riptide-texture = { path = "../riptide-texture" }
 anyhow.workspace = true
 thiserror.workspace = true

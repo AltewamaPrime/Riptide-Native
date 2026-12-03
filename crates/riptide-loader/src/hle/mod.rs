@@ -13,6 +13,8 @@ pub mod dstorage;
 pub mod files;
 pub mod gameinput;
 pub mod kernel;
+pub(crate) mod native_bind;
+pub(crate) mod native_pack;
 pub mod page_pool;
 pub(crate) mod record;
 pub mod resource_watch;

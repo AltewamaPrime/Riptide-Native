@@ -297,11 +297,17 @@ a known 8x8 UAV (source/expected/readback `1..64`, no device removal). The sampl
 bit is clear, so the title's CBV holds the inverse dimensions (`1/8`), not a copy scale; the
 first attempt with `1.0` proved the normalization contract. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-shader-bind-and-dispatch.md`.
-**Next slice:** wire the loader's `SetComputeRootSignature` / `SetComputeRootDescriptorTable` /
-`SetComputeRoot32BitConstant(s)` through `map_user_data`, then `prepare` and the pack. The
-loader setters are still `E_NOTIMPL` and native containers still refuse by name live; #52
-stays on the bitcode path. Pack rule: offline build error on an untranslated native container;
-live, counted and refused by name, never a silent skip. The 219 are not batched.
+**Loader setters and the pack are in.** `SetComputeRootSignature` / `SetComputeRootDescriptorTable` /
+`SetComputeRoot32BitConstant(s)` now map through `map_user_data` (and the table's heap offset);
+`SetPipelineState`/`SetDescriptorHeaps` forward. The loader tests pin table `b0[4]=0x60` and
+constants `b0[0]=9`. The offline `native_pack` bin translates (release profile, key `0ecc2a?`)
+and the runtime loads the entry, decodes it, verifies it, and never translates. Run 106:
+`pso=54`, `failed=0`, `translated=1`, `registered=1`, `removed=0`, `native_refused=41`
+(unique refusals before the next wall), #52 accepted. `+0xf2cc4b` is not reached. The new
+first failure is `MISSING-D3D12 Allocator.AllocationCallback from +0x188501 -> E_NOTIMPL`,
+then an AV at `rip=0x7ff8eff3742f`; that is the next slice, not chased here. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-pack-live.md`. Pack rule: offline failure is a
+build error; live miss is counted and named, never silent. The 219 are not batched.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
