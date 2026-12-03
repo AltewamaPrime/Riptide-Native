@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 178** · **Closed issues: 301**
+**Merged PRs: 179** · **Closed issues: 301**
 
 **Merged PRs**
+- [#516 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/pull/516)
 - [#514 fix(xmem): reclaim physical pages on free rejection and section failure](https://github.com/Nixitov/Riptide-Native/pull/514)
 - [#513 ci: run the strict evidence contract over docs/evidence (#464)](https://github.com/Nixitov/Riptide-Native/pull/513)
 - [#510 fix(cmd): reject empty shaders in offline replay](https://github.com/Nixitov/Riptide-Native/pull/510)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#503 fix(tools): validate measured shader-directory counts](https://github.com/Nixitov/Riptide-Native/pull/503)
 - [#496 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/pull/496)
 - [#498 tools: add status-check.py to compare STATUS counters with the wall report (Refs #451)](https://github.com/Nixitov/Riptide-Native/pull/498)
-- [#495 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/pull/495)
-- _... and 168 more._
+- _... and 169 more._
 
 **Closed issues**
 - [#465 fix(loader): release the physical budget when CreateFileMappingW fails](https://github.com/Nixitov/Riptide-Native/issues/465)
