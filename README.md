@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 182** · **Closed issues: 305**
+**Merged PRs: 183** · **Closed issues: 306**
 
 **Merged PRs**
+- [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
 - [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
 - [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
 - [#519 fix(tools): protect capture inputs from manifest output](https://github.com/Nixitov/Riptide-Native/pull/519)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#510 fix(cmd): reject empty shaders in offline replay](https://github.com/Nixitov/Riptide-Native/pull/510)
 - [#509 docs(render): clarify opaque comparison masks](https://github.com/Nixitov/Riptide-Native/pull/509)
 - [#508 fix(tools): reject incomplete one-page parity records](https://github.com/Nixitov/Riptide-Native/pull/508)
-- [#504 feat(tools): report derived FPS per measurement run](https://github.com/Nixitov/Riptide-Native/pull/504)
-- _... and 172 more._
+- _... and 173 more._
 
 **Closed issues**
+- [#515 N3: root-cause E_INVALIDARG for the 390 translated compute PSOs (run 61)](https://github.com/Nixitov/Riptide-Native/issues/515)
 - [#523 fix(pack): reject incompatible pipeline kinds and stages in census input](https://github.com/Nixitov/Riptide-Native/issues/523)
 - [#517 fix(render): validate the forwarded argument span in strict indirect execution](https://github.com/Nixitov/Riptide-Native/issues/517)
 - [#518 fix(tools): prevent capture-reference output from replacing its inputs](https://github.com/Nixitov/Riptide-Native/issues/518)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#464 ci: run the evidence contract over docs/evidence](https://github.com/Nixitov/Riptide-Native/issues/464)
 - [#505 fix(cmd): reject empty shaders before offline IR replay](https://github.com/Nixitov/Riptide-Native/issues/505)
 - [#507 \[claim\] Document opaque alpha in comparison masks (#467)](https://github.com/Nixitov/Riptide-Native/issues/507)
-- [#467 bug(render): compare mask comment contradicts the alpha write](https://github.com/Nixitov/Riptide-Native/issues/467)
-- _... and 295 more._
+- _... and 296 more._
 <!-- dashboard:end -->
 
 ## The pipeline
