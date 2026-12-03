@@ -3401,3 +3401,17 @@ before writing; the host's own removal reason is still needed. PHASE-GUARD 0,
 slot 25 0. #88 stays open; identity, pack/profile, slot pin, allocator fix,
 flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
 debug-layer gap unchanged.
+
+## 2026-12-03 - #88: SRV union is at offset 16; buffer SRV fixed, wall moves to a UAV
+
+The device-gated named-field `D3D12_SHADER_RESOURCE_VIEW_DESC` buffer SRV test
+passes. The offset test shows `Anonymous` at offset 16, not 12: the union is
+8-byte aligned because `FirstElement` is u64, so word 3 is padding and the union
+starts at word 4. The console record matches, so the loader copies in place and
+the widths include the pad (BUFFER 9, TEXTURE2D 8, TEXTURE2DARRAY 10). 233 tests
+pass. Run 222 writes a real buffer-SRV descriptor, reaches 25 presents, and the
+first removal moves to `Device.CreateUnorderedAccessView` (seq 4376, before S_OK,
+after 0x887A0001). The buffer SRV wall is cleared; the UAV is the new named wall.
+PHASE-GUARD 0, slot 25 0. #88 stays open; identity, pack/profile, slot pin,
+allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
+and the debug-layer gap unchanged.

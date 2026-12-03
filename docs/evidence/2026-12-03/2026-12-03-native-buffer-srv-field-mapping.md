@@ -194,3 +194,50 @@ still needed.
   allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
   `#447` and the debug-layer gap unchanged.
 
+## Run 222: the union is at word 4, the direct copy is correct, the wall moves
+
+The device-gated minimal test
+`a_minimal_host_buffer_srv_with_named_fields_is_accepted` creates the 460,800-byte
+DEFAULT buffer with `ALLOW_UNORDERED_ACCESS` and the named-field
+`D3D12_SHADER_RESOURCE_VIEW_DESC` (`Format=UNKNOWN`, `ViewDimension=BUFFER`,
+`FirstElement=0`, `NumElements=0x1c200`, `StructureByteStride=4`, `Flags=NONE`)
+and passes: the host accepts it and `GetDeviceRemovedReason` is `S_OK`.
+
+The offset test then found the real layout: `offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC,
+Anonymous) == 16`, not 12. The union is 8-byte aligned because `FirstElement` is
+`u64`, so word 3 is padding and the union starts at word 4:
+
+```text
+0 Format, 1 ViewDimension, 2 Shader4ComponentMapping, 3 padding,
+4/5 FirstElement, 6 NumElements, 7 StructureByteStride, 8 Flags
+```
+
+The console record has exactly these offsets, so the loader must copy the words
+**in place**, not shift them. `host_view_width` now includes the padding word
+(BUFFER SRV 9, TEXTURE2D 8, TEXTURE2DARRAY 10, ...), `console_view_width` equals
+it, and `widen_view_desc` copies directly (only the format word is rewritten).
+233 tests pass, including the device test and the offset test.
+
+Run 222 under the harness:
+
+```text
+D3D12-VIEW descriptor Device.CreateShaderResourceView host_handle=0x1d0869ca5c0
+  dwords=[3c360000, 00000003, 00002303, 504f6c02, 00000004, 00002304, 3c360000, 00000003]
+```
+
+The buffer SRV now writes a real descriptor (the earlier slot was all zeros).
+The run reaches 25 presents and the first removal transition moves to a new
+call: `Device.CreateUnorderedAccessView`, seq=4376, tid=9984, before S_OK,
+after 0x887A0001. The buffer SRV wall is cleared; the UAV is the new named wall.
+
+## Wall state
+
+- Buffer SRV: fixed; the direct word-4 copy matches the host struct and writes a
+  descriptor.
+- New wall: `Device.CreateUnorderedAccessView` (buffer/UAV desc to be mapped the
+  same way; the UAV union has no SRV padding word).
+- `PHASE-GUARD` hits = 0; slot-25 pipeline calls = 0.
+- `#88` stays open. Zero-clear deviation, identity, pack/profile, slot pin,
+  allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
+  `#447` and the debug-layer gap unchanged.
+

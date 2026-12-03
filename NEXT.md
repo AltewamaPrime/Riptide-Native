@@ -387,11 +387,13 @@ shader-visible CBV/SRV/UAV heap (kind 0, flags 0x1, 1,000,000 slots), and the re
 matching host COM pointer. The two succeeding texture SRVs use the same heap; the only difference is the
 buffer view. The global cross-thread oracle (run 220) names the buffer SRV as the first `S_OK -> INVALID_CALL`
 transition on tid 10844 with no overlapping call. The resource heap is DEFAULT committed, flags 0x4,
-host desc dim=1/460800/format 0/ROW_MAJOR, all valid. Run 221 reads the host descriptor at the CPU handle: the
-texture slots hold real encoded descriptors, the buffer slot is **all zeros**, so the call produced no
-descriptor before removing the device. The input desc is at the PC offsets (Format, Dim, Mapping, FirstElement,
-NumElements=0x1c200, Stride=4, Flags=0), not at 2-5; the two-word-late copy is not this build's state. The
-remaining cause needs the host's own removal reason. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
+host desc dim=1/460800/format 0/ROW_MAJOR, all valid. The offset test fixes the layout: `D3D12_SHADER_RESOURCE_VIEW_DESC.Anonymous` is at offset **16**, not
+12, because the 8-byte-aligned union follows the mapping word; word 3 is padding. The console record matches
+that, so the loader copies the words in place and the widths include the padding word (BUFFER 9, TEXTURE2D 8,
+TEXTURE2DARRAY 10). The device-gated named-field test passes and the buffer SRV now writes a real descriptor.
+Run 222 reaches 25 presents and the first removal transition moves to a new call:
+`Device.CreateUnorderedAccessView` (seq 4376, before S_OK, after `0x887A0001`). The buffer SRV wall is cleared;
+the UAV is the new named wall. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-buffer-srv-field-mapping.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

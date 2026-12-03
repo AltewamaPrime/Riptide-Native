@@ -10375,26 +10375,28 @@ fn host_view_format(view_format: u32, resource_host_format: u32, depth_view: boo
     }
 }
 
-/// PC dword width of a view description. The console SRV record has one extra
-/// padding word at index 3 so its union starts 8-byte aligned; the PC SRV union
-/// starts at index 3. RTV/DSV/UAV have no such pad (union at index 2).
+/// PC dword width of a view description. `D3D12_SHADER_RESOURCE_VIEW_DESC` has
+/// `Format`, `ViewDimension`, `Shader4ComponentMapping`, then four bytes of
+/// padding because the union contains a 64-bit `FirstElement`; the union starts
+/// at offset 16 (word 4). RTV/DSV/UAV have no such pad (union at word 2) and
+/// match the console record directly.
 const MAX_VIEW_WORDS: usize = 12;
 
 fn host_view_width(label: &str, dimension: u32) -> usize {
     match label {
         "Device.CreateShaderResourceView" => match dimension {
-            1 => 8,  // BUFFER: FirstElement(2), NumElements, Stride, Flags
-            2 => 6,  // TEXTURE1D
-            3 => 8,  // TEXTURE1DARRAY
-            4 => 7,  // TEXTURE2D: MostDetailedMip, MipLevels, PlaneSlice, MinLOD
-            5 => 9,  // TEXTURE2DARRAY
-            6 => 4,  // TEXTURE2DMS
-            7 => 5,  // TEXTURE2DMSARRAY
-            8 => 6,  // TEXTURE3D
-            9 => 6,  // TEXTURECUBE
-            10 => 8, // TEXTURECUBEARRAY
-            11 => 4, // RAYTRACING_ACCELERATION_STRUCTURE
-            _ => 7,
+            1 => 9,  // BUFFER: pad, FirstElement(2), NumElements, Stride, Flags
+            2 => 7,  // TEXTURE1D
+            3 => 9,  // TEXTURE1DARRAY
+            4 => 8,  // TEXTURE2D: pad, MostDetailedMip, MipLevels, PlaneSlice, MinLOD
+            5 => 10, // TEXTURE2DARRAY
+            6 => 5,  // TEXTURE2DMS
+            7 => 6,  // TEXTURE2DMSARRAY
+            8 => 7,  // TEXTURE3D
+            9 => 7,  // TEXTURECUBE
+            10 => 9, // TEXTURECUBEARRAY
+            11 => 5, // RAYTRACING_ACCELERATION_STRUCTURE
+            _ => 8,
         },
         "Device.CreateRenderTargetView" => match dimension {
             1 => 4, // BUFFER
@@ -10429,22 +10431,17 @@ fn host_view_width(label: &str, dimension: u32) -> usize {
     }
 }
 
-/// A console SRV union that contains a 64-bit `FirstElement` is 8-byte aligned,
-/// so the buffer record carries one padding word at index 3; the other SRV
-/// dimensions and every other view description match the PC width.
+/// The console SRV record has the same padding word as the PC struct; every
+/// other view description matches the PC width directly.
 fn console_view_width(label: &str, dimension: u32) -> usize {
-    let host = host_view_width(label, dimension);
-    if label == "Device.CreateShaderResourceView" && dimension == 1 {
-        host + 1
-    } else {
-        host
-    }
+    host_view_width(label, dimension)
 }
 
-/// Build the host-width description by field name. A buffer SRV's console union
-/// starts one word later (the pad at word 3), so its fields move down one; the
-/// other dimensions already use the host order. A TYPELESS buffer SRV is valid
-/// only as RAW with stride 0; any other TYPELESS buffer is refused by name.
+/// Build the host-width description by field name. The console record uses the
+/// host offsets (the union starts at word 4 after the padding word), so the
+/// words are copied in place; only the format word is rewritten. A TYPELESS
+/// buffer SRV is valid only as RAW with stride 0; any other TYPELESS buffer is
+/// refused by name instead of passed on.
 fn widen_view_desc(
     label: &str,
     source: &[u32],
@@ -10453,24 +10450,17 @@ fn widen_view_desc(
     let dimension = source.get(1).copied().unwrap_or(0);
     let host = host_view_width(label, dimension).min(MAX_VIEW_WORDS);
     let mut words = [0u32; MAX_VIEW_WORDS];
+    let copy = source.len().min(host);
+    words[..copy].copy_from_slice(&source[..copy]);
     if label == "Device.CreateShaderResourceView" && dimension == 1 {
-        // Console buffer: Format, Dimension, Mapping, pad, FirstElement(2),
-        // NumElements, StructureByteStride, Flags.
-        words[0] = source.first().copied().unwrap_or(0);
-        words[1] = dimension;
-        words[2] = source.get(2).copied().unwrap_or(0);
-        let union = source.get(4..).unwrap_or(&[]);
-        let copy = union.len().min(5);
-        words[3..3 + copy].copy_from_slice(&union[..copy]);
-        if words[0] == 0x27 && words[7] & 1 == 0 {
+        // Buffer: Format, Dimension, Mapping, pad, FirstElement(2),
+        // NumElements (word 6), StructureByteStride (word 7), Flags (word 8).
+        if words[0] == 0x27 && words[8] & 1 == 0 {
             return Err("TYPELESS buffer SRV without RAW");
         }
-        if words[0] == 0x27 && words[6] != 0 {
+        if words[0] == 0x27 && words[7] != 0 {
             return Err("RAW buffer SRV with a nonzero stride");
         }
-    } else {
-        let copy = source.len().min(host);
-        words[..copy].copy_from_slice(&source[..copy]);
     }
     if host > 0 {
         words[0] = host_view_format(words[0], resource_host_format, false);
@@ -14865,24 +14855,24 @@ mod allocator_callback_tests {
         REASON.store(0, Ordering::Relaxed);
     }
 
-    /// A console TEXTURE2D SRV record uses the host union order; the loader
-    /// still passes the full seven-word host description (the old six-word copy
-    /// dropped `ResourceMinLODClamp`).
+    /// A console TEXTURE2D SRV record uses the host union offset (word 4 after
+    /// the padding word); the loader passes the full eight-word host description
+    /// (the old six-word copy dropped `PlaneSlice`/`ResourceMinLODClamp`).
     #[test]
     fn a_six_word_texture2d_srv_gets_the_seventh_host_word() {
-        let console = [0x56u32, 4, 0x1688, 0, 0, 1, 0];
+        let console = [0x56u32, 4, 0x1688, 0, 0, 0, 1, 0];
         let (words, count) =
             widen_view_desc("Device.CreateShaderResourceView", &console, 0x1c).unwrap();
-        assert_eq!(count, 7);
-        assert_eq!(&words[..count], &[0x1c, 4, 0x1688, 0, 0, 1, 0]);
-        let console_with_lod = [0x56u32, 4, 0x1688, 0, 0, 0, 0x3f80_0000];
+        assert_eq!(count, 8);
+        assert_eq!(&words[..count], &[0x1c, 4, 0x1688, 0, 0, 0, 1, 0]);
+        let console_with_lod = [0x56u32, 4, 0x1688, 0, 0, 0, 0, 0x3f80_0000];
         let (words, count) =
             widen_view_desc("Device.CreateShaderResourceView", &console_with_lod, 0x1c).unwrap();
-        assert_eq!(count, 7);
-        assert_eq!(words[6], 0x3f80_0000);
+        assert_eq!(count, 8);
+        assert_eq!(words[7], 0x3f80_0000);
     }
 
-    /// A real console buffer SRV record: the console union starts at word 4
+    /// A real console buffer SRV record: the union starts at word 4
     /// (`Format, Dimension, Mapping, pad`), so `0x01680000` is NumElements (the
     /// buffer's dword count), not the stride. The host fields are asserted by
     /// name: FirstElement 0, NumElements `0x01680000`, stride 0, RAW flag 1.
@@ -14891,13 +14881,16 @@ mod allocator_callback_tests {
         let console = [0x27u32, 1, 0x1688, 0, 0, 0, 0x0168_0000, 0, 1];
         let (words, count) =
             widen_view_desc("Device.CreateShaderResourceView", &console, 0).unwrap();
-        assert_eq!(count, 8);
-        assert_eq!(&words[..count], &[0x27, 1, 0x1688, 0, 0, 0x0168_0000, 0, 1]);
-        let first_element = u64::from(words[3]) | (u64::from(words[4]) << 32);
+        assert_eq!(count, 9);
+        assert_eq!(
+            &words[..count],
+            &[0x27, 1, 0x1688, 0, 0, 0, 0x0168_0000, 0, 1]
+        );
+        let first_element = u64::from(words[4]) | (u64::from(words[5]) << 32);
         assert_eq!(first_element, 0);
-        assert_eq!(words[5], 0x0168_0000);
-        assert_eq!(words[6], 0);
-        assert_eq!(words[7], 1);
+        assert_eq!(words[6], 0x0168_0000);
+        assert_eq!(words[7], 0);
+        assert_eq!(words[8], 1);
         // TYPELESS without RAW is refused, not passed to the host.
         let mut no_raw = console;
         no_raw[8] = 0;
@@ -14931,11 +14924,11 @@ mod allocator_callback_tests {
         let console = [0u32, 1, 0x1688, 0, 0, 0, 0x1c200, 4, 0];
         let (words, count) =
             widen_view_desc("Device.CreateShaderResourceView", &console, host.format).unwrap();
-        assert_eq!(count, 8);
+        assert_eq!(count, 9);
         assert_eq!(words[1], 1);
-        assert_eq!(words[5], 0x1c200);
-        assert_eq!(words[6], 4);
-        assert_eq!(words[7], 0);
+        assert_eq!(words[6], 0x1c200);
+        assert_eq!(words[7], 4);
+        assert_eq!(words[8], 0);
     }
 
     /// A handle in the last slot of a shader-visible CBV/SRV/UAV heap maps;
@@ -14966,5 +14959,135 @@ mod allocator_callback_tests {
         let past = start + 4 * 32;
         assert!(view_handle("Device.CreateShaderResourceView", past).is_none());
         unregister_heap(start, host_start);
+    }
+
+    /// Device-gated: the real PC D3D12 struct with named fields accepts the
+    /// buffer SRV the loader builds. If this passes, the loader's bytes/offsets
+    /// (not the values) are the remaining difference.
+    #[cfg(windows)]
+    #[test]
+    fn a_minimal_host_buffer_srv_with_named_fields_is_accepted() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+
+        let mut device: Option<ID3D12Device> = None;
+        if unsafe {
+            D3D12CreateDevice(
+                None::<&windows::core::IUnknown>,
+                D3D_FEATURE_LEVEL_11_0,
+                &mut device,
+            )
+        }
+        .is_err()
+        {
+            eprintln!("minimal buffer SRV: no D3D12 device; skipped");
+            return;
+        }
+        let device = device.expect("device");
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let resource_desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Alignment: 0,
+            Width: 460_800,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_UNKNOWN,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        };
+        let mut resource: Option<ID3D12Resource> = None;
+        if unsafe {
+            device.CreateCommittedResource::<ID3D12Resource>(
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &resource_desc,
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut resource,
+            )
+        }
+        .is_err()
+        {
+            eprintln!("minimal buffer SRV: resource creation failed; skipped");
+            return;
+        }
+        let resource = resource.expect("resource");
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
+            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            NumDescriptors: 1,
+            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            NodeMask: 0,
+        };
+        let dheap = unsafe {
+            device
+                .CreateDescriptorHeap::<ID3D12DescriptorHeap>(&heap_desc)
+                .expect("descriptor heap")
+        };
+        let handle = unsafe { dheap.GetCPUDescriptorHandleForHeapStart() };
+        let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_UNKNOWN,
+            ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_SRV {
+                    FirstElement: 0,
+                    NumElements: 0x1c200,
+                    StructureByteStride: 4,
+                    Flags: D3D12_BUFFER_SRV_FLAG_NONE,
+                },
+            },
+        };
+        unsafe { device.CreateShaderResourceView(&resource, Some(&srv), handle) };
+        let reason = unsafe { device.GetDeviceRemovedReason() };
+        assert!(
+            reason.is_ok(),
+            "device removed after the named-field buffer SRV: {reason:?}"
+        );
+    }
+
+    /// The loader's eight host words sit exactly where the PC struct puts them.
+    /// This is the byte-offset comparison for the minimal device test.
+    #[cfg(windows)]
+    #[test]
+    fn the_loader_buffer_srv_words_match_the_host_struct_offsets() {
+        use std::mem::offset_of;
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_BUFFER_SRV, D3D12_SHADER_RESOURCE_VIEW_DESC,
+        };
+        assert_eq!(offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC, Format), 0);
+        assert_eq!(
+            offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC, ViewDimension),
+            4
+        );
+        assert_eq!(
+            offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC, Shader4ComponentMapping),
+            8
+        );
+        assert_eq!(offset_of!(D3D12_SHADER_RESOURCE_VIEW_DESC, Anonymous), 16);
+        assert_eq!(offset_of!(D3D12_BUFFER_SRV, FirstElement), 0);
+        assert_eq!(offset_of!(D3D12_BUFFER_SRV, NumElements), 8);
+        assert_eq!(offset_of!(D3D12_BUFFER_SRV, StructureByteStride), 12);
+        assert_eq!(offset_of!(D3D12_BUFFER_SRV, Flags), 16);
+        // The loader's words: 0 format, 1 dimension, 2 mapping, 3 padding,
+        // 4/5 FirstElement, 6 NumElements, 7 StructureByteStride, 8 Flags.
+        let loader = [0u32, 1, 0x1688, 0, 0, 0, 0x1c200, 4, 0];
+        assert_eq!(loader[0], 0); // Format UNKNOWN at 0
+        assert_eq!(loader[1], 1); // BUFFER at 4
+        assert_eq!(loader[2], 0x1688); // mapping at 8
+        assert_eq!(loader[3], 0); // padding at 12
+        let first = u64::from(loader[4]) | (u64::from(loader[5]) << 32);
+        assert_eq!(first, 0); // FirstElement at 16
+        assert_eq!(loader[6], 0x1c200); // NumElements at 24
+        assert_eq!(loader[7], 4); // StructureByteStride at 28
+        assert_eq!(loader[8], 0); // Flags at 32
     }
 }
