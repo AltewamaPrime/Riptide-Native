@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use riptide_pack::{Pack, PackBuilder, PackMiss, PipelineKey, Stage};
+use riptide_pack::{Pack, PackBuilder, PackLookupError, PackMiss, PipelineKey, Stage};
 use riptide_render::pso::*;
 
 #[derive(Debug, PartialEq)]
@@ -562,4 +562,87 @@ fn rejects_more_than_eight_render_targets() {
         PipelineKind::Graphics(&state),
         PsoError::TooManyRenderTargets { count: 9 },
     );
+}
+
+#[test]
+fn source_builds_graphics_and_reuses_verified_blobs() {
+    let (bytes, [vs, ps]) = pack_bytes([(Stage::Vs, b"vertex"), (Stage::Ps, b"pixel")]);
+    let state = GraphicsState::default();
+    let root = RootSignatureDesc::default();
+    let mut device = FakeDevice::default();
+    let mut source = PackSource::open(bytes).unwrap();
+
+    let first = build_and_create_from_source(
+        &mut device,
+        &mut source,
+        &[vs, ps],
+        &root,
+        PipelineKind::Graphics(&state),
+    )
+    .unwrap();
+    assert_eq!(first.pipeline, 120);
+    assert_eq!(source.blob_hashes(), 2);
+
+    let second = build_and_create_from_source(
+        &mut device,
+        &mut source,
+        &[ps, vs],
+        &root,
+        PipelineKind::Graphics(&state),
+    )
+    .unwrap();
+    assert_eq!(second.pipeline, 120);
+    assert_eq!(source.blob_hashes(), 2, "second build must not re-hash");
+}
+
+#[test]
+fn source_reports_stage_mismatch_before_reading_the_pack() {
+    let (bytes, [vs, _ps]) = pack_bytes([(Stage::Vs, b"vertex"), (Stage::Ps, b"pixel")]);
+    let mut source = PackSource::open(bytes).unwrap();
+    let result = source.resolve(&vs, Stage::Ps);
+    assert!(matches!(
+        result,
+        Err(SourceError::StageMismatch {
+            requested: Stage::Ps,
+            found: Stage::Vs
+        })
+    ));
+    assert_eq!(source.blob_hashes(), 0);
+}
+
+#[test]
+fn source_corruption_fails_only_that_entry() {
+    let (bytes, [vs, ps, cs]) = pack_bytes([
+        (Stage::Vs, b"vertex"),
+        (Stage::Ps, b"pixel"),
+        (Stage::Cs, b"compute"),
+    ]);
+    let source = PackSource::open(bytes.clone()).unwrap();
+    let entries: Vec<_> = source.entries().collect();
+    let index = entries.iter().position(|entry| entry.key == vs).unwrap();
+    let start = entries[index].blob_range.start;
+    let mut corrupt = bytes;
+    corrupt[start] ^= 1;
+
+    let mut bad = PackSource::open(corrupt).unwrap();
+    assert_eq!(
+        bad.resolve(&vs, Stage::Vs),
+        Err(SourceError::Pack(PackLookupError::BlobHashMismatch {
+            entry: index
+        }))
+    );
+    assert_eq!(bad.resolve(&ps, Stage::Ps), Ok(b"pixel".as_slice()));
+    assert_eq!(bad.resolve(&cs, Stage::Cs), Ok(b"compute".as_slice()));
+    assert_eq!(bad.blob_hashes(), 2);
+}
+
+#[test]
+fn source_miss_is_reported_by_name() {
+    let (bytes, [_vs, _ps]) = pack_bytes([(Stage::Vs, b"vertex"), (Stage::Ps, b"pixel")]);
+    let missing = PipelineKey::derive(Stage::Vs, b"missing", b"other flags");
+    let mut source = PackSource::open(bytes).unwrap();
+    assert!(matches!(
+        source.resolve(&missing, Stage::Vs),
+        Err(SourceError::Pack(PackLookupError::Miss(PackMiss { .. })))
+    ));
 }
