@@ -203,6 +203,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
 SOFTWARE.
 
+crates/riptide-shader (front end and DXIL emitter)
+  Source: ported from the reference translator (GPL-3.0-or-later)
+  Reference: crates/victory-shader at
+  70fb13bf0bedf783bb201e7460654ef67748e5af (2026-12-02)
+  Files: src/dxbc.rs, src/dxil.rs, src/native.rs, src/ir.rs, src/structure.rs,
+  src/spill.rs, src/io.rs, src/resource.rs, src/fold.rs, src/bvh.rs,
+  src/gfx10/{mod,fields,opcodes,sp3}.rs,
+  src/emit/{mod,bitcode.rs,bitcode/census.rs,bitcode/opt.rs,container.rs,
+  intersect.rs,lower.rs,own_bits.rs,rect.rs,sampler.rs,shader.rs,threading.rs,
+  water_light_writers.rs,water_tile_append.rs,wave.rs}, build.rs
+  Changes: package name and workspace dependencies; emit/host.rs,
+  emit/validator.rs, the D3D12-gated test modules and benches are not ported,
+  so the crate opens no device, file or pack. The reference's allowances for
+  the ported style lints are kept in src/lib.rs. src/bin/translate.rs is new.
+
 crates/riptide-dxil-writer (writer, module builder and synthetic tests)
   Source: ported from the reference translator (GPL-3.0-or-later)
   Reference: emit/bitcode.rs:1-551, 552-960, 961-1044, 1046-1279

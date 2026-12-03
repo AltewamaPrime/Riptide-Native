@@ -109,6 +109,11 @@ The reference tree already has it and ADR 0001 item 5 sanctions porting it:
 This is the next slice; it is deliberately not started by substituting the
 emitted `dxil` alone.
 
+**Update (same day):** the front end is ported and #53 is translated, verified
+with the PSV0 cross-check, and accepted by a real compute PSO. See
+[`2026-12-03-native-shader-vertical-slice.md`](2026-12-03-native-shader-vertical-slice.md)
+and ADR 0026. The live gate is unchanged until the bind remap lands.
+
 ## Open records
 
 - Colour twin for a UAV write to a depth target.

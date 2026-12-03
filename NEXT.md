@@ -282,13 +282,18 @@ re-emit it and the "PC-shaped rebuild" plan does not apply. Across the 271 run-1
 bytecode path. `prepare` now fails the native-only shape by name before the host sees it:
 `SHADER-PREPARE native console shader: FSSM/XBCH ...`. Run 105: `pso=53 failed=0 rebuild=3
 prepare=151 native=151 removed=0 refused=0 deviation=1 apu_missing=0 dsp_missing=0`; #52 still
-creates an object. **Next slice:** port the reference native front end and DXIL emitter
-(`public-v082/crates/victory-shader/src/native.rs`, `gfx10/`, `emit/`; `translate()` at
-`emit/mod.rs:587`) and its binding scheme (`HostShader`; `victory-gpu/src/pipeline/root.rs`,
-`pipeline/host.rs`). Emitting the `dxil` alone is not enough: the translated shader uses `b0`
-user data, descriptor-heap indexing and static samplers, so the host root signature and binds must
-be translated with it. ADR 0001 item 5 sanctions the port. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-pso-family-native-fssm.md`.
+creates an object. **The native front end is ported** as `crates/riptide-shader` (ADR 0026,
+reference `victory-shader` 70fb13b, `NOTICE` file-level): pure/offline, 178 tests. **The first
+vertical slice is green:** #53 decodes to IR, emits a 2680 B `cs 6.6` DXIL container,
+`riptide-verify --check-psv0` accepts it, and a real RTX 5070 creates a compute PSO with the
+translated root signature (`pso=0x...`, `user_data_dwords=8`, one static sampler, no root
+descriptors). Evidence: `docs/evidence/2026-12-03/2026-12-03-native-shader-vertical-slice.md`.
+The D3D12 enum order and heap flags found there are `32BIT_CONSTANTS=1, CBV=2, SRV=3, UAV=4`,
+flags `0x400|0x800`; the layout test pins them. **Next slice:** remap the title's root signature,
+root constants and descriptors into the translated signature (`HostShader.user_data` and root
+slots), then wire `prepare`/the pack. Until that remap lands, translated PSOs are created but not
+dispatched. Pack rule: offline build error on an untranslated native container; live, counted and
+refused by name, never a silent skip. The 219 are not batched.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

@@ -2589,3 +2589,35 @@ native.rs, gfx10/, emit/; translate() at emit/mod.rs:587) and its HostShader
 binding/root-signature scheme (victory-gpu pipeline/root.rs, pipeline/host.rs).
 Emitting the dxil alone will not match the title's root signature. ADR 0001 item
 5 sanctions the port. Open: colour twin, placed contents, #344.
+
+## 2026-12-03 - #77: native front end ported; #53 translated and PSO-created
+
+ADR 0026 records the mapping: port victory-shader (70fb13b) as the pure,
+offline crates/riptide-shader; keep the GPU/D3D12 modules and tests out; the
+binding contract is b0/space 0 user data, root CBV/SRV/UAV in space 1, static
+samplers s<n>/space 0, both heaps directly indexed. The pack key stays
+PipelineKey::derive(Stage, console_container, flags + translator fingerprint),
+and the pack blob is the HostShader encoding (dxil + binding metadata). Offline
+a native container that does not translate is a build error; live it is counted
+and refused by name, never silently skipped.
+
+The vertical slice is green: #53 40f2f9ed decodes to IR, emits a 2680 B cs 6.6
+DXIL container (user_data_dwords=8, one static sampler), riptide-verify
+--check-psv0 accepts it (retail 3fc2aaa6...), and a real RTX 5070 creates a
+compute PSO with the translated root signature. The port has 178 tests and is
+clippy clean.
+
+The first root-signature attempt AV'd: D3D12 parameter types are
+DESCRIPTOR_TABLE=0, 32BIT_CONSTANTS=1, CBV=2, SRV=3, UAV=4 (I used the DX11
+order), and the heap flags are 0x400/0x800; the union also needs the 16-byte
+table member or RootParameter1 is 20 bytes. The layout test pins all of it.
+
+Reconciled 209 vs 219: 271 dump files = 209 logged failures + 52 accepted-shape
++ 10 native tail containers; the tail was written in the last 1.1 s while
+stderr ended mid-line, so their failure lines were cut. 209 is the logged count,
+219 is the container census. Not a second family.
+
+The live gate is unchanged: 151 native refusals, #52 green, 53 PSOs, removed=0,
+deviation=1. Next: remap the title's root signature/constants/descriptors into
+the translated signature, then wire prepare and the pack. The 219 are not
+batched; +0xf2cc4b not chased. Open: colour twin, placed contents, #344.

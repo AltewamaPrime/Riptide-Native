@@ -329,9 +329,20 @@ dependencies = [
  "riptide-dxbc",
  "riptide-dxil-writer",
  "riptide-pack",
+ "riptide-shader",
  "riptide-texture",
+ "riptide-verify",
  "thiserror",
  "windows-sys",
+]
+
+[[package]]
+name = "riptide-shader"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "thiserror",
+ "zlib-rs",
 ]
 
 [[package]]

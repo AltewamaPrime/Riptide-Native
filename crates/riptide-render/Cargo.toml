@@ -19,7 +19,9 @@ windows-sys.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 riptide-dxbc = { path = "../riptide-dxbc" }
 riptide-dxil-writer = { path = "../riptide-dxil-writer" }
+riptide-shader = { path = "../riptide-shader" }
 riptide-texture = { path = "../riptide-texture" }
+riptide-verify = { path = "../riptide-verify" }
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [lints]
