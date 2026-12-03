@@ -2499,3 +2499,24 @@ first failure is MISSING-CALL AcpHal.dll!ApuCreateHeap from +0x43ad938, then
 the title breakpoint +0x43ad94e; the next wall is APU, not graphics. Colour
 twin still unimplemented; placed contents unfilled until first use; #344
 pitch_texels queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: AcpHal/xapu APU heap, shape contexts, Acp and connection are real
+
+Ported the reference AcpHal/xapu heap and control objects. acphal.rs now has
+ApuCreateHeap/ApuAlloc/ApuFree/maps (first-fit 32-bit device addresses from
+0x10000, zeroed host blocks), AcpHalAllocate/ReleaseShapeContexts (real arrays;
+run 100 XMA count 350 at APU 0x10000), and AcpHalCreate with a real Acp vtable:
+connect/submit/messages. xapu.rs has a real Connection with the requested memory
+and event, XApuEnqueueCommand/GetResultCount/DequeueResult for control results,
+and PROCESS returns a named E_NOTIMPL (no Opus/XMA decode).
+
+Runs 96-100 walked the init chain: heap -> shape contexts -> AcpHalCreate ->
+connection -> result count. Run 100 has no APU/AcP/XApu MISSING-CALL; the shared
++0x43ad94e assert is now reached from chad.dll!XDspConnectWithMaximumStreamLimit,
+the separate DSP slice (reference dsp.rs), and remains a named failure. Run 100:
+pso=53 removed=0 refused=0 deviation=1. The APU heap and the handle the title
+passes back are real; playback is deliberately not faked.
+
+Colour twin still unimplemented; placed contents unfilled until first use; #344
+pitch_texels queued. No dump retained, no upload.

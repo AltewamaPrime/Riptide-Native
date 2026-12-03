@@ -262,9 +262,13 @@ own last index into a committed page. Final handling is a named deviation:
 `pool_end_deviation(address, committed)` allows only a registered pool's exact `end` when the xmem
 model says `Committed`/`Mapped`; `end + 1` and an uncommitted `end` stay outside, and it logs
 `D3D12-POOL-END-DEVIATION` with the removal condition. `RIPTIDE_POOL_END_PROBE=1` only adds verbose
-logs now. Run 95 (default): `pso=53 removed=0 refused=0 break5707=0 deviation=1`. New first failure:
-`MISSING-CALL AcpHal.dll!ApuCreateHeap from +0x43ad938`, title breakpoint `+0x43ad94e`; the next
-wall is APU, not graphics. `#344
+logs now. Run 95 (default): `pso=53 removed=0 refused=0 break5707=0 deviation=1`. The APU slice is
+now real: `acphal` implements the heap (`ApuCreateHeap`/`ApuAlloc`/`ApuFree`/maps), the SHAPE context
+arrays, and `AcpHalCreate` with a real Acp object (`connect`/`submit`/messages); `xapu` implements
+`XApuConnect`/`Disconnect` and the control command/result queue, with `PROCESS` a named `E_NOTIMPL`
+(no Opus/XMA decode). Run 100 has no APU/AcP/XApu `MISSING-CALL`; the shared `+0x43ad94e` assert is
+now reached from `chad.dll!XDspConnectWithMaximumStreamLimit`, the separate DSP slice (reference
+`dsp.rs`), a named failure. Run 100: `pso=53 removed=0 refused=0 deviation=1`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

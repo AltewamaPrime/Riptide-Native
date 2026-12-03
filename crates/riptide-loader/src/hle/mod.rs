@@ -5,6 +5,7 @@
 //! `SignatureClaim` in `bind.rs` is a build-time test failure, not a silent
 //! name match.
 
+pub mod acphal;
 pub(crate) mod bind_cache;
 pub mod d3d12_xs;
 pub mod dstorage;
@@ -17,6 +18,7 @@ pub mod resource_watch;
 pub mod shader;
 pub(crate) mod submit;
 pub mod winhttp;
+pub mod xapu;
 pub mod xasync;
 pub mod xg;
 pub mod xgameruntime;
@@ -44,6 +46,8 @@ fn modules() -> &'static [HleModule] {
     MODULES.get_or_init(|| {
         vec![
             xmem::module(),
+            acphal::module(),
+            xapu::module(),
             d3d12_xs::module(),
             kernel::module(),
             xg::module(),
