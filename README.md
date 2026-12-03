@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 202** · **Closed issues: 333**
+**Merged PRs: 203** · **Closed issues: 334**
 
 **Merged PRs**
+- [#610 fix(native_pack): reject aliased input and output paths (#594)](https://github.com/Nixitov/Riptide-Native/pull/610)
 - [#598 fix(tools): bound XMem parity numbers](https://github.com/Nixitov/Riptide-Native/pull/598)
 - [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
 - [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
 - [#552 fix(verify): require descriptor tables for typed views](https://github.com/Nixitov/Riptide-Native/pull/552)
 - [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
-- [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
-- _... and 192 more._
+- _... and 193 more._
 
 **Closed issues**
+- [#594 fix(native_pack): reject aliased input and output paths](https://github.com/Nixitov/Riptide-Native/issues/594)
 - [#597 fix(tools): validate unsigned values in XMem parity inputs](https://github.com/Nixitov/Riptide-Native/issues/597)
 - [#546 \[claim\] TLS pattern disassembly boundary proof (#466)](https://github.com/Nixitov/Riptide-Native/issues/546)
 - [#601 \[claim\] Synthetic PE metadata-tool tests (#572)](https://github.com/Nixitov/Riptide-Native/issues/601)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
 - [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
 - [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
-- [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
-- _... and 323 more._
+- _... and 324 more._
 <!-- dashboard:end -->
 
 ## The pipeline
