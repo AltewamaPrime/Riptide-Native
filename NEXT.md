@@ -327,8 +327,20 @@ new native containers on the further path. Evidence:
 the translator source revision; a formatting-only shader change changes it (`0ecc2a` ->
 `bacbbd27`), so rebuild the pack with the loader's source. A mismatched pack is refused by name
 ("is not in the translation pack: pipeline ..."); offline failure is a build error, live miss is
-counted. The 219 are not batched.
-`+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
+counted. The 219 are not batched. **Scatter page-0 unmap (run 112):** `+0xf2cc4b` is
+`xmem.dll!XMemMapPhysicalPagesScatter` returning 0, not a path key. The title maps
+`0x540040000/0x540050000/0x540060000` to `0x162590/0x1625a0/0x1625b0`, then asks for page 0 at
+each (the reference's unmap). `map_pages` now unmaps on null `pages`, and the scatter maps page 0
+to the null pointer; test `a_scatter_with_page_zero_unmaps`. Run 112: `scatter_failed=0`,
+`+0xf2cc4b` gone, `pso=54 translated=1 registered=1 removed=0`, 642 unique refusals + #53 = 643,
+#52 accepted, page mapping `count=1`. The terminal is now **only** `+0x3dda76b`: a `strncmp`
+chain on the 32-byte crash-context text at `rsi+0x2e` (the object holds
+`guid=00000000-0000-0000-0000-000000000000` and XML), no AV/throw/device removal; the title writes
+a 30,642,893-byte minidump and tries `submit.backtrace.io` (DNS 12007). ~9.5 s, not the 120 s
+bound. No draw: `Queue.ExecuteCommandListsX` and `Queue.PresentX` each 1, both `E_NOTIMPL`;
+draws 0; 625 recorded lists are setter-only. The call that stops the frame before a draw is
+`Queue.ExecuteCommandListsX` (then `PresentX`); implementing them alone submits empty lists.
+Evidence: `docs/evidence/2026-12-03/2026-12-03-native-scatter-unmap-and-terminal.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

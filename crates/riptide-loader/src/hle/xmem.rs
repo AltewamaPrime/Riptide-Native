@@ -831,7 +831,20 @@ pub(crate) fn copy_page_mappings(
 
 fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void {
     if pages.is_null() {
-        return address;
+        // The reference: a null `pages` array unmaps the range, and the title
+        // clears addresses this way (`victory-hle` XMemMapPhysicalPages).
+        let Ok(count) = u32::try_from(n) else {
+            return std::ptr::null_mut();
+        };
+        return match unmap_frames(address as u64, count) {
+            Ok(()) => address,
+            Err(error) => {
+                if std::env::var_os("RIPTIDE_XMEM_SCATTER_PROBE").is_some() {
+                    eprintln!("XMEM-MAP unmap failed at={address:p} n={n}: {error}");
+                }
+                std::ptr::null_mut()
+            }
+        };
     }
     // SAFETY: the title passes `n` page numbers.
     let frames = unsafe { std::slice::from_raw_parts(pages, n) };
@@ -1137,24 +1150,26 @@ extern "system" fn xmem_map_physical_pages_scatter(
     }
     for index in 0..n {
         // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
-        let (address, page) = unsafe {
+        let (address, page_value) = unsafe {
             (
                 *addresses.add(index),
                 if pages.is_null() {
-                    std::ptr::null()
+                    0
                 } else {
-                    pages.add(index)
+                    *pages.add(index)
                 },
             )
         };
+        // The reference: a null `pages` array or a page number 0 unmaps; the
+        // title clears an address by asking for page 0 at it.
+        let page = if page_value == 0 {
+            std::ptr::null()
+        } else {
+            // SAFETY: `pages` is non-null and `index < n`.
+            unsafe { pages.add(index) }
+        };
         if map_pages(address, 1, page).is_null() {
             if probe {
-                // SAFETY: checked above.
-                let page_value = if pages.is_null() {
-                    0
-                } else {
-                    unsafe { *pages.add(index) }
-                };
                 eprintln!("XMEM-SCATTER failed i={index} address={address:p} page={page_value:#x}");
             }
             return 0;
@@ -1400,6 +1415,51 @@ mod tests {
             assert_eq!((at as *const u8).read(), 0x5A);
             VirtualFree(at, 0, MEM_RELEASE);
         }
+    }
+
+    #[test]
+    fn a_scatter_with_page_zero_unmaps() {
+        let mut count = 1usize;
+        let mut frame = 0usize;
+        assert_eq!(xmem_allocate_physical_pages(0, &mut count, &mut frame), 1);
+        assert_ne!(frame, 0);
+        let at = xmem_virtual_alloc(
+            std::ptr::null_mut(),
+            PAGE,
+            PAGES_64K | MEM_RESERVE,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!at.is_null(), "a 64 KiB placeholder");
+        let addresses = [at];
+        let pages = [frame];
+        assert_eq!(
+            xmem_map_physical_pages_scatter(addresses.as_ptr(), 1, pages.as_ptr()),
+            1
+        );
+        assert!(matches!(
+            space().query(at as u64),
+            riptide_mem::PageState::Mapped { .. }
+        ));
+        // The title clears an address by asking for page number 0 there; the
+        // reference unmaps (XMemMapPhysicalPagesScatter's page 0).
+        let cleared = [0usize];
+        assert_eq!(
+            xmem_map_physical_pages_scatter(addresses.as_ptr(), 1, cleared.as_ptr()),
+            1
+        );
+        assert!(!matches!(
+            space().query(at as u64),
+            riptide_mem::PageState::Mapped { .. }
+        ));
+        // A null `pages` array unmaps too, and an already-clear page is not a
+        // failure.
+        assert_eq!(
+            xmem_map_physical_pages_scatter(addresses.as_ptr(), 1, std::ptr::null()),
+            1
+        );
+        // SAFETY: the placeholder above, released once.
+        unsafe { VirtualFree(at, 0, MEM_RELEASE) };
     }
 
     #[test]

@@ -2750,3 +2750,33 @@ settings, so a formatting-only shader change moved the release key 0ecc2a to
 bacbbd27; the loader refuses a mismatched pack by name ("is not in the
 translation pack: pipeline ..."). The 219 are not batched; +0xf2cc4b stays
 unchased; colour twin, placed contents and #344 stay open.
+
+## 2026-12-03 - #77: the scatter's page-0 unmap; +0xf2cc4b cleared; the terminal is the crash context
+
+Run 111 with `RIPTIDE_XMEM_SCATTER_PROBE=1` proved `+0xf2cc4b` was
+`xmem.dll!XMemMapPhysicalPagesScatter` returning 0: the title mapped
+`0x540040000/0x540050000/0x540060000` to `0x162590/0x1625a0/0x1625b0`, then
+asked for page 0 at each. Reference
+`victory-hle/src/modules/xmem.rs:1317-1354`: null `pages` or page 0 unmaps.
+Our scatter fed page 0 to `map_pages`, which rejected it.
+
+Fix: `map_pages` unmaps on null `pages` (`unmap_frames` +
+`UnmapViewOfFile2(MEM_PRESERVE_PLACEHOLDER)`), and the scatter maps a null
+`pages` array or page 0 to null. Test `a_scatter_with_page_zero_unmaps`. 210
+loader tests, clippy clean.
+
+Run 112: `scatter_calls=5 scatter_failed=0`, `+0xf2cc4b` gone,
+`pso=54 translated=1 registered=1 removed=0`, 642 unique refusals + #53 = 643,
+#52 accepted, page mapping `count=1`, no AV/throw/device removal. The only
+breakpoint is `+0x3dda76b`: a chain of `strncmp(rdi, ..., 0x20)` on the 32-byte
+crash-context text at `rsi+0x2e` (the object holds
+`guid=00000000-0000-0000-0000-000000000000` and XML), followed by a
+30,642,893-byte minidump and a `submit.backtrace.io` attempt (DNS 12007). About
+9.5 s, not the 120 s bound; it is independent of the scatter (it fired in run
+110 too).
+
+Frame: `Queue.ExecuteCommandListsX` 1, `Queue.PresentX` 1, both `E_NOTIMPL`;
+draws 0. 625 recorded lists are setter-only, so there is no first draw; the
+stopping calls are `Queue.ExecuteCommandListsX`/`PresentX`. Pack rule
+unchanged (only #53; `bacbbd27...`). #52, the colour twin, placed contents and
+`#344` unchanged.
