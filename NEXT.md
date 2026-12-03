@@ -372,13 +372,14 @@ console slot map is corrected from the reference: **25 = `set_pipeline`** (`list
 setter. Slot 142 now returns S_OK; slot 25 maps a registered host PSO or one unambiguous host-PSO field
 in a commit-checked wrapper. Run 213: **0 slot-25 calls** (the `[rax+0xc8]` path is skipped while the
 pipeline pointer is null) and **0 hits** at the `0x31d50` phase guard (`RIPTIDE_PHASE_PROBE=1`; the filter
-hooks fired 1047 times), so the title never reaches the pipeline-bind phase. The removal bracket is now
-per-call and tested by a fake host that flips the reason on call N; the first transition is
-`Device.CreateShaderResourceView` on the format-86 stand-in (before S_OK, after `0x887A0001`), and the
-state it invalidates is the **6-word rewritten view description** (a PC TEXTURE2D SRV is seven words).
-Recorded, not fixed. The wall harness (run 214) reproduces the same first transition at 22
-presents, with 0 phase-guard hits and 0 slot-25 calls. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-slot-map-phase-guard-and-bracket.md`. `#344 pitch_texels` is queued;
+hooks fired 1047 times), so the title never reaches the pipeline-bind phase. The removal bracket is per-call and fake-host tested. The host SRV width is fixed: `widen_view_desc`
+rebuilds the PC width (TEXTURE2D 7, TEXTURE2DARRAY 9, BUFFER 8, BUFFER UAV 10, ...), with the missing
+`ResourceMinLODClamp` word zero; test `a_six_word_texture2d_srv_gets_the_seventh_host_word` holds it (228
+tests). Run 215 (wall harness) moves the first transition to a **buffer SRV**
+`[0x27, 1, 0x1688, 0, 0, 0, 0x01680000, 0]` (R32_TYPELESS, NumElements 0, stride 0x01680000, Flags 0): a
+TYPELESS buffer SRV without the RAW flag is invalid, so that is the new named wall. PHASE-GUARD 0 and
+slot 25 0; the bind is still ahead. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-srv-width-fix-and-buffer-wall.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

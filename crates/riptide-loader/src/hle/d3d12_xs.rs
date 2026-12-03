@@ -3662,45 +3662,38 @@ fn create_view_impl(
         return 0;
     }
     log_view_call(label, handle, host_handle, desc);
-    // The first word of every D3D12 view description is its format; the host
-    // sees the target stand-in when the resource is in one.
-    let mut host_words = if desc.is_null() {
-        [0u32; 6]
-    } else {
-        // SAFETY: the description starts with the format word and is at most
-        // the six words the reference reads (the largest is the DSV/UAV form).
-        unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) }
-    };
-    let title_format = host_words[0];
+    // A PC view description is wider than the console's six-word record for
+    // several dimensions (a TEXTURE2D SRV is seven words; the seventh is
+    // ResourceMinLODClamp). Read the host width when readable and zero-fill the
+    // rest, so the host never reads past the copied words.
+    let mut source_words = [0u32; MAX_VIEW_WORDS];
+    let mut source_len = 0;
     if !desc.is_null() {
-        host_words[0] = host_view_format(host_words[0], resource_host_format, false);
+        // SAFETY: the first two words are the format and dimension; the caller
+        // owns the description for this call.
+        let dimension = unsafe { *(desc as *const u32).add(1) };
+        let wanted = console_view_word_count(label, dimension).min(MAX_VIEW_WORDS);
+        for count in (1..=wanted).rev() {
+            if desc_readable(desc as usize, count * 4) {
+                source_len = count;
+                break;
+            }
+        }
+        for (index, word) in source_words.iter_mut().take(source_len).enumerate() {
+            // SAFETY: desc_readable checked the source_len words above.
+            *word = unsafe { std::ptr::read_unaligned((desc as *const u32).add(index)) };
+        }
     }
-    let mut host_desc = if !desc.is_null() && host_words[0] != title_format {
+    let title_format = source_words[0];
+    let (host_words, host_count) =
+        widen_view_desc(label, &source_words[..source_len], resource_host_format);
+    let host_desc = if desc.is_null() {
+        desc
+    } else if host_words[0] != title_format || host_count != 6 {
         host_words.as_ptr().cast::<c_void>()
     } else {
         desc
     };
-    // Diagnostic: a PC `D3D12_SHADER_RESOURCE_VIEW_DESC` for a TEXTURE2D has
-    // seven words; the console record gives six, so word 5 (PlaneSlice for a
-    // texture) and the missing MinLOD word are host-side placeholders. Present
-    // the title's full eight words, with only the format word rewritten, to
-    // test whether the shortened stack copy is the rejected form.
-    let fixed_words = if label == "Device.CreateShaderResourceView"
-        && !desc.is_null()
-        && std::env::var_os("RIPTIDE_FIX_SRV_DESC").is_some()
-        && desc_readable(desc as usize, 32)
-    {
-        // SAFETY: `desc_readable` checked the 32 bytes the host reads for a
-        // PC-shaped SRV description.
-        let mut words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 8]>()) };
-        words[0] = host_words[0];
-        Some(words)
-    } else {
-        None
-    };
-    if let Some(words) = fixed_words.as_ref() {
-        host_desc = words.as_ptr().cast::<c_void>();
-    }
     let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
     log_view_function(create as usize, host_slot, device.host);
     if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
@@ -3711,8 +3704,9 @@ fn create_view_impl(
             unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 8]>()) }
         };
         eprintln!(
-            "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={host_words:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
-            host_words[0]
+            "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            host_words[0],
+            &host_words[..host_count]
         );
     }
     bracket_call(device.host, label, || {
@@ -3755,7 +3749,7 @@ fn create_view_impl(
         rtv_words()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert(handle, host_words);
+            .insert(handle, host_words[..6].try_into().expect("six words"));
     }
     0
 }
@@ -3974,18 +3968,33 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         desc,
     );
-    let mut host_words = if desc.is_null() {
-        [0u32; 6]
-    } else {
-        // SAFETY: the description starts with the format word and is at most
-        // the six words the reference reads.
-        unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) }
-    };
-    let title_format = host_words[0];
+    let mut source_words = [0u32; MAX_VIEW_WORDS];
+    let mut source_len = 0;
     if !desc.is_null() {
-        host_words[0] = host_view_format(host_words[0], resource_host_format, false);
+        // SAFETY: the first two words are the format and dimension.
+        let dimension = unsafe { *(desc as *const u32).add(1) };
+        let wanted = console_view_word_count("Device.CreateUnorderedAccessView", dimension)
+            .min(MAX_VIEW_WORDS);
+        for count in (1..=wanted).rev() {
+            if desc_readable(desc as usize, count * 4) {
+                source_len = count;
+                break;
+            }
+        }
+        for (index, word) in source_words.iter_mut().take(source_len).enumerate() {
+            // SAFETY: desc_readable checked the source_len words above.
+            *word = unsafe { std::ptr::read_unaligned((desc as *const u32).add(index)) };
+        }
     }
-    let host_desc = if !desc.is_null() && host_words[0] != title_format {
+    let title_format = source_words[0];
+    let (host_words, host_count) = widen_view_desc(
+        "Device.CreateUnorderedAccessView",
+        &source_words[..source_len],
+        resource_host_format,
+    );
+    let host_desc = if desc.is_null() {
+        desc
+    } else if host_words[0] != title_format || host_count != 6 {
         host_words.as_ptr().cast::<c_void>()
     } else {
         desc
@@ -3994,17 +4003,19 @@ extern "system" fn create_unordered_access_view(
         host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
     };
     log_view_function(create as usize, 19, device.host);
-    // SAFETY: a host device, a host resource and counter, the (stand-in)
-    // description and a host descriptor handle. The host method returns void.
-    unsafe {
-        create(
-            device.host,
-            host_resource,
-            host_counter,
-            host_desc,
-            host_handle,
-        )
-    };
+    bracket_call(device.host, "Device.CreateUnorderedAccessView", || {
+        // SAFETY: a host device, a host resource and counter, the (stand-in)
+        // description and a host descriptor handle. The host method returns void.
+        unsafe {
+            create(
+                device.host,
+                host_resource,
+                host_counter,
+                host_desc,
+                host_handle,
+            )
+        }
+    });
     oracle_after_call(device.host, "Device.CreateUnorderedAccessView");
     copy_view_to_shadow(record, host_handle, handle);
     verify_view_equality(&ViewEquality {
@@ -10144,6 +10155,81 @@ fn host_view_format(view_format: u32, resource_host_format: u32, depth_view: boo
     }
 }
 
+/// Host dword width of a view description, keyed by the console method and its
+/// `ViewDimension` word. A TEXTURE2D SRV is seven dwords on PC (the sixth is
+/// `ResourceMinLODClamp`); the console record carries six, so the old fixed
+/// six-word stack copy dropped that word. Widths come from the D3D12 structs.
+const MAX_VIEW_WORDS: usize = 12;
+
+fn console_view_word_count(label: &str, dimension: u32) -> usize {
+    match label {
+        "Device.CreateShaderResourceView" => match dimension {
+            1 => 8,  // BUFFER: FirstElement(2), NumElements, Stride, Flags
+            2 => 6,  // TEXTURE1D
+            3 => 8,  // TEXTURE1DARRAY
+            4 => 7,  // TEXTURE2D: MostDetailedMip, MipLevels, PlaneSlice, MinLOD
+            5 => 9,  // TEXTURE2DARRAY
+            6 => 4,  // TEXTURE2DMS
+            7 => 5,  // TEXTURE2DMSARRAY
+            8 => 6,  // TEXTURE3D
+            9 => 6,  // TEXTURECUBE
+            10 => 8, // TEXTURECUBEARRAY
+            11 => 4, // RAYTRACING_ACCELERATION_STRUCTURE
+            _ => 6,
+        },
+        "Device.CreateRenderTargetView" => match dimension {
+            1 => 4, // BUFFER
+            2 => 3, // TEXTURE1D
+            3 => 5, // TEXTURE1DARRAY
+            4 => 4, // TEXTURE2D
+            5 => 6, // TEXTURE2DARRAY
+            6 => 4, // TEXTURE2DMS
+            7 => 5, // TEXTURE2DMSARRAY
+            8 => 5, // TEXTURE3D
+            _ => 6,
+        },
+        "Device.CreateDepthStencilView" => match dimension {
+            1 => 3, // TEXTURE1D
+            2 => 5, // TEXTURE1DARRAY
+            3 => 3, // TEXTURE2D
+            4 => 5, // TEXTURE2DARRAY
+            5 => 4, // TEXTURE2DMS
+            6 => 5, // TEXTURE2DMSARRAY
+            _ => 5,
+        },
+        "Device.CreateUnorderedAccessView" => match dimension {
+            1 => 10, // BUFFER: FirstElement(2), NumElements, Stride, CounterOffset(2), Flags
+            2 => 4,  // TEXTURE1D
+            3 => 6,  // TEXTURE1DARRAY
+            4 => 5,  // TEXTURE2D
+            5 => 7,  // TEXTURE2DARRAY
+            8 => 6,  // TEXTURE3D
+            _ => 8,
+        },
+        _ => 8,
+    }
+}
+
+/// Build the host-width description from the console words. Missing trailing
+/// words stay zero, which is the correct `ResourceMinLODClamp` for a six-word
+/// TEXTURE2D record; a console word that is present is kept as-is. Only the
+/// format word is rewritten to the stand-in.
+fn widen_view_desc(
+    label: &str,
+    source: &[u32],
+    resource_host_format: u32,
+) -> ([u32; MAX_VIEW_WORDS], usize) {
+    let dimension = source.get(1).copied().unwrap_or(0);
+    let count = console_view_word_count(label, dimension).min(MAX_VIEW_WORDS);
+    let mut words = [0u32; MAX_VIEW_WORDS];
+    let copy = source.len().min(count);
+    words[..copy].copy_from_slice(&source[..copy]);
+    if count > 0 {
+        words[0] = host_view_format(words[0], resource_host_format, false);
+    }
+    (words, count)
+}
+
 /// Uncompressed texture bytes at `bytes_per_texel`, used to record the
 /// console/stand-in size difference. Mips, slices and samples are counted.
 fn texture_bytes(desc: &ResourceDesc, bytes_per_texel: u64) -> Option<u64> {
@@ -13327,7 +13413,7 @@ mod tests {
             stride: 32,
         };
         register_heap(record);
-        let desc_words = [0x22u32; 4];
+        let desc_words = [0x22u32, 8, 0, 0, 0, 0];
         let desc = desc_words.as_ptr() as *const c_void;
         let handle = start;
         let host_marker = 0u8;
@@ -14522,5 +14608,21 @@ mod allocator_callback_tests {
             }
         }
         REASON.store(0, Ordering::Relaxed);
+    }
+
+    /// A six-word console TEXTURE2D SRV becomes a seven-word host description;
+    /// the missing `ResourceMinLODClamp` word is zero, and a console word that
+    /// is present is kept.
+    #[test]
+    fn a_six_word_texture2d_srv_gets_the_seventh_host_word() {
+        let console = [0x56u32, 4, 0x1688, 0, 0, 1];
+        let (words, count) = widen_view_desc("Device.CreateShaderResourceView", &console, 0x1c);
+        assert_eq!(count, 7);
+        assert_eq!(&words[..count], &[0x1c, 4, 0x1688, 0, 0, 1, 0]);
+        let console_with_lod = [0x56u32, 4, 0x1688, 0, 0, 0, 0x3f80_0000];
+        let (words, count) =
+            widen_view_desc("Device.CreateShaderResourceView", &console_with_lod, 0x1c);
+        assert_eq!(count, 7);
+        assert_eq!(words[6], 0x3f80_0000);
     }
 }

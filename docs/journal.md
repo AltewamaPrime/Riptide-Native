@@ -3311,3 +3311,20 @@ PHASE-GUARD hits are 0 and slot-25 pipeline calls are 0. Triage reports an
 `E_NOTIMPL wall` from `CreatePlacedResourceX` after the removal, a consequence.
 #88 stays open; identity, pack/profile, slot pin, allocator fix, flag-1 deviation,
 #52, colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: host SRV width fixed; a typed buffer SRV is the new wall
+
+`widen_view_desc` now rebuilds the PC view width (TEXTURE2D SRV 7,
+TEXTURE2DARRAY SRV 9, BUFFER SRV 8, BUFFER UAV 10, ...), copies the readable
+console words, zero-fills the rest, and rewrites only the format. A six-word
+console TEXTURE2D record yields a seven-word host record with
+`ResourceMinLODClamp = 0`; `a_six_word_texture2d_srv_gets_the_seventh_host_word`
+holds it (228 tests).
+
+Run 215 under the wall harness moves the first transition to a buffer SRV
+`[0x27,1,0x1688,0,0,0,0x01680000,0]` (R32_TYPELESS, NumElements 0,
+StructureByteStride 0x01680000, Flags 0). A TYPELESS buffer SRV without the RAW
+flag is invalid, so this is the new named wall. PHASE-GUARD 0, slot 25 0; the
+bind is still ahead. #88 stays open; identity, pack/profile, slot pin, allocator
+fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
+debug-layer gap unchanged.
