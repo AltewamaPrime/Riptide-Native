@@ -34,6 +34,7 @@ use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
 };
@@ -669,8 +670,21 @@ unsafe fn host_method<F>(object: *mut c_void, slot: usize) -> F {
     unsafe { std::mem::transmute_copy(&address) }
 }
 
+static LEAKED_HOST_OBJECTS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
 unsafe fn host_release(object: *mut c_void) {
     if object.is_null() {
+        return;
+    }
+    if std::env::var_os("RIPTIDE_LEAK_HOST_OBJECTS").is_some() {
+        // Diagnostic: never free a host object, so a use-after-free on the GPU
+        // or in the descriptor writes cannot happen. A run that still removes
+        // the device excludes immediate release as the cause.
+        LEAKED_HOST_OBJECTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(object as usize);
         return;
     }
     // SAFETY: IUnknown::Release is slot 2 on every host interface.
@@ -3583,21 +3597,31 @@ fn create_view_impl(
     let Some(host_resource) = host_view_resource(label, resource) else {
         return E_INVALIDARG as u32 as u64;
     };
-    // The console depth format 53 has no host-compatible shader view: a
+    // A console depth format 53 has no host-compatible shader view: a
     // shader view of the D32_FLOAT stand-in removes the device. Keep the
     // resource and write a null descriptor; the dependent view is named and
     // counted (the reference's lazy-skip path).
-    let host_resource = if (label == "Device.CreateShaderResourceView"
-        || label == "Device.CreateDepthStencilView")
+    let skip_86_srv = label == "Device.CreateShaderResourceView"
+        && std::env::var_os("RIPTIDE_SKIP_86_SRV").is_some()
         && !resource.is_null()
-        && unsafe { (*resource).desc.flags & 0x2 != 0 }
-        && (unsafe { (*resource).desc.format == 53 }
-            || host_resource_desc(unsafe { &(*resource).desc }).format == 40)
+        && unsafe { (*resource).desc.format == 86 };
+    let host_resource = if skip_86_srv
+        || ((label == "Device.CreateShaderResourceView"
+            || label == "Device.CreateDepthStencilView")
+            && !resource.is_null()
+            && unsafe { (*resource).desc.flags & 0x2 != 0 }
+            && (unsafe { (*resource).desc.format == 53 }
+                || host_resource_desc(unsafe { &(*resource).desc }).format == 40))
     {
+        let skip_format = if resource.is_null() {
+            0
+        } else {
+            unsafe { (*resource).desc.format }
+        };
         static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
             eprintln!(
-                "D3D12-VIEW {label} skip: console depth format 53 has no host-compatible view; null descriptor (named deviation)"
+                "D3D12-VIEW {label} skip: console format {skip_format} has no host-compatible view; null descriptor (named deviation)"
             );
         });
         VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -3647,16 +3671,64 @@ fn create_view_impl(
     if !desc.is_null() {
         host_words[0] = host_view_format(host_words[0], resource_host_format, false);
     }
-    let host_desc = if !desc.is_null() && host_words[0] != title_format {
+    let mut host_desc = if !desc.is_null() && host_words[0] != title_format {
         host_words.as_ptr().cast::<c_void>()
     } else {
         desc
     };
+    // Diagnostic: a PC `D3D12_SHADER_RESOURCE_VIEW_DESC` for a TEXTURE2D has
+    // seven words; the console record gives six, so word 5 (PlaneSlice for a
+    // texture) and the missing MinLOD word are host-side placeholders. Present
+    // the title's full eight words, with only the format word rewritten, to
+    // test whether the shortened stack copy is the rejected form.
+    let fixed_words = if label == "Device.CreateShaderResourceView"
+        && !desc.is_null()
+        && std::env::var_os("RIPTIDE_FIX_SRV_DESC").is_some()
+        && desc_readable(desc as usize, 32)
+    {
+        // SAFETY: `desc_readable` checked the 32 bytes the host reads for a
+        // PC-shaped SRV description.
+        let mut words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 8]>()) };
+        words[0] = host_words[0];
+        Some(words)
+    } else {
+        None
+    };
+    if let Some(words) = fixed_words.as_ref() {
+        host_desc = words.as_ptr().cast::<c_void>();
+    }
     let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
     log_view_function(create as usize, host_slot, device.host);
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
+        let raw = if desc.is_null() || !desc_readable(desc as usize, 32) {
+            [0u32; 8]
+        } else {
+            // SAFETY: `desc_readable` checked 32 bytes at a user-space address.
+            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 8]>()) }
+        };
+        eprintln!(
+            "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={host_words:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            host_words[0]
+        );
+        eprintln!(
+            "D3D12-VIEW before {label} tid={} resource={host_resource:p} title_format={title_format:#x} host_format={:#x} handle={handle:#x}",
+            unsafe { GetCurrentThreadId() },
+            host_words[0]
+        );
+        probe_device_removed(device.host, label);
+    }
     // SAFETY: a host device, a host resource, the (stand-in) description and a
     // host descriptor handle. The host method returns void.
     unsafe { create(device.host, host_resource, host_desc, host_handle) };
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() && title_format == 0x56 {
+        eprintln!(
+            "D3D12-VIEW after {label} tid={} resource={host_resource:p}",
+            unsafe { GetCurrentThreadId() }
+        );
+    }
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
+        probe_device_removed(device.host, label);
+    }
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
     if label == "Device.CreateShaderResourceView" {
@@ -4954,6 +5026,58 @@ fn execute_lists(
     S_OK
 }
 
+/// Diagnostic: wait for the host queue to reach a freshly signalled fence
+/// after each submit. If the removal disappears, the device was removed by a
+/// GPU/CPU race (an allocator reset or a resource reused while the queue still
+/// ran a list), not by a bad command.
+fn wait_queue_idle(this: *mut QueueObject) {
+    // SAFETY: the caller checked the queue is live.
+    let (host, device) = unsafe { ((*this).host, queue_device_host(this)) };
+    if host.is_null() || device.is_null() {
+        return;
+    }
+    // SAFETY: the host device and its fence creation slot.
+    let create = unsafe { host_method::<HostCreateFence>(device, pc::device::CREATE_FENCE) };
+    let mut fence: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe { create(device, 0, 0, &IID_ID3D12_FENCE, &mut fence) };
+    if hr < 0 || fence.is_null() {
+        eprintln!("D3D12-WAIT submit: fence create failed hr={hr:#x}");
+        return;
+    }
+    // SAFETY: the host queue and the new host fence.
+    let signal = unsafe { host_method::<HostQueueSignal>(host, pc::queue::SIGNAL) };
+    let hr = unsafe { signal(host, fence, 1) };
+    if hr < 0 {
+        eprintln!("D3D12-WAIT submit: signal failed hr={hr:#x}");
+        unsafe { host_release(fence) };
+        return;
+    }
+    // SAFETY: the host fence and its completed-value slot.
+    let get =
+        unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let completed = unsafe { get(fence) };
+        if completed >= 1 {
+            break;
+        }
+        if completed == u64::MAX {
+            eprintln!("D3D12-WAIT submit: device removed while waiting");
+            break;
+        }
+        if Instant::now() >= deadline {
+            eprintln!("D3D12-WAIT submit: wait timed out");
+            break;
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    unsafe { host_release(fence) };
+}
+
+fn wait_submit_enabled() -> bool {
+    std::env::var_os("RIPTIDE_WAIT_SUBMIT").is_some()
+}
+
 extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *const *mut c_void) {
     refresh_constant_uploads();
     if !this.is_null() {
@@ -4964,6 +5088,9 @@ extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *con
         oracle_after_call(host, "Queue.ExecuteCommandLists");
     }
     let _ = execute_lists(this, count, lists, "Queue.ExecuteCommandLists");
+    if wait_submit_enabled() {
+        wait_queue_idle(this);
+    }
 }
 
 /// A queue may signal a fence that is ours. The host queue takes the host fence
@@ -5562,7 +5689,8 @@ fn present_copy_and_readback(
             10.0 * (255.0 * 255.0 / mse).log10()
         };
         eprintln!(
-            "D3D12-PRESENT image width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
+            "D3D12-PRESENT image tid={} width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
+            GetCurrentThreadId(),
             fnv1a(&presented),
             fnv1a(&plane_pixels)
         );
@@ -5714,13 +5842,20 @@ extern "system" fn queue_present_x(
                 && state.height == desc.height
                 && state.format == desc.format
             {
-                // SAFETY: the host device/queue and the title's plane outlive the call.
-                if let Err(error) =
-                    present_copy_and_readback(device, host, state, plane, &desc)
-                {
-                    eprintln!(
-                        "D3D12-PRESENT image copy failed: {error} (named; present continues)"
-                    );
+                if std::env::var_os("RIPTIDE_SKIP_PRESENT_COPY").is_some() {
+                    static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+                    LOGGED.get_or_init(|| {
+                        eprintln!("D3D12-PRESENT copy skipped on the host (diagnostic)");
+                    });
+                } else {
+                    // SAFETY: the host device/queue and the title's plane outlive the call.
+                    if let Err(error) =
+                        present_copy_and_readback(device, host, state, plane, &desc)
+                    {
+                        eprintln!(
+                            "D3D12-PRESENT image copy failed: {error} (named; present continues)"
+                        );
+                    }
                 }
             } else {
                 eprintln!(
@@ -5776,6 +5911,9 @@ extern "system" fn queue_execute_x(
         oracle_after_call(host, "Queue.ExecuteCommandListsX");
     }
     let _ = execute_lists(this, count, lists, "Queue.ExecuteCommandListsX");
+    if wait_submit_enabled() {
+        wait_queue_idle(this);
+    }
 }
 
 extern "system" fn queue_missing_unknown(
@@ -6169,7 +6307,8 @@ fn probe_device_removed(host: *mut c_void, label: &'static str) {
     }
     let first = !DEVICE_REMOVED_FIRST.swap(true, Ordering::Relaxed);
     eprintln!(
-        "DEVICE-REMOVED first={first} label={label} reason={reason:#010x} ({})",
+        "DEVICE-REMOVED first={first} label={label} tid={} reason={reason:#010x} ({})",
+        unsafe { GetCurrentThreadId() },
         device_removed_reason_name(reason)
     );
 }
@@ -7380,7 +7519,8 @@ extern "system" fn list_reset(
     // same (`host.rs:7933-7937`). The title closes the list before this call;
     // closing it again here returns E_FAIL.
     eprintln!(
-        "D3D12-LIST reset state ptr={:#x} calls={calls} reset_calls={} closed={} kind={list_kind} allocator={reset_host:p}",
+        "D3D12-LIST reset state tid={} ptr={:#x} calls={calls} reset_calls={} closed={} kind={list_kind} allocator={reset_host:p}",
+        unsafe { GetCurrentThreadId() },
         this as usize,
         unsafe { (*this).reset_calls },
         unsafe { (*this).closed }
@@ -7463,6 +7603,12 @@ extern "system" fn list_dispatch(
 ) -> u64 {
     list_call(this, "Dispatch");
     DISPATCH_CALLS.fetch_add(1, Ordering::Relaxed);
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST dispatch this={this:p} x={x:#x} y={y:#x} z={z:#x} from={}",
+            describe_caller()
+        );
+    }
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -7473,7 +7619,8 @@ extern "system" fn list_dispatch(
     }
     let Some(native) = list_native(this) else {
         eprintln!(
-            "D3D12-LIST Dispatch without a bound host pipeline (SetPipelineState missing) -> E_NOTIMPL"
+            "D3D12-LIST Dispatch without a bound host pipeline (SetPipelineState missing) from={} -> E_NOTIMPL",
+            describe_caller()
         );
         return E_NOTIMPL as u32 as u64;
     };
@@ -7573,13 +7720,19 @@ fn set_translated_b0(
 extern "system" fn list_pipeline(
     this: *mut ListObject,
     pso: usize,
-    _b: usize,
-    _c: usize,
+    b: usize,
+    c: usize,
     _d: usize,
     _e: usize,
     _f: usize,
 ) -> u64 {
     list_call(this, "SetPipelineState");
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST pipeline this={this:p} pso={pso:#x} b={b:#x} c={c:#x} from={}",
+            describe_caller()
+        );
+    }
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -7591,7 +7744,8 @@ extern "system" fn list_pipeline(
     let Some(pipeline) = crate::hle::native_bind::pipeline(pso as *mut c_void) else {
         clear_native(this);
         eprintln!(
-            "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline (native container not in the pack) -> E_NOTIMPL"
+            "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline (native container not in the pack) from={} -> E_NOTIMPL",
+            describe_caller()
         );
         return E_NOTIMPL as u32 as u64;
     };
@@ -7648,6 +7802,12 @@ extern "system" fn list_heaps(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetDescriptorHeaps");
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST heaps this={this:p} count={count} heaps={heaps:#x} from={}",
+            describe_caller()
+        );
+    }
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -7711,6 +7871,12 @@ extern "system" fn list_compute_root(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetComputeRootSignature");
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST compute-root this={this:p} root={root:#x} from={}",
+            describe_caller()
+        );
+    }
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -7749,6 +7915,12 @@ extern "system" fn list_compute_table(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetComputeRootDescriptorTable");
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST compute-table this={this:p} slot={slot} handle={handle:#x} from={}",
+            describe_caller()
+        );
+    }
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -8330,6 +8502,13 @@ extern "system" fn list_clear_rtv(
     let Some((host_handle, _record)) = view_handle("ClearRenderTargetView", handle) else {
         return E_INVALIDARG as u32 as u64;
     };
+    if std::env::var_os("RIPTIDE_SKIP_CLEARS").is_some() {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!("D3D12-LIST ClearRenderTargetView skipped on the host (diagnostic)");
+        });
+        return S_OK as u32 as u64;
+    }
     {
         let mut states = rtv_states()
             .lock()
@@ -8663,16 +8842,73 @@ fn list_probe_slot(
     f: usize,
 ) -> u64 {
     list_call(this, "ProbeSlot");
+    let a_is_pso = crate::hle::native_bind::pipeline(a as *mut c_void).is_some();
+    let b_is_pso = crate::hle::native_bind::pipeline(b as *mut c_void).is_some();
     eprintln!(
-        "D3D12-LIST probe slot={slot} this={this:p} a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} from={}",
+        "D3D12-LIST probe slot={slot} this={this:p} a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} a_pso={a_is_pso} b_pso={b_is_pso} from={}",
         describe_caller()
     );
-    // Only the arguments: the slots carry pointers in some calls and small
-    // flags in others, so dereferencing here is unsafe (run 196 faulted in the
-    // loader on a non-pointer). The valid bank candidates were logged by their
-    // arguments; resolving the title's PSO wrapper to the host PSO is the next
-    // step, not a blind read.
+    // The argument may be the title's own pipeline wrapper, not the host PSO
+    // the loader returned. Only a commit-checked, readable pointer is read; the
+    // first eight words are matched against the loader's live PSO table (the
+    // one `register_pso` fills). A flag or foreign pointer never reaches a read.
+    const USER_LIMIT: usize = 0x0000_8000_0000_0000;
+    for (name, value) in [("a", a), ("b", b)] {
+        if !(0x1_0000..USER_LIMIT).contains(&value) || !desc_readable(value, 64) {
+            continue;
+        }
+        let mut first = [0usize; 8];
+        for (index, word) in first.iter_mut().enumerate() {
+            // SAFETY: `desc_readable` checked 64 bytes at a user-space address.
+            *word = unsafe { std::ptr::read_unaligned((value as *const usize).add(index)) };
+        }
+        let host_at: Vec<usize> = first
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| crate::hle::native_bind::pipeline(**word as *mut c_void).is_some())
+            .map(|(index, _)| index)
+            .collect();
+        if !host_at.is_empty() {
+            eprintln!(
+                "D3D12-LIST probe pso-field slot={slot} arg={name} ptr={value:#x} first8={first:x?} host_pso_at={host_at:?}"
+            );
+        }
+    }
     E_NOTIMPL as u32 as u64
+}
+
+extern "system" fn list_probe_44(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 44, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_126(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 126, a, b, c, d, e, f)
+}
+extern "system" fn list_probe_142(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_probe_slot(this, 142, a, b, c, d, e, f)
 }
 
 extern "system" fn list_probe_47(
@@ -8742,7 +8978,10 @@ extern "system" fn list_missing_unknown(
 ) -> u64 {
     list_call(this, "Unknown");
     if list_trace_enabled() {
-        eprintln!("D3D12-LIST unknown from {}", describe_caller());
+        eprintln!(
+            "D3D12-LIST unknown this={this:p} a={_a:#x} b={_b:#x} c={_c:#x} d={_d:#x} e={_e:#x} f={_f:#x} from={}",
+            describe_caller()
+        );
     }
     note_missing("List.Unknown");
     E_NOTIMPL as u32 as u64
@@ -8771,10 +9010,13 @@ fn list_vtable() -> &'static ListVTable {
         table[23] = list_blend as *const () as usize;
         table[24] = list_stencil as *const () as usize;
         table[25] = list_pipeline as *const () as usize;
-        // The title's console SetPipelineState wrapper calls slot 44
-        // (`+0x3231e` / `[rax+0x160]`, the looped (list, PSO pointer) call);
-        // the PC slot 25 is not called. Map it to the same host binding.
-        table[44] = list_pipeline as *const () as usize;
+        // The console-only pipeline candidate (`[rax+0x470]`, called with the
+        // title's current pipeline pointer) and the neighbouring unknown slots:
+        // probe the arguments and match any pointer field against the loader's
+        // live host PSO table. No slot is guessed.
+        table[44] = list_probe_44 as *const () as usize;
+        table[126] = list_probe_126 as *const () as usize;
+        table[142] = list_probe_142 as *const () as usize;
         // Console-only slots seen in the title's list wrappers: log their
         // arguments before mapping (the PSO bank/index must not be guessed).
         table[47] = list_probe_47 as *const () as usize;
@@ -10188,6 +10430,19 @@ extern "system" fn resource_add_ref(this: *mut ResourceObject) -> u32 {
     (unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) }) + 1
 }
 
+static RETIRED_HOST_RESOURCES: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
+/// Keep a released host resource alive for the process instead of releasing it.
+/// A diagnostic only: the reference retires host objects until the submission
+/// that may read them finishes (`mandy/.../host.rs:72-77`, "freeing there is a
+/// GPU page fault on the freed texture"). This proves or excludes that cause
+/// before the real retirement fence is built.
+fn retire_host_resource(host: *mut c_void) {
+    let retired = RETIRED_HOST_RESOURCES.get_or_init(|| Mutex::new(Vec::new()));
+    let mut retired = retired.lock().unwrap_or_else(|error| error.into_inner());
+    retired.push(host as usize);
+}
+
 extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
     if this.is_null() {
         return 0;
@@ -10201,7 +10456,11 @@ extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
         let (host, title_address) = unsafe { ((*this).host, (*this).title_address) };
         crate::hle::resource_watch::unwatch(title_address);
         if !host.is_null() {
-            unsafe { host_release(host) };
+            if std::env::var_os("RIPTIDE_RETIRE_RESOURCES").is_some() {
+                retire_host_resource(host);
+            } else {
+                unsafe { host_release(host) };
+            }
         }
         unsafe { drop(Box::from_raw(this)) };
     }

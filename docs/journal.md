@@ -3260,3 +3260,23 @@ deviation stays. The next gate is the console PSO wrapper->host PSO registration
 field), not a blind read. #88 stays open; identity, pack/profile, slot pin,
 allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: pipeline setter is slot 142; the removal is a CPU-side INVALID_CALL
+
+Disassembly fixes the console pipeline slot: `[rax+0x160]` (44) is a per-element state
+setter (`pso=0x0`), while `+0x329a7` loads `[ctx+0x12360]` and calls `[obj+0x470]` (slot
+142). Every observed slot 142 call passes `0xffffffffffffffff` (null/unbind). No
+console-slot argument matches a registered host PSO (0 of 690 probed; all 73
+pipeline-handler calls are slot 44, never slot 25); the slot 47/70 bank entries are title
+wrappers, not host PSOs. There is no wrapper->host PSO mapping to bind yet; the Dispatch
+guard stays and fails by name.
+
+The removal's reason is DXGI_ERROR_INVALID_CALL. The first host call that observes it is
+`Device.CreateShaderResourceView` (host slot 18), but the view is a detector: leaking
+released resources (202) or every host object (203), waiting the queue fence after each
+submit (205), skipping clears (206) and skipping the present copy (207) all leave the
+removal and only move it. The submit and present fences complete, so the invalid call is
+CPU-side; the next instrument brackets resource create, descriptor writes, reset, submit
+and present with before/after GetDeviceRemovedReason, per thread. #88 stays open; identity,
+pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents,
+#344, #447 and the debug-layer gap unchanged.
