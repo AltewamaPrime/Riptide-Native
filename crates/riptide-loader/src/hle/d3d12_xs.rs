@@ -4100,6 +4100,18 @@ fn mirror_bound_table(
                         fnv1a(&bytes),
                         &bytes[..len.min(32)]
                     );
+                    if record.desc.dimension == 3 && OFFSCREEN_TITLE.load(Ordering::Relaxed) == 0 {
+                        OFFSCREEN_TITLE.store(record.title, Ordering::Relaxed);
+                        eprintln!(
+                            "OFFSCREEN-IDENTITY title={:#x} host={:#x} dimension={} width={} height={} format={}",
+                            record.title,
+                            record.host,
+                            record.desc.dimension,
+                            record.desc.width,
+                            record.desc.height,
+                            record.desc.format
+                        );
+                    }
                 }
                 if cell == 2 {
                     let gpu = u64::from(host_words[0]) | (u64::from(host_words[1]) << 32);
@@ -4271,6 +4283,30 @@ fn resource_by_host(host: usize) -> Option<(u64, u64, ResourceDesc)> {
         (resource.host as usize == host).then_some((
             resource.title_address,
             resource.gpu_address,
+            resource.desc,
+        ))
+    })
+}
+
+fn resource_by_gpu(gpu: u64) -> Option<(u64, u64, ResourceDesc)> {
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.iter().find_map(|&pointer| {
+        // SAFETY: the registry holds live resource wrappers.
+        let resource = unsafe { &*(pointer as *const ResourceObject) };
+        let size = if resource.desc.dimension == 1 {
+            resource.desc.width
+        } else {
+            0
+        };
+        (resource.gpu_address != 0
+            && size != 0
+            && gpu >= resource.gpu_address
+            && gpu < resource.gpu_address.saturating_add(size))
+        .then_some((
+            resource.title_address,
+            gpu.saturating_sub(resource.gpu_address),
             resource.desc,
         ))
     })
@@ -8140,6 +8176,12 @@ extern "system" fn queue_present_x(
                 );
             }
         }
+        eprintln!(
+            "OFFSCREEN-PRODUCER frame={frame} title={:#x} rtv_draws={} clears={}",
+            OFFSCREEN_TITLE.load(Ordering::Relaxed),
+            OFFSCREEN_RTV_DRAWS.swap(0, Ordering::Relaxed),
+            OFFSCREEN_CLEARS.swap(0, Ordering::Relaxed)
+        );
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
         let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
@@ -9660,6 +9702,10 @@ static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
 static LAST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
 static IA_VIEWS: Mutex<Vec<(u64, u32, u32, u64)>> = Mutex::new(Vec::new());
+static OFFSCREEN_TITLE: AtomicU64 = AtomicU64::new(0);
+static OFFSCREEN_RTV_DRAWS: AtomicU64 = AtomicU64::new(0);
+static OFFSCREEN_CLEARS: AtomicU64 = AtomicU64::new(0);
+static OFFSCREEN_FIRST_LOGGED: AtomicBool = AtomicBool::new(false);
 type MirrorCache = HashMap<(u64, u64, u64), u64>;
 static MIRROR_CACHE: Mutex<Option<MirrorCache>> = Mutex::new(None);
 
@@ -11042,6 +11088,63 @@ extern "system" fn list_draw(
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
             LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+            let title = resource_by_host(target_resources[0])
+                .map(|(title, _, _)| title)
+                .unwrap_or(0);
+            if title != 0 && title == OFFSCREEN_TITLE.load(Ordering::Relaxed) {
+                OFFSCREEN_RTV_DRAWS.fetch_add(1, Ordering::Relaxed);
+                if !OFFSCREEN_FIRST_LOGGED.swap(true, Ordering::Relaxed) {
+                    let viewport = *LAST_VIEWPORT
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let scissor = *LAST_SCISSOR
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    eprintln!(
+                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={}",
+                        frame_count(),
+                        native.binding.pipeline.host.stage,
+                        native.binding.pipeline.dsv_format,
+                        native.binding.pipeline.rtv_format,
+                        target_resources[0],
+                        LAST_TOPOLOGY.load(Ordering::Relaxed)
+                    );
+                    let roots = unsafe { (*this).root_views };
+                    for (index, &address) in roots.iter().enumerate() {
+                        if address == 0 {
+                            continue;
+                        }
+                        if let Some((title, offset, desc)) = resource_by_gpu(address) {
+                            let at = title.saturating_add(offset);
+                            let len = usize::try_from(desc.width.min(64)).unwrap_or(0);
+                            let readable = title != 0 && desc_readable(at as usize, len);
+                            let mut bytes = vec![0u8; len];
+                            if readable {
+                                // SAFETY: checked above.
+                                unsafe {
+                                    std::ptr::copy_nonoverlapping(
+                                        at as *const u8,
+                                        bytes.as_mut_ptr(),
+                                        len,
+                                    )
+                                };
+                            }
+                            let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+                            eprintln!(
+                                "ROOT-SRV root={index} address={address:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x}",
+                                desc.dimension,
+                                desc.width,
+                                desc.format,
+                                fnv1a(&bytes)
+                            );
+                        } else {
+                            eprintln!(
+                                "ROOT-SRV root={index} address={address:#x} no resource in the registry"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     if std::env::var_os("RIPTIDE_RTV_RESOURCES").is_some() {
@@ -11146,6 +11249,63 @@ extern "system" fn list_draw_indexed(
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
             LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+            let title = resource_by_host(target_resources[0])
+                .map(|(title, _, _)| title)
+                .unwrap_or(0);
+            if title != 0 && title == OFFSCREEN_TITLE.load(Ordering::Relaxed) {
+                OFFSCREEN_RTV_DRAWS.fetch_add(1, Ordering::Relaxed);
+                if !OFFSCREEN_FIRST_LOGGED.swap(true, Ordering::Relaxed) {
+                    let viewport = *LAST_VIEWPORT
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let scissor = *LAST_SCISSOR
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    eprintln!(
+                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={}",
+                        frame_count(),
+                        native.binding.pipeline.host.stage,
+                        native.binding.pipeline.dsv_format,
+                        native.binding.pipeline.rtv_format,
+                        target_resources[0],
+                        LAST_TOPOLOGY.load(Ordering::Relaxed)
+                    );
+                    let roots = unsafe { (*this).root_views };
+                    for (index, &address) in roots.iter().enumerate() {
+                        if address == 0 {
+                            continue;
+                        }
+                        if let Some((title, offset, desc)) = resource_by_gpu(address) {
+                            let at = title.saturating_add(offset);
+                            let len = usize::try_from(desc.width.min(64)).unwrap_or(0);
+                            let readable = title != 0 && desc_readable(at as usize, len);
+                            let mut bytes = vec![0u8; len];
+                            if readable {
+                                // SAFETY: checked above.
+                                unsafe {
+                                    std::ptr::copy_nonoverlapping(
+                                        at as *const u8,
+                                        bytes.as_mut_ptr(),
+                                        len,
+                                    )
+                                };
+                            }
+                            let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+                            eprintln!(
+                                "ROOT-SRV root={index} address={address:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x}",
+                                desc.dimension,
+                                desc.width,
+                                desc.format,
+                                fnv1a(&bytes)
+                            );
+                        } else {
+                            eprintln!(
+                                "ROOT-SRV root={index} address={address:#x} no resource in the registry"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     if std::env::var_os("RIPTIDE_RTV_RESOURCES").is_some() {
@@ -12287,6 +12447,16 @@ extern "system" fn list_clear_rtv(
     }
     // SAFETY: the title passes four floats.
     let color = unsafe { *(color as *const [f32; 4]) };
+    let title = resource_by_host(resource)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    if title != 0 && title == OFFSCREEN_TITLE.load(Ordering::Relaxed) {
+        OFFSCREEN_CLEARS.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "OFFSCREEN-CLEAR frame={} resource={resource:#x} title={title:#x} color={color:?} rects={count}",
+            frame_count()
+        );
+    }
     let count = count as u32;
     let rects_ptr = rects as *const ClearRect;
     if count > 0 && rects_ptr.is_null() {
