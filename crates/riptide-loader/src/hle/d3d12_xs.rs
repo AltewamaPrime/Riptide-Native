@@ -8106,6 +8106,10 @@ struct ListObject {
     target_handles: [u64; 8],
     target_resources: [usize; 8],
     target_count: u32,
+    /// The last shader-visible heap, for the live descriptor-table dump.
+    heap_record: HeapRecord,
+    /// The last root-view address per root parameter.
+    root_views: [u64; 8],
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -8889,6 +8893,115 @@ extern "system" fn list_targets(
     S_OK as u32 as u64
 }
 
+static DRAW_BIND_UI_DUMPED: AtomicU64 = AtomicU64::new(0);
+static DRAW_BIND_WORLD_DUMPED: AtomicU64 = AtomicU64::new(0);
+
+/// The first `dsv=0` (UI) and first `dsv!=0` (world) draw: the translated
+/// shader declarations, the recorded title roots, the `b0` dwords and the
+/// descriptor bytes behind each table. This is the live half of the
+/// zero-output investigation; the title's expected values are the console
+/// stream state and its root bindings.
+fn dump_draw_binding(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    kind: &str,
+) {
+    let pipeline = &native.binding.pipeline;
+    let roots = native.binding.roots();
+    let b0 = native.binding.dwords().unwrap_or_default();
+    let (heap_start, record, root_views) =
+        unsafe { ((*this).heap_start, (*this).heap_record, (*this).root_views) };
+    eprintln!(
+        "DRAW-BIND {kind} stage={:?} rtv={} dsv={} root={:#x} root_views={root_views:x?}",
+        pipeline.host.stage, pipeline.rtv_format, pipeline.dsv_format, pipeline.root
+    );
+    for (name, shader) in [
+        ("VS", pipeline.vs.as_ref()),
+        ("MS", pipeline.ms.as_ref()),
+        ("PS", Some(&pipeline.host)),
+    ] {
+        let Some(shader) = shader else { continue };
+        eprintln!(
+            "DRAW-BIND {kind} shader={name} stage={:?} user_data={:?} dwords={} cbvs={:?} srvs={:?} uavs={:?} indexed={:?} dxil={}",
+            shader.stage,
+            shader.user_data,
+            shader.user_data_dwords(),
+            shader.root_cbvs,
+            shader.root_srvs,
+            shader.root_uavs,
+            shader.root_indexed_views,
+            shader.dxil.len()
+        );
+    }
+    let b0_text: Vec<String> = b0.iter().map(|value| format!("{value:08x}")).collect();
+    eprintln!("DRAW-BIND {kind} b0={b0_text:?}");
+    for (slot, root) in roots.iter().enumerate() {
+        match root {
+            Some(riptide_render::roots::TitleRoot::Table { offset }) => {
+                let stride = u64::from(record.stride);
+                // Read the host heap slot, not only the shadow: the translated
+                // shader indexes the host heap, and a title table may sit past
+                // the placed shadow (the host heap is the larger one).
+                let in_shadow = record.host_start != 0
+                    && stride != 0
+                    && *offset < u64::from(record.host_count) * stride
+                    && offset.is_multiple_of(stride);
+                let words = if in_shadow {
+                    let at = (record.host_start + offset) as usize;
+                    if desc_readable(at, 32) {
+                        let mut words = [0u32; 8];
+                        for (index, word) in words.iter_mut().enumerate() {
+                            // SAFETY: desc_readable checked the 32 bytes.
+                            *word =
+                                unsafe { std::ptr::read_unaligned((at as *const u32).add(index)) };
+                        }
+                        Some(
+                            words
+                                .iter()
+                                .map(|value| format!("{value:08x}"))
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                eprintln!(
+                    "DRAW-BIND {kind} table slot={slot} offset={offset:#x} heap_start={heap_start:#x} host_cpu={:#x} stride={stride} words={words:?}",
+                    record.host_start
+                );
+            }
+            Some(riptide_render::roots::TitleRoot::Constants(values)) => {
+                let text: Vec<String> = values.iter().map(|value| format!("{value:08x}")).collect();
+                eprintln!("DRAW-BIND {kind} constants slot={slot} values={text:?}");
+            }
+            Some(riptide_render::roots::TitleRoot::View { address }) => {
+                eprintln!("DRAW-BIND {kind} view slot={slot} address={address:#x}");
+            }
+            Some(riptide_render::roots::TitleRoot::Other) => {
+                eprintln!("DRAW-BIND {kind} other slot={slot}");
+            }
+            None => {}
+        }
+    }
+}
+
+fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if std::env::var_os("RIPTIDE_DRAW_BIND_DUMP").is_none() {
+        return;
+    }
+    let dsv = native.binding.pipeline.dsv_format;
+    let (counter, kind) = if dsv == 0 {
+        (&DRAW_BIND_UI_DUMPED, "UI")
+    } else {
+        (&DRAW_BIND_WORLD_DUMPED, "WORLD")
+    };
+    if counter.fetch_add(1, Ordering::Relaxed) == 0 {
+        dump_draw_binding(this, native, kind);
+    }
+}
+
 extern "system" fn list_draw(
     this: *mut ListObject,
     vertices: usize,
@@ -8919,6 +9032,7 @@ extern "system" fn list_draw(
         eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    maybe_dump_draw_binding(this, native);
     let (target_count, target_handles, target_resources) = unsafe {
         (
             (*this).target_count,
@@ -9008,6 +9122,7 @@ extern "system" fn list_draw_indexed(
         eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    maybe_dump_draw_binding(this, native);
     let (target_count, target_handles, target_resources) = unsafe {
         (
             (*this).target_count,
@@ -9293,6 +9408,21 @@ extern "system" fn list_pipeline(
 /// The host descriptor heap behind one of our console heap wrappers, and the
 /// host GPU handle the title's table handles are relative to (the heap's
 /// GetGPUDescriptorHandleForHeapStart, which is what the title stores).
+/// The host descriptor heap's GPU start (the handle the title's tables are
+/// relative to), not the CPU start `DescriptorHeapObject::host_start` holds.
+fn host_heap_gpu_start(host: *mut c_void) -> u64 {
+    if host.is_null() {
+        return 0;
+    }
+    let get = unsafe {
+        host_method::<HostHeapHandle>(host, pc::heap::GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START)
+    };
+    let mut handle = 0u64;
+    // SAFETY: a live host descriptor heap and its out pointer.
+    unsafe { get(host, &mut handle) };
+    handle
+}
+
 fn descriptor_heap_parts(pointer: *mut c_void) -> Option<(*mut c_void, u64)> {
     if pointer.is_null() {
         return None;
@@ -9312,7 +9442,8 @@ fn descriptor_heap_parts(pointer: *mut c_void) -> Option<(*mut c_void, u64)> {
         if (*object).vtable != expected || (*object).host.is_null() {
             return None;
         }
-        Some(((*object).host, (*object).host_start))
+        let host = (*object).host;
+        Some((host, host_heap_gpu_start(host)))
     }
 }
 
@@ -9365,6 +9496,10 @@ extern "system" fn list_heaps(
                     }
                     if index == 0 {
                         gpu_start = Some(start);
+                        // SAFETY: checked non-null; the list lives for the call.
+                        unsafe {
+                            (*this).heap_record = heap_record_for_host(heap).unwrap_or_default();
+                        }
                     }
                     host_heaps.push(heap);
                 }
@@ -9620,6 +9755,10 @@ fn set_graphics_root_view(
     let Some(address) = host_buffer_address(label, address as u64) else {
         return E_INVALIDARG as u32 as u64;
     };
+    if slot < 8 {
+        // SAFETY: checked non-null; the list lives for the call.
+        unsafe { (*this).root_views[slot] = address };
+    }
     let b0 = usize::from(pipeline.has_user_data());
     let call = unsafe { host_method::<HostSetGraphicsRootView>(host, host_slot) };
     // SAFETY: a live host list and the translated address.
@@ -10848,6 +10987,8 @@ extern "system" fn create_command_list_x(
         target_handles: [0; 8],
         target_resources: [0; 8],
         target_count: 0,
+        heap_record: HeapRecord::default(),
+        root_views: [0; 8],
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -10957,6 +11098,16 @@ fn unregister_heap(start: u64, host_start: u64) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .retain(|record| record.start != start || record.host_start != host_start);
+}
+
+fn heap_record_for_host(host: *mut c_void) -> Option<HeapRecord> {
+    let registry = heap_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry
+        .iter()
+        .copied()
+        .find(|record| record.host_heap == host as usize)
 }
 
 fn heap_for_handle(handle: u64) -> Option<HeapRecord> {
@@ -14317,6 +14468,8 @@ mod tests {
             target_handles: [0; 8],
             target_resources: [0; 8],
             target_count: 0,
+            heap_record: HeapRecord::default(),
+            root_views: [0; 8],
         }
     }
 
@@ -16750,7 +16903,21 @@ mod allocator_callback_tests {
     /// object.
     #[test]
     fn readable_wrappers_are_still_recognized() {
-        let host = 0x1234usize as *mut c_void;
+        #[repr(C)]
+        struct FakeHeap {
+            vtable: *const usize,
+        }
+        extern "system" fn fake_gpu_start(_this: *mut c_void, out: *mut u64) {
+            // SAFETY: the host passes the out pointer.
+            unsafe { out.write(0x5678_a010_0000) }
+        }
+        let mut table = [0usize; 16];
+        table[pc::heap::GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START] =
+            fake_gpu_start as *const () as usize;
+        let mut fake_heap = FakeHeap {
+            vtable: table.as_ptr(),
+        };
+        let host = std::ptr::from_mut(&mut fake_heap).cast::<c_void>();
         let mut heap = DescriptorHeapObject {
             vtable: heap_vtable().0.as_ptr(),
             bits: 0,
@@ -16763,9 +16930,10 @@ mod allocator_callback_tests {
             host_start: 0x1122,
             stride: 32,
         };
+        // The binding heap start is the host GPU handle, not the CPU start.
         assert_eq!(
             descriptor_heap_parts(std::ptr::from_mut(&mut heap).cast()),
-            Some((host, 0x1122))
+            Some((host, 0x5678_a010_0000))
         );
 
         let mut resource = ResourceObject {

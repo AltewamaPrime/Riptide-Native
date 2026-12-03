@@ -485,6 +485,11 @@ impl BindingState {
         constants[dest as usize..end].copy_from_slice(values);
     }
 
+    /// The title root state recorded so far, for the live bind dump.
+    pub fn roots(&self) -> &[Option<TitleRoot>] {
+        &self.roots
+    }
+
     /// The `b0` dwords for the current bindings: the union of the VS and PS
     /// declarations (the combined root signature has one b0 block).
     pub fn dwords(&self) -> Result<Vec<u32>, RootMapError> {
