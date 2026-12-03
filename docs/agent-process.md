@@ -20,6 +20,8 @@ every slice; the conversation summary is not a substitute for it.
    report, so "we used a skill" is evidenced rather than asserted.
 8. **The coordinating session reloads its own slice's skills too.** After a compaction
    it loads `antislop`, `systematic-debugging`, `verification-before-completion` and
-   `requesting-code-review`, names them, and says which behaviour each changed. A
-   contributor PR that is more than a one-line fix is reviewed by a reviewer subagent
-   given the diff and the issue's conditions, not inline in the driving session.
+   `requesting-code-review`, names them, and says which behaviour each changed. Review
+   stays inline by default. A contributor PR gets a reviewer subagent only when it is
+   large (over about 400 changed lines), touches the PE, loader or security boundary,
+   or its evidence cannot be checked from the PR text. A duplicate pair gets one
+   reviewer, not one per PR.
