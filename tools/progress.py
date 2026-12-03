@@ -54,6 +54,16 @@ def normalize(raw) -> dict:
             raise ValueError(
                 f"{name} state must be one of {', '.join(STATES)}"
             )
+    details = raw.get("detail", {})
+    if not isinstance(details, dict):
+        raise ValueError("progress.detail must be a table")
+    for name, text in details.items():
+        if name not in MILESTONES:
+            raise ValueError(f"progress.detail has unknown milestone {name}")
+        if not isinstance(text, str) or not text.strip() or "\n" in text:
+            raise ValueError(f"{name} detail must be a non-empty one-line string")
+        if len(text) > 64:
+            raise ValueError(f"{name} detail exceeds 64 characters")
     tests = raw.get("tests")
     if not (
         isinstance(tests, int)
@@ -69,6 +79,7 @@ def normalize(raw) -> dict:
         "presents": _counter(raw.get("presents"), "presents"),
         "tests": tests,
         "milestones": {name: milestones[name] for name in MILESTONES},
+        "detail": {name: details[name] for name in MILESTONES if name in details},
     }
 
 
@@ -95,15 +106,20 @@ def render_svg(progress: dict, today: dt.date | None = None) -> str:
     done, partial, not_started = counts(progress)
     percent = round(done * 100 / len(MILESTONES))
     rows = []
+    details = progress.get("detail", {})
     for index, name in enumerate(MILESTONES):
         state = progress["milestones"][name]
-        y = 176 + index * 34
+        y = 160 + index * 38
         rows.append(f'<text x="24" y="{y + 5}" class="label">{name}</text>')
         rows.append(
             f'<rect x="92" y="{y - 13}" width="24" height="24" rx="4" '
             f'class="chip {state}"/>'
         )
         rows.append(f'<text x="128" y="{y + 5}" class="state">{state}</text>')
+        if name in details:
+            text = html.escape(details[name])
+            fit = ' textLength="504" lengthAdjust="spacingAndGlyphs"' if len(details[name]) > 52 else ''
+            rows.append(f'<text x="128" y="{y + 20}" class="detail"{fit}>{text}</text>')
     tests = html.escape(str(progress["tests"]))
     caveat = f"{done} done, {partial} partial, {not_started} not started"
     description = (
@@ -128,6 +144,7 @@ def render_svg(progress: dict, today: dt.date | None = None) -> str:
     .muted-text {{ font-size: 20px; }}
     .label {{ font-size: 22px; font-weight: 600; }}
     .state {{ font-size: 20px; }}
+    .detail {{ font-size: 18px; }}
     .stats {{ font-size: 20px; font-weight: 600; }}
     @media (prefers-color-scheme: dark) {{
       .bg {{ fill: #0d1117; }}
@@ -159,8 +176,15 @@ def render_readme(progress: dict, today: dt.date | None = None) -> str:
         f"**{done}/7 milestones done** — {partial} partial, {not_started} not started. "
         f"PSOs: {progress['psos']}; draws: {progress['draws']}; "
         f"presents: {progress['presents']}; tests: {progress['tests']}. "
-        f"Snapshot: {today.isoformat()}.\n"
-        f"{END}"
+        f"Snapshot: {today.isoformat()}."
+        + (
+            "\nDetails: "
+            + "; ".join(f"{name}: {text}" for name, text in progress['detail'].items())
+            + "."
+            if progress.get("detail")
+            else ""
+        )
+        + f"\n{END}"
     )
 
 

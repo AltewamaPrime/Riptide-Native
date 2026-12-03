@@ -57,6 +57,15 @@ This denominator is intentionally coarse. It is defensible from `docs/PLAN.md` a
 cannot be inflated by activity. If the maintainer wants a finer denominator later, the
 change must be a reviewed edit to the signal table, not a silent weight.
 
+## Descriptive sub-signals
+
+`docs/STATUS.md` may carry an optional `[progress.detail]` table with one short string
+per milestone. These strings are **descriptive only**: they render as muted notes under
+the milestone state and never contribute to `done/7`, the percentage, or the
+`done/partial/not-started` counts. Missing entries render nothing; an unknown milestone,
+a non-string, a newline, or a value over 64 characters is a hard error in
+`tools/progress.py`. The detail line is context for the reader, not a second score.
+
 ## Source of truth
 
 **`docs/STATUS.md` remains the single source of truth.** It already carries the live
