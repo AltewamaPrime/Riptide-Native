@@ -60,7 +60,7 @@ pub enum Error {
 }
 
 /// Upper bound for a single record/array count, before any allocation.
-const MAX_COUNT: u64 = 1 << 20;
+pub(crate) const MAX_COUNT: u64 = 1 << 20;
 
 /// One operand of a decoded record.
 #[derive(Debug, Clone, PartialEq, Eq)]
