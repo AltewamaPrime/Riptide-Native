@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 130** · **Closed issues: 220**
+**Merged PRs: 131** · **Closed issues: 221**
 
 **Merged PRs**
+- [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
 - [#378 docs: add N4/N5 ahead-of-time plan (submit, draw, present)](https://github.com/Nixitov/Riptide-Native/pull/378)
 - [#376 test(render): standalone triangle draw with readback on a real device](https://github.com/Nixitov/Riptide-Native/pull/376)
 - [#375 feat(render): validate PresentX packets with a fake backend](https://github.com/Nixitov/Riptide-Native/pull/375)
@@ -46,10 +47,10 @@ starts from zero at N0.
 - [#357 ci: skip the full suite on the generated dashboard commit](https://github.com/Nixitov/Riptide-Native/pull/357)
 - [#356 docs(plans): source-only PresentX contract note](https://github.com/Nixitov/Riptide-Native/pull/356)
 - [#355 fix(tools): call triage HRESULTs non-zero, not ignored (#345)](https://github.com/Nixitov/Riptide-Native/pull/355)
-- [#353 fix(loader): reject overlapping page-pool registrations (#343)](https://github.com/Nixitov/Riptide-Native/pull/353)
-- _... and 120 more._
+- _... and 121 more._
 
 **Closed issues**
+- [#372 Docs: agent process checklist that survives context compaction (skills unload on summarise)](https://github.com/Nixitov/Riptide-Native/issues/372)
 - [#362 Research: ahead-of-time build plan for submit -> draw -> present (N4/N5)](https://github.com/Nixitov/Riptide-Native/issues/362)
 - [#366 Test: standalone triangle draw with readback, no title (N4)](https://github.com/Nixitov/Riptide-Native/issues/366)
 - [#364 Feat: PresentX packet parse + plane-to-back-buffer mapping (fake backend) (N5)](https://github.com/Nixitov/Riptide-Native/issues/364)
@@ -59,8 +60,7 @@ starts from zero at N0.
 - [#343 riptide-loader: define duplicate/overlapping RegisterPagePool semantics](https://github.com/Nixitov/Riptide-Native/issues/343)
 - [#350 \[claim\] mem replay: bound null-page scatter and avoid duplicate list](https://github.com/Nixitov/Riptide-Native/issues/350)
 - [#342 riptide-mem: avoid duplicate vec!\[0; n\] for null-page scatter traces](https://github.com/Nixitov/Riptide-Native/issues/342)
-- [#250 CI: native windows-latest job for the CPU-only crates](https://github.com/Nixitov/Riptide-Native/issues/250)
-- _... and 210 more._
+- _... and 211 more._
 <!-- dashboard:end -->
 
 ## The pipeline
