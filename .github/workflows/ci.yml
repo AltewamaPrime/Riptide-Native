@@ -76,6 +76,9 @@ jobs:
       - name: Self-test run-wall harness
         run: python3 tools/run-wall.test.py
 
+      - name: Self-test status refresh
+        run: python3 tools/status-refresh.test.py
+
       - name: Self-test visual-regression checker
         run: python3 tools/visual-regressions.test.py
 
