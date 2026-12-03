@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 138** · **Closed issues: 241**
+**Merged PRs: 139** · **Closed issues: 242**
 
 **Merged PRs**
+- [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
 - [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
 - [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
 - [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
 - [#378 docs: add N4/N5 ahead-of-time plan (submit, draw, present)](https://github.com/Nixitov/Riptide-Native/pull/378)
-- [#376 test(render): standalone triangle draw with readback on a real device](https://github.com/Nixitov/Riptide-Native/pull/376)
-- _... and 128 more._
+- _... and 129 more._
 
 **Closed issues**
+- [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
 - [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
 - [#395 Feat: XMem replay transcript vs source-trace order checker (N2)](https://github.com/Nixitov/Riptide-Native/issues/395)
 - [#387 \[claim\] Wire present_stats into the swapchain present path (#367)](https://github.com/Nixitov/Riptide-Native/issues/387)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#371 \[claim\] Standalone triangle draw with readback, no title (#366)](https://github.com/Nixitov/Riptide-Native/issues/371)
 - [#370 \[claim\] PresentX packet parse + plane-to-back-buffer mapping (#364)](https://github.com/Nixitov/Riptide-Native/issues/370)
 - [#369 \[claim\] Real swapchain + present harness with back-buffer readback (#363)](https://github.com/Nixitov/Riptide-Native/issues/369)
-- [#349 Test: synthetic compute PSO dispatch with root UAV readback (N4)](https://github.com/Nixitov/Riptide-Native/issues/349)
-- _... and 231 more._
+- _... and 232 more._
 <!-- dashboard:end -->
 
 ## The pipeline
