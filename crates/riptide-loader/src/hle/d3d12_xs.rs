@@ -3662,17 +3662,15 @@ fn create_view_impl(
         return 0;
     }
     log_view_call(label, handle, host_handle, desc);
-    // A PC view description is wider than the console's six-word record for
-    // several dimensions (a TEXTURE2D SRV is seven words; the seventh is
-    // ResourceMinLODClamp). Read the host width when readable and zero-fill the
-    // rest, so the host never reads past the copied words.
+    // The console SRV record has a padding word at index 3; the PC union starts
+    // there. Read the console width, then map the fields by name.
     let mut source_words = [0u32; MAX_VIEW_WORDS];
     let mut source_len = 0;
     if !desc.is_null() {
         // SAFETY: the first two words are the format and dimension; the caller
         // owns the description for this call.
         let dimension = unsafe { *(desc as *const u32).add(1) };
-        let wanted = console_view_word_count(label, dimension).min(MAX_VIEW_WORDS);
+        let wanted = console_view_width(label, dimension).min(MAX_VIEW_WORDS);
         for count in (1..=wanted).rev() {
             if desc_readable(desc as usize, count * 4) {
                 source_len = count;
@@ -3685,11 +3683,27 @@ fn create_view_impl(
         }
     }
     let title_format = source_words[0];
-    let (host_words, host_count) =
-        widen_view_desc(label, &source_words[..source_len], resource_host_format);
+    let (host_words, host_count) = match widen_view_desc(
+        label,
+        &source_words[..source_len],
+        resource_host_format,
+    ) {
+        Ok(built) => built,
+        Err(reason) => {
+            eprintln!(
+                "D3D12-VIEW {label} rejected: {reason} resource={host_resource:p} format={title_format:#x} handle={handle:#x} -> null descriptor (named deviation)"
+            );
+            write_null_view(label, record, host_handle, handle);
+            VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+            return 0;
+        }
+    };
     let host_desc = if desc.is_null() {
         desc
-    } else if host_words[0] != title_format || host_count != 6 {
+    } else if label == "Device.CreateShaderResourceView"
+        || host_words[0] != title_format
+        || host_count != 6
+    {
         host_words.as_ptr().cast::<c_void>()
     } else {
         desc
@@ -3697,11 +3711,11 @@ fn create_view_impl(
     let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
     log_view_function(create as usize, host_slot, device.host);
     if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
-        let raw = if desc.is_null() || !desc_readable(desc as usize, 32) {
-            [0u32; 8]
+        let raw = if desc.is_null() || !desc_readable(desc as usize, 48) {
+            [0u32; 12]
         } else {
-            // SAFETY: `desc_readable` checked 32 bytes at a user-space address.
-            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 8]>()) }
+            // SAFETY: `desc_readable` checked the 12 words at a user-space address.
+            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 12]>()) }
         };
         eprintln!(
             "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
@@ -3973,8 +3987,8 @@ extern "system" fn create_unordered_access_view(
     if !desc.is_null() {
         // SAFETY: the first two words are the format and dimension.
         let dimension = unsafe { *(desc as *const u32).add(1) };
-        let wanted = console_view_word_count("Device.CreateUnorderedAccessView", dimension)
-            .min(MAX_VIEW_WORDS);
+        let wanted =
+            console_view_width("Device.CreateUnorderedAccessView", dimension).min(MAX_VIEW_WORDS);
         for count in (1..=wanted).rev() {
             if desc_readable(desc as usize, count * 4) {
                 source_len = count;
@@ -3987,11 +4001,26 @@ extern "system" fn create_unordered_access_view(
         }
     }
     let title_format = source_words[0];
-    let (host_words, host_count) = widen_view_desc(
+    let (host_words, host_count) = match widen_view_desc(
         "Device.CreateUnorderedAccessView",
         &source_words[..source_len],
         resource_host_format,
-    );
+    ) {
+        Ok(built) => built,
+        Err(reason) => {
+            eprintln!(
+                "D3D12-VIEW Device.CreateUnorderedAccessView rejected: {reason} resource={host_resource:p} format={title_format:#x} handle={handle:#x} -> null descriptor (named deviation)"
+            );
+            write_null_view(
+                "Device.CreateUnorderedAccessView",
+                record,
+                host_handle,
+                handle,
+            );
+            VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+            return 0;
+        }
+    };
     let host_desc = if desc.is_null() {
         desc
     } else if host_words[0] != title_format || host_count != 6 {
@@ -10155,13 +10184,12 @@ fn host_view_format(view_format: u32, resource_host_format: u32, depth_view: boo
     }
 }
 
-/// Host dword width of a view description, keyed by the console method and its
-/// `ViewDimension` word. A TEXTURE2D SRV is seven dwords on PC (the sixth is
-/// `ResourceMinLODClamp`); the console record carries six, so the old fixed
-/// six-word stack copy dropped that word. Widths come from the D3D12 structs.
+/// PC dword width of a view description. The console SRV record has one extra
+/// padding word at index 3 so its union starts 8-byte aligned; the PC SRV union
+/// starts at index 3. RTV/DSV/UAV have no such pad (union at index 2).
 const MAX_VIEW_WORDS: usize = 12;
 
-fn console_view_word_count(label: &str, dimension: u32) -> usize {
+fn host_view_width(label: &str, dimension: u32) -> usize {
     match label {
         "Device.CreateShaderResourceView" => match dimension {
             1 => 8,  // BUFFER: FirstElement(2), NumElements, Stride, Flags
@@ -10175,7 +10203,7 @@ fn console_view_word_count(label: &str, dimension: u32) -> usize {
             9 => 6,  // TEXTURECUBE
             10 => 8, // TEXTURECUBEARRAY
             11 => 4, // RAYTRACING_ACCELERATION_STRUCTURE
-            _ => 6,
+            _ => 7,
         },
         "Device.CreateRenderTargetView" => match dimension {
             1 => 4, // BUFFER
@@ -10183,51 +10211,80 @@ fn console_view_word_count(label: &str, dimension: u32) -> usize {
             3 => 5, // TEXTURE1DARRAY
             4 => 4, // TEXTURE2D
             5 => 6, // TEXTURE2DARRAY
-            6 => 4, // TEXTURE2DMS
-            7 => 5, // TEXTURE2DMSARRAY
+            6 => 3, // TEXTURE2DMS: UnusedField
+            7 => 4, // TEXTURE2DMSARRAY: UnusedField, ArraySize
             8 => 5, // TEXTURE3D
-            _ => 6,
+            _ => 5,
         },
         "Device.CreateDepthStencilView" => match dimension {
             1 => 3, // TEXTURE1D
             2 => 5, // TEXTURE1DARRAY
             3 => 3, // TEXTURE2D
             4 => 5, // TEXTURE2DARRAY
-            5 => 4, // TEXTURE2DMS
-            6 => 5, // TEXTURE2DMSARRAY
+            5 => 3, // TEXTURE2DMS
+            6 => 4, // TEXTURE2DMSARRAY
             _ => 5,
         },
         "Device.CreateUnorderedAccessView" => match dimension {
-            1 => 10, // BUFFER: FirstElement(2), NumElements, Stride, CounterOffset(2), Flags
-            2 => 4,  // TEXTURE1D
-            3 => 6,  // TEXTURE1DARRAY
-            4 => 5,  // TEXTURE2D
-            5 => 7,  // TEXTURE2DARRAY
-            8 => 6,  // TEXTURE3D
-            _ => 8,
+            1 => 9, // BUFFER: FirstElement(2), NumElements, Stride, CounterOffset(2), Flags
+            2 => 3, // TEXTURE1D
+            3 => 5, // TEXTURE1DARRAY
+            4 => 4, // TEXTURE2D
+            5 => 6, // TEXTURE2DARRAY
+            8 => 5, // TEXTURE3D
+            _ => 6,
         },
         _ => 8,
     }
 }
 
-/// Build the host-width description from the console words. Missing trailing
-/// words stay zero, which is the correct `ResourceMinLODClamp` for a six-word
-/// TEXTURE2D record; a console word that is present is kept as-is. Only the
-/// format word is rewritten to the stand-in.
+/// A console SRV union that contains a 64-bit `FirstElement` is 8-byte aligned,
+/// so the buffer record carries one padding word at index 3; the other SRV
+/// dimensions and every other view description match the PC width.
+fn console_view_width(label: &str, dimension: u32) -> usize {
+    let host = host_view_width(label, dimension);
+    if label == "Device.CreateShaderResourceView" && dimension == 1 {
+        host + 1
+    } else {
+        host
+    }
+}
+
+/// Build the host-width description by field name. A buffer SRV's console union
+/// starts one word later (the pad at word 3), so its fields move down one; the
+/// other dimensions already use the host order. A TYPELESS buffer SRV is valid
+/// only as RAW with stride 0; any other TYPELESS buffer is refused by name.
 fn widen_view_desc(
     label: &str,
     source: &[u32],
     resource_host_format: u32,
-) -> ([u32; MAX_VIEW_WORDS], usize) {
+) -> Result<([u32; MAX_VIEW_WORDS], usize), &'static str> {
     let dimension = source.get(1).copied().unwrap_or(0);
-    let count = console_view_word_count(label, dimension).min(MAX_VIEW_WORDS);
+    let host = host_view_width(label, dimension).min(MAX_VIEW_WORDS);
     let mut words = [0u32; MAX_VIEW_WORDS];
-    let copy = source.len().min(count);
-    words[..copy].copy_from_slice(&source[..copy]);
-    if count > 0 {
+    if label == "Device.CreateShaderResourceView" && dimension == 1 {
+        // Console buffer: Format, Dimension, Mapping, pad, FirstElement(2),
+        // NumElements, StructureByteStride, Flags.
+        words[0] = source.first().copied().unwrap_or(0);
+        words[1] = dimension;
+        words[2] = source.get(2).copied().unwrap_or(0);
+        let union = source.get(4..).unwrap_or(&[]);
+        let copy = union.len().min(5);
+        words[3..3 + copy].copy_from_slice(&union[..copy]);
+        if words[0] == 0x27 && words[7] & 1 == 0 {
+            return Err("TYPELESS buffer SRV without RAW");
+        }
+        if words[0] == 0x27 && words[6] != 0 {
+            return Err("RAW buffer SRV with a nonzero stride");
+        }
+    } else {
+        let copy = source.len().min(host);
+        words[..copy].copy_from_slice(&source[..copy]);
+    }
+    if host > 0 {
         words[0] = host_view_format(words[0], resource_host_format, false);
     }
-    (words, count)
+    Ok((words, host))
 }
 
 /// Uncompressed texture bytes at `bytes_per_texel`, used to record the
@@ -13413,7 +13470,7 @@ mod tests {
             stride: 32,
         };
         register_heap(record);
-        let desc_words = [0x22u32, 8, 0, 0, 0, 0];
+        let desc_words = [0x22u32, 5, 0, 0, 0, 0];
         let desc = desc_words.as_ptr() as *const c_void;
         let handle = start;
         let host_marker = 0u8;
@@ -14610,19 +14667,45 @@ mod allocator_callback_tests {
         REASON.store(0, Ordering::Relaxed);
     }
 
-    /// A six-word console TEXTURE2D SRV becomes a seven-word host description;
-    /// the missing `ResourceMinLODClamp` word is zero, and a console word that
-    /// is present is kept.
+    /// A console TEXTURE2D SRV record uses the host union order; the loader
+    /// still passes the full seven-word host description (the old six-word copy
+    /// dropped `ResourceMinLODClamp`).
     #[test]
     fn a_six_word_texture2d_srv_gets_the_seventh_host_word() {
-        let console = [0x56u32, 4, 0x1688, 0, 0, 1];
-        let (words, count) = widen_view_desc("Device.CreateShaderResourceView", &console, 0x1c);
+        let console = [0x56u32, 4, 0x1688, 0, 0, 1, 0];
+        let (words, count) =
+            widen_view_desc("Device.CreateShaderResourceView", &console, 0x1c).unwrap();
         assert_eq!(count, 7);
         assert_eq!(&words[..count], &[0x1c, 4, 0x1688, 0, 0, 1, 0]);
         let console_with_lod = [0x56u32, 4, 0x1688, 0, 0, 0, 0x3f80_0000];
         let (words, count) =
-            widen_view_desc("Device.CreateShaderResourceView", &console_with_lod, 0x1c);
+            widen_view_desc("Device.CreateShaderResourceView", &console_with_lod, 0x1c).unwrap();
         assert_eq!(count, 7);
         assert_eq!(words[6], 0x3f80_0000);
+    }
+
+    /// A real console buffer SRV record: the console union starts at word 4
+    /// (`Format, Dimension, Mapping, pad`), so `0x01680000` is NumElements (the
+    /// buffer's dword count), not the stride. The host fields are asserted by
+    /// name: FirstElement 0, NumElements `0x01680000`, stride 0, RAW flag 1.
+    #[test]
+    fn a_console_buffer_srv_maps_its_fields_by_name() {
+        let console = [0x27u32, 1, 0x1688, 0, 0, 0, 0x0168_0000, 0, 1];
+        let (words, count) =
+            widen_view_desc("Device.CreateShaderResourceView", &console, 0).unwrap();
+        assert_eq!(count, 8);
+        assert_eq!(&words[..count], &[0x27, 1, 0x1688, 0, 0, 0x0168_0000, 0, 1]);
+        let first_element = u64::from(words[3]) | (u64::from(words[4]) << 32);
+        assert_eq!(first_element, 0);
+        assert_eq!(words[5], 0x0168_0000);
+        assert_eq!(words[6], 0);
+        assert_eq!(words[7], 1);
+        // TYPELESS without RAW is refused, not passed to the host.
+        let mut no_raw = console;
+        no_raw[8] = 0;
+        assert_eq!(
+            widen_view_desc("Device.CreateShaderResourceView", &no_raw, 0),
+            Err("TYPELESS buffer SRV without RAW")
+        );
     }
 }

@@ -3328,3 +3328,21 @@ flag is invalid, so this is the new named wall. PHASE-GUARD 0, slot 25 0; the
 bind is still ahead. #88 stays open; identity, pack/profile, slot pin, allocator
 fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
 debug-layer gap unchanged.
+
+## 2026-12-03 - #88: buffer SRV fields mapped by name
+
+The console SRV description has a padding word at index 3, so the buffer union
+starts at word 4: FirstElement (u64), NumElements, StructureByteStride, Flags.
+`widen_view_desc` maps those fields by name; the earlier index inference took
+NumElements from the padding word and StructureByteStride from NumElements, so
+`0x1680000` looked like a stride when it is the element count. The real-record
+test asserts the host fields and the TYPELESS/RAW rule (229 tests).
+
+Run 216 under the wall harness still flips at `Device.CreateShaderResourceView`,
+but on a valid structured buffer `[0x0,1,0x1688,0,0,0x1c200,4,0]` (UNKNOWN,
+FirstElement 0, NumElements 0x1c200, stride 4) covering the 460,800-byte
+resource. The field-order wall is cleared at the descriptor level; the remaining
+removal at the same call is not the buffer mapping. PHASE-GUARD 0, slot 25 0;
+the bind is still ahead. #88 stays open; identity, pack/profile, slot pin,
+allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
+and the debug-layer gap unchanged.

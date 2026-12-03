@@ -1,0 +1,64 @@
+# Buffer SRV fields mapped by name; the live run still flips at the SRV on a valid structured record
+
+**Run 216, 2026-12-03.** `tools/run-wall.py`, release runner `76A48FA4...`,
+`RIPTIDE_D3D12_REAL=1`, `RIPTIDE_DEVICE_REMOVED_PROBE=1`,
+`RIPTIDE_PHASE_PROBE=1`, `RIPTIDE_LIST_TRACE=1`.
+
+## Console SRV layout
+
+The console SRV description carries one padding word at index 3 because the
+union follows `Shader4ComponentMapping` and the union contains a 64-bit
+`FirstElement`, so the union starts at word 4; the host union starts at word 3.
+The buffer union is, in order:
+
+```text
+FirstElement (u64, words 4-5), NumElements (word 6),
+StructureByteStride (word 7), Flags (word 8)
+```
+
+`widen_view_desc` now maps the buffer by name: header, then the union shifted
+down one word. The earlier index inference read `NumElements` from the padding
+word and `StructureByteStride` from `NumElements`, which is why `0x1680000`
+looked like a stride.
+
+- `a_console_buffer_srv_maps_its_fields_by_name` asserts the real log record
+  `[0x27, 1, 0x1688, 0, 0, 0, 0x01680000, 0, 1]` becomes the host record
+  `[0x27, 1, 0x1688, 0, 0, 0x01680000, 0, 1]` (FirstElement 0, NumElements
+  `0x01680000`, stride 0, RAW flag 1) and that TYPELESS without RAW is refused.
+- `a_six_word_texture2d_srv_gets_the_seventh_host_word` covers the direct
+  texture layout and the seventh host word.
+- 229 tests pass.
+
+## Run 216
+
+The first transition is still `Device.CreateShaderResourceView`, but the record
+is now a **valid structured buffer**:
+
+```text
+D3D12-VIEW desc Device.CreateShaderResourceView resource=0x2239cd022e0
+  resource_format=0x0 title_format=0x0 host_format=0x0
+  words=[00000000, 00000001, 00001688, 00000000, 00000000, 0001c200, 00000004, 00000000]
+  raw  =[00000000, 00000001, 00001688, 00000000, 00000000, 00000000, 0001c200, 00000004, 00000000, 00000000, ...]
+DEVICE-REMOVED-TRANSITION first=true label=Device.CreateShaderResourceView
+  before=0x00000000 after=0x887a0001 (DXGI_ERROR_INVALID_CALL)
+```
+
+Host fields: `Format=UNKNOWN`, `FirstElement=0`, `NumElements=0x1c200`,
+`StructureByteStride=4`, `Flags=0`. The resource is 460,800 bytes and
+`0x1c200 * 4 = 460,800`, so the view covers it; this is a valid structured
+buffer SRV. The descriptor field-order wall is cleared at the descriptor level,
+but the live removal still flips on the same call, so the remaining cause is not
+the buffer field order (nor the texture width).
+
+`PHASE-GUARD` hits = 0; slot-25 pipeline calls = 0. The bind is still ahead.
+
+## Wall state
+
+- The buffer mapping is fixed and unit-tested; the earlier `0x1680000` is
+  NumElements (a size/count), not a stride.
+- The run still stops at the SRV on a valid description; naming the remaining
+  cause needs the device-removal oracle beyond this call (the debug layer/info
+  queue is unavailable in this environment).
+- `#88` stays open. Zero-clear deviation, identity, pack/profile, slot pin,
+  allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
+  `#447` and the debug-layer gap unchanged.

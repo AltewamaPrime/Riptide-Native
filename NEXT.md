@@ -375,11 +375,14 @@ pipeline pointer is null) and **0 hits** at the `0x31d50` phase guard (`RIPTIDE_
 hooks fired 1047 times), so the title never reaches the pipeline-bind phase. The removal bracket is per-call and fake-host tested. The host SRV width is fixed: `widen_view_desc`
 rebuilds the PC width (TEXTURE2D 7, TEXTURE2DARRAY 9, BUFFER 8, BUFFER UAV 10, ...), with the missing
 `ResourceMinLODClamp` word zero; test `a_six_word_texture2d_srv_gets_the_seventh_host_word` holds it (228
-tests). Run 215 (wall harness) moves the first transition to a **buffer SRV**
-`[0x27, 1, 0x1688, 0, 0, 0, 0x01680000, 0]` (R32_TYPELESS, NumElements 0, stride 0x01680000, Flags 0): a
-TYPELESS buffer SRV without the RAW flag is invalid, so that is the new named wall. PHASE-GUARD 0 and
-slot 25 0; the bind is still ahead. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-srv-width-fix-and-buffer-wall.md`. `#344 pitch_texels` is queued;
+tests). The buffer SRV is now mapped by name: its console union starts at word 4 (pad at 3) and the fields are
+FirstElement (u64), NumElements, StructureByteStride, Flags; `0x1680000` is NumElements, not a stride. The
+real-record test asserts the host fields and the TYPELESS/RAW rule (229 tests). Run 216 (wall harness) still
+flips at `Device.CreateShaderResourceView`, but on a **valid structured buffer**
+`[0x0, 1, 0x1688, 0, 0, 0x1c200, 4, 0]` (UNKNOWN, FirstElement 0, NumElements 0x1c200, stride 4) covering the
+460,800-byte resource, so the field-order wall is cleared at the descriptor level and the remaining removal is
+not the buffer mapping. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-buffer-srv-field-mapping.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
