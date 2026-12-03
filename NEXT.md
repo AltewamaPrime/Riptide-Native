@@ -7,7 +7,9 @@ end of every work session.
 
 ## Process (non-negotiable)
 
-Read `PROCESS.md` and this file at the start of every turn.
+Read `PROCESS.md` and this file at the start of every turn. Re-read
+[`docs/agent-process.md`](docs/agent-process.md) after any context summary or
+compaction, and load the skill named there for the current slice.
 
 - **No blocking question dialogs.** Not the `question` tool, not an OpenChamber answer
   page. A decision that needs a human goes in `docs/REQUESTS.md` with the question,
