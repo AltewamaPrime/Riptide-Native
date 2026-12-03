@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn the_console_and_device_ids_are_the_reference_offline_values() {
         type Get = extern "system" fn(*const Object, usize, *mut c_char, *mut usize) -> HRESULT;
-        for (slot, expected) in [(0x18, &CONSOLE_ID[..]), (0x28, &DEVICE_ID[..])] {
+        for (slot, expected) in [(0x18, CONSOLE_ID), (0x28, DEVICE_ID)] {
             let get: Get = method(&XSYSTEM_OBJECT, slot);
             let mut buffer = [0i8; 64];
             let mut used = 0usize;
