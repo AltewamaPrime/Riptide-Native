@@ -222,6 +222,20 @@ fn create_from(
         let len = method::<BlobSize>(blob, 4)(blob);
         (pointer, len)
     };
+    if let Ok(dir) = std::env::var("RIPTIDE_ROOT_BLOB_DUMP") {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::create_dir_all(&dir);
+        let name = format!(
+            "root-{}-p{}-s{}-{len}-{seq}.bin",
+            std::process::id(),
+            parameters.len(),
+            samplers.len()
+        );
+        // SAFETY: the blob owns `len` bytes at `bytes`.
+        let blob = unsafe { std::slice::from_raw_parts(bytes.cast::<u8>(), len) };
+        let _ = std::fs::write(std::path::Path::new(&dir).join(name), blob);
+    }
     let create = method::<CreateRoot>(host_device, 16);
     let mut root = std::ptr::null_mut();
     // SAFETY: the device and blob are live through the call.

@@ -262,6 +262,34 @@ impl Drop for ComPtr {
 /// Test adapter for an empty root signature, compute, and graphics with no input layout.
 struct GpuDevice(ComPtr);
 
+impl GpuDevice {
+    fn create_root_from_blob(&mut self, blob: &[u8]) -> Result<ComPtr, ComError> {
+        type CreateRoot = unsafe extern "system" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            usize,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> HRESULT;
+        // SAFETY: the serialized blob is live through the call and is a valid
+        // D3D12 root signature description.
+        unsafe {
+            let create = self.0.method::<CreateRoot>(16);
+            ComPtr::receive(|out| {
+                create(
+                    self.0.raw(),
+                    0,
+                    blob.as_ptr().cast(),
+                    blob.len(),
+                    &IID_ROOT_SIGNATURE,
+                    out,
+                )
+            })
+        }
+    }
+}
+
 impl PipelineDevice for GpuDevice {
     type RootSignature = ComPtr;
     type Pipeline = ComPtr;
@@ -572,4 +600,95 @@ fn gpu_graphics_pso_from_pack() {
         panic!("expected CreateGraphicsPipelineState to reject the corrupt VS, got {error:?}");
     };
     println!("CreateGraphicsPipelineState rejected the corrupt VS: {error}");
+}
+
+/// #526: create the failing Game Init compute PSO on a fresh device, with a
+/// root signature matching the translated DXIL (one root CBV b0 + heap-direct
+/// indexing). Reads `RIPTIDE_PSO526_DXIL`; prints the HRESULT and the process
+/// commit before/after.
+#[test]
+#[ignore = "requires a real D3D12 GPU"]
+fn gpu_pso_526() {
+    let Some(mut device) = real_device("gpu_pso_526") else {
+        return;
+    };
+    let path = std::env::var("RIPTIDE_PSO526_DXIL").expect("RIPTIDE_PSO526_DXIL");
+    let dxil = std::fs::read(&path).expect("read the translated DXIL");
+    let root_path = std::env::var("RIPTIDE_PSO526_ROOT").expect("RIPTIDE_PSO526_ROOT");
+    let root_blob = std::fs::read(&root_path).expect("read the translated root signature");
+    let digest = {
+        // A cheap identity for the blob so runs can be told apart.
+        let mut hash = 0x811c_9dc5u32;
+        for &byte in &root_blob {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        }
+        hash
+    };
+    println!(
+        "gpu_pso_526: dxil={} bytes root={} bytes root_fnv={digest:#010x}",
+        dxil.len(),
+        root_blob.len()
+    );
+    let root = device
+        .create_root_from_blob(&root_blob)
+        .expect("create the root signature from the captured blob");
+    let before = commit();
+    let desc = ComputePipelineDesc {
+        root_signature: &root,
+        cs: &dxil,
+        node_mask: 1,
+        flags: 0,
+    };
+    match device.create_compute_pipeline(&desc) {
+        Ok(_) => println!(
+            "gpu_pso_526: OK bytes={} commit_before={} commit_after={}",
+            dxil.len(),
+            before,
+            commit()
+        ),
+        Err(error) => println!(
+            "gpu_pso_526: ERR {error} commit_before={} commit_after={}",
+            before,
+            commit()
+        ),
+    }
+}
+
+fn commit() -> u64 {
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let mut counters = Counters {
+        cb: std::mem::size_of::<Counters>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+    };
+    // SAFETY: a live process handle and a counters buffer of the declared size.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok != 0 {
+        counters.pagefile_usage as u64
+    } else {
+        0
+    }
 }

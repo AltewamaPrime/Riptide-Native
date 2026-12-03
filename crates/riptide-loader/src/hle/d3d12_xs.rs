@@ -3312,6 +3312,16 @@ fn stream_pipeline(
     }
 }
 
+/// `RIPTIDE_SHADER_DUMP_HASH` narrows `RIPTIDE_SHADER_DUMP` to one container
+/// hash prefix, so a single failing shader can be captured without writing the
+/// whole PSO cache.
+fn shader_dump_wanted(hash: &str) -> bool {
+    match std::env::var("RIPTIDE_SHADER_DUMP_HASH") {
+        Ok(filter) => hash.starts_with(&filter),
+        Err(_) => true,
+    }
+}
+
 fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
     let hash = blake3::hash(bytes);
     let short = &hash.to_hex()[..16];
@@ -3329,7 +3339,9 @@ fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
                 .collect::<String>()
         })
         .unwrap_or_default();
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") {
+    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
+        && shader_dump_wanted(short)
+    {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(
             std::path::Path::new(&dir).join(format!("{short}.bin")),
@@ -3516,6 +3528,51 @@ struct InputElement {
     step: u32,
 }
 
+#[repr(C)]
+struct ProcessMemoryCounters {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
+}
+
+/// `(committed/private bytes, working set)` for the current process.
+fn process_memory() -> (usize, usize) {
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut counters = ProcessMemoryCounters {
+        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+    };
+    // SAFETY: a live process handle and a counters buffer of the declared size.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok != 0 {
+        (counters.pagefile_usage, counters.working_set_size)
+    } else {
+        (0, 0)
+    }
+}
+
 extern "system" fn create_compute_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -3574,7 +3631,9 @@ extern "system" fn create_compute_pipeline_state_x(
         dump_root_signature(head.root_signature);
     }
     // Optional diagnostic: keep every submitted shader container, keyed by hash.
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") {
+    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
+        && shader_dump_wanted(&hash.to_hex()[..16])
+    {
         let _ = std::fs::create_dir_all(&dir);
         let name = format!("{}.bin", &hash.to_hex()[..16]);
         let _ = std::fs::write(std::path::Path::new(&dir).join(name), cs);
@@ -3632,6 +3691,19 @@ extern "system" fn create_compute_pipeline_state_x(
                     head.flags,
                     &hash.to_hex()[..16]
                 );
+                if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
+                    && shader_dump_wanted(&hash.to_hex()[..16])
+                {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(
+                        std::path::Path::new(&dir).join(format!(
+                            "{}-{}.dxil",
+                            &hash.to_hex()[..16],
+                            host.dxil.len()
+                        )),
+                        &host.dxil,
+                    );
+                }
                 replacement = Some(host.dxil.clone());
                 translated = Some(host);
             }
@@ -3664,6 +3736,19 @@ extern "system" fn create_compute_pipeline_state_x(
     }
     let mut translated_root = std::ptr::null_mut();
     if let Some(host_shader) = &translated {
+        if std::env::var_os("RIPTIDE_ROOT_FOR").is_some() {
+            eprintln!(
+                "ROOT-FOR blake3={} user_data_dwords={} cbvs={:?} srvs={:?} uavs={:?} samplers={} static={} indexed={}",
+                &hash.to_hex()[..16],
+                host_shader.user_data_dwords(),
+                host_shader.root_cbvs,
+                host_shader.root_srvs,
+                host_shader.root_uavs,
+                host_shader.samplers.len(),
+                host_shader.static_samplers.len(),
+                host_shader.root_indexed_views.len()
+            );
+        }
         let Some(root) = crate::hle::native_bind::create_root_signature(host, host_shader) else {
             eprintln!(
                 "NATIVE-ROOT failed root={:#x} cs={:#x} blake3={} -> E_FAIL",
@@ -3735,15 +3820,19 @@ extern "system" fn create_compute_pipeline_state_x(
             S_OK
         }
         Err(error) => {
+            let (committed, working_set) = process_memory();
             eprintln!(
-                "D3D12-PSO compute failed hr={:#010x} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} node_mask={} flags={:#x}",
+                "D3D12-PSO compute failed hr={:#010x} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} node_mask={} flags={:#x} committed={committed} working_set={working_set} resource_bytes={} gpu_local={} placed={}",
                 error.0 as u32,
                 head.root_signature,
                 head.cs,
                 head.cs_len,
                 &hash.to_hex()[..16],
                 head.node_mask,
-                head.flags
+                head.flags,
+                RESOURCE_BYTES.load(Ordering::Relaxed),
+                RESOURCES_GPU_LOCAL.load(Ordering::Relaxed),
+                RESOURCES_PLACED.load(Ordering::Relaxed)
             );
             error.0
         }
