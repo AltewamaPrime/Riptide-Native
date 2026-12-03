@@ -303,11 +303,23 @@ first attempt with `1.0` proved the normalization contract. Evidence:
 constants `b0[0]=9`. The offline `native_pack` bin translates (release profile, key `0ecc2a?`)
 and the runtime loads the entry, decodes it, verifies it, and never translates. Run 106:
 `pso=54`, `failed=0`, `translated=1`, `registered=1`, `removed=0`, `native_refused=41`
-(unique refusals before the next wall), #52 accepted. `+0xf2cc4b` is not reached. The new
-first failure is `MISSING-D3D12 Allocator.AllocationCallback from +0x188501 -> E_NOTIMPL`,
-then an AV at `rip=0x7ff8eff3742f`; that is the next slice, not chased here. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-pack-live.md`. Pack rule: offline failure is a
-build error; live miss is counted and named, never silent. The 219 are not batched.
+(unique refusals before the next wall), #52 accepted. `+0xf2cc4b` is not reached. The
+allocator slot 9 `SetAllocatorCallbackX(callback, context)` is now recorded on the allocator
+(lifetime of the object) and returns S_OK; the callback's **invocation** ABI is not known (the
+pointer lands inside a `.pdata` sort loop) and is not guessed. The AV at
+`D3D12Core+0x23742f` was **not** the callback: it was our `SetDescriptorHeaps` forwarding console
+heap wrappers (D3D12Core string ?Node mask mismatch between descriptor heap and command list?).
+`list_heaps` now unwraps each heap to its host heap and fails by name on a foreign one; the
+binding heap base is the console heap start. Run 108: `pso=54`, `failed=0`, `translated=1`,
+`registered=1`, `removed=0`, `native_refused=213` (+#53 = 214/219 reached), `EXCEPTION first=0`,
+#52 accepted; the run reaches `+0xf2cc4b` and `+0x3dda76b` (not chased). The five unreached are
+the run-102 tail (`17fba369?`, `305809281?`, `6b60e764?`, `7dfd9a07?`, `e4d850a7?`). The next
+named missing is `Queue.CopyPageMappingsBatchX` (slot 31, `+0xf2cc86`); the graphics list
+setters are the next graphics slice. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-allocator-callback-and-heaps.md`. Pack rule:
+offline failure is a build error; live miss is counted and named, never silent. The 219 are not
+batched. A formatting-only translator change changes the pack key; rebuild the pack with the
+loader's source.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

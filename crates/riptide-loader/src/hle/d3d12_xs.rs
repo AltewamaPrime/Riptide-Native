@@ -4300,6 +4300,12 @@ struct AllocatorObject {
     host_kind: u32,
     host: *mut c_void,
     device: *mut DeviceObject,
+    /// Console slot 9 `SetAllocatorCallbackX`: the title's callback and its
+    /// context, kept for the allocator's lifetime. The host allocator
+    /// allocates internally, so the callback is not invoked here; its
+    /// invocation ABI is not part of the measured setter.
+    callback: *mut c_void,
+    context: *mut c_void,
 }
 
 const _: () = assert!(std::mem::offset_of!(AllocatorObject, kind) == 0x10);
@@ -4651,19 +4657,34 @@ extern "system" fn allocator_reset(this: *mut AllocatorObject) -> i32 {
     hr
 }
 
-/// The console's extra allocation-callback method is not a host D3D12 method.
-/// Name it rather than inventing a callback.
+/// Console slot 9: `SetAllocatorCallbackX(callback, context)`. The console
+/// allocator asks the title's callback for command memory; the host allocator
+/// allocates internally, so this records the callback and context on the
+/// allocator object and returns S_OK (the reference proxy's PC path). The
+/// callback's own invocation ABI is not part of the measured setter; if a
+/// future path needs to call it, it must be named there rather than guessed.
 extern "system" fn allocator_allocation_callback(
-    _this: *mut AllocatorObject,
-    _a: usize,
-    _b: usize,
+    this: *mut AllocatorObject,
+    callback: usize,
+    context: usize,
     _c: usize,
     _d: usize,
     _e: usize,
     _f: usize,
 ) -> u64 {
-    note_missing("Allocator.AllocationCallback");
-    E_NOTIMPL as u32 as u64
+    if this.is_null() {
+        note_missing("Allocator.AllocationCallback null allocator");
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the call comes through this object's own vtable.
+    unsafe {
+        (*this).callback = callback as *mut c_void;
+        (*this).context = context as *mut c_void;
+    }
+    eprintln!(
+        "D3D12-ALLOCATOR callback allocator={this:p} callback={callback:#x} context={context:#x} -> S_OK (recorded; host allocator allocates internally)"
+    );
+    S_OK as u32 as u64
 }
 
 extern "system" fn allocator_missing_unknown(
@@ -4767,6 +4788,8 @@ extern "system" fn create_command_allocator(
         host_kind: host_type,
         host,
         device: this,
+        callback: std::ptr::null_mut(),
+        context: std::ptr::null_mut(),
     });
     let pointer = Box::into_raw(allocator);
     allocator_registry()
@@ -5518,7 +5541,6 @@ type HostSetComputeRootDescriptorTable = unsafe extern "system" fn(*mut c_void, 
 type HostSetComputeRoot32BitConstant = unsafe extern "system" fn(*mut c_void, u32, u32, u32);
 type HostSetComputeRoot32BitConstants =
     unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void, u32);
-type HostHeapGpuStart = unsafe extern "system" fn(*mut c_void, *mut u64);
 
 fn list_native(this: *mut ListObject) -> Option<&'static mut crate::hle::native_bind::ListNative> {
     if this.is_null() {
@@ -5611,6 +5633,24 @@ extern "system" fn list_pipeline(
     S_OK as u32 as u64
 }
 
+/// The host descriptor heap behind one of our console heap wrappers, and the
+/// console heap start the title's table handles are relative to.
+fn descriptor_heap_parts(pointer: *mut c_void) -> Option<(*mut c_void, u64)> {
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: the title passes a descriptor heap pointer; its first qword is
+    // readable, and the vtable check below proves it is ours before the rest.
+    let object = pointer as *mut DescriptorHeapObject;
+    let expected = heap_vtable().0.as_ptr();
+    unsafe {
+        if (*object).vtable != expected || (*object).host.is_null() {
+            return None;
+        }
+        Some(((*object).host, (*object).start))
+    }
+}
+
 extern "system" fn list_heaps(
     this: *mut ListObject,
     count: usize,
@@ -5629,29 +5669,41 @@ extern "system" fn list_heaps(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
-    let call =
-        unsafe { host_method::<HostSetDescriptorHeaps>(host, pc::list::SET_DESCRIPTOR_HEAPS) };
-    // SAFETY: the title passes `count` heap pointers.
-    unsafe { call(host, count as u32, heaps as *const *mut c_void) };
     if count > 0 && heaps != 0 {
-        // SAFETY: the title passed at least one heap pointer.
-        let first = unsafe { *(heaps as *const *mut c_void) };
-        if !first.is_null() {
-            let get = unsafe {
-                host_method::<HostHeapGpuStart>(
-                    first,
-                    pc::heap::GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START,
-                )
-            };
-            let mut start = 0u64;
-            // SAFETY: a live host heap and an out pointer.
-            unsafe { get(first, &mut start) };
-            if let Some(native) = list_native(this) {
-                native.binding.set_heap_start(start);
-                eprintln!("NATIVE-BIND heap start={start:#x}");
+        // The host takes its own descriptor heaps, never our console wrappers.
+        let wrappers = unsafe { std::slice::from_raw_parts(heaps as *const *mut c_void, count) };
+        let mut host_heaps: Vec<*mut c_void> = Vec::with_capacity(count);
+        let mut console_start = None;
+        for (index, &wrapper) in wrappers.iter().enumerate() {
+            match descriptor_heap_parts(wrapper) {
+                Some((heap, start)) => {
+                    if index == 0 {
+                        console_start = Some(start);
+                    }
+                    host_heaps.push(heap);
+                }
+                None => {
+                    eprintln!(
+                        "NATIVE-BIND heaps[{index}]={wrapper:p} is not a descriptor heap wrapper -> E_NOTIMPL"
+                    );
+                    return E_NOTIMPL as u32 as u64;
+                }
             }
         }
+        let call =
+            unsafe { host_method::<HostSetDescriptorHeaps>(host, pc::list::SET_DESCRIPTOR_HEAPS) };
+        // SAFETY: the host heaps are live and the array lives through the call.
+        unsafe { call(host, count as u32, host_heaps.as_ptr()) };
+        if let (Some(start), Some(native)) = (console_start, list_native(this)) {
+            native.binding.set_heap_start(start);
+            eprintln!("NATIVE-BIND heap console_start={start:#x} host_heaps={count}");
+        }
+        return S_OK as u32 as u64;
     }
+    // SAFETY: the title passes `count` heap pointers.
+    let call =
+        unsafe { host_method::<HostSetDescriptorHeaps>(host, pc::list::SET_DESCRIPTOR_HEAPS) };
+    unsafe { call(host, count as u32, heaps as *const *mut c_void) };
     S_OK as u32 as u64
 }
 
@@ -9749,6 +9801,8 @@ mod tests {
             host_kind: 0,
             host: std::ptr::null_mut(),
             device: std::ptr::null_mut(),
+            callback: std::ptr::null_mut(),
+            context: std::ptr::null_mut(),
         });
         let allocator = Box::into_raw(allocator);
         allocator_registry()
@@ -10605,5 +10659,47 @@ mod tests {
         );
         assert_eq!(u32::from_le_bytes(mode[8..12].try_into().unwrap()), 0x78);
         assert!(CALLED.load(Ordering::Relaxed) >= 2);
+    }
+}
+
+#[cfg(test)]
+mod allocator_callback_tests {
+    use super::*;
+
+    fn allocator() -> Box<AllocatorObject> {
+        Box::new(AllocatorObject {
+            vtable: std::ptr::null(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            kind: 0,
+            host_kind: 0,
+            host: std::ptr::null_mut(),
+            device: std::ptr::null_mut(),
+            callback: std::ptr::null_mut(),
+            context: std::ptr::null_mut(),
+        })
+    }
+
+    #[test]
+    fn the_allocator_callback_records_callback_and_context() {
+        let mut allocator = allocator();
+        let callback = 0x1000usize;
+        let context = 0x2000usize;
+        let hr = allocator_allocation_callback(
+            &mut *allocator as *mut AllocatorObject,
+            callback,
+            context,
+            0,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(hr as u32, S_OK as u32);
+        assert_eq!(allocator.callback, callback as *mut c_void);
+        assert_eq!(allocator.context, context as *mut c_void);
+        assert_eq!(
+            allocator_allocation_callback(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0) as u32,
+            E_INVALIDARG as u32
+        );
     }
 }

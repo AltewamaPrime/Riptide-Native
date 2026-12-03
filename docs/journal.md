@@ -2683,3 +2683,35 @@ The next first failure is MISSING-D3D12 Allocator.AllocationCallback from
 +0x188501 -> E_NOTIMPL, then an AV at rip=0x7ff8eff3742f; +0xf2cc4b is not
 reached and not chased. The 219 are not batched; #52 stays on the bitcode
 path. Open: colour twin, placed contents, #344.
+
+## 2026-12-03 - #77: allocator callback recorded; the AV was our heap forwarding
+
+Named the wall exactly: console allocator slot 9 is
+SetAllocatorCallbackX(callback, context); the title calls it at
+game_scarlett_master.exe+0x1884fe (logged return +0x188501) with
+callback=image+0x55a5a10, context=0xd041e47c0. The reference (victory-gpu
+list.rs:1637) ignores it; the Leonida ABI note records callback/context and
+returns S_OK without invoking on the PC path. Implemented that: AllocatorObject
+stores callback/context for its lifetime, returns S_OK, logs the recorded
+values, refuses a null allocator, and has a unit test. The callback's own
+invocation ABI is not known (the pointer lands inside .pdata function
+0x55a4fb0..0x55a5ac9, a sort loop), so it is not guessed.
+
+The AV at 0x7ff8eff3742f is D3D12Core.dll+0x23742f (base 0x7ff8efd00000); its
+string is "Node mask mismatch between descriptor heap and command list." The
+title's +0x4e4cac2 calls list slot 32 SetDescriptorHeaps, and our list_heaps
+was forwarding the console heap wrappers to the host. Fixed by unwrapping each
+wrapper through its vtable and host field, failing by name on a foreign heap,
+and using the console heap start for translated table offsets. The callback
+setter alone (run 107b) left the AV and 41 refusals; the heap unwrap (run 108)
+removed it.
+
+Run 108: pso=54 failed=0 translated=1 registered=1 removed=0
+native_refused=213 (+#53 = 214 of 219; the five unreached are the run-102 tail
+17fba369..., 305809281..., 6b60e764..., 7dfd9a07..., e4d850a7...),
+EXCEPTION first=0, #52 accepted. The run reaches +0xf2cc4b and +0x3dda76b, not
+chased. Next named missing: Queue.CopyPageMappingsBatchX (slot 31, +0xf2cc86);
+the graphics list setters are the next graphics slice. The pack had to be
+rebuilt because a formatting-only translator change altered the source hash
+(release key bacbbd27...). The 219 are not batched; +0xf2cc4b stays unchased;
+colour twin, placed contents and #344 stay open.
