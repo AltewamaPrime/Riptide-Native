@@ -175,6 +175,30 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_end_is_exclusive() {
+        // The title's own pool: base 0xe1c800000, 99776 pages, end 0xfa2400000.
+        // The reference never reads its page-pool table (`create_at_address`
+        // accepts any nonzero address), so the range is the page count's own:
+        // [base, base + pages * 64 KiB). The last byte is inside; the end is
+        // the next page and is named, not accepted.
+        let base = 0xe1c8_00000;
+        let pages = 99_776;
+        let handle = register(base, pages).expect("title pool");
+        let pool = get(handle).expect("live pool");
+        assert_eq!(pool.end(), 0xfa24_00000);
+        assert!(
+            containing(pool.end() - 1).is_some(),
+            "the last byte is inside"
+        );
+        assert!(containing(pool.end()).is_none(), "the end is the next page");
+        assert!(
+            containing(pool.end() + 1).is_none(),
+            "past the end is outside"
+        );
+        assert!(unregister(handle));
+    }
+
+    #[test]
     fn an_unregistered_handle_cannot_be_reused() {
         let handle = register(1 << 46, 1).expect("pool");
         assert!(unregister(handle));

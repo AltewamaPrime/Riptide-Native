@@ -2460,3 +2460,23 @@ wall is CreatePlacedResourceX at 0xfa2400000, exactly the registered pool end,
 then the title breakpoint +0x5707b8c. resource_at(0) still does not match
 committed resources; the regression test is added. Placed contents remain
 unfilled until first use; #344 pitch_texels queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the pool end is exclusive; the reference never checks it
+
+The reference never reads PAGE_POOLS: register/unregister only push/clear, and
+create_at_address checks only desc != null and address != 0. So end and end+1 are
+accepted there; that is an absence of validation, not an inclusive range.
+
+The title's pool size is hardcoded: movabs r11,0x185c00000 at +0x24796bc, selected
+by the TLS/version check +0x75140. Its helper +0x1e6c110 computes pages=size>>16,
+keeps pages-1 as the last index (+0x1e6c1f3), and calls RegisterPagePool with
+pages (+0x1e6c2bb). 0xfa2400000 is one page past that last index.
+
+Decision: keep the exclusive guard. the_pool_end_is_exclusive pins end-1 inside
+and end/end+1 outside. Run 93 is unchanged: pso=53 removed=0 refused=0, the
++0x5707b8c breakpoint remains. Next: find whether a second pool starts at end
+(registration pending) or the allocator overruns; a diagnostic run may let end
+through, but the committed guard stays. Colour twin for depth-UAV still
+unimplemented; placed contents unfilled until first use; #344 pitch_texels
+queued. No dump retained, no upload.

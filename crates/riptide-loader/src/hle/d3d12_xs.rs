@@ -3285,13 +3285,14 @@ extern "system" fn register_page_pool(
             // SAFETY: checked non-null; the title passes room for a handle.
             unsafe { *out = handle };
             eprintln!(
-                "D3D12-PAGE-POOL register handle={handle} base={:#x} pages={} bytes={} end={:#x} alignment={:#x} bits={}",
+                "D3D12-PAGE-POOL register handle={handle} base={:#x} pages={} bytes={} end={:#x} alignment={:#x} bits={} from={}",
                 pool.base,
                 pool.pages,
                 pool.bytes,
                 pool.end(),
                 pool.alignment,
-                pool.bits
+                pool.bits,
+                crate::boot::describe(crate::thunks::caller())
             );
             if !this.is_null() {
                 // SAFETY: checked non-null; the device lives for the call.
