@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 136** · **Closed issues: 238**
+**Merged PRs: 136** · **Closed issues: 239**
 
 **Merged PRs**
 - [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 126 more._
 
 **Closed issues**
+- [#387 \[claim\] Wire present_stats into the swapchain present path (#367)](https://github.com/Nixitov/Riptide-Native/issues/387)
 - [#368 Feat: reference capture manifest and comparison rule (N4/N6)](https://github.com/Nixitov/Riptide-Native/issues/368)
 - [#367 Feat: wire present_stats into the swapchain present path (N5)](https://github.com/Nixitov/Riptide-Native/issues/367)
 - [#373 \[claim\] Research: ahead-of-time submit -> draw -> present plan (#362)](https://github.com/Nixitov/Riptide-Native/issues/373)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#349 Test: synthetic compute PSO dispatch with root UAV readback (N4)](https://github.com/Nixitov/Riptide-Native/issues/349)
 - [#348 Docs: source-only PresentX contract note from the reference translator](https://github.com/Nixitov/Riptide-Native/issues/348)
 - [#347 Test: independent Mesa 3D oracle for volume SW_4KB_S mips (N4)](https://github.com/Nixitov/Riptide-Native/issues/347)
-- [#346 Feat: verifier rejects a compute container whose PSV0 disagrees with the module](https://github.com/Nixitov/Riptide-Native/issues/346)
-- _... and 228 more._
+- _... and 229 more._
 <!-- dashboard:end -->
 
 ## The pipeline
