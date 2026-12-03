@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 150** · **Closed issues: 266**
+**Merged PRs: 151** · **Closed issues: 268**
 
 **Merged PRs**
+- [#438 feat(tools): emit the applied scatter transcript from the offline harness](https://github.com/Nixitov/Riptide-Native/pull/438)
 - [#433 feat(tools): check scatter replay map parity](https://github.com/Nixitov/Riptide-Native/pull/433)
 - [#429 feat(verify): offline root-bind coverage audit for compute containers](https://github.com/Nixitov/Riptide-Native/pull/429)
 - [#425 test(render): real ExecuteIndirect indexed draw with GPU-count readback](https://github.com/Nixitov/Riptide-Native/pull/425)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
 - [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
 - [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
-- [#410 fix(tools): make triage surface MISSING-CALL and bare-hex BREAKPOINT (#401/#402)](https://github.com/Nixitov/Riptide-Native/pull/410)
-- _... and 140 more._
+- _... and 141 more._
 
 **Closed issues**
+- [#435 \[claim\] offline harness scatter transcript emitter (#434)](https://github.com/Nixitov/Riptide-Native/issues/435)
+- [#434 Feat: emit the applied scatter transcript from the offline harness (N2)](https://github.com/Nixitov/Riptide-Native/issues/434)
 - [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#423 Feat: offline root-bind coverage audit for compute containers (N3)](https://github.com/Nixitov/Riptide-Native/issues/423)
 - [#422 Test: real ExecuteIndirect dispatch with readback on a real device (N4)](https://github.com/Nixitov/Riptide-Native/issues/422)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#426 \[claim\] native command IR replay crate (#421)](https://github.com/Nixitov/Riptide-Native/issues/426)
 - [#418 \[claim\] evidence-index command precedence (#390)](https://github.com/Nixitov/Riptide-Native/issues/418)
 - [#390 Tooling: evidence index treats a leading text fence as the command, ignoring command:](https://github.com/Nixitov/Riptide-Native/issues/390)
-- [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
-- [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
-- _... and 256 more._
+- _... and 258 more._
 <!-- dashboard:end -->
 
 ## The pipeline
