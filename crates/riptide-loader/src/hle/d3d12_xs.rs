@@ -3583,6 +3583,39 @@ fn view_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
     Some((host_handle, record))
 }
 
+/// Map a title CPU descriptor handle to the host CPU handle for a descriptor
+/// copy that may land past the placed shadow. The translated shader indexes
+/// the host heap, which is the larger range; the shadow bound stays for view
+/// creation. The host heap's cap (`host_count`) still applies.
+fn descriptor_copy_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
+    let Some(record) = heap_for_handle(handle) else {
+        eprintln!("D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)");
+        return None;
+    };
+    let stride = u64::from(record.stride.max(1));
+    let offset = handle.checked_sub(record.start)?;
+    if !offset.is_multiple_of(stride) {
+        eprintln!(
+            "DESC-COPY {label} handle={handle:#x} offset={offset:#x} stride={stride} (unaligned)"
+        );
+        return None;
+    }
+    let index = offset / stride;
+    if index >= u64::from(record.host_count) {
+        eprintln!(
+            "DESC-COPY {label} handle={handle:#x} index={index} host_slots={} (past the host heap)",
+            record.host_count
+        );
+        return None;
+    }
+    let host_handle = if record.start == record.host_start {
+        handle
+    } else {
+        record.host_start + offset
+    };
+    Some((host_handle, record))
+}
+
 /// Title descriptor handles whose console view had no host-compatible
 /// description and were written as a null descriptor (the named depth-53
 /// deviation). `OMSetRenderTargets` must pass a null *pointer* for those, not
@@ -4684,6 +4717,204 @@ extern "system" fn create_unordered_access_view(
         handle,
         host_handle,
     );
+    0
+}
+
+type HostCopyDescriptorsSimple = unsafe extern "system" fn(*mut c_void, u32, u64, u64, u32);
+
+type HostCopyDescriptors = unsafe extern "system" fn(
+    *mut c_void,
+    u32,
+    *const u64,
+    *const u32,
+    u32,
+    *const u64,
+    *const u32,
+    u32,
+);
+
+/// Console device slot 23 = `CopyDescriptors` (the ranged form). The title
+/// copies its shader-visible tables with ranges; each range start maps through
+/// `descriptor_copy_handle`, so a copy into the host heap's tail lands there.
+#[allow(clippy::too_many_arguments)] // the host method's own seven arguments
+extern "system" fn copy_descriptors(
+    this: *mut DeviceObject,
+    dst_ranges: usize,
+    dst_starts: usize,
+    dst_sizes: usize,
+    src_ranges: usize,
+    src_starts: usize,
+    src_sizes: usize,
+    kind: usize,
+) -> u64 {
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Device.CopyDescriptors");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let dst_ranges = dst_ranges as u32;
+    let src_ranges = src_ranges as u32;
+    if dst_ranges == 0 || src_ranges == 0 {
+        return 0;
+    }
+    if dst_starts == 0 || src_starts == 0 {
+        return E_INVALIDARG as u32 as u64;
+    }
+    let read_u64 = |pointer: usize, count: u32, label: &'static str| {
+        let len = count as usize;
+        if !desc_readable(pointer, len * std::mem::size_of::<u64>()) {
+            eprintln!("D3D12-VIEW {label} starts={pointer:#x} count={count} unreadable");
+            return None;
+        }
+        // SAFETY: desc_readable checked the array.
+        Some(unsafe { std::slice::from_raw_parts(pointer as *const u64, len) }.to_vec())
+    };
+    let read_u32 = |pointer: usize, count: u32, label: &'static str| {
+        if pointer == 0 {
+            return Some(vec![u32::MAX; count as usize]);
+        }
+        let len = count as usize;
+        if !desc_readable(pointer, len * std::mem::size_of::<u32>()) {
+            eprintln!("D3D12-VIEW {label} sizes={pointer:#x} count={count} unreadable");
+            return None;
+        }
+        // SAFETY: desc_readable checked the array.
+        Some(unsafe { std::slice::from_raw_parts(pointer as *const u32, len) }.to_vec())
+    };
+    let Some(dst_starts) = read_u64(dst_starts, dst_ranges, "CopyDescriptors dst") else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some(src_starts) = read_u64(src_starts, src_ranges, "CopyDescriptors src") else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some(dst_sizes) = read_u32(dst_sizes, dst_ranges, "CopyDescriptors dst") else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some(src_sizes) = read_u32(src_sizes, src_ranges, "CopyDescriptors src") else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let mut dst_host = Vec::with_capacity(dst_starts.len());
+    for &start in &dst_starts {
+        let Some((host_start, _)) = descriptor_copy_handle("CopyDescriptors dst", start) else {
+            return E_INVALIDARG as u32 as u64;
+        };
+        dst_host.push(host_start);
+    }
+    let mut src_host = Vec::with_capacity(src_starts.len());
+    for &start in &src_starts {
+        let Some((host_start, _)) = descriptor_copy_handle("CopyDescriptors src", start) else {
+            return E_INVALIDARG as u32 as u64;
+        };
+        src_host.push(host_start);
+    }
+    let call = unsafe { host_method::<HostCopyDescriptors>(host, pc::device::COPY_DESCRIPTORS) };
+    // SAFETY: the host device, the mapped start arrays and the sizes arrays.
+    unsafe {
+        call(
+            host,
+            dst_ranges,
+            dst_host.as_ptr(),
+            dst_sizes.as_ptr(),
+            src_ranges,
+            src_host.as_ptr(),
+            src_sizes.as_ptr(),
+            kind as u32,
+        )
+    };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        eprintln!(
+            "D3D12-VIEW CopyDescriptors dst_ranges={dst_ranges} src_ranges={src_ranges} kind={kind} dst={:#x}->{:#x} src={:#x}->{:#x} from={}",
+            dst_starts[0],
+            dst_host[0],
+            src_starts[0],
+            src_host[0],
+            describe_caller()
+        );
+    }
+    0
+}
+
+/// Console device slot 24 = `CopyDescriptorsSimple`. The title copies a table
+/// into its heap; the translated shader indexes the host heap, which can be
+/// larger than the placed shadow, so the copy's mapping allows the host tail
+/// (`descriptor_copy_handle`) while the host heap's own cap still applies.
+extern "system" fn copy_descriptors_simple(
+    this: *mut DeviceObject,
+    count: usize,
+    dst: usize,
+    src: usize,
+    kind: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        note_missing("Device.CopyDescriptorsSimple");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let count = count as u32;
+    if count == 0 {
+        return 0;
+    }
+    let Some((dst_host, dst_record)) =
+        descriptor_copy_handle("CopyDescriptorsSimple dst", dst as u64)
+    else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some((src_host, _src_record)) =
+        descriptor_copy_handle("CopyDescriptorsSimple src", src as u64)
+    else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let call = unsafe {
+        host_method::<HostCopyDescriptorsSimple>(host, pc::device::COPY_DESCRIPTORS_SIMPLE)
+    };
+    // SAFETY: the host device and the mapped CPU handles; the host copies the
+    // `count` descriptors of `kind`.
+    unsafe { call(host, count, dst_host, src_host, kind as u32) };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        eprintln!(
+            "D3D12-VIEW CopyDescriptorsSimple count={count} dst={dst:#x}->{dst_host:#x} src={src:#x}->{src_host:#x} kind={kind} from={}",
+            describe_caller()
+        );
+    }
+    // The title's shadow is the CPU memory it reads; copy it too when both
+    // ranges are committed (the host heap copy is what the shader reads).
+    let stride = u64::from(dst_record.stride.max(1));
+    let bytes = u64::from(count).saturating_mul(stride);
+    if bytes != 0 && desc_readable(src, bytes as usize) && desc_readable(dst, bytes as usize) {
+        // SAFETY: both ranges were checked readable/committed.
+        unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, bytes as usize) };
+    }
+    // A copied RTV must resolve through the target registries too.
+    if kind == 2 {
+        let mut resources = rtv_resources()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut words = rtv_words()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for index in 0..u64::from(count) {
+            let from = src as u64 + index * stride;
+            let to = dst as u64 + index * stride;
+            if let Some(resource) = resources.get(&from).copied() {
+                resources.insert(to, resource);
+            }
+            if let Some(value) = words.get(&from).copied() {
+                words.insert(to, value);
+            }
+        }
+    }
     0
 }
 
@@ -13577,6 +13808,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[19] = create_unordered_access_view as *const () as usize;
         table[20] = create_render_target_view as *const () as usize;
         table[21] = create_depth_stencil_view as *const () as usize;
+        table[23] = copy_descriptors as *const () as usize;
+        table[24] = copy_descriptors_simple as *const () as usize;
         table[25] = get_resource_allocation_info as *const () as usize;
         table[pc::device::GET_RESOURCE_ALLOCATION_INFO_2] =
             get_resource_allocation_info2 as *const () as usize;
@@ -14895,6 +15128,30 @@ mod tests {
         assert!(heap_for_handle(0x1000_0000).is_none());
     }
 
+    /// The title's `CopyDescriptorsSimple` may write its table past the placed
+    /// shadow; the translated shader indexes the host heap, so the copy's
+    /// mapping must allow the host tail (but not past the host heap).
+    #[test]
+    fn a_descriptor_copy_maps_the_host_tail() {
+        let record = HeapRecord {
+            start: 0x1000_0000,
+            host_start: 0x2000_0000,
+            host_count: 8,
+            shadow_count: 4,
+            logical_count: 16,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        register_heap(record);
+        let tail = 0x1000_0000 + 6 * 32;
+        let (host, found) = descriptor_copy_handle("test", tail).expect("host tail copy");
+        assert_eq!(found.host_start, 0x2000_0000);
+        assert_eq!(host, 0x2000_0000 + 6 * 32);
+        assert!(view_handle("test", tail).is_none());
+        assert!(descriptor_copy_handle("test", 0x1000_0000 + 8 * 32).is_none());
+        unregister_heap(0x1000_0000, 0x2000_0000);
+    }
+
     #[test]
     fn a_placed_view_copy_writes_only_the_32_byte_slot() {
         let mut host = [0u8; 64];
@@ -16205,6 +16462,19 @@ mod tests {
         assert!(note.contains("stand_in=None"), "{note}");
         let sampled = ResourceDesc { flags: 0, ..target };
         assert!(target_allocation_note(&sampled, 86).is_none());
+    }
+
+    #[test]
+    fn the_device_copy_slots_are_the_copy_handlers() {
+        let table = device_vtable();
+        assert_eq!(
+            table.0[pc::device::COPY_DESCRIPTORS],
+            copy_descriptors as *const () as usize
+        );
+        assert_eq!(
+            table.0[pc::device::COPY_DESCRIPTORS_SIMPLE],
+            copy_descriptors_simple as *const () as usize
+        );
     }
 
     #[test]
