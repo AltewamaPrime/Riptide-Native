@@ -106,6 +106,11 @@ present image stays the zero clear. The persistent `0x40` access violation
 
 - Slot 57 `CreateGraphicsPipelineStateX` still returns `E_NOTIMPL`; its pairs do
   not match the stream containers, and the draws use slot 86's PSOs.
+- The root-view parameter index is positional: the title's console root
+  parameter `slot` indexes the translated descriptor list after the b0 block.
+  The UI pipeline has one VS root SRV at root 0, so the mapping is exact there;
+  a pipeline with several interleaved VS/PS root views needs the console root
+  signature's real parameter order, which is not decoded yet.
 - The title's own `ResourceBarrier` (slot 26) is still not forwarded; the
   render-target transition is local to `OMSetRenderTargets`.
 - The present texture is not the UI draw's target, so the visible frame and
