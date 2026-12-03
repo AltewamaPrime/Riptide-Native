@@ -230,3 +230,37 @@ fn scatter_budget_failure_keeps_prefix_and_leaves_failing_entry_unchanged() {
     assert_eq!(replay.space().usage(), before);
     assert_eq!(replay.space().query(0x30000), PageState::Reserved);
 }
+
+#[test]
+fn null_page_scatter_unmaps_without_materialising_a_page_list() {
+    let events = "\
+1 0 XMemVirtualAlloc at=0x10000 size=0x30000 kind=0x2000 flags=0
+2 0 XMemAllocatePhysicalPages pages=80
+3 0 XMemMapPhysicalPages address=0x20000 n=1 pages=80
+4 0 XMemMapPhysicalPagesScatter addresses=0x20000,0x30000 n=2 pages=null";
+    let mut replay = Replay::new(MemoryBudget::default_profile());
+    replay.run(events.as_bytes(), Mode::Strict).unwrap();
+    assert_eq!(replay.space().query(0x20000), PageState::Reserved);
+    let report = replay.report();
+    assert_eq!(report.scatter_calls, 1);
+    assert_eq!(report.scatter_zero_entries, 2);
+    assert_eq!(report.scatter_nonzero_entries, 0);
+}
+
+#[test]
+fn scatter_cap_boundary_is_not_a_cap_failure() {
+    let events = "1 0 XMemMapPhysicalPagesScatter addresses=0x20000 n=1048576 pages=null";
+    let mut replay = Replay::new(MemoryBudget::default_profile());
+    let error = replay.run(events.as_bytes(), Mode::Strict).unwrap_err();
+    assert!(!error.to_string().contains("page limit"));
+    assert!(error.to_string().contains("addresses length"));
+}
+
+#[test]
+fn scatter_over_the_page_limit_is_named_before_the_address_list() {
+    let events = "1 0 XMemMapPhysicalPagesScatter addresses=0x20000 n=1048577 pages=null";
+    let mut replay = Replay::new(MemoryBudget::default_profile());
+    let error = replay.run(events.as_bytes(), Mode::Strict).unwrap_err();
+    assert!(error.to_string().contains("scatter n 1048577"));
+    assert!(error.to_string().contains("page limit"));
+}
