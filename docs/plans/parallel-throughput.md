@@ -1,7 +1,8 @@
 # Parallel Throughput Plan
 
-Status: proposal. No code changes and no subagent dispatches beyond read-only
-analysis until the maintainer approves this plan.
+Status: approved 2026-12-03. The read-only batch is running, and the first code
+task (the run harness) is on a branch. Code changes stay on branches until
+reviewed.
 
 ## Goal
 

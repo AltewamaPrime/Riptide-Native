@@ -25,3 +25,8 @@ every slice; the conversation summary is not a substitute for it.
    large (over about 400 changed lines), touches the PE, loader or security boundary,
    or its evidence cannot be checked from the PR text. A duplicate pair gets one
    reviewer, not one per PR.
+9. **Fetch before you read or branch.** The working tree can be behind `origin/master`
+   by docs commits, so `git fetch origin master` at the start of a slice. If the tree
+   is dirty, commit your own work first and rebase after; never rebase over uncommitted
+   changes. Plans and evidence are read from `origin/master` when the checkout is
+   behind, and subagents are given the `origin/master` path or a clone of it.
