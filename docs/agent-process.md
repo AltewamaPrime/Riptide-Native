@@ -38,3 +38,15 @@ every slice; the conversation summary is not a substitute for it.
     read-only for them. Before the first edit, print `git rev-parse --show-toplevel` and
     refuse if it is the native working tree. The coordinator provides the path; no
     subagent branches from a checkout another session is using.
+12. **The native session reloads its wall skills every turn after a compaction.** Load
+    `systematic-debugging` and `verification-before-completion`, and state the skill and
+    one concrete behaviour it changed in the turn report. The live lane is not exempt;
+    the coordinator checks the line.
+13. **Subagent reports carry the skill line and the worktree proof.** Every prompt names
+    the skills; the report ends with `Loaded <skills>; behaviour changed: ...` and the
+    absolute worktree path with `git rev-parse --show-toplevel`. A report without both is
+    rejected and the task is not credited.
+14. **Offline work runs in parallel with the live wall.** The coordinator dispatches the
+    wave in `docs/plans/throughput-v2.md` when the native session starts a run: three
+    focused agents, broad waves only on the maintainer's word, one reviewer per batch,
+    and green PRs merged as they land rather than at the end of the wave.
