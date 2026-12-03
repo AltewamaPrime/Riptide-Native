@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 134** · **Closed issues: 227**
+**Merged PRs: 134** · **Closed issues: 228**
 
 **Merged PRs**
 - [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 124 more._
 
 **Closed issues**
+- [#381 \[claim\] README progress: descriptive sub-signals under partial milestones](https://github.com/Nixitov/Riptide-Native/issues/381)
 - [#360 Feat: measured sub-signals under partial milestones in the README panel](https://github.com/Nixitov/Riptide-Native/issues/360)
 - [#379 \[claim\] docs: agent process checklist for compaction survival (#372)](https://github.com/Nixitov/Riptide-Native/issues/379)
 - [#386 \[claim\] pack-backed PipelineSource for the PSO builder](https://github.com/Nixitov/Riptide-Native/issues/386)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#372 Docs: agent process checklist that survives context compaction (skills unload on summarise)](https://github.com/Nixitov/Riptide-Native/issues/372)
 - [#362 Research: ahead-of-time build plan for submit -> draw -> present (N4/N5)](https://github.com/Nixitov/Riptide-Native/issues/362)
 - [#366 Test: standalone triangle draw with readback, no title (N4)](https://github.com/Nixitov/Riptide-Native/issues/366)
-- [#364 Feat: PresentX packet parse + plane-to-back-buffer mapping (fake backend) (N5)](https://github.com/Nixitov/Riptide-Native/issues/364)
-- _... and 217 more._
+- _... and 218 more._
 <!-- dashboard:end -->
 
 ## The pipeline
