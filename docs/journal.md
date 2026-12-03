@@ -3002,3 +3002,21 @@ decode 0x1c8 into a host graphics PSO, translate one UI shader pair, and
 re-check for `SetPipelineState` plus a draw. Pack unchanged (only #53); #88
 open; the slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
 contents and #344 are unchanged.
+
+## 2026-12-03 - #88: 0x1c8 decoded; the 388-byte register state is the wall
+
+Slot 57's 0x1c8 description is the reference's documented one: the root
+signature in the first word, then six pairs ? 388 bytes of console register
+state, a 188-byte input layout with POSITION/COLOR/TEXCOORD, and 512+208 /
+512+176 shader code+metadata for two stages. The dump is under
+`RIPTIDE_PSO57_DUMP` (first 48 calls, outside the repository).
+
+The 388-byte block is a PM4-style register stream (`08 d8 05 40 ...`), not the
+reference's subobject kinds 8/10/11/12/15, so its blend/raster/depth/topology/RT
+format/sample fields are not decoded. The reference says the descriptions'
+contents are "not known" and only dumps them. No host
+`D3D12_GRAPHICS_PIPELINE_STATE_DESC` was guessed; slot 57 has a named handler
+that returns `E_NOTIMPL`. The root signature in `w[0]` is also a console VA and
+needs the title's record. #88 stays open; no PSO/draw/readback was fabricated.
+Pack unchanged (only #53); the slot pin, allocator fix, flag-1 deviation, #52,
+colour twin, placed contents and #344 are unchanged.

@@ -1954,6 +1954,65 @@ impl PipelineDevice for HostPipelineDevice {
 /// Console slot 62 (`0x1f0`): `CreateComputePipelineStateX`. Decode the PC
 /// compute prefix, ignore the console extension list, and create the host PSO
 /// through the merged builder's `ComputePipelineDesc` contract.
+/// Console device slot 57 (`0x1c8`): `CreateGraphicsPipelineStateX`. The
+/// description is the root signature in the first word, then seven
+/// (address, length) pairs (the reference's `unknown_pipeline` layout). Dump
+/// it under `RIPTIDE_PSO57_DUMP`; refuse the creation until the fields are
+/// decoded, so nothing fabricates a PSO.
+extern "system" fn create_graphics_pipeline_state_x(
+    _this: *mut DeviceObject,
+    desc: *const c_void,
+    _iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if desc.is_null() || out.is_null() {
+        note_missing_hr("Device.CreateGraphicsPipelineStateX", E_INVALIDARG);
+        return E_INVALIDARG;
+    }
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(folder) = std::env::var_os("RIPTIDE_PSO57_DUMP") {
+        dump_pso57(std::path::Path::new(&folder), call, desc);
+    }
+    note_missing_hr("Device.CreateGraphicsPipelineStateX", E_NOTIMPL);
+    E_NOTIMPL
+}
+
+fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
+    if call > 48 || !desc_readable(desc as usize, 128) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(folder);
+    let mut words = [0u8; 128];
+    // SAFETY: `desc_readable` checked the 128-byte prefix.
+    unsafe { std::ptr::copy_nonoverlapping(desc as *const u8, words.as_mut_ptr(), 128) };
+    let w: Vec<u64> = words
+        .chunks(8)
+        .map(|chunk| u64::from_le_bytes(chunk.try_into().expect("8 bytes")))
+        .collect();
+    let _ = std::fs::write(
+        folder.join(format!("{call:02}-words.txt")),
+        format!("{w:016x?}"),
+    );
+    for pair in 0..7 {
+        let at = w[1 + 2 * pair] as usize;
+        let len = w[2 + 2 * pair] as usize;
+        if at > 0x10000 && (1..=1 << 22).contains(&len) && desc_readable(at, len) {
+            // SAFETY: `desc_readable` checked the pair's bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
+            let _ = std::fs::write(folder.join(format!("{call:02}-pair{pair}.bin")), bytes);
+            let _ = std::fs::write(
+                folder.join(format!("{call:02}-pair{pair}.len")),
+                format!("{len}"),
+            );
+        }
+    }
+}
+
 extern "system" fn create_compute_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -10287,6 +10346,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[28] = create_heap as *const () as usize;
         table[36] = create_fence as *const () as usize;
         table[37] = get_device_removed_reason as *const () as usize;
+        // Console slot 57 (0x1c8): CreateGraphicsPipelineStateX (the UI pipeline).
+        table[57] = create_graphics_pipeline_state_x as *const () as usize;
         // Console slot 62 (0x1f0): CreateComputePipelineStateX.
         table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;

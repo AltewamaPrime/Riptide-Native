@@ -367,25 +367,30 @@ cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Ev
 **#88 phase (runs 159-160):** the frame is the **menu**, not a loading clear: it records graphics
 state (`IASetIndexBuffer` 47, `IASetVertexBuffers` 48, `OMSetRenderTargets` 50, root sig/tables,
 viewport/scissor) and calls the UI graphics pipeline at **device slot 57 (`0x1c8`)** 10,241 times.
-The 613 `E_FAIL` preparations are all **compute (`Cs`)**, background work, not the load. Slot 57 is
-unimplemented (`device_missing_unknown` ? `E_NOTIMPL`; the reference also calls it
-`unknown_pipeline` and documents 0x1c8 as root sig + 388-byte register state +
-POSITION/COLOR/TEXCOORD input layout + two shaders). No graphics PSO, no `SetPipelineState`, no
-draw. Next: decode 0x1c8 into a host graphics PSO, translate one UI shader pair, re-check. #88 stays
-open; no draw recording was written. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md`. `#344
+The 613 `E_FAIL` preparations are all **compute (`Cs`)**, background work, not the load. Slot 57's 0x1c8 description is decoded (run 161):
+`w[0]` root signature (console VA), pair0 388-byte console register state, pair1 188-byte input
+layout (`POSITION/COLOR/TEXCOORD`), pair2/3 and pair4/5 the two shaders' code+metadata. The
+**388-byte register state is not decodable**: it is a PM4-style register block (`08 d8 05 40 ?`), not
+the reference's subobject kinds 8/10/11/12/15; the reference says its contents are "not known" and
+only dumps it. Blend/raster/depth/topology/RT formats/sample desc therefore stay unnamed; no PSO was
+created rather than guess defaults. The root signature in `w[0]` is also a console VA and needs the
+title's record. Slot 57 now has a named handler returning `E_NOTIMPL` and a
+`RIPTIDE_PSO57_DUMP` dump. Next: recover the register mapping and root-signature record, translate
+one UI shader pair, re-check. #88 stays open; no draw recording was written. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-pso57-description.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** #88 is behind the console graphics pipeline at device slot 57
-(`0x1c8`), not the list slots. The frame is the menu and records graphics state, but slot 57 returns
-`E_NOTIMPL`, so no graphics PSO/draw reaches the list. Decode 0x1c8 (register state + UI input layout
-+ two shaders) into a host graphics PSO, translate one shader pair, then record the draw. #89
-(`ExecuteIndirect`) follows once a draw is submitted. The submit recorder **#56** is **in** (run 113).
-Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked. Evidence:
-`docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
+**Downstream order (maintainer):** #88 is behind device slot 57 (`0x1c8`). Its description is
+decoded (root sig + 388-byte register state + POSITION/COLOR/TEXCOORD input layout + two shaders),
+but the 388-byte console register block is not decodable with the reference's knowledge; blend/
+raster/depth/topology/RT formats/sample desc stay unnamed. Recover that mapping (or a title path that
+uses the written stream format) and the console root-signature record, then translate one shader
+pair and create one PSO. #89 (`ExecuteIndirect`) follows once a draw is submitted. The submit
+recorder **#56** is **in** (run 113). Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays
+blocked. Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
 
 
