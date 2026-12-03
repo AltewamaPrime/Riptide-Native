@@ -13,6 +13,7 @@ const MEM_REPLACE_PLACEHOLDER: u64 = 0x4000;
 const MEM_DECOMMIT: u64 = 0x4000;
 const MEM_RELEASE: u64 = 0x8000;
 const MEM_PRESERVE_PLACEHOLDER: u64 = 0x2;
+const MAX_SCATTER_PAGES: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -476,13 +477,25 @@ impl Replay {
             Call::Unmap { address, n } => self.space.unmap(address, n)?,
             Call::Scatter { addresses, pages } => {
                 event.scatter_calls = 1;
-                event.scatter_zero_entries = pages.iter().filter(|&&page| page == 0).count();
-                event.scatter_nonzero_entries = pages.len() - event.scatter_zero_entries;
-                for (address, page) in addresses.into_iter().zip(pages) {
-                    if page == 0 {
-                        self.space.unmap(address, 1)?;
-                    } else {
-                        event.scatter_aliases += self.map_one(address, page)?;
+                match pages {
+                    Some(pages) => {
+                        event.scatter_zero_entries =
+                            pages.iter().filter(|&&page| page == 0).count();
+                        event.scatter_nonzero_entries = pages.len() - event.scatter_zero_entries;
+                        for (address, page) in addresses.into_iter().zip(pages) {
+                            if page == 0 {
+                                self.space.unmap(address, 1)?;
+                            } else {
+                                event.scatter_aliases += self.map_one(address, page)?;
+                            }
+                        }
+                    }
+                    None => {
+                        event.scatter_zero_entries = addresses.len();
+                        event.scatter_nonzero_entries = 0;
+                        for address in addresses {
+                            self.space.unmap(address, 1)?;
+                        }
                     }
                 }
             }
@@ -645,7 +658,7 @@ enum Call {
     },
     Scatter {
         addresses: Vec<u64>,
-        pages: Vec<u64>,
+        pages: Option<Vec<u64>>,
     },
     Observe,
     Failed,
@@ -742,15 +755,21 @@ fn parse(text: &str) -> Result<(u64, u64, &str, Call), String> {
         }
         "XMemMapPhysicalPagesScatter" => {
             let n = count(field("n")?)?;
+            if n > MAX_SCATTER_PAGES {
+                return Err(format!(
+                    "scatter n {n} exceeds the {MAX_SCATTER_PAGES}-page limit"
+                ));
+            }
             let addresses = list(field("addresses")?, "addresses", false)?;
             require_len("addresses", addresses.len(), n)?;
             let pages = field("pages")?;
             let pages = if pages == "null" {
-                vec![0; n]
+                None
             } else {
-                list(pages, "pages", true)?
+                let pages = list(pages, "pages", true)?;
+                require_len("pages", pages.len(), n)?;
+                Some(pages)
             };
-            require_len("pages", pages.len(), n)?;
             Call::Scatter { addresses, pages }
         }
         "D3D12ConfigureVirtualMemoryX" => {
