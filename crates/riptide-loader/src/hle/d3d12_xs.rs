@@ -3256,6 +3256,13 @@ fn stream_pipeline(
                 rtv_formats[0].0,
                 blend.render_target[0].blend_enable,
                 blend.render_target[0].render_target_write_mask,
+                blend.render_target[0].src_blend,
+                blend.render_target[0].dest_blend,
+                blend.render_target[0].blend_op,
+                blend.render_target[0].src_blend_alpha,
+                blend.render_target[0].dest_blend_alpha,
+                blend.render_target[0].blend_op_alpha,
+                blend.alpha_to_coverage_enable,
                 depth.depth_enable,
                 topology as u32,
                 rasterizer.fill_mode,
@@ -3699,6 +3706,13 @@ extern "system" fn create_compute_pipeline_state_x(
                     0,
                     false,
                     0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    false,
                     false,
                     0,
                     0,
@@ -4234,7 +4248,7 @@ fn dump_nearest_table_resource(label: &'static str, offset: u64, gpu: u64) {
 /// One host descriptor's source resource, keyed by its 8 descriptor dwords.
 /// A title table cell copied from a view can be mapped back to the resource
 /// the shader samples.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct SrvRecord {
     host: usize,
     title: u64,
@@ -8085,8 +8099,17 @@ fn present_copy_and_readback(
         if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
             let pixels = read(pipeline.offscreen_readback)?;
             let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+            let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
+                let start = index & !3;
+                [
+                    pixels[start],
+                    pixels[start + 1],
+                    pixels[start + 2],
+                    pixels[start + 3],
+                ]
+            });
             eprintln!(
-                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x}",
+                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?}",
                 pixels.len(),
                 fnv1a(&pixels)
             );
@@ -9863,6 +9886,8 @@ static OFFSCREEN_RTV_DRAWS: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_CLEARS: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_FIRST_LOGGED: AtomicBool = AtomicBool::new(false);
 static LAST_DRAW_VERTICES: AtomicU32 = AtomicU32::new(0);
+static LAST_DRAW_FIRST: AtomicU32 = AtomicU32::new(0);
+static UI_DRAW_LOGGED: AtomicU64 = AtomicU64::new(0);
 static ROOT_SRV_UPLOADED: Mutex<Option<HashSet<(usize, u64)>>> = Mutex::new(None);
 static ROOT_SRV_STAGING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 type MirrorCache = HashMap<(u64, u64, u64), u64>;
@@ -10917,11 +10942,18 @@ fn maybe_draw_check(
         FIRST_UI_TARGET_TITLE.store(rtv_title, Ordering::Relaxed);
     }
     eprintln!(
-        "DRAW-STATE kind=UI indexed={indexed} vertices={vertices} instances={instances} first={first} pso_rtv={} pso_dsv={} blend={} write_mask={} depth={} primitive={} fill={} cull={} front_ccw={} depth_clip={} root={:#x} title_root={title_root:p} targets={target_count} handle={handle:#x} resource={resource:#x} rtv_title={rtv_title:#x} rtv_gpu={rtv_gpu:#x} view_format={view_format} viewport={viewport:?} scissor={scissor:?} topology={topology} input_layout={:?} first_mismatch={mismatch}",
+        "DRAW-STATE kind=UI indexed={indexed} vertices={vertices} instances={instances} first={first} pso_rtv={} pso_dsv={} blend={} write_mask={} src={} dest={} op={} src_a={} dest_a={} op_a={} a2c={} depth={} primitive={} fill={} cull={} front_ccw={} depth_clip={} root={:#x} title_root={title_root:p} targets={target_count} handle={handle:#x} resource={resource:#x} rtv_title={rtv_title:#x} rtv_gpu={rtv_gpu:#x} view_format={view_format} viewport={viewport:?} scissor={scissor:?} topology={topology} input_layout={:?} first_mismatch={mismatch}",
         pipeline.rtv_format,
         pipeline.dsv_format,
         pipeline.blend_enable,
         pipeline.write_mask,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.blend_op,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.blend_op_alpha,
+        pipeline.alpha_to_coverage,
         pipeline.depth_enable,
         pipeline.primitive,
         pipeline.fill_mode,
@@ -10931,6 +10963,33 @@ fn maybe_draw_check(
         pipeline.root,
         pipeline.input_layout
     );
+    eprintln!(
+        "DRAW-STATE PS samplers={:?} static_samplers={:?}",
+        pipeline.host.samplers, pipeline.host.static_samplers
+    );
+    if let Some(riptide_render::roots::TitleRoot::Table { offset }) = native
+        .binding
+        .roots()
+        .first()
+        .and_then(|root| root.as_ref())
+    {
+        // SAFETY: the caller checked the list is non-null and live.
+        let record = unsafe { (*this).heap_record };
+        let at = record.host_start.saturating_add(*offset).saturating_add(32);
+        if desc_readable(at as usize, 32) {
+            // SAFETY: checked above.
+            let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+            let mapped = srv_descriptors()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(&words)
+                .copied();
+            eprintln!(
+                "UI-SRV table={:#x} cell=1 host={at:#x} words={words:08x?} mapped={mapped:?}",
+                record.host_start.saturating_add(*offset)
+            );
+        }
+    }
     if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP") {
         let container: String = pipeline
             .first_container
@@ -11225,6 +11284,7 @@ extern "system" fn list_draw(
         return E_NOTIMPL as u32 as u64;
     }
     LAST_DRAW_VERTICES.store(vertices as u32, Ordering::Relaxed);
+    LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_draw_check(
         this,
@@ -11243,6 +11303,15 @@ extern "system" fn list_draw(
     };
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        if n < 4 {
+            eprintln!(
+                "UI-DRAW #{n} vertices={} first={} target={:#x}",
+                LAST_DRAW_VERTICES.load(Ordering::Relaxed),
+                LAST_DRAW_FIRST.load(Ordering::Relaxed),
+                target_resources[0]
+            );
+        }
     }
     if target_count > 0 {
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
@@ -11416,6 +11485,7 @@ extern "system" fn list_draw_indexed(
         return E_NOTIMPL as u32 as u64;
     }
     LAST_DRAW_VERTICES.store(indices as u32, Ordering::Relaxed);
+    LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_draw_check(
         this,
@@ -11434,6 +11504,15 @@ extern "system" fn list_draw_indexed(
     };
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        if n < 4 {
+            eprintln!(
+                "UI-DRAW #{n} vertices={} first={} target={:#x}",
+                LAST_DRAW_VERTICES.load(Ordering::Relaxed),
+                LAST_DRAW_FIRST.load(Ordering::Relaxed),
+                target_resources[0]
+            );
+        }
     }
     if target_count > 0 {
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
