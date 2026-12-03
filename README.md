@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 179** · **Closed issues: 301**
+**Merged PRs: 180** · **Closed issues: 303**
 
 **Merged PRs**
+- [#519 fix(tools): protect capture inputs from manifest output](https://github.com/Nixitov/Riptide-Native/pull/519)
 - [#516 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/pull/516)
 - [#514 fix(xmem): reclaim physical pages on free rejection and section failure](https://github.com/Nixitov/Riptide-Native/pull/514)
 - [#513 ci: run the strict evidence contract over docs/evidence (#464)](https://github.com/Nixitov/Riptide-Native/pull/513)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#504 feat(tools): report derived FPS per measurement run](https://github.com/Nixitov/Riptide-Native/pull/504)
 - [#503 fix(tools): validate measured shader-directory counts](https://github.com/Nixitov/Riptide-Native/pull/503)
 - [#496 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/pull/496)
-- [#498 tools: add status-check.py to compare STATUS counters with the wall report (Refs #451)](https://github.com/Nixitov/Riptide-Native/pull/498)
-- _... and 169 more._
+- _... and 170 more._
 
 **Closed issues**
+- [#518 fix(tools): prevent capture-reference output from replacing its inputs](https://github.com/Nixitov/Riptide-Native/issues/518)
+- [#452 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/issues/452)
 - [#465 fix(loader): release the physical budget when CreateFileMappingW fails](https://github.com/Nixitov/Riptide-Native/issues/465)
 - [#461 bug(loader): free physical pages removes backing before validation](https://github.com/Nixitov/Riptide-Native/issues/461)
 - [#464 ci: run the evidence contract over docs/evidence](https://github.com/Nixitov/Riptide-Native/issues/464)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#467 bug(render): compare mask comment contradicts the alpha write](https://github.com/Nixitov/Riptide-Native/issues/467)
 - [#506 fix(tools): reject incomplete one-page XMem parity records](https://github.com/Nixitov/Riptide-Native/issues/506)
 - [#501 feat(tools): report derived FPS separately for each measurement run](https://github.com/Nixitov/Riptide-Native/issues/501)
-- [#502 fix(tools): validate measured shader-directory counts in memory reports](https://github.com/Nixitov/Riptide-Native/issues/502)
-- [#489 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/issues/489)
-- _... and 291 more._
+- _... and 293 more._
 <!-- dashboard:end -->
 
 ## The pipeline
