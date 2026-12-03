@@ -18,3 +18,8 @@ every slice; the conversation summary is not a substitute for it.
    command and output in the commit/PR or `docs/evidence/`.
 7. **State which skill was loaded and one concrete behaviour it changed** in the turn
    report, so "we used a skill" is evidenced rather than asserted.
+8. **The coordinating session reloads its own slice's skills too.** After a compaction
+   it loads `antislop`, `systematic-debugging`, `verification-before-completion` and
+   `requesting-code-review`, names them, and says which behaviour each changed. A
+   contributor PR that is more than a one-line fix is reviewed by a reviewer subagent
+   given the diff and the issue's conditions, not inline in the driving session.
