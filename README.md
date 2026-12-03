@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 154** · **Closed issues: 271**
+**Merged PRs: 155** · **Closed issues: 272**
 
 **Merged PRs**
+- [#445 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/pull/445)
 - [#444 ci: run Python self-test suites](https://github.com/Nixitov/Riptide-Native/pull/444)
 - [#440 feat(tools): classify resource-watch evidence states](https://github.com/Nixitov/Riptide-Native/pull/440)
 - [#439 fix(tools): verify PSNR report ids against the capture pair](https://github.com/Nixitov/Riptide-Native/pull/439)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#425 test(render): real ExecuteIndirect indexed draw with GPU-count readback](https://github.com/Nixitov/Riptide-Native/pull/425)
 - [#428 feat(cmd): add native command IR replay seed](https://github.com/Nixitov/Riptide-Native/pull/428)
 - [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
-- [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
-- _... and 144 more._
+- _... and 145 more._
 
 **Closed issues**
+- [#442 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/issues/442)
 - [#443 ci: run capture-reference and xmem-replay-parity self-tests](https://github.com/Nixitov/Riptide-Native/issues/443)
 - [#436 feat(tools): classify resource-watch evidence states (triage for #2)](https://github.com/Nixitov/Riptide-Native/issues/436)
 - [#437 fix(tools): verify PSNR report ids against the capture pair in capture-reference](https://github.com/Nixitov/Riptide-Native/issues/437)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#423 Feat: offline root-bind coverage audit for compute containers (N3)](https://github.com/Nixitov/Riptide-Native/issues/423)
 - [#422 Test: real ExecuteIndirect dispatch with readback on a real device (N4)](https://github.com/Nixitov/Riptide-Native/issues/422)
 - [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
-- [#427 \[claim\] offline root-bind coverage audit (#423)](https://github.com/Nixitov/Riptide-Native/issues/427)
-- _... and 261 more._
+- _... and 262 more._
 <!-- dashboard:end -->
 
 ## The pipeline
