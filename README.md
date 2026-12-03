@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 144** · **Closed issues: 252**
+**Merged PRs: 145** · **Closed issues: 257**
 
 **Merged PRs**
+- [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
 - [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
 - [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
 - [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
 - [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
 - [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
-- [#391 feat(render): record stats for accepted swapchain presents](https://github.com/Nixitov/Riptide-Native/pull/391)
-- _... and 134 more._
+- _... and 135 more._
 
 **Closed issues**
+- [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
+- [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
+- [#413 \[claim\] capture-reference finite thresholds (#404)](https://github.com/Nixitov/Riptide-Native/issues/413)
+- [#411 \[claim\] pack-build canonical output conflicts (#403)](https://github.com/Nixitov/Riptide-Native/issues/411)
+- [#409 \[claim\] triage MISSING-CALL and BREAKPOINT coverage (#401/#402)](https://github.com/Nixitov/Riptide-Native/issues/409)
 - [#405 bug(pack): lookup example panics on a non-ASCII 64-byte key](https://github.com/Nixitov/Riptide-Native/issues/405)
 - [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
 - [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
 - [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
 - [#401 bug(tools): triage ignores MISSING-CALL and reports clean-stop](https://github.com/Nixitov/Riptide-Native/issues/401)
-- [#400 bug(pe): export RVAs outside SizeOfImage are accepted as valid](https://github.com/Nixitov/Riptide-Native/issues/400)
-- [#399 bug(pe): .pdata reads the wrong file bytes when SizeOfHeaders covers a section RVA](https://github.com/Nixitov/Riptide-Native/issues/399)
-- [#407 \[claim\] PE malformed metadata: FirstThunk, pdata precedence, export bounds (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/issues/407)
-- [#398 bug(pe): FirstThunk=0 becomes an IAT slot at RVA 0 and the loader writes the DOS header](https://github.com/Nixitov/Riptide-Native/issues/398)
-- [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
-- _... and 242 more._
+- _... and 247 more._
 <!-- dashboard:end -->
 
 ## The pipeline
