@@ -364,18 +364,15 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-170):** the menu records graphics state and calls device slot 57 (`0x1c8`)
-and the written stream at slot 86 (`0x2b0`); slot 86 carries the host-shaped state (blend/raster/
-depth/topology/RT/sample) and the shaders. The UI VS/PS translate through the #53 AOT front end with
-PSV0. The key mismatch was the profile: `translation_fingerprint` includes `debug_assertions`; the
-pack was debug and the loader release. The pack is now built with `cargo run --release` (same
-profile/revision) and the side-by-side log shows identical keys (`33bfc6ec?`/`bc7911f9?`, fp/flags
-equal). The graphics root signature also needed `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT` (`0x1`); with
-flags `0x0c01`, `CreateGraphicsPipelineState` succeeds: run 170 created **102 graphics PSOs**
-(`rtv=87`, `topology=Triangle`, `vs=3532 ps=3829`), 0 failures, `presents=2`, `removed=0`. The draw
-is not submitted yet: `SetPipelineState=0`, `Draw=0`; only the clear/present lists are submitted
-(calls 728/732). #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-created.md`. `#344
+**#88 phase (runs 159-171):** the graphics adapter is proven ? the release pack matches the runtime
+profile, the root signature has `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, and the title creates 102
+graphics PSOs (RT-87, Triangle), 0 failures. **The title records no draw list:** with the list trace
+on, none of the 625 created/closed lists contains `SetPipelineState` or a `Draw*`
+(`draw-capable=0`, `setpipeline=0`, `draws=0`); the submitted lists are the clear/present ones. The
+run ends while the title is still creating compute pipelines (hundreds of `Cs` misses, then the
+breakpad dump). The gate is before list recording: the slot-57 preload PSO (still `E_NOTIMPL`) or
+the initialization the failing compute shaders hold up ? not the queue submission. #88 stays open.
+Evidence: `docs/evidence/2026-12-03/2026-12-03-native-draw-not-recorded.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

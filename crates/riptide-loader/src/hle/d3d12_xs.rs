@@ -7254,6 +7254,25 @@ extern "system" fn list_close(this: *mut ListObject) -> i32 {
         "D3D12-LIST close ptr={this:p} kind={kind} ({}) hr={hr:#x}",
         queue_kind_name(kind)
     );
+    if list_trace_enabled() {
+        let trace = list_trace()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&(this as usize))
+            .cloned()
+            .unwrap_or_default();
+        if trace.iter().any(|name| {
+            *name == "SetPipelineState"
+                || *name == "DrawInstanced"
+                || *name == "DrawIndexedInstanced"
+        }) {
+            // SAFETY: checked non-null.
+            let calls = unsafe { (*this).calls.load(Ordering::Relaxed) };
+            eprintln!(
+                "D3D12-LIST draw-capable ptr={this:p} kind={kind} calls={calls} trace={trace:?}"
+            );
+        }
+    }
     log_stream_totals("after close");
     hr
 }

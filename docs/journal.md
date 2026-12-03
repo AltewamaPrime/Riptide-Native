@@ -3092,3 +3092,18 @@ The draw is not submitted: SetPipelineState=0, Draw=0; only the clear/present
 lists are submitted. The next gate is the draw submission (or the slot-57
 preload PSO). #88 stays open. Pack rule, slot pin, allocator fix, flag-1
 deviation, #52, colour twin, placed contents and #344 unchanged.
+
+## 2026-12-03 - #88: the title records no draw list
+
+With the list trace on, none of the 625 created/closed lists contains
+SetPipelineState or a Draw* (draw-capable=0, setpipeline=0, draws=0); the
+submitted lists are the clear/present ones. The draw is not a list that is
+merely not submitted: it is not recorded at all.
+
+The run ends while the title is still creating compute pipelines (hundreds of
+Cs misses, then the breakpad dump). The gate is before list recording: the
+slot-57 preload PSO (still E_NOTIMPL) or the initialization the failing compute
+shaders hold up, not the queue. The 102 graphics PSOs from run 170 are real but
+unused in these frames. No draw or readback was fabricated; #88 stays open.
+Pack rule, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
+contents and #344 unchanged.
