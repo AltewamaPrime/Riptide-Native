@@ -34,3 +34,7 @@ every slice; the conversation summary is not a substitute for it.
     GitHub's compare prompt and is invisible on the board. Open the draft with its live
     checklist, mark it ready only after the checklist passes, and delete the branch
     after merge or cherry-pick.
+11. **Subagents get an absolute worktree path and verify it.** The shared checkout is
+    read-only for them. Before the first edit, print `git rev-parse --show-toplevel` and
+    refuse if it is the native working tree. The coordinator provides the path; no
+    subagent branches from a checkout another session is using.
