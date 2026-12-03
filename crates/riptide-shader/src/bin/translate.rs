@@ -30,11 +30,11 @@ fn main() {
                 std::process::exit(2);
             }
             println!(
-                "TRANSLATE ok stage={:?} dxil={} user_data_dwords={} user_data={} cbvs={:?} srvs={:?} uavs={:?} samplers={} static_samplers={} indexed_views={}",
+                "TRANSLATE ok stage={:?} dxil={} user_data_dwords={} user_data={:?} cbvs={:?} srvs={:?} uavs={:?} samplers={} static_samplers={} indexed_views={}",
                 host.stage,
                 host.dxil.len(),
                 host.user_data_dwords(),
-                host.user_data.len(),
+                host.user_data,
                 host.root_cbvs,
                 host.root_srvs,
                 host.root_uavs,

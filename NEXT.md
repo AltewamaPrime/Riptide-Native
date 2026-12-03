@@ -289,11 +289,19 @@ vertical slice is green:** #53 decodes to IR, emits a 2680 B `cs 6.6` DXIL conta
 translated root signature (`pso=0x...`, `user_data_dwords=8`, one static sampler, no root
 descriptors). Evidence: `docs/evidence/2026-12-03/2026-12-03-native-shader-vertical-slice.md`.
 The D3D12 enum order and heap flags found there are `32BIT_CONSTANTS=1, CBV=2, SRV=3, UAV=4`,
-flags `0x400|0x800`; the layout test pins them. **Next slice:** remap the title's root signature,
-root constants and descriptors into the translated signature (`HostShader.user_data` and root
-slots), then wire `prepare`/the pack. Until that remap lands, translated PSOs are created but not
-dispatched. Pack rule: offline build error on an untranslated native container; live, counted and
-refused by name, never a silent skip. The 219 are not batched.
+flags `0x400|0x800`; the layout test pins them. **The bind remap and dispatch are green:**
+`crates/riptide-render/src/roots.rs` maps title slots to `b0` dwords using only
+`HostShader.user_data` and fails by name otherwise; #53 (`UserData { index: 4, slot: 0,
+Table, dword: 0 }`) dispatches on the RTX 5070 with the translated root signature and writes
+a known 8x8 UAV (source/expected/readback `1..64`, no device removal). The sample's `unorm`
+bit is clear, so the title's CBV holds the inverse dimensions (`1/8`), not a copy scale; the
+first attempt with `1.0` proved the normalization contract. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-shader-bind-and-dispatch.md`.
+**Next slice:** wire the loader's `SetComputeRootSignature` / `SetComputeRootDescriptorTable` /
+`SetComputeRoot32BitConstant(s)` through `map_user_data`, then `prepare` and the pack. The
+loader setters are still `E_NOTIMPL` and native containers still refuse by name live; #52
+stays on the bitcode path. Pack rule: offline build error on an untranslated native container;
+live, counted and refused by name, never a silent skip. The 219 are not batched.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

@@ -151,6 +151,13 @@ One container only: **#53 `40f2f9ed6d702c11`** (1264 B, `node_mask=1`).
 Only after this slice is green does the port get wired into `prepare` and the
 pack build.
 
+**Update (same day):** the slice is green. The remap lives in
+`crates/riptide-render/src/roots.rs` and uses `HostShader.user_data` only; #53
+dispatches on the RTX 5070 and writes a known 8x8 UAV (source/expected/readback
+`1..64`, no device removal). The sample instruction's `unorm` bit is clear, so
+the title's CBV holds the inverse dimensions (`1/8`), not a copy scale. See
+`docs/evidence/2026-12-03/2026-12-03-native-shader-bind-and-dispatch.md`.
+
 ## Consequences
 
 - The port is large (≈40k lines including tests) and GPL; `NOTICE` gets a

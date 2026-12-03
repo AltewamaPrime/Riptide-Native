@@ -2621,3 +2621,31 @@ The live gate is unchanged: 151 native refusals, #52 green, 53 PSOs, removed=0,
 deviation=1. Next: remap the title's root signature/constants/descriptors into
 the translated signature, then wire prepare and the pack. The 219 are not
 batched; +0xf2cc4b not chased. Open: colour twin, placed contents, #344.
+
+## 2026-12-03 - #77: native bind remap and #53 dispatch
+
+Added crates/riptide-render/src/roots.rs: HostShader.user_data is the only
+authority for the title-slot -> b0 dword map. Table declarations take the
+title's table byte offset; Constants declarations take the root-constants
+dword; Descriptor/ImmediateSampler/ResourceHeap/SamplerHeap/Other and any
+mismatch or missing title binding fail by name (RootMapError). Three unit tests
+pin the algorithm.
+
+#53's declaration is exactly UserData { index: 4, slot: 0, Table, dword: 0 };
+the device test asserts it and maps the title table to b0[4] through that
+declaration, not a hand offset. The dispatch harness (same native_pso file)
+places an 8x8 R32_FLOAT 2D-array SRV, UAV and CBV at heap offsets 0/32/64,
+sets b0 from map_user_data, Dispatch(1,1,1), UAV barrier, copies the UAV to a
+readback and compares.
+
+First attempt with CBV {1,1,0,0} produced 32.5/36/60.5/64: sampleLevel treated
+the texel coordinates as normalized. The native sample instruction's unorm bit
+is 0 (words f0900128 00020000), so the title's CBV holds inverse dimensions;
+with 1/8 the output is the exact copy. NATIVE-DISPATCH ok source=1..64
+expected=1..64 readback=1..64 device_removed=false on the RTX 5070. A source
+readback proves the input texture before the dispatch.
+
+The loader's SetComputeRoot* setters are still E_NOTIMPL and prepare still
+refuses native by name live; next is wiring them through the mapping, then
+prepare/pack. #52 stays on the bitcode path, the 219 are not batched,
++0xf2cc4b not chased. Open: colour twin, placed contents, #344.

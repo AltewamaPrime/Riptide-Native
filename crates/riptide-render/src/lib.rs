@@ -8,6 +8,7 @@ pub mod pipeline_source;
 pub mod present_stats;
 pub mod presentx;
 pub mod pso;
+pub mod roots;
 
 #[cfg(any(windows, test))]
 mod pacing;
