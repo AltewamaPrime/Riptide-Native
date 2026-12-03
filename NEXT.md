@@ -202,10 +202,19 @@ pool with `resource=none` (the placed SRVs there have no host resource), so it w
 translated to a host GPU VA. The pre-pool CBV was `(0,0)` (null). No descriptor write outside
 the shadow. The reason probe is restricted to a device `this` (run 58's `List.Close`
 `0x11`/`0x14` were foreign-vtable reads); run 59's first reason is the CBV, `first=true`.
-Next: translate the CBV (256-byte-aligned upload copy as the translator does at
-`draw.rs:4725-4730` / `:4970-4980`) or reject the untranslated address by name. Rebuild is
-content-scoped (3/2); the debug probe is hash-scoped. Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow
-list stay unchanged.
+**CBV translated (run 64):** a real 256-byte-aligned upload buffer (`UPLOAD`, `ROW_MAJOR`,
+`GENERIC_READ`) per descriptor slot; title bytes copied, `size=0x80 -> host_bytes=0x100`, host
+descriptor rebuilt with `upload_gpu=0x11e1f000`. **No `DEVICE-REMOVED`**; `stage=CBV
+completed=0x1`. Initial fill at creation; `refresh_constant_uploads()` at the
+`Queue.ExecuteCommandLists`/`X` submit entry, matching the reference's submission-time copy
+(no host submit yet, #56). The title pool at `0x749400000` is **not** the registered
+`0xe1c800000` pool; placed SRVs there have no host resource and no `CreatePlacedResourceX`
+registered that address, so an SRV/UAV still needs the registry entry. New first failure:
+`MISSING-CALL xg_xs.dll!XGSuggestSwizzleMode`/`XGCreateTextureComputer` -> AV at
+`game_scarlett_master.exe+0x16f71fb`, not the CBV. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid
+(null descriptor, loud), not a fix. Next: the `xg_xs` texture-computer/swizzle slice. Rebuild
+is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel;
+the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

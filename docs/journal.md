@@ -2305,3 +2305,24 @@ A first run (58) called the reason probe with a list/queue `this`; that read a f
 and reported 0x11/0x14 on List.Close, consuming the first-reason flag. `oracle_after_call` now
 checks only the fence, and the reason probe is called only with a device `this`; run 59's first
 reason is the CBV (`first=true`), with the root signature second.
+
+
+## 2026-12-03 - #77: the CBV is translated; the device survives; xg_xs is next
+
+The CBV now follows the translator's View::Constant policy instead of forwarding the console
+descriptor. constant_bytes(size)=min(size,64KiB).next_multiple_of(256); a real host upload
+buffer (UPLOAD heap, ROW_MAJOR=1, GENERIC_READ) is created per (title,size,host descriptor
+handle), persistently mapped, and filled from the title VA after a desc_readable check. The host
+descriptor uses the upload GPU VA and the rounded 0x100 size. The first attempt used layout 0
+(UNKNOWN) and the host rejected it with 0x80070057; host_resource_desc already sets 1 for
+buffers. Initial fill at creation makes the descriptor valid; refresh_constant_uploads() runs at
+the Queue.ExecuteCommandLists/X submit entry, matching the reference's submission-time fill, but
+no host submit exists yet (#56). The buffers are persistent for now, not per-list scratch.
+Run 64: title=0x749401b00 size=0x80 -> host_bytes=0x100 upload_gpu=0x11e1f000; stage=CBV
+completed=0x1, no DEVICE-REMOVED, shadow holds 0x11e1f000/0x100. The title then reaches the
+next gap: MISSING-CALL xg_xs.dll!XGSuggestSwizzleMode and XGCreateTextureComputer, then an AV
+at game_scarlett_master.exe+0x16f71fb (not the CBV). The title pool at 0x749400000 is not the
+registered 0xe1c800000 pool; placed SRVs at 0x749400000/0x749401800 report no host resource, and
+no CreatePlacedResourceX registered that address. The CBV copy uses the committed title page;
+SRV/UAV still needs the registry entry. RIPTIDE_CBV_UNTRANSLATED is a crawl aid (logs
+CBV-UNTRANSLATED, writes a null descriptor) and is not a fix. No dump retained, no upload.

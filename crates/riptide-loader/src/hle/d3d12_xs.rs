@@ -2046,6 +2046,220 @@ fn cbv_probe_enabled() -> bool {
     std::env::var_os("RIPTIDE_CBV_PROBE").is_some()
 }
 
+fn cbv_untranslated_enabled() -> bool {
+    std::env::var_os("RIPTIDE_CBV_UNTRANSLATED").is_some()
+}
+
+const D3D12_HEAP_TYPE_UPLOAD: u32 = 2;
+const D3D12_RESOURCE_STATE_GENERIC_READ: u32 = 0x800;
+const CBV_LARGEST: u32 = 64 << 10;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ConstantBufferViewDesc {
+    buffer_location: u64,
+    size_in_bytes: u32,
+    _pad: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<ConstantBufferViewDesc>() == 16);
+
+/// The host's constant-buffer size for a title size: whole 256s, at most the
+/// 64 KiB a shader can index. The host removes the device for a larger view or
+/// for a size that is not a multiple of 256.
+fn constant_bytes(size: u32) -> u32 {
+    size.min(CBV_LARGEST).next_multiple_of(256)
+}
+
+#[derive(Clone, Copy)]
+struct ConstantUpload {
+    title: u64,
+    size: u32,
+    host_bytes: u32,
+    host_handle: u64,
+    resource: usize,
+    cpu: usize,
+    gpu: u64,
+}
+
+static CONSTANT_UPLOADS: OnceLock<Mutex<Vec<ConstantUpload>>> = OnceLock::new();
+
+fn constant_uploads() -> &'static Mutex<Vec<ConstantUpload>> {
+    CONSTANT_UPLOADS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Copy the title's bytes into the upload buffer, zeroing the 256-byte tail.
+/// The title VA is read directly; a registered host resource is not required
+/// for constants, but an uncommitted title range is a loud failure, not a
+/// zero-filled substitute.
+fn refresh_constant_upload(upload: &ConstantUpload) -> bool {
+    let cpu = upload.cpu as *mut u8;
+    // SAFETY: the persistent mapping covers `host_bytes` of upload memory.
+    unsafe { std::ptr::write_bytes(cpu, 0, upload.host_bytes as usize) };
+    let len = u64::from(upload.size).min(u64::from(CBV_LARGEST));
+    if len == 0 {
+        return true;
+    }
+    if !desc_readable(upload.title as usize, len as usize) {
+        eprintln!(
+            "CBV-SOURCE-UNREADABLE title={:#x} size={} page={:?}",
+            upload.title,
+            upload.size,
+            crate::hle::xmem::query_page(upload.title)
+        );
+        return false;
+    }
+    // SAFETY: the title range is committed and the upload mapping holds `len`
+    // bytes; both were checked above.
+    unsafe { std::ptr::copy_nonoverlapping(upload.title as *const u8, cpu, len as usize) };
+    true
+}
+
+/// One persistent upload buffer per `(title address, size, host descriptor
+/// handle)`. The initial fill makes the descriptor valid at creation; the
+/// authoritative refresh is at the submit entry, matching the translator's
+/// `defer_constants`/submission policy. Keeping every buffer alive is
+/// deliberate: a descriptor byte may have been copied to another title heap,
+/// and this loader does not track those copies yet.
+fn constant_upload(device: *mut c_void, title: u64, size: u32, host_handle: u64) -> Option<u64> {
+    let host_bytes = constant_bytes(size);
+    {
+        let uploads = constant_uploads()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(upload) = uploads.iter().copied().find(|upload| {
+            upload.title == title && upload.size == size && upload.host_handle == host_handle
+        }) {
+            drop(uploads);
+            return refresh_constant_upload(&upload).then_some(upload.gpu);
+        }
+    }
+
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let desc = ResourceDesc {
+        dimension: 1,
+        width: u64::from(host_bytes).max(1),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        // D3D12_TEXTURE_LAYOUT_ROW_MAJOR, as host_resource_desc sets for buffers.
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(device, pc::device::CREATE_COMMITTED_RESOURCE)
+    };
+    let mut resource: *mut c_void = std::ptr::null_mut();
+    if cbv_probe_enabled() {
+        eprintln!(
+            "CBV-TRANSLATE create heap_type={} node=({},{}) dim={} width={} height={} depth={} mips={} format={} sample={} layout={} flags={} state={:#x}",
+            heap.heap_type,
+            heap.creation_node_mask,
+            heap.visible_node_mask,
+            desc.dimension,
+            desc.width,
+            desc.height,
+            desc.depth_or_array_size,
+            desc.mip_levels,
+            desc.format,
+            desc.sample_count,
+            desc.layout,
+            desc.flags,
+            D3D12_RESOURCE_STATE_GENERIC_READ
+        );
+    }
+    // SAFETY: the host device, an upload heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut resource,
+        )
+    };
+    if hr < 0 || resource.is_null() {
+        eprintln!(
+            "CBV-TRANSLATE upload create failed hr={hr:#x} title={title:#x} size={size} host_bytes={host_bytes}"
+        );
+        return None;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(resource, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host upload resource, subresource 0 and the whole range.
+    let map_hr = unsafe { map(resource, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        eprintln!("CBV-TRANSLATE upload map failed hr={map_hr:#x} title={title:#x}");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(resource) };
+        return None;
+    }
+    let gpu_fn = unsafe {
+        host_method::<HostResourceGpuAddress>(resource, pc::resource::GET_GPU_VIRTUAL_ADDRESS)
+    };
+    // SAFETY: a live upload resource.
+    let gpu = unsafe { gpu_fn(resource) };
+    let upload = ConstantUpload {
+        title,
+        size,
+        host_bytes,
+        host_handle,
+        resource: resource as usize,
+        cpu: cpu as usize,
+        gpu,
+    };
+    if !refresh_constant_upload(&upload) {
+        // SAFETY: the resource we just created and mapped.
+        unsafe { host_release(resource) };
+        return None;
+    }
+    constant_uploads()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(upload);
+    let resource_text = resource_containing(title).map_or_else(
+        || "none".to_owned(),
+        |(pointer, offset, gpu_base, size)| {
+            format!("{pointer:p} offset={offset:#x} host_gpu={gpu_base:#x} size={size:#x}")
+        },
+    );
+    if cbv_probe_enabled() {
+        eprintln!(
+            "CBV-TRANSLATE title={title:#x} size={size:#x} host_bytes={host_bytes:#x} host_handle={host_handle:#x} upload_host={:#x} upload_gpu={gpu:#x} pool={:?} page={:?} resource={resource_text}",
+            upload.resource,
+            crate::hle::page_pool::containing(title).map(|(handle, pool)| (handle, pool.base)),
+            crate::hle::xmem::query_page(title)
+        );
+    }
+    Some(gpu)
+}
+
+/// Refresh every live constant upload from its title range. Called at the
+/// submit entry: the reference copies constants when the list is submitted, not
+/// once at view creation.
+fn refresh_constant_uploads() {
+    let uploads = constant_uploads()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for upload in uploads.iter() {
+        refresh_constant_upload(upload);
+    }
+}
+
 /// Opt-in (`RIPTIDE_CBV_PROBE=1`) CBV input log: the CPU destination, its
 /// bounds in the title shadow and the host heap, the description's
 /// `BufferLocation`/`SizeInBytes`, the pool that owns the address and the host
@@ -2071,6 +2285,12 @@ fn log_cbv_probe(desc: *const c_void, record: HeapRecord, handle: u64, host_hand
     let in_host = host_offset.is_multiple_of(stride) && host_offset < host_bytes;
     let pool = crate::hle::page_pool::containing(buffer_location);
     let resource = resource_containing(buffer_location);
+    let page = crate::hle::xmem::query_page(buffer_location);
+    let readable = size_in_bytes == 0
+        || desc_readable(
+            buffer_location as usize,
+            size_in_bytes.min(u64::from(CBV_LARGEST)) as usize,
+        );
     let pool_text = pool.map_or_else(
         || "pool=none".to_owned(),
         |(pool_handle, pool)| {
@@ -2092,7 +2312,7 @@ fn log_cbv_probe(desc: *const c_void, record: HeapRecord, handle: u64, host_hand
         },
     );
     eprintln!(
-        "CBV-PROBE handle={handle:#x} host_handle={host_handle:#x} offset={offset:#x} index={index} stride={stride} shadow_bytes={shadow_bytes} logical_bytes={logical_bytes} host_bytes={host_bytes} in_shadow={in_shadow} in_host={in_host} buffer_location={buffer_location:#x} size_in_bytes={size_in_bytes:#x} location_256_aligned={} size_multiple_256={} size_in_cbv_limit={} desc=[{:#x},{:#x},{:#x},{:#x}] {pool_text} {resource_text}",
+        "CBV-PROBE handle={handle:#x} host_handle={host_handle:#x} offset={offset:#x} index={index} stride={stride} shadow_bytes={shadow_bytes} logical_bytes={logical_bytes} host_bytes={host_bytes} in_shadow={in_shadow} in_host={in_host} buffer_location={buffer_location:#x} size_in_bytes={size_in_bytes:#x} location_256_aligned={} size_multiple_256={} size_in_cbv_limit={} desc=[{:#x},{:#x},{:#x},{:#x}] page={page:?} readable={readable} {pool_text} {resource_text}",
         buffer_location.is_multiple_of(256),
         size_in_bytes.is_multiple_of(256),
         (1..=65536).contains(&size_in_bytes),
@@ -2347,13 +2567,74 @@ extern "system" fn create_constant_buffer_view(
     };
     log_view_call("Device.CreateConstantBufferView", handle, host_handle, desc);
     log_cbv_probe(desc, record, handle, host_handle);
+    if desc.is_null() {
+        eprintln!(
+            "D3D12-VIEW Device.CreateConstantBufferView reject handle={handle:#x} (null description)"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the title passes at least the standard 16-byte CBV description.
+    let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) };
+    let title_location = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    let title_size = words[2];
+    let host_desc = if title_location == 0 {
+        if title_size != 0 {
+            eprintln!(
+                "CBV-NULL-SIZE title=0x0 size={title_size:#x} handle={handle:#x} (a null location is a null view)"
+            );
+        }
+        ConstantBufferViewDesc {
+            buffer_location: 0,
+            size_in_bytes: 0,
+            _pad: 0,
+        }
+    } else {
+        match constant_upload(device.host, title_location, title_size, host_handle) {
+            Some(gpu) => ConstantBufferViewDesc {
+                buffer_location: gpu,
+                size_in_bytes: constant_bytes(title_size),
+                _pad: 0,
+            },
+            None => {
+                eprintln!(
+                    "CBV-TRANSLATE-FAILED title={title_location:#x} size={title_size:#x} handle={handle:#x} host_handle={host_handle:#x}"
+                );
+                if cbv_untranslated_enabled() {
+                    eprintln!(
+                        "CBV-UNTRANSLATED title={title_location:#x} size={title_size:#x} handle={handle:#x} (crawl aid: null descriptor written, the invalid descriptor is not forwarded)"
+                    );
+                    write_null_view(
+                        "Device.CreateConstantBufferView",
+                        record,
+                        host_handle,
+                        handle,
+                    );
+                    record_call(
+                        "Device.CreateConstantBufferView",
+                        E_FAIL as i64,
+                        format!(
+                            "untranslated title={title_location:#x} size={title_size:#x} handle={handle:#x}"
+                        ),
+                    );
+                    return 0;
+                }
+                return E_FAIL as u32 as u64;
+            }
+        }
+    };
     let create = unsafe {
         host_method::<HostCreateCbv>(device.host, pc::device::CREATE_CONSTANT_BUFFER_VIEW)
     };
     log_view_function(create as usize, 17, device.host);
-    // SAFETY: a host device, the title's CBV description and a host descriptor
-    // handle. The host method returns void.
-    unsafe { create(device.host, desc, host_handle) };
+    // SAFETY: a host device, the translated CBV description and a host
+    // descriptor handle. The host method returns void.
+    unsafe {
+        create(
+            device.host,
+            &host_desc as *const _ as *const c_void,
+            host_handle,
+        )
+    };
     probe_device_removed(device.host, "Device.CreateConstantBufferView");
     fence_oracle("CBV");
     oracle_after_call(device.host, "Device.CreateConstantBufferView");
@@ -3103,6 +3384,7 @@ fn queue_device_host(this: *mut QueueObject) -> *mut c_void {
 }
 
 extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *const *mut c_void) {
+    refresh_constant_uploads();
     if !this.is_null() {
         // SAFETY: checked non-null; the queue lives for the call.
         let host = unsafe { (*this).host };
@@ -3271,6 +3553,7 @@ extern "system" fn queue_execute_x(
     _token: u64,
     _flags: u32,
 ) {
+    refresh_constant_uploads();
     let host: *mut c_void = if this.is_null() {
         std::ptr::null_mut()
     } else {
@@ -7954,7 +8237,8 @@ mod tests {
         storage: [usize; 32],
     }
 
-    static FAKE_CBV_DESC: AtomicU64 = AtomicU64::new(0);
+    static FAKE_CBV_LOCATION: AtomicU64 = AtomicU64::new(u64::MAX);
+    static FAKE_CBV_SIZE: AtomicU64 = AtomicU64::new(u64::MAX);
     static FAKE_CBV_HANDLE: AtomicU64 = AtomicU64::new(0);
     static FAKE_UAV_RESOURCE: AtomicU64 = AtomicU64::new(0);
     static FAKE_UAV_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -7962,7 +8246,13 @@ mod tests {
     static FAKE_UAV_HANDLE: AtomicU64 = AtomicU64::new(0);
 
     extern "system" fn fake_cbv(_this: *mut c_void, desc: *const c_void, handle: u64) {
-        FAKE_CBV_DESC.store(desc as usize as u64, Ordering::Relaxed);
+        // SAFETY: the caller passes a 16-byte CBV description.
+        let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) };
+        FAKE_CBV_LOCATION.store(
+            u64::from(words[0]) | (u64::from(words[1]) << 32),
+            Ordering::Relaxed,
+        );
+        FAKE_CBV_SIZE.store(u64::from(words[2]), Ordering::Relaxed);
         FAKE_CBV_HANDLE.store(handle, Ordering::Relaxed);
         let pattern = [0xCBu8; 32];
         // SAFETY: the test passes a 32-byte shadow slot.
@@ -8020,16 +8310,46 @@ mod tests {
             stride: 32,
         };
         register_heap(record);
-        let desc_words = [0x11u32; 4];
+        let desc_words = [0u32, 0, 0x11, 0];
         let desc = desc_words.as_ptr() as *const c_void;
         let handle = start + 32;
         let result = create_constant_buffer_view(&mut device, desc, handle);
         assert_eq!(result, 0);
-        assert_eq!(FAKE_CBV_DESC.load(Ordering::Relaxed), desc as usize as u64);
+        // A null BufferLocation is a null view: the host receives zero
+        // location and size, not the title's stray size word.
+        assert_eq!(FAKE_CBV_LOCATION.load(Ordering::Relaxed), 0);
+        assert_eq!(FAKE_CBV_SIZE.load(Ordering::Relaxed), 0);
         assert_eq!(FAKE_CBV_HANDLE.load(Ordering::Relaxed), handle);
         assert_eq!(&shadow[32..64], &[0xCBu8; 32]);
         assert_eq!(&shadow[..32], &[0u8; 32]);
         unregister_heap(start, start);
+    }
+
+    #[test]
+    fn constant_buffer_sizes_are_whole_256s_and_capped_at_64_kib() {
+        assert_eq!(constant_bytes(0), 0);
+        assert_eq!(constant_bytes(0x80), 0x100);
+        assert_eq!(constant_bytes(480), 512);
+        assert_eq!(constant_bytes(64 << 10), 64 << 10);
+        assert_eq!(constant_bytes(u32::MAX), 64 << 10);
+    }
+
+    #[test]
+    fn constant_upload_refresh_copies_the_title_bytes_and_zeroes_the_tail() {
+        let source = [0x5Au8; 16];
+        let mut upload_bytes = [0xFFu8; 32];
+        let upload = ConstantUpload {
+            title: source.as_ptr() as u64,
+            size: 16,
+            host_bytes: 32,
+            host_handle: 0,
+            resource: 0,
+            cpu: upload_bytes.as_mut_ptr() as usize,
+            gpu: 0,
+        };
+        assert!(refresh_constant_upload(&upload));
+        assert_eq!(&upload_bytes[..16], &[0x5Au8; 16]);
+        assert_eq!(&upload_bytes[16..], &[0u8; 16]);
     }
 
     #[test]
