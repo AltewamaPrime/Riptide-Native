@@ -364,22 +364,24 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-174):** the graphics adapter is proven (release pack matches the runtime
-profile, `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle, 0 failures). The
-title records no draw list, and the slot-57 preload matches no stream PSO (console shaders, TEXCOORD,
-undecoded 388-byte state). **The init gate was not compute:** the title trapped at its own `int3`
-(title RVA `0x3dda76b`, `STATUS_BREAKPOINT`) because the `XSystemGetXboxLiveSandboxId` tag was empty
-? `QueryApiImpl(XSystemImpl e349bd1a?, IXSystemImpl5 1861cf2e?)` returned `NOT_SUPPORTED`. The check
-accepts `RETAIL`/`CERT`/`RKTR.99`/`CERT.DEBUG`; the GDK documents `RETAIL` as the default when no
-sandbox is configured. The loader now returns `RETAIL` (slot 4; slots 3/5 stay `E_NOTIMPL`). Run 174:
-presents **2 ? 64**, `Game Environment: prod`, `removed=0`, but `draws=0`, `SetPipelineState=0`,
-`draw-capable=0`; the next terminal is a null resource lookup (`call 0x145204e60 ? je int3` at title
-RVA `0x5707b8c`, `Game Init`/`Frame 0`). The 586 compute `Cs` misses are background ? the title
-advanced 62 more presents with them still failing and did not wait on them. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-sandbox-id-gate.md`. `#344 pitch_texels` is queued; **do
-not change `xg.rs`** until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED`
-is a crawl aid (null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the debug probe is
-hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow list stay unchanged.
+**#88 phase (runs 159-182):** the graphics adapter is proven (release pack,
+`ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle). The reporter's `int3` at
+`0x3dda76b` was its sandbox check, not the cause. The real identity is read from the title's own
+package: `TitleId 7952987A`, `TargetDeviceFamily Scarlett`, `Microsoft.GameOs 10.0.18362.0`, plus the
+reference's offline console id/device id; the loader now serves XSystem (console/sandbox/device),
+XSystemAnalytics (family/OS) and XGame TitleID. Run 175's reporter fields fill (`TitleID 7952987a`,
+`xbox.id 000?001`, `xbox.family Scarlett`, `xbox.os.version 10.0.18362.0`, `Sandbox RETAIL`). The
+original fault is the title's null resource getter: the 2048?8192 format-53 texture at `0xfa4400000`
+is a committed page outside the pool and is now created from it; the next resource, the 1024?4096
+depth format-53 texture at `0xdae7f0000`, is refused by the host (`E_INVALIDARG`), so the getter
+returns null and the title asserts at `0xcc2834`. Run 182: presents 61, `removed=0`, Game
+Init/Frame 0; #88 stays open. The next gate is the unhostable depth format-53 resource and the
+reference's lazy-null host plus skipped views/draws. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-identity-and-deferred-resource.md`. `#344 pitch_texels`
+is queued; **do not change `xg.rs`** until the title's call site for the value is checked.
+`RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
+pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** #88's register wall is solved (slot 86's written state) and a UI
 VS/PS pair translates through the #53 AOT path with PSV0. Two walls: the runtime uses a different UI

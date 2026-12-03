@@ -3144,3 +3144,32 @@ to the pack and the 612 were not batched. #88 stays open (no draw, no RT-87
 pixels, no PSNR). Pack rule, profile, slot pin, allocator fix, flag-1
 deviation, #52, colour twin, placed contents, #344, #447 and the debug-layer
 gap unchanged.
+
+## 2026-12-03 - #88: the reporter's int3 was the sandbox check; the fault is a deferred resource
+
+The minidump's STATUS_BREAKPOINT at 0x3dda76b was the title's sandbox tag
+check, not the cause. The real identity is read from the title's own package
+(MicrosoftGame.Config TitleId 7952987A, TargetDeviceFamily Scarlett;
+appxmanifest Microsoft.GameOs 10.0.18362.0) plus the reference's offline
+console id/device id. The loader now serves XSystem (console/sandbox/device),
+XSystemAnalytics (family/OS) and XGame TitleID; run 175 fills the reporter
+(TitleID 7952987a, xbox.id ...0001, xbox.family Scarlett, xbox.os.version
+10.0.18362.0, Sandbox RETAIL).
+
+The original fault is the title's null resource getter: 0xcc2834 calls
+0x5204e60 and the 0x2478140 check fails. The 2048x8192 format-53 texture at
+0xfa4400000 is a committed page outside the page pool and is now created from
+that page. The next resource, the 1024x4096 depth format-53 texture at
+0xdae7f0000, is refused by the host (E_INVALIDARG); the getter returns null
+and the title asserts.
+
+The clear-value conversion, the null-host hand-out and the 3D-RT flag drop
+were tried and reverted: the first regressed an early resource (0 presents,
+access violation), the second removed the device at 97 presents
+(0x887A0005/0x887A0001), and the third was wrong (dimension=3 is Texture2D).
+Run 182 is the clean state: presents 61, removed 0, Game Init/Frame 0.
+
+The next gate is the unhostable depth format-53 resource and the reference's
+lazy-null host plus skipped views/draws. Draw and PSNR remain behind that.
+#88 stays open; pack/profile, slot pin, allocator fix, flag-1 deviation, #52,
+colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.

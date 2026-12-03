@@ -10594,6 +10594,11 @@ fn create_placed_resource_impl(
             crate::hle::xmem::query_page(address),
             riptide_mem::PageState::Committed { .. } | riptide_mem::PageState::Mapped { .. }
         );
+    // A page the title committed through its own memory manager but did not
+    // cover with `RegisterPagePool`: the resource record and the committed
+    // page are both real, so create from them with a named deviation instead
+    // of refusing a valid placement.
+    let committed_page = !title_pool && xmem_committed(address);
     let pool_probe = address >= (1u64 << 32) && pool_probe_enabled();
     let mut pool_end_allowed = false;
     if pool_probe {
@@ -10605,7 +10610,7 @@ fn create_placed_resource_impl(
                 "D3D12-PAGE-POOL resource va={address:#x} pool={handle} base={:#x} bytes={}",
                 pool.base, pool.bytes
             ),
-            None if require_pool && !title_pool => {
+            None if require_pool && !title_pool && !committed_page => {
                 if let Some((handle, pool)) = pool_end_deviation(address, xmem_committed(address)) {
                     pool_end_allowed = true;
                     eprintln!(
@@ -10624,6 +10629,10 @@ fn create_placed_resource_impl(
                     eprintln!(
                         "D3D12-PAGE-POOL title-pool va={address:#x} base={title_pool_base:#x} (0x283, committed; creating a real committed host resource from the console record; named deviation)"
                     );
+                } else if committed_page {
+                    eprintln!(
+                        "D3D12-PAGE-POOL committed va={address:#x} outside every registered pool; creating from the committed title page and the resource record (named deviation)"
+                    );
                 } else {
                     // The title placed a view at an address in its own committed
                     // pool and never registered that pool. This is the on-demand
@@ -10638,7 +10647,7 @@ fn create_placed_resource_impl(
     }
     if class == ResourceClass::WriteHeavy
         || (class == ResourceClass::ReadOccasionally
-            && (!require_pool || title_pool || pool_end_allowed))
+            && (!require_pool || title_pool || pool_end_allowed || committed_page))
     {
         // A resource the title placed in its own memory and never registered:
         // the reference's `create_at_address` hands out a committed resource
@@ -10653,6 +10662,8 @@ fn create_placed_resource_impl(
             out,
             if title_pool {
                 "title-pool/committed"
+            } else if committed_page {
+                "committed/outside-pool"
             } else if require_pool {
                 "WriteHeavy"
             } else {

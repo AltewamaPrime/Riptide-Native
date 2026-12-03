@@ -823,6 +823,7 @@ mod windows_impl {
         let title_dir = exe
             .parent()
             .ok_or_else(|| anyhow::anyhow!("the executable has no parent folder"))?;
+        riptide_loader::hle::xgameruntime::set_title_dir(title_dir);
 
         let wanted = |name: &str| {
             matches!(

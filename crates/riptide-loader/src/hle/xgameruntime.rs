@@ -15,6 +15,7 @@
 //! Behavioural reference: `victory-hle/src/modules/xgameruntime.rs:193-286`.
 
 use std::ffi::{CStr, c_char, c_void};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::{HleExport, HleModule};
@@ -156,7 +157,7 @@ extern "system" fn query_api_impl(
     };
     if let Some((_, _, object)) = super::xasync::INTERFACES
         .iter()
-        .chain(XSYSTEM_INTERFACES.iter())
+        .chain(IDENTITY_INTERFACES.iter())
         .find(|(p, i, _)| *p == provider && *i == iid)
     {
         if out.is_null() {
@@ -198,8 +199,116 @@ extern "system" fn x_error_report(hr: i32, message: *const c_char) {
     tracing::warn!(hr = format_args!("{hr:#010x}"), %message, "XErrorReport");
 }
 
-/// The `XSystem` provider and the `IXSystemImpl5` interface id the title asks
-/// for (the same class the title's sandbox check reads).
+/// The title's identity objects. The title id, family and OS come from the
+/// title's own `MicrosoftGame.Config` and `appxmanifest.xml`; the console and
+/// app-specific device ids are the reference's offline retail console values
+/// (the package does not carry a per-console id). The sandbox id is the GDK's
+/// documented retail default.
+static TITLE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tells the identity objects where the title's config lives (the executable's
+/// folder). The runner calls this before the title starts.
+pub fn set_title_dir(path: &Path) {
+    let _ = TITLE_DIR.set(path.to_path_buf());
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+    pub build: u16,
+    pub revision: u16,
+}
+
+#[derive(Debug, Clone)]
+struct Identity {
+    title_id: Option<u32>,
+    family: String,
+    os: Version,
+}
+
+fn element(text: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = text.find(&open)? + open.len();
+    let end = text[start..].find(&close)? + start;
+    Some(text[start..end].trim().to_string())
+}
+
+fn attribute(text: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let start = text.find(&needle)? + needle.len();
+    let end = text[start..].find('"')? + start;
+    Some(text[start..end].to_string())
+}
+
+fn parse_version(text: &str) -> Option<Version> {
+    let mut parts = text.split('.').map(|part| part.parse::<u16>().ok());
+    Some(Version {
+        major: parts.next()??,
+        minor: parts.next()??,
+        build: parts.next()??,
+        revision: parts.next().unwrap_or(Some(0))?,
+    })
+}
+
+fn parse_title_id(text: &str) -> Option<u32> {
+    u32::from_str_radix(element(text, "TitleId")?.as_str(), 16).ok()
+}
+
+fn parse_family(text: &str) -> Option<String> {
+    attribute(text, "TargetDeviceFamily")
+}
+
+fn parse_game_os(text: &str) -> Option<Version> {
+    let at = text.find("Microsoft.GameOs")?;
+    let version = attribute(&text[at..], "Version")?;
+    parse_version(&version)
+}
+
+fn identity() -> &'static Identity {
+    static ID: OnceLock<Identity> = OnceLock::new();
+    ID.get_or_init(|| {
+        let (config, manifest) = TITLE_DIR
+            .get()
+            .map(|dir| {
+                (
+                    std::fs::read_to_string(dir.join("MicrosoftGame.Config")).unwrap_or_default(),
+                    std::fs::read_to_string(dir.join("appxmanifest.xml")).unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
+        Identity {
+            title_id: parse_title_id(&config),
+            family: parse_family(&config).unwrap_or_else(|| "Xbox".to_string()),
+            os: parse_game_os(&manifest).unwrap_or(Version {
+                major: 10,
+                minor: 0,
+                build: 22000,
+                revision: 0,
+            }),
+        }
+    })
+}
+
+/// A NUL-terminated string copied into the caller's buffer.
+fn put_text(text: &[u8], size: usize, buffer: *mut c_char, used: *mut usize) -> HRESULT {
+    if buffer.is_null() || size < text.len() {
+        return super::xasync::E_NOT_SUFFICIENT_BUFFER;
+    }
+    // SAFETY: the buffer holds `size` bytes, checked above.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr().cast::<c_char>(), buffer, text.len());
+        if !used.is_null() {
+            used.write(text.len());
+        }
+    }
+    S_OK
+}
+
+/// The `XSystem` provider and the interface ids the title asks for
+/// (`IXSystemImpl2` and `IXSystemImpl5`, the same class).
 pub const XSYSTEM_PROVIDER: Guid = Guid::new(
     0xe349_bd1a,
     0xfc20,
@@ -212,11 +321,49 @@ pub const XSYSTEM_SANDBOX_IID: Guid = Guid::new(
     0x4834,
     [0xa9, 0xf5, 0xb4, 0xa4, 0xe6, 0xef, 0xb4, 0xcf],
 );
+pub const XSYSTEM_IID_2: Guid = Guid::new(
+    0x6fd7_1f09,
+    0x7513,
+    0x49f0,
+    [0x89, 0xbc, 0xbf, 0xaf, 0x5d, 0xf6, 0xf8, 0x52],
+);
+pub const ANALYTICS_PROVIDER: Guid = Guid::new(
+    0xb884_675d,
+    0xb738,
+    0x4a9c,
+    [0x81, 0x5d, 0x9a, 0x9a, 0x1e, 0x0c, 0x6c, 0x9b],
+);
+pub const XGAME_PROVIDER: Guid = Guid::new(
+    0x973a_344e,
+    0x24bf,
+    0x4d0f,
+    [0x84, 0x57, 0x56, 0xc5, 0x34, 0x89, 0x2b, 0x29],
+);
+pub const XGAME_TITLE_IID: Guid = Guid::new(
+    0x2549_f142,
+    0x6419,
+    0x4a06,
+    [0x97, 0xb5, 0x93, 0x1a, 0xab, 0x7c, 0x2f, 0x34],
+);
 
 /// The retail sandbox id. The GDK documents that a missing or inaccessible
 /// sandbox id defaults to `RETAIL`, which is also what a retail console
 /// reports. The title's tag check accepts it.
 const RETAIL_SANDBOX_ID: &[u8] = b"RETAIL\0";
+/// The reference's offline retail console id (38 characters).
+const CONSOLE_ID: &[u8] = b"00000000000000000000000000000000000001\0";
+/// The reference's app-specific device id (base64 of 32 bytes).
+const DEVICE_ID: &[u8] = b"VkljdG9yeSBvZmZsaW5lIGRldmljZSBpZGVudGl0eSE=\0";
+const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
+
+extern "system" fn xsystem_get_console_id(
+    _: *const Object,
+    size: usize,
+    buffer: *mut c_char,
+    used: *mut usize,
+) -> HRESULT {
+    put_text(CONSOLE_ID, size, buffer, used)
+}
 
 extern "system" fn xsystem_get_xbox_live_sandbox_id(
     _: *const Object,
@@ -224,40 +371,109 @@ extern "system" fn xsystem_get_xbox_live_sandbox_id(
     buffer: *mut c_char,
     used: *mut usize,
 ) -> HRESULT {
-    if buffer.is_null() || size < RETAIL_SANDBOX_ID.len() {
-        return super::xasync::E_NOT_SUFFICIENT_BUFFER;
-    }
-    // SAFETY: the caller passes a buffer of `size` bytes and an optional
-    // `used` pointer, as `XSystemGetXboxLiveSandboxId` documents.
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            RETAIL_SANDBOX_ID.as_ptr().cast::<c_char>(),
-            buffer,
-            RETAIL_SANDBOX_ID.len(),
-        );
-        if !used.is_null() {
-            used.write(RETAIL_SANDBOX_ID.len());
-        }
-    }
-    S_OK
+    put_text(RETAIL_SANDBOX_ID, size, buffer, used)
+}
+
+extern "system" fn xsystem_get_app_specific_device_id(
+    _: *const Object,
+    size: usize,
+    buffer: *mut c_char,
+    used: *mut usize,
+) -> HRESULT {
+    put_text(DEVICE_ID, size, buffer, used)
 }
 
 pub static XSYSTEM_OBJECT: Object = Object::new("system", &XSYSTEM_VTABLE);
 
 /// `IXSystemImpl5`'s base layout: `XSystemGetConsoleId`,
 /// `XSystemGetXboxLiveSandboxId` and `XSystemGetAppSpecificDeviceId` at slots
-/// 3, 4 and 5. Only the sandbox id is implemented; the others log their slot.
+/// 3, 4 and 5.
 static XSYSTEM_VTABLE: Methods<6> = Methods([
-    missing::<0> as *const (),                     // QueryInterface
-    add_ref as *const (),                          // AddRef
-    add_ref as *const (),                          // Release: the object is static
-    missing::<3> as *const (),                     // XSystemGetConsoleId
-    xsystem_get_xbox_live_sandbox_id as *const (), // XSystemGetXboxLiveSandboxId
-    missing::<5> as *const (),                     // XSystemGetAppSpecificDeviceId
+    missing::<0> as *const (),                       // QueryInterface
+    add_ref as *const (),                            // AddRef
+    add_ref as *const (),                            // Release: the object is static
+    xsystem_get_console_id as *const (),             // XSystemGetConsoleId
+    xsystem_get_xbox_live_sandbox_id as *const (),   // XSystemGetXboxLiveSandboxId
+    xsystem_get_app_specific_device_id as *const (), // XSystemGetAppSpecificDeviceId
 ]);
 
-pub const XSYSTEM_INTERFACES: &[Interface] =
-    &[(XSYSTEM_PROVIDER, XSYSTEM_SANDBOX_IID, &XSYSTEM_OBJECT)];
+/// `XSystemAnalytics`: the OS/family the crash reporter uploads as
+/// `xbox.os.version` and `xbox.family`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AnalyticsInfo {
+    pub os: Version,
+    pub hosting_os: Version,
+    /// NUL-terminated.
+    pub family: [u8; 64],
+    /// NUL-terminated.
+    pub form: [u8; 64],
+}
+
+fn text64(text: &str) -> [u8; 64] {
+    let mut out = [0; 64];
+    let len = text.len().min(63);
+    out[..len].copy_from_slice(&text.as_bytes()[..len]);
+    out
+}
+
+extern "system" fn xsystem_analytics_info(
+    _: *const Object,
+    out: *mut AnalyticsInfo,
+) -> *mut AnalyticsInfo {
+    let identity = identity();
+    let info = AnalyticsInfo {
+        os: identity.os,
+        hosting_os: identity.os,
+        family: text64(&identity.family),
+        form: text64("Xbox Series X"),
+    };
+    if !out.is_null() {
+        // SAFETY: the caller passes room for the struct.
+        unsafe { out.write(info) };
+    }
+    out
+}
+
+pub static ANALYTICS_OBJECT: Object = Object::new("analytics", &ANALYTICS_VTABLE);
+
+static ANALYTICS_VTABLE: Methods<4> = Methods([
+    missing::<0> as *const (),
+    add_ref as *const (),
+    add_ref as *const (),
+    xsystem_analytics_info as *const (), // 0x18
+]);
+
+/// `XGameGetXboxTitleId`: the id in `MicrosoftGame.Config`.
+extern "system" fn xgame_get_xbox_title_id(_: *const Object, out: *mut u32) -> HRESULT {
+    let Some(id) = identity().title_id else {
+        return E_FAIL;
+    };
+    if out.is_null() {
+        return super::xasync::E_INVALIDARG;
+    }
+    // SAFETY: the caller passes room for the id.
+    unsafe { out.write(id) };
+    S_OK
+}
+
+pub static XGAME_OBJECT: Object = Object::new("title", &XGAME_VTABLE);
+
+static XGAME_VTABLE: Methods<6> = Methods([
+    missing::<0> as *const (),
+    add_ref as *const (),
+    add_ref as *const (),
+    xgame_get_xbox_title_id as *const (), // 0x18
+    missing::<4> as *const (),            // XLaunchNewGame
+    missing::<5> as *const (),            // XLaunchRestartOnCrash
+]);
+
+pub const IDENTITY_INTERFACES: &[Interface] = &[
+    (XSYSTEM_PROVIDER, XSYSTEM_SANDBOX_IID, &XSYSTEM_OBJECT),
+    (XSYSTEM_PROVIDER, XSYSTEM_IID_2, &XSYSTEM_OBJECT),
+    (ANALYTICS_PROVIDER, ANALYTICS_PROVIDER, &ANALYTICS_OBJECT),
+    (XGAME_PROVIDER, XGAME_TITLE_IID, &XGAME_OBJECT),
+];
 
 pub fn module() -> HleModule {
     HleModule {
@@ -378,6 +594,78 @@ mod tests {
             ),
             crate::hle::xasync::E_NOT_SUFFICIENT_BUFFER
         );
+    }
+
+    #[test]
+    fn the_package_config_gives_the_title_id_family_and_os() {
+        let config = r#"<Game><TitleId>7952987A</TitleId><ExecutableList><Executable Name="game_scarlett_master.exe" TargetDeviceFamily="Scarlett" /></ExecutableList></Game>"#;
+        assert_eq!(parse_title_id(config), Some(0x7952_987A));
+        assert_eq!(parse_family(config).as_deref(), Some("Scarlett"));
+        let manifest = r#"<Package><Dependencies><uap7:OSPackageDependency Name="Microsoft.GameOs" Version="10.0.18362.0" /></Dependencies></Package>"#;
+        assert_eq!(
+            parse_game_os(manifest),
+            Some(Version {
+                major: 10,
+                minor: 0,
+                build: 18362,
+                revision: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn the_console_and_device_ids_are_the_reference_offline_values() {
+        type Get = extern "system" fn(*const Object, usize, *mut c_char, *mut usize) -> HRESULT;
+        for (slot, expected) in [(0x18, &CONSOLE_ID[..]), (0x28, &DEVICE_ID[..])] {
+            let get: Get = method(&XSYSTEM_OBJECT, slot);
+            let mut buffer = [0i8; 64];
+            let mut used = 0usize;
+            assert_eq!(
+                get(
+                    &XSYSTEM_OBJECT,
+                    buffer.len(),
+                    buffer.as_mut_ptr(),
+                    &mut used
+                ),
+                S_OK
+            );
+            let written: Vec<u8> = buffer[..used].iter().map(|&byte| byte as u8).collect();
+            assert_eq!(written, expected);
+        }
+    }
+
+    #[test]
+    fn the_identity_providers_are_returned() {
+        let mut out: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            query_api_impl(&ANALYTICS_PROVIDER, &ANALYTICS_PROVIDER, &mut out),
+            S_OK
+        );
+        assert!(!out.is_null());
+        assert_eq!(
+            query_api_impl(&XGAME_PROVIDER, &XGAME_TITLE_IID, &mut out),
+            S_OK
+        );
+        assert!(!out.is_null());
+        assert_eq!(
+            query_api_impl(&XSYSTEM_PROVIDER, &XSYSTEM_IID_2, &mut out),
+            S_OK
+        );
+        assert!(!out.is_null());
+    }
+
+    #[test]
+    fn the_analytics_object_returns_a_ninety_byte_record() {
+        type Get = extern "system" fn(*const Object, *mut AnalyticsInfo) -> *mut AnalyticsInfo;
+        let get: Get = method(&ANALYTICS_OBJECT, 0x18);
+        let mut info = std::mem::MaybeUninit::<AnalyticsInfo>::uninit();
+        let back = get(&ANALYTICS_OBJECT, info.as_mut_ptr());
+        assert_eq!(back, info.as_mut_ptr());
+        // SAFETY: written by the call.
+        let info = unsafe { info.assume_init() };
+        assert_eq!(std::mem::size_of::<AnalyticsInfo>(), 0x90);
+        assert_eq!(info.family.last(), Some(&0));
+        assert_eq!(info.form.last(), Some(&0));
     }
 
     #[test]
