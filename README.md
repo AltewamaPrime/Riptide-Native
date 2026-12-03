@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 191** · **Closed issues: 316**
+**Merged PRs: 192** · **Closed issues: 320**
 
 **Merged PRs**
+- [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
 - [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
 - [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
 - [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#531 fix(tools): accept exact pixels with null PSNR](https://github.com/Nixitov/Riptide-Native/pull/531)
 - [#530 feat(tools): refresh STATUS counters from the latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/pull/530)
 - [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
-- [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
-- _... and 181 more._
+- _... and 182 more._
 
 **Closed issues**
+- [#466 research: prove the TLS pattern rewriter only rewrites instruction starts](https://github.com/Nixitov/Riptide-Native/issues/466)
+- [#497 \[claim\] STATUS counter check script (#451)](https://github.com/Nixitov/Riptide-Native/issues/497)
+- [#487 \[claim\] native pack coverage CLI (Nixitov/Riptide-Native#477)](https://github.com/Nixitov/Riptide-Native/issues/487)
+- [#486 \[claim\] physical limit cutoff tests (Nixitov/Riptide-Native#468)](https://github.com/Nixitov/Riptide-Native/issues/486)
 - [#535 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/issues/535)
 - [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
 - [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
 - [#537 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/issues/537)
 - [#450 feat(loader): instrument the 0x31d50 draw phase gate](https://github.com/Nixitov/Riptide-Native/issues/450)
 - [#533 fix(tools): normalize scatter call aliases for offline XMem replay](https://github.com/Nixitov/Riptide-Native/issues/533)
-- [#528 fix(tools): validate measurement histogram buckets against the interval range](https://github.com/Nixitov/Riptide-Native/issues/528)
-- [#527 fix(tools): accept exact pixel matches in reference PSNR mode](https://github.com/Nixitov/Riptide-Native/issues/527)
-- [#529 \[claim\] STATUS/README counter refresh from latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/issues/529)
-- [#451 docs(tools): generate status and README counters from the latest wall report](https://github.com/Nixitov/Riptide-Native/issues/451)
-- _... and 306 more._
+- _... and 310 more._
 <!-- dashboard:end -->
 
 ## The pipeline
