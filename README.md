@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 173** · **Closed issues: 294**
+**Merged PRs: 174** · **Closed issues: 295**
 
 **Merged PRs**
+- [#508 fix(tools): reject incomplete one-page parity records](https://github.com/Nixitov/Riptide-Native/pull/508)
 - [#504 feat(tools): report derived FPS per measurement run](https://github.com/Nixitov/Riptide-Native/pull/504)
 - [#503 fix(tools): validate measured shader-directory counts](https://github.com/Nixitov/Riptide-Native/pull/503)
 - [#496 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/pull/496)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#493 test(mem): cover physical limit cutoff](https://github.com/Nixitov/Riptide-Native/pull/493)
 - [#492 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/pull/492)
 - [#491 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/pull/491)
-- [#482 fix(loader): watch a title slot and name the 0x40 as memset alignment](https://github.com/Nixitov/Riptide-Native/pull/482)
-- _... and 163 more._
+- _... and 164 more._
 
 **Closed issues**
+- [#506 fix(tools): reject incomplete one-page XMem parity records](https://github.com/Nixitov/Riptide-Native/issues/506)
 - [#501 feat(tools): report derived FPS separately for each measurement run](https://github.com/Nixitov/Riptide-Native/issues/501)
 - [#502 fix(tools): validate measured shader-directory counts in memory reports](https://github.com/Nixitov/Riptide-Native/issues/502)
 - [#489 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/issues/489)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#485 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/issues/485)
 - [#484 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/issues/484)
 - [#472 fix(render): single-entry native_pack loses first path to merge probe](https://github.com/Nixitov/Riptide-Native/issues/472)
-- [#471 \[claim\] CI-only run-wall.test.py hookup (Nixitov/Riptide-Native#451)](https://github.com/Nixitov/Riptide-Native/issues/471)
-- _... and 284 more._
+- _... and 285 more._
 <!-- dashboard:end -->
 
 ## The pipeline
