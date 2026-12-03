@@ -711,3 +711,17 @@ with a named, counted refusal for `submit.backtrace.io` only (every other host f
 and `tools/run-bounded.ps1` now deletes `*.dmp`/`*.crash.log` after each run unless
 `-KeepDump`. Run 87's dump is kept for the root-signature analysis. No further decision
 is needed.
+
+
+## 2026-12-03 - #344 `pitch_texels` call-site check (queued)
+
+**What.** Check what the title does with the `pitch_texels` value returned by the XG texture
+computer before changing `xg.rs`. The reference multiplies the same way, so it may be a
+misnamed unit rather than a bug.
+
+**Why.** The value is a title-facing ABI; a contributor changing it without the call-site
+answer can trade a naming issue for a wrong texture layout.
+
+**Do not.** Do not merge or implement an `xg.rs` `pitch_texels` change until that call-site
+answer is recorded. Queued after the current title heap/allocator wall (`+0xabfe1b`), not part
+of the XMem scatter slice.

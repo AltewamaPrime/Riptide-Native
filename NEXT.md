@@ -221,12 +221,19 @@ the resource record, and `create_placed_view_impl` creates real committed host r
 demand, bypassing the page-pool gate only for this path (named deviation; removal when the
 title's creator/pool registration is found). `created=3`, views `n=2/3/4` succeed, `pso=53`,
 `removed=0`, `stage=CBV 0x1`. The host-copy fill from title memory is the next data gap (the
-reference fills on first use; no draw reached). The `+0xf2cc4b` breakpoint **remains and is not
-the placed resource**: it is a title path-key assert (`data0.rpf` ... `D:\LocalDumps`) after the
-DStorage `CreateStatusArray`/`CreateQueue` calls. Next: the path/RPF/storage resolver, not
-D3D12. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild
-is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel;
-the pre-pass/allow list stay unchanged.
+reference fills on first use; no draw reached). **XMem scatter fixed (run 77):** the
+`+0xf2cc4b` call is `XMemMapPhysicalPagesScatter`, not a path resolver; `data0.rpf`/
+`D:\LocalDumps` are the breakpoint reporter's path keys. The scatter subrange of the 24 GiB
+placeholder is now split with `VirtualFree(MEM_RELEASE|MEM_PRESERVE_PLACEHOLDER)` before
+`MapViewOfFile3`, and the mapped `SEC_RESERVE` pages are committed with
+`VirtualAlloc(MEM_COMMIT)` (reference `show_as`/`split`, `commit_shown`). `break_f2=0`,
+`av500=0`, `pso=53`, `removed=0`, `stage=CBV 0x1`; DStorage `EnqueueRequest`/`EnqueueStatus`/
+`Submit`/`IsComplete` proceed (status after the read). New first failure: title breakpoint at
+`+0xabfe1b`, `rsi=... owner=private/heap` — the title heap/allocator, not XMem/storage. Next:
+the heap/allocator at `+0xabfe1b`. `#344 pitch_texels` is queued; **do not change `xg.rs`**
+until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid
+(null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the debug probe is
+hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

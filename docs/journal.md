@@ -2367,3 +2367,20 @@ first use; no draw reached). The +0xf2cc4b breakpoint remains and is not the res
 title path-key assert dumping data0.rpf...D:\LocalDumps, after the DStorage
 CreateStatusArray/CreateQueue calls; next slice is the path/RPF/storage resolver. No dump
 retained, no upload.
+
+
+## 2026-12-03 - #77: the storage wall was XMem scatter/commit, not a path resolver
+
+The +0xf2cc4b call is XMemMapPhysicalPagesScatter, not a path API; the data0.rpf/D:/
+LocalDumps lines are the breakpoint reporter's path-key dump. The scatter addresses 0x500000000
+are inside the 24 GiB placeholder 0x100000000..0x700000000; MapViewOfFile3(MEM_REPLACE_PLACEHOLDER)
+failed with ERROR_INVALID_ADDRESS until the subrange was split out with
+VirtualFree(MEM_RELEASE|MEM_PRESERVE_PLACEHOLDER), as the reference show_as/split does. After the
+split, the mapped section was still SEC_RESERVE and the DStorage worker faulted at 0x500000040;
+map_pages now commits the mapped range with VirtualAlloc(MEM_COMMIT, PAGE_READWRITE), as the
+reference commit_shown/commit does. New test a_mapped_physical_page_is_writeable maps, writes and
+reads a page. Run 77: break_f2=0, av500=0, pso=53, removed=0, fence stage=CBV 0x1; the DStorage
+EnqueueRequest/EnqueueStatus/Submit/IsComplete calls proceed and the status entry is published
+after the read (initial S_OK entries match the reference). The new first failure is a title heap
+breakpoint at +0xabfe1b with rsi=... owner=private/heap, not XMem/storage. #344 pitch_texels is
+queued; do not change xg.rs until the title call site is checked. No dump retained, no upload.

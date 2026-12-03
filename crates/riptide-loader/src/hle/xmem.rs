@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use riptide_mem::{AddressSpace, MAX_ADDRESS, PAGE_SIZE, PageNumber};
@@ -22,10 +22,10 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, GetProcessHeap, HEAP_ZERO_MEMORY, HeapAlloc, HeapFree,
-    MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RELEASE,
-    MEM_REPLACE_PLACEHOLDER, MEM_RESERVE, MEM_RESERVE_PLACEHOLDER, MEMORY_BASIC_INFORMATION,
-    MapViewOfFile3, PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE, VirtualAlloc2, VirtualFree,
-    VirtualQuery, VirtualQueryEx,
+    MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_PRESERVE_PLACEHOLDER,
+    MEM_RELEASE, MEM_REPLACE_PLACEHOLDER, MEM_RESERVE, MEM_RESERVE_PLACEHOLDER,
+    MEMORY_BASIC_INFORMATION, MapViewOfFile3, PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE,
+    VirtualAlloc, VirtualAlloc2, VirtualFree, VirtualQuery, VirtualQueryEx,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -683,10 +683,29 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     if numbers.len() != n {
         return std::ptr::null_mut();
     }
+    let probe = std::env::var_os("RIPTIDE_XMEM_SCATTER_PROBE").is_some();
+    static PROBED: AtomicBool = AtomicBool::new(false);
+    static FIRST_FAIL: AtomicBool = AtomicBool::new(false);
+    let first = probe && !PROBED.swap(true, Ordering::Relaxed);
     let map = physical();
+    if first {
+        eprintln!(
+            "XMEM-MAP first address={address:p} n={n} frame={:#x} known={} state={}",
+            frames[0],
+            map.pages.contains_key(&frames[0]),
+            pool_state(address as usize)
+        );
+    }
     let mut index = 0;
     while index < n {
-        let Some((section, first)) = map.pages.get(&frames[index]).cloned() else {
+        let Some((section, first_frame)) = map.pages.get(&frames[index]).cloned() else {
+            if probe && !FIRST_FAIL.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "XMEM-MAP unknown frame={:#x} at={address:p} index={index} state={}",
+                    frames[index],
+                    pool_state(address as usize + index * PAGE)
+                );
+            }
             return std::ptr::null_mut();
         };
         let mut run = 1;
@@ -694,27 +713,60 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
             let Some((next_section, next_index)) = map.pages.get(&frames[index + run]) else {
                 break;
             };
-            if !Arc::ptr_eq(&section, next_section) || *next_index != first + run {
+            if !Arc::ptr_eq(&section, next_section) || *next_index != first_frame + run {
                 break;
             }
             run += 1;
         }
         let at = (address as usize + index * PAGE) as *mut c_void;
-        // SAFETY: the title address and a section we own.
-        let view = unsafe {
-            MapViewOfFile3(
-                section.handle,
-                GetCurrentProcess(),
-                at as *const c_void,
-                (first * PAGE) as u64,
-                run * PAGE,
-                MEM_REPLACE_PLACEHOLDER,
-                PAGE_READWRITE,
-                std::ptr::null_mut(),
-                0,
-            )
+        let map_view = || {
+            // SAFETY: the title address and a section we own.
+            unsafe {
+                MapViewOfFile3(
+                    section.handle,
+                    GetCurrentProcess(),
+                    at as *const c_void,
+                    (first_frame * PAGE) as u64,
+                    run * PAGE,
+                    MEM_REPLACE_PLACEHOLDER,
+                    PAGE_READWRITE,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            }
         };
+        let mut view = map_view();
         if view.Value.is_null() || view.Value != at {
+            // The range is a subrange of a larger placeholder (the title's
+            // 24 GiB graphics reservation): cut it out first, then map.
+            // SAFETY: acts on the placeholder holding `at`.
+            unsafe { VirtualFree(at, run * PAGE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) };
+            view = map_view();
+        }
+        if view.Value.is_null() || view.Value != at {
+            if probe && !FIRST_FAIL.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "XMEM-MAP view failed at={at:p} frame={first_frame:#x} run={run} view={:p} state={} error={:?}",
+                    view.Value,
+                    pool_state(at as usize),
+                    std::io::Error::last_os_error()
+                );
+            }
+            return std::ptr::null_mut();
+        }
+        // The section is created with SEC_RESERVE; a mapped view is still
+        // reserved until its pages are committed. The title writes through it
+        // (DirectStorage first), so commit the range now.
+        // SAFETY: `at` is the view just mapped, `run * PAGE` bytes long.
+        let committed = unsafe { VirtualAlloc(at, run * PAGE, MEM_COMMIT, PAGE_READWRITE) };
+        if committed.is_null() {
+            if probe && !FIRST_FAIL.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "XMEM-MAP commit failed at={at:p} run={run} state={} error={:?}",
+                    pool_state(at as usize),
+                    std::io::Error::last_os_error()
+                );
+            }
             return std::ptr::null_mut();
         }
         index += run;
@@ -903,6 +955,27 @@ extern "system" fn xmem_map_physical_pages_scatter(
     if addresses.is_null() {
         return 0;
     }
+    let probe = std::env::var_os("RIPTIDE_XMEM_SCATTER_PROBE").is_some();
+    if probe {
+        for index in 0..n.min(8) {
+            // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
+            let (address, page) = unsafe {
+                (
+                    *addresses.add(index),
+                    if pages.is_null() {
+                        0
+                    } else {
+                        *pages.add(index)
+                    },
+                )
+            };
+            eprintln!(
+                "XMEM-SCATTER i={index} address={address:p} page={page:#x} pages_null={}",
+                pages.is_null()
+            );
+        }
+        eprintln!("XMEM-SCATTER n={n}");
+    }
     for index in 0..n {
         // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
         let (address, page) = unsafe {
@@ -916,6 +989,15 @@ extern "system" fn xmem_map_physical_pages_scatter(
             )
         };
         if map_pages(address, 1, page).is_null() {
+            if probe {
+                // SAFETY: checked above.
+                let page_value = if pages.is_null() {
+                    0
+                } else {
+                    unsafe { *pages.add(index) }
+                };
+                eprintln!("XMEM-SCATTER failed i={index} address={address:p} page={page_value:#x}");
+            }
             return 0;
         }
     }
@@ -1132,6 +1214,33 @@ mod tests {
         assert_eq!(std::mem::size_of::<WorkingSet>(), 0x50);
         assert_eq!(std::mem::size_of::<BasicInformation>(), 0x40);
         assert_eq!(std::mem::offset_of!(WorkingSet, gpu_optimal_limit), 0x28);
+    }
+
+    #[test]
+    fn a_mapped_physical_page_is_writeable() {
+        let mut count = 1usize;
+        let mut frame = 0usize;
+        assert_eq!(xmem_allocate_physical_pages(0, &mut count, &mut frame), 1);
+        assert_ne!(frame, 0);
+        let at = xmem_virtual_alloc(
+            std::ptr::null_mut(),
+            PAGE,
+            PAGES_64K | MEM_RESERVE,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!at.is_null(), "a 64 KiB placeholder");
+        let mapped = xmem_map_physical_pages(at, 1, &frame);
+        assert_eq!(mapped, at, "the page maps at the title address");
+        // The section is created with SEC_RESERVE; a reserve-only view faults.
+        // Writing proves the mapped range was committed, as the title's
+        // DirectStorage write does.
+        // SAFETY: the mapping above, one page, owned by this test.
+        unsafe {
+            (at as *mut u8).write(0x5A);
+            assert_eq!((at as *const u8).read(), 0x5A);
+            VirtualFree(at, 0, MEM_RELEASE);
+        }
     }
 
     #[test]
