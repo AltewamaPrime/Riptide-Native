@@ -2480,3 +2480,22 @@ and end/end+1 outside. Run 93 is unchanged: pso=53 removed=0 refused=0, the
 through, but the committed guard stays. Colour twin for depth-UAV still
 unimplemented; placed contents unfilled until first use; #344 pitch_texels
 queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: pool-end diagnostic, no second pool, named deviation
+
+Run 94 (RIPTIDE_POOL_END_PROBE=1) placed at 0xfa2400000 (xmem Committed,
+backing 186897) and saw no second RegisterPagePool (registers=1). The title's
+allocator places one page past its own last index into a committed page.
+
+The final handling is a named deviation: pool_end_deviation(address, committed)
+allows only a registered pool's exact end when xmem says Committed/Mapped;
+end+1 and an uncommitted end stay outside. It logs D3D12-POOL-END-DEVIATION
+with the removal condition (the allocator places inside). The env var now only
+adds verbose logs; the deviation is default and named.
+
+Run 95 (default): pso=53 removed=0 refused=0 break5707=0 deviation=1. The new
+first failure is MISSING-CALL AcpHal.dll!ApuCreateHeap from +0x43ad938, then
+the title breakpoint +0x43ad94e; the next wall is APU, not graphics. Colour
+twin still unimplemented; placed contents unfilled until first use; #344
+pitch_texels queued. No dump retained, no upload.

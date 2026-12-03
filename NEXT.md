@@ -250,16 +250,21 @@ allocation is computed from the stand-in and records the difference (run 91: con
 vs host 15728640, delta 8355840), views map their first word only when the resource is in that
 stand-in, and a refused target is a named `TARGET-FORMAT` failure. A depth target with UAV
 drops the UAV bit for the host (`resource.rs:3020-3032`); the colour twin is not implemented.
-Run 92: `break_344196=0`, `refused=0`, `pso=53`, `removed=0`. The next wall is
+Run 92: `break_344196=0`, `refused=0`, `pso=53`, `removed=0`. The next wall was
 `CreatePlacedResourceX` at `0xfa2400000`, exactly the registered pool end. The reference never
 reads its page-pool table (`resource.rs:3498-3531`; `create_at_address` checks only `desc != null`
 and `address != 0`), so its acceptance is not evidence of an inclusive range. The title's size is
 hardcoded (`movabs r11,0x185c00000` at `+0x24796bc`, selected by the TLS/version check `+0x75140`)
-and its helper keeps `pages-1` as the last index (`+0x1e6c1f3`), so `0xfa2400000` is one page past
-its own exclusive end. Decision: keep the exclusive guard; `the_pool_end_is_exclusive` pins
-`end-1` inside and `end`/`end+1` outside. Run 93 is unchanged (`+0x5707b8c`). Next: find whether a
-second pool starts at `end` (registration pending) or the allocator overruns; a diagnostic run may
-let `end` through, but the committed guard stays. `#344
+and its helper keeps `pages-1` as the last index (`+0x1e6c1f3`). Diagnostic run 94
+(`RIPTIDE_POOL_END_PROBE=1`) placed at `0xfa2400000` (xmem `Committed`, backing 186897) and saw
+**no second `RegisterPagePool`** (`registers=1`): the title's allocator places one page past its
+own last index into a committed page. Final handling is a named deviation:
+`pool_end_deviation(address, committed)` allows only a registered pool's exact `end` when the xmem
+model says `Committed`/`Mapped`; `end + 1` and an uncommitted `end` stay outside, and it logs
+`D3D12-POOL-END-DEVIATION` with the removal condition. `RIPTIDE_POOL_END_PROBE=1` only adds verbose
+logs now. Run 95 (default): `pso=53 removed=0 refused=0 break5707=0 deviation=1`. New first failure:
+`MISSING-CALL AcpHal.dll!ApuCreateHeap from +0x43ad938`, title breakpoint `+0x43ad94e`; the next
+wall is APU, not graphics. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

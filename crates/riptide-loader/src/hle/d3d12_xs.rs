@@ -3294,6 +3294,15 @@ extern "system" fn register_page_pool(
                 pool.bits,
                 crate::boot::describe(crate::thunks::caller())
             );
+            if pool_probe_enabled() {
+                let extends = crate::hle::page_pool::ending_at(pool.base);
+                eprintln!(
+                    "D3D12-POOL-END-PROBE register handle={handle} base={:#x} end={:#x} extends_pool_end={}",
+                    pool.base,
+                    pool.end(),
+                    extends.is_some()
+                );
+            }
             if !this.is_null() {
                 // SAFETY: checked non-null; the device lives for the call.
                 let host = unsafe { (*this).host };
@@ -7228,6 +7237,48 @@ extern "system" fn create_committed_resource3(
     finish_resource(this, 0, requested, host_resource, gpu_address, out)
 }
 
+/// Diagnostic only: `RIPTIDE_POOL_END_PROBE=1` adds a per-placement log and the
+/// pool-register line. The named end deviation below is always on.
+fn pool_probe_enabled() -> bool {
+    std::env::var_os("RIPTIDE_POOL_END_PROBE").is_some_and(|value| value == "1")
+}
+
+/// The named deviation for a placement exactly at a registered pool's exclusive
+/// end. The title's allocator places one page past its own last index, and that
+/// page is committed in the xmem model. Only the exact end and only a committed
+/// address; `end + 1` stays outside. Remove when the allocator is shown to
+/// place inside.
+fn pool_end_deviation(
+    address: u64,
+    committed: bool,
+) -> Option<(usize, crate::hle::page_pool::PagePool)> {
+    if !committed {
+        return None;
+    }
+    crate::hle::page_pool::ending_at(address)
+}
+
+fn xmem_committed(address: u64) -> bool {
+    matches!(
+        crate::hle::xmem::query_page(address),
+        riptide_mem::PageState::Committed { .. } | riptide_mem::PageState::Mapped { .. }
+    )
+}
+
+/// Log one 40-bit placement with its pool membership and the xmem model state.
+fn log_placement_probe(address: u64) {
+    let inside = crate::hle::page_pool::containing(address)
+        .map(|(handle, pool)| format!("#{handle} {:#x}..{:#x}", pool.base, pool.end()))
+        .unwrap_or_else(|| "none".to_string());
+    let ending = crate::hle::page_pool::ending_at(address)
+        .map(|(handle, pool)| format!("#{handle} end={:#x}", pool.end()))
+        .unwrap_or_else(|| "none".to_string());
+    let state = crate::hle::xmem::query_page(address);
+    eprintln!(
+        "D3D12-POOL-PLACEMENT va={address:#x} inside={inside} ending={ending} xmem={state:?}"
+    );
+}
+
 /// Device method `CreatePlacedResourceX` (slot 133): a real GPU-local committed
 /// resource for the write-heavy class, a real resource placed over the title's
 /// pages for the read-occasionally class; a named failure when neither can be
@@ -7282,6 +7333,11 @@ fn create_placed_resource_impl(
             crate::hle::xmem::query_page(address),
             riptide_mem::PageState::Committed { .. } | riptide_mem::PageState::Mapped { .. }
         );
+    let pool_probe = address >= (1u64 << 32) && pool_probe_enabled();
+    let mut pool_end_allowed = false;
+    if pool_probe {
+        log_placement_probe(address);
+    }
     if address >= (1u64 << 32) {
         match crate::hle::page_pool::containing(address) {
             Some((handle, pool)) => eprintln!(
@@ -7289,10 +7345,18 @@ fn create_placed_resource_impl(
                 pool.base, pool.bytes
             ),
             None if require_pool && !title_pool => {
-                eprintln!(
-                    "D3D12-PAGE-POOL resource va={address:#x} outside every registered pool -> E_INVALIDARG"
-                );
-                return E_INVALIDARG;
+                if let Some((handle, pool)) = pool_end_deviation(address, xmem_committed(address)) {
+                    pool_end_allowed = true;
+                    eprintln!(
+                        "D3D12-POOL-END-DEVIATION va={address:#x} pool={handle} end={:#x} xmem=committed (the title places one page past its own last index; allowed only at the exact committed end; remove when the allocator places inside)",
+                        pool.end()
+                    );
+                } else {
+                    eprintln!(
+                        "D3D12-PAGE-POOL resource va={address:#x} outside every registered pool -> E_INVALIDARG"
+                    );
+                    return E_INVALIDARG;
+                }
             }
             None => {
                 if title_pool {
@@ -7312,7 +7376,8 @@ fn create_placed_resource_impl(
         }
     }
     if class == ResourceClass::WriteHeavy
-        || (class == ResourceClass::ReadOccasionally && (!require_pool || title_pool))
+        || (class == ResourceClass::ReadOccasionally
+            && (!require_pool || title_pool || pool_end_allowed))
     {
         // A resource the title placed in its own memory and never registered:
         // the reference's `create_at_address` hands out a committed resource
@@ -9862,6 +9927,21 @@ mod tests {
         assert_eq!(host_resource_desc(&target).format, 28);
         assert_eq!(host_resource_desc(&sampled).format, 86);
         assert_eq!(host_resource_desc(&buffer).format, 86);
+    }
+
+    #[test]
+    fn the_pool_end_deviation_allows_only_a_committed_exact_end() {
+        let base = 0x3_1000_0000;
+        let handle = crate::hle::page_pool::register(base, 2).expect("pool");
+        let end = crate::hle::page_pool::get(handle).expect("live pool").end();
+        assert!(pool_end_deviation(end, false).is_none());
+        assert_eq!(
+            pool_end_deviation(end, true).map(|(handle, _)| handle),
+            Some(handle)
+        );
+        assert!(pool_end_deviation(end - 1, true).is_none());
+        assert!(pool_end_deviation(end + 1, true).is_none());
+        assert!(crate::hle::page_pool::unregister(handle));
     }
 
     #[test]

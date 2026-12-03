@@ -57,7 +57,7 @@ The title's own last index is `pages - 1`, so its range is
 `[base, base + pages * 64 KiB)` — **exclusive**. `0xfa2400000` is one page past
 its last index.
 
-## Decision
+## Decision before the diagnostic
 
 Keep the exclusive guard. The reference's `create_at_address` not checking the
 pool does not make `end` inside it; the page count and the title's own
@@ -108,3 +108,61 @@ proven.
 - Placed-resource contents remain unfilled until first use.
 - `#344 pitch_texels` stays queued; no `xg.rs` change until the title call site
   is checked.
+
+
+## Diagnostic outcome
+
+Run 94 (`RIPTIDE_POOL_END_PROBE=1`):
+
+```text
+D3D12-PAGE-POOL register handle=1 ... end=0xfa2400000 ... from=+0x1e6c2c1
+D3D12-POOL-PLACEMENT va=0xfa2400000 inside=none ending=#1 end=0xfa2400000
+  xmem=Committed { backing: 186897, offset: 0 }
+D3D12-POOL-END-PROBE allow va=0xfa2400000 pool=1 end=0xfa2400000
+registers=1 (no second RegisterPagePool)
+break5707=0
+```
+
+No second pool follows. `0xfa2400000` is **committed** in the xmem model. The
+title's allocator places one page past its own last index, into a committed page.
+
+## Final handling: named deviation
+
+`pool_end_deviation(address, committed)` allows a placement only when
+
+- `address` is exactly a registered pool's exclusive end (`ending_at`), and
+- the address is `Committed` or `Mapped` in the xmem model.
+
+`end + 1` and an uncommitted `end` stay outside. The gate sets
+`pool_end_allowed` and logs:
+
+```text
+D3D12-POOL-END-DEVIATION va=0xfa2400000 pool=1 end=0xfa2400000 xmem=committed
+  (the title places one page past its own last index; allowed only at the exact
+  committed end; remove when the allocator places inside)
+```
+
+`RIPTIDE_POOL_END_PROBE=1` now only adds the verbose `D3D12-POOL-PLACEMENT` log
+and the `D3D12-POOL-END-PROBE register` line; the deviation itself is default
+and named, not a silent widening.
+
+Removal condition: the title's allocator is shown to place inside its registered
+range, or the pool is shown to be one page short and corrected, or the placement
+is shown to be uncommitted.
+
+## Run 95 (default)
+
+```text
+pso=53 removed=0 refused=0 break5707=0 deviation=1
+D3D12-POOL-END-DEVIATION va=0xfa2400000 pool=1 end=0xfa2400000 xmem=committed
+```
+
+The `+0x5707b8c` breakpoint is cleared by default. The new first failure is the
+audio path:
+
+```text
+MISSING-CALL dll=AcpHal.dll symbol=ApuCreateHeap from game_scarlett_master.exe+0x43ad938
+BREAKPOINT rip=... game_scarlett_master.exe+0x43ad94e
+```
+
+The next wall is the APU heap, not graphics.

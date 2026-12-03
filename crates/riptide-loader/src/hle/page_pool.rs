@@ -120,6 +120,21 @@ pub fn get(handle: usize) -> Option<PagePool> {
         .flatten()
 }
 
+/// The live pool whose exclusive end is exactly `address`. Diagnostic only:
+/// the placement probe allows this one boundary address for a single run.
+pub fn ending_at(address: u64) -> Option<(usize, PagePool)> {
+    pools()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .enumerate()
+        .find_map(|(index, pool)| {
+            pool.as_ref()
+                .filter(|pool| pool.end() == address)
+                .map(|pool| (index + 1, *pool))
+        })
+}
+
 /// The live pool that contains `address`, with its 1-based handle.
 pub fn containing(address: u64) -> Option<(usize, PagePool)> {
     pools()
@@ -195,6 +210,17 @@ mod tests {
             containing(pool.end() + 1).is_none(),
             "past the end is outside"
         );
+        assert!(unregister(handle));
+    }
+
+    #[test]
+    fn only_the_exact_pool_end_is_found_by_ending_at() {
+        let base = 0x3_0000_0000;
+        let handle = register(base, 2).expect("pool");
+        let end = get(handle).expect("live pool").end();
+        assert_eq!(ending_at(end).map(|(handle, _)| handle), Some(handle));
+        assert!(ending_at(end - 1).is_none());
+        assert!(ending_at(end + 1).is_none());
         assert!(unregister(handle));
     }
 
