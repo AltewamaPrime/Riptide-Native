@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 192** · **Closed issues: 320**
+**Merged PRs: 194** · **Closed issues: 322**
 
 **Merged PRs**
+- [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
+- [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
 - [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
 - [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
 - [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
@@ -46,11 +48,11 @@ starts from zero at N0.
 - [#534 fix(tools): normalize scatter call aliases for offline replay](https://github.com/Nixitov/Riptide-Native/pull/534)
 - [#532 fix(tools): validate measurement histogram bucket ranges](https://github.com/Nixitov/Riptide-Native/pull/532)
 - [#531 fix(tools): accept exact pixels with null PSNR](https://github.com/Nixitov/Riptide-Native/pull/531)
-- [#530 feat(tools): refresh STATUS counters from the latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/pull/530)
-- [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
-- _... and 182 more._
+- _... and 184 more._
 
 **Closed issues**
+- [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
+- [#536 fix(texture): reject unsupported texture block factors](https://github.com/Nixitov/Riptide-Native/issues/536)
 - [#466 research: prove the TLS pattern rewriter only rewrites instruction starts](https://github.com/Nixitov/Riptide-Native/issues/466)
 - [#497 \[claim\] STATUS counter check script (#451)](https://github.com/Nixitov/Riptide-Native/issues/497)
 - [#487 \[claim\] native pack coverage CLI (Nixitov/Riptide-Native#477)](https://github.com/Nixitov/Riptide-Native/issues/487)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
 - [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
 - [#537 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/issues/537)
-- [#450 feat(loader): instrument the 0x31d50 draw phase gate](https://github.com/Nixitov/Riptide-Native/issues/450)
-- [#533 fix(tools): normalize scatter call aliases for offline XMem replay](https://github.com/Nixitov/Riptide-Native/issues/533)
-- _... and 310 more._
+- _... and 312 more._
 <!-- dashboard:end -->
 
 ## The pipeline
