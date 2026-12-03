@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 146** · **Closed issues: 260**
+**Merged PRs: 146** · **Closed issues: 261**
 
 **Merged PRs**
 - [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 136 more._
 
 **Closed issues**
+- [#426 \[claim\] native command IR replay crate (#421)](https://github.com/Nixitov/Riptide-Native/issues/426)
 - [#418 \[claim\] evidence-index command precedence (#390)](https://github.com/Nixitov/Riptide-Native/issues/418)
 - [#390 Tooling: evidence index treats a leading text fence as the command, ignoring command:](https://github.com/Nixitov/Riptide-Native/issues/390)
 - [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#411 \[claim\] pack-build canonical output conflicts (#403)](https://github.com/Nixitov/Riptide-Native/issues/411)
 - [#409 \[claim\] triage MISSING-CALL and BREAKPOINT coverage (#401/#402)](https://github.com/Nixitov/Riptide-Native/issues/409)
 - [#405 bug(pack): lookup example panics on a non-ASCII 64-byte key](https://github.com/Nixitov/Riptide-Native/issues/405)
-- [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
-- _... and 250 more._
+- _... and 251 more._
 <!-- dashboard:end -->
 
 ## The pipeline
