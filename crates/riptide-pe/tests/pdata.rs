@@ -193,3 +193,18 @@ fn finds_a_known_function_in_its_own_test_executable() {
     let rva = u32::try_from(function as usize - base as usize).unwrap();
     assert_eq!(info.range_containing(rva).unwrap().begin, rva);
 }
+
+#[test]
+fn section_mapping_wins_over_an_overlapping_size_of_headers() {
+    let mut bytes = image(&[[0x1040, 0x1060, 0x1100]]);
+    // SizeOfHeaders covers the section RVA; the section bytes are still
+    // authoritative at file offset 0x200.
+    put_u32(&mut bytes, 0x58 + 60, 0x2000);
+    bytes.resize(0x2000, 0);
+    put_u32(&mut bytes, 0x1000, 0x1200);
+    put_u32(&mut bytes, 0x1004, 0x1220);
+    put_u32(&mut bytes, 0x1008, 0x1300);
+    let info = ImageInfo::parse(&bytes).unwrap();
+    let range = &info.function_ranges()[0];
+    assert_eq!((range.begin, range.end), (0x1040, 0x1060));
+}
