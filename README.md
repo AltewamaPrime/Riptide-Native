@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 175** · **Closed issues: 297**
+**Merged PRs: 176** · **Closed issues: 298**
 
 **Merged PRs**
+- [#510 fix(cmd): reject empty shaders in offline replay](https://github.com/Nixitov/Riptide-Native/pull/510)
 - [#509 docs(render): clarify opaque comparison masks](https://github.com/Nixitov/Riptide-Native/pull/509)
 - [#508 fix(tools): reject incomplete one-page parity records](https://github.com/Nixitov/Riptide-Native/pull/508)
 - [#504 feat(tools): report derived FPS per measurement run](https://github.com/Nixitov/Riptide-Native/pull/504)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#495 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/pull/495)
 - [#494 feat(tools): audit native graphics pack coverage](https://github.com/Nixitov/Riptide-Native/pull/494)
 - [#493 test(mem): cover physical limit cutoff](https://github.com/Nixitov/Riptide-Native/pull/493)
-- [#492 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/pull/492)
-- _... and 165 more._
+- _... and 166 more._
 
 **Closed issues**
+- [#505 fix(cmd): reject empty shaders before offline IR replay](https://github.com/Nixitov/Riptide-Native/issues/505)
 - [#507 \[claim\] Document opaque alpha in comparison masks (#467)](https://github.com/Nixitov/Riptide-Native/issues/507)
 - [#467 bug(render): compare mask comment contradicts the alpha write](https://github.com/Nixitov/Riptide-Native/issues/467)
 - [#506 fix(tools): reject incomplete one-page XMem parity records](https://github.com/Nixitov/Riptide-Native/issues/506)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#488 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/issues/488)
 - [#477 feat(tools): predict the next graphics PSO from pack coverage](https://github.com/Nixitov/Riptide-Native/issues/477)
 - [#468 test(mem): physical_limit only rejects usize::MAX](https://github.com/Nixitov/Riptide-Native/issues/468)
-- [#485 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/issues/485)
-- _... and 287 more._
+- _... and 288 more._
 <!-- dashboard:end -->
 
 ## The pipeline
