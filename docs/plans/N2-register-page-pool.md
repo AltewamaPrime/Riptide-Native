@@ -109,11 +109,14 @@ The device slots are `table[74] = register_page_pool` and
    40, or 41..47 bits (`OutsideModeledRange`);
 5. appends `PagePool` to the table and returns the new `len()` as a 1-based handle.
 
-A second registration of the same range is **not deduplicated**: both entries remain,
-the new handle is `len()`, and `containing()` returns the first matching live entry.
-`unregister` only clears the named slot; it does not check whether resources still
-reference the pool. Invalid `out`, zero pages, misalignment, overflow and an
-out-of-model range return `E_INVALIDARG`; they do not write a handle.
+A second registration of a duplicate or overlapping live range is rejected with
+`RegisterError::Overlap` before the table is mutated; two handles for the same range
+cannot be distinguished later. A non-overlapping adjacent range is accepted.
+`unregister` only clears the named handle. It does not invalidate a resource that was
+already created in the pool: that resource keeps the host range it was created with.
+A new placement in that range after unregister is a named failure (no live pool).
+Invalid `out`, zero pages, misalignment, overflow and an out-of-model range return
+`E_INVALIDARG`; they do not write a handle.
 
 For 40-bit placed resources, `create_placed_resource_x` (slot 133) requires the
 address to be inside a registered pool and logs the owning handle; a 40-bit address
@@ -143,8 +146,8 @@ runtime cannot honor.
 | blanket `E_NOTIMPL` | title takes `jns` false path and executes `int3` at `+0x1e6c2c5` | observed post-53-PSO crash; no draw |
 | accept an unmodeled range | title passes registration | placement or XMem query later addresses memory the model cannot represent |
 | accept zero pages / misalignment | title passes a malformed record | `containing()` can never hold the expected range; later placement fails or aliases the wrong region |
-| duplicate registration | a second live entry and a second handle | `containing()` prefers the first; unregistering one leaves the other; no refcount |
-| unregister while placements still use the pool | handle disappears | later 40-bit placements fail the native containing check |
+| duplicate/overlap registration | named `Overlap`; table unchanged | no second handle; the first registration remains authoritative |
+| unregister while placements still use the pool | handle disappears; existing resources keep their created range | later 40-bit placements fail the native containing check |
 
 The honest minimum is the current port: validate `out`, pages, alignment and the
 modeled range; record base/pages/bytes/alignment/bits; write the 1-based handle; make
