@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 180** · **Closed issues: 303**
+**Merged PRs: 181** · **Closed issues: 304**
 
 **Merged PRs**
+- [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
 - [#519 fix(tools): protect capture inputs from manifest output](https://github.com/Nixitov/Riptide-Native/pull/519)
 - [#516 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/pull/516)
 - [#514 fix(xmem): reclaim physical pages on free rejection and section failure](https://github.com/Nixitov/Riptide-Native/pull/514)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#508 fix(tools): reject incomplete one-page parity records](https://github.com/Nixitov/Riptide-Native/pull/508)
 - [#504 feat(tools): report derived FPS per measurement run](https://github.com/Nixitov/Riptide-Native/pull/504)
 - [#503 fix(tools): validate measured shader-directory counts](https://github.com/Nixitov/Riptide-Native/pull/503)
-- [#496 fix(render): reject colliding frame compare output paths](https://github.com/Nixitov/Riptide-Native/pull/496)
-- _... and 170 more._
+- _... and 171 more._
 
 **Closed issues**
+- [#517 fix(render): validate the forwarded argument span in strict indirect execution](https://github.com/Nixitov/Riptide-Native/issues/517)
 - [#518 fix(tools): prevent capture-reference output from replacing its inputs](https://github.com/Nixitov/Riptide-Native/issues/518)
 - [#452 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/issues/452)
 - [#465 fix(loader): release the physical budget when CreateFileMappingW fails](https://github.com/Nixitov/Riptide-Native/issues/465)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#507 \[claim\] Document opaque alpha in comparison masks (#467)](https://github.com/Nixitov/Riptide-Native/issues/507)
 - [#467 bug(render): compare mask comment contradicts the alpha write](https://github.com/Nixitov/Riptide-Native/issues/467)
 - [#506 fix(tools): reject incomplete one-page XMem parity records](https://github.com/Nixitov/Riptide-Native/issues/506)
-- [#501 feat(tools): report derived FPS separately for each measurement run](https://github.com/Nixitov/Riptide-Native/issues/501)
-- _... and 293 more._
+- _... and 294 more._
 <!-- dashboard:end -->
 
 ## The pipeline
