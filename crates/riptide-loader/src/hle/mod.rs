@@ -18,6 +18,7 @@ pub mod shader;
 pub(crate) mod submit;
 pub mod winhttp;
 pub mod xasync;
+pub mod xg;
 pub mod xgameruntime;
 pub mod xmem;
 
@@ -45,6 +46,7 @@ fn modules() -> &'static [HleModule] {
             xmem::module(),
             d3d12_xs::module(),
             kernel::module(),
+            xg::module(),
             xgameruntime::module(),
             gameinput::module(),
             dstorage::module(),

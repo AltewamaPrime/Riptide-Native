@@ -2231,7 +2231,14 @@ fn constant_upload(device: *mut c_void, title: u64, size: u32, host_handle: u64)
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .push(upload);
-    let resource_text = resource_containing(title).map_or_else(
+    let resource = resource_containing(title);
+    if resource.is_none() {
+        eprintln!(
+            "CBV-SOURCE-UNREGISTERED title={title:#x} size={size:#x} page={:?} reason=CreatePlacedResourceX was never called for this title address (the copy uses the committed title page)",
+            crate::hle::xmem::query_page(title)
+        );
+    }
+    let resource_text = resource.map_or_else(
         || "none".to_owned(),
         |(pointer, offset, gpu_base, size)| {
             format!("{pointer:p} offset={offset:#x} host_gpu={gpu_base:#x} size={size:#x}")
@@ -2291,6 +2298,11 @@ fn log_cbv_probe(desc: *const c_void, record: HeapRecord, handle: u64, host_hand
             buffer_location as usize,
             size_in_bytes.min(u64::from(CBV_LARGEST)) as usize,
         );
+    if resource.is_none() && buffer_location != 0 {
+        eprintln!(
+            "CBV-SOURCE-UNREGISTERED title={buffer_location:#x} size={size_in_bytes:#x} page={page:?} reason=CreatePlacedResourceX was never called for this title address (the copy uses the committed title page)"
+        );
+    }
     let pool_text = pool.map_or_else(
         || "pool=none".to_owned(),
         |(pool_handle, pool)| {
@@ -2871,7 +2883,7 @@ fn create_placed_view_impl(
     }
     let Some(resource) = resource_at(address) else {
         eprintln!(
-            "DESC-PLACED-RESOURCE unavailable address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} reason=no host resource at this title address",
+            "DESC-PLACED-RESOURCE unregistered address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} reason=CreatePlacedResourceX was never called for this title address (no host resource to translate against)",
             resource_words[0],
             u64::from(resource_words[4]) | (u64::from(resource_words[5]) << 32),
             resource_words[12]

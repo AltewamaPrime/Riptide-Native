@@ -2326,3 +2326,24 @@ registered 0xe1c800000 pool; placed SRVs at 0x749400000/0x749401800 report no ho
 no CreatePlacedResourceX registered that address. The CBV copy uses the committed title page;
 SRV/UAV still needs the registry entry. RIPTIDE_CBV_UNTRANSLATED is a crawl aid (logs
 CBV-UNTRANSLATED, writes a null descriptor) and is not a fix. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the XG texture computer is real; the xg_xs wall is cleared
+
+The reference (victory-hle/src/modules/xg.rs:50-135, 278-598) answers the two questions:
+XGSuggestSwizzleMode returns 0x100|mode (1D linear 0x100, depth 0x118 SW_64KB_Z_X, render
+target 0x11b SW_64KB_R_X, ordinary 0x105 SW_4KB_S; the translator's older optimal-mode
+shortcut, quoted as such). XGCreateTextureComputer returns an opaque ref-counted object, not a
+filled structure: add_ref/release/layout/element offset/copy into/out/tiling, the other slots
+E_NOTIMPL. The title does not null-check the out pointer; the old E_NOTIMPL left it null and
+the title faulted at +0x16f71fb. hle/xg.rs now creates the real Box<Computer> with a static
+vtable, backed by riptide-texture layouts (new Layout::desc()/is_thick()); module/claims added.
+TDD: the xg tests failed on missing exports, then on XG-UNUSED/E_NOTIMPL, and the global claim
+test failed on XGCreateTextureComputer has no SignatureClaim before the claims. Run 66:
+XG-TEXTURE create width=256 height=128 format=61 layout=0x105 size=32768; xg_missing=0,
+av16f71=0, pso=53, removed=0, fence stage=CBV completed=0x1. The next first failure is a title
+breakpoint at +0xf2cc4b, immediately after DESC-PLACED-RESOURCE unregistered
+address=0xd49402000 dimension=3 width=256. The title pool at 0xd49400000/0xd49401800/
+0xd49401b00 has no CreatePlacedResourceX registration; CBV-SOURCE-UNREGISTERED and
+DESC-PLACED-RESOURCE unregistered now name it. Next descriptor job: create/register the host
+resource for the title pool. No dump retained, no upload.

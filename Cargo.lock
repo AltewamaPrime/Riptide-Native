@@ -291,6 +291,7 @@ dependencies = [
  "riptide-mem",
  "riptide-pe",
  "riptide-render",
+ "riptide-texture",
  "riptide-verify",
  "thiserror",
  "tracing",

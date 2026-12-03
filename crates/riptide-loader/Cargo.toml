@@ -15,6 +15,7 @@ test = true
 riptide-pe = { path = "../riptide-pe" }
 riptide-mem = { path = "../riptide-mem" }
 riptide-render = { path = "../riptide-render" }
+riptide-texture = { path = "../riptide-texture" }
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

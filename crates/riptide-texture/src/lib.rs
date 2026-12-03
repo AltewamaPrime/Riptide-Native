@@ -604,6 +604,16 @@ impl Layout {
         self.size
     }
 
+    /// The description this layout was computed from.
+    pub fn desc(&self) -> &Desc {
+        &self.desc
+    }
+
+    /// Whether the layout's 3D blocks span depth slices (thick modes).
+    pub fn is_thick(&self) -> bool {
+        self.thick
+    }
+
     /// Required base address alignment, in bytes.
     pub fn alignment(&self) -> u64 {
         self.alignment

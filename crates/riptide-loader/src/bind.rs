@@ -240,6 +240,18 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "void XErrorReport(HRESULT hr, const char* message); victory-hle xgameruntime.rs:263-271; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "XGSuggestSwizzleMode",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT XGSuggestSwizzleMode(const ResourceDesc*, uint32_t flags, uint32_t* layout); victory-hle xg.rs:72-86; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XGCreateTextureComputer",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT XGCreateTextureComputer(const ResourceDesc*, TextureComputer** out); victory-hle xg.rs:104-135; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
         function: "DStorageGetFactory",
         arity: 2,
         convention: Convention::System,

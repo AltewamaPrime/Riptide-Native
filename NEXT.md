@@ -209,12 +209,19 @@ completed=0x1`. Initial fill at creation; `refresh_constant_uploads()` at the
 `Queue.ExecuteCommandLists`/`X` submit entry, matching the reference's submission-time copy
 (no host submit yet, #56). The title pool at `0x749400000` is **not** the registered
 `0xe1c800000` pool; placed SRVs there have no host resource and no `CreatePlacedResourceX`
-registered that address, so an SRV/UAV still needs the registry entry. New first failure:
-`MISSING-CALL xg_xs.dll!XGSuggestSwizzleMode`/`XGCreateTextureComputer` -> AV at
-`game_scarlett_master.exe+0x16f71fb`, not the CBV. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid
-(null descriptor, loud), not a fix. Next: the `xg_xs` texture-computer/swizzle slice. Rebuild
-is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel;
-the pre-pass/allow list stay unchanged.
+registered that address, so an SRV/UAV still needs the registry entry.
+**XG cleared (run 66):** `hle/xg.rs` implements `XGSuggestSwizzleMode` (`0x100 | mode`; 1D
+`0x100`, depth `0x118`, render target `0x11b`, ordinary `0x105`) and a real ref-counted
+`XGCreateTextureComputer` object with layout/element-offset/copy/tiling backed by
+`riptide-texture`. `XG-TEXTURE create` ran; `xg_missing=0`, `av16f71=0`, `pso=53`,
+`removed=0`, `stage=CBV completed=0x1`. The new first failure is a title breakpoint at
+`game_scarlett_master.exe+0xf2cc4b`, immediately after `DESC-PLACED-RESOURCE unregistered
+address=0xd49402000` (3D texture). The title pool `0xd49400000`/`0xd49401800`/`0xd49401b00`
+has no `CreatePlacedResourceX` registration; the logs now name that, not `resource=none`
+alone. Next: create/register the host resource for the title pool, then re-check the
+`+0xf2cc4b` breakpoint. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not
+a fix. Rebuild is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91
+proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
