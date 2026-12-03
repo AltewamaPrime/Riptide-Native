@@ -188,12 +188,14 @@ Device.Unknown E_NOTIMPL (ignored); last success is Device.CreateRootSignature S
 confirmed (no Queue.ExecuteCommandLists call). `RegisterPagePool` (slot 0x250) is implemented
 per the translator (public-v082 70fb13b, GPL-3.0) plus the modeled-VA range check and a 40-bit
 placement link; run: handle=1 base=0xe1c800000 pages=99776 bytes=6538919936 bits=40, and the
-title passes it. **Next assert:** the title's error helper int3 at +0x2474606 after
-Device.CreateRootSignature (slot 16) returned 0x887A0005 (DXGI_ERROR_DEVICE_REMOVED); last
-success Device.CreateConstantBufferView; the ignored slot 61 is not the gate. Next: the
-root-sig device-removed reason. Rebuild is content-scoped (3/2); the debug probe is
-hash-scoped. Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow
-list stay unchanged.
+title passes it. **Next assert (diagnosed):** the device was already removed at call #14
+Device.CreateConstantBufferView: reason 0x887A0001 (DXGI_ERROR_INVALID_CALL), first observed
+there; Device.CreateRootSignature (call #15) only returns 0x887A0005. Not
+HUNG/RESET/DRIVER_INTERNAL. The 6.09 GiB pool is CPU-only; no 40-bit placed resource exists
+before the CBV. Next: the CBV host descriptor/handle or GPU address (console VA vs host
+resource GPU VA). Raw root-sig host HR and the env-gated reason probes are in. Rebuild is
+content-scoped (3/2); the debug probe is hash-scoped. Recompile not required. Writer port #91
+proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

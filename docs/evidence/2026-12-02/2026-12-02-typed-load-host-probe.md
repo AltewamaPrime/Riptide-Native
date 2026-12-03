@@ -1230,3 +1230,49 @@ not the gate. The root-signature host call needs the device-removed reason next.
 Counts in this run: 53 PSOs, 585 lists, 0 draws, 0 dispatches, 0 copies. The title's
 Breakpad wrote `T:\8f23350d-...dmp`, the upload was refused (`NET-REFUSE`), and the
 cache `temp` is empty: no dump retained, no upload.
+
+
+## The device was already removed at the CBV: `DXGI_ERROR_INVALID_CALL`
+
+### Raw host HRESULT (not synthesised)
+
+`D3D12-ROOT-SIG host_hr=0x887a0005 node_mask=1 bytes=116` is logged before the
+wrapper returns. The earlier root signatures log `host_hr=0x00000000`; the wrapper
+returns the host HR unchanged.
+
+### First observation
+
+With `RIPTIDE_DEVICE_REMOVED_PROBE=1`, the host's `GetDeviceRemovedReason` is
+queried after the host creations/submits (PSO, resources/heaps, CBV, queue
+execute/signal/present, root signature):
+
+```text
+DEVICE-REMOVED first=true  label=Device.CreateConstantBufferView reason=0x887a0001 (DXGI_ERROR_INVALID_CALL)
+D3D12-ROOT-SIG host_hr=0x887a0005 node_mask=1 bytes=116
+DEVICE-REMOVED first=false label=Device.CreateRootSignature     reason=0x887a0001 (DXGI_ERROR_INVALID_CALL)
+```
+
+So the device was already removed at **call #14, `Device.CreateConstantBufferView`**
+(the host method is void; the BEHAVIOR HR is `0x0`), and `CreateRootSignature` at
+call #15 only observes it. It is **not** `DEVICE_HUNG` (`0x887A0006`), `DEVICE_RESET`
+(`0x887A0007`) or `DRIVER_INTERNAL_ERROR` (`0x887A0020`); it is
+**`DXGI_ERROR_INVALID_CALL`**, the reason the runtime records when an API call was
+invalid.
+
+### The pool is not the cause
+
+`D3D12-PAGE-POOL register handle=1 base=0xe1c800000 pages=99776 bytes=6538919936
+end=0xfa2400000 alignment=0x10000 bits=40` is a CPU-only record. There is no
+`D3D12-PAGE-POOL resource` line and no 40-bit placed resource before the CBV, so the
+6.09 GiB pool did not create a host heap or placed resource. The first observation is
+the CBV.
+
+### Suspect
+
+The CBV's host descriptor/handle or its GPU address: the title's console VA differs
+from the host resource's GPU VA, and the host records `DXGI_ERROR_INVALID_CALL` on the
+view write. The next slice is the CBV translation (`create_constant_buffer_view`,
+`host_handle`/`BufferLocation`), not root-signature flags.
+
+Counts: 53 PSOs, 0 draws; cache `temp` empty (no retained dump), upload refused
+(`NET-REFUSE`).

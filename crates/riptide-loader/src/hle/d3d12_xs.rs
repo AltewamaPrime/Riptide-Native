@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1402,6 +1402,8 @@ extern "system" fn create_root_signature(
         unsafe { host_method::<HostCreateRootSignature>(host, pc::device::CREATE_ROOT_SIGNATURE) };
     // SAFETY: the host device is live; the title's arguments are forwarded.
     let hr = unsafe { call(host, node_mask, blob, blob_size, iid, object) };
+    eprintln!("D3D12-ROOT-SIG host_hr={hr:#010x} node_mask={node_mask} bytes={blob_size}");
+    probe_device_removed(host, "Device.CreateRootSignature");
     record_call(
         "Device.CreateRootSignature",
         hr as i64,
@@ -1924,7 +1926,9 @@ extern "system" fn create_compute_pipeline_state_x(
         node_mask: head.node_mask,
         flags: head.flags,
     };
-    match device.create_compute_pipeline(&pipeline) {
+    let result = device.create_compute_pipeline(&pipeline);
+    probe_device_removed(host, "Device.CreateComputePipelineState");
+    match result {
         Ok(object) => {
             // SAFETY: the caller's out pointer is non-null and writable.
             unsafe { *out = object };
@@ -2283,6 +2287,7 @@ extern "system" fn create_constant_buffer_view(
     // SAFETY: a host device, the title's CBV description and a host descriptor
     // handle. The host method returns void.
     unsafe { create(device.host, desc, host_handle) };
+    probe_device_removed(device.host, "Device.CreateConstantBufferView");
     copy_view_to_shadow(record, host_handle, handle);
     let detail = format!("handle={handle:#x} host={host_handle:#x}");
     record_call("Device.CreateConstantBufferView", 0, detail);
@@ -3005,7 +3010,12 @@ extern "system" fn queue_parent_device(this: *mut QueueObject) -> *mut c_void {
 /// No console command list is a host list yet: `Device.CreateCommandList` still
 /// fails by name, so forwarding a console pointer to the host queue would crash.
 /// Name the gap instead of pretending a submission ran.
-extern "system" fn queue_execute(_this: *mut QueueObject, count: u32, lists: *const *mut c_void) {
+extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *const *mut c_void) {
+    if !this.is_null() {
+        // SAFETY: checked non-null; the queue lives for the call.
+        let host = unsafe { (*this).host };
+        probe_device_removed(host, "Queue.ExecuteCommandLists");
+    }
     if count == 0 || lists.is_null() {
         return;
     }
@@ -3035,6 +3045,7 @@ extern "system" fn queue_signal(this: *mut QueueObject, fence: *mut c_void, valu
     let signal = unsafe { host_method::<HostQueueSignal>(host, pc::queue::SIGNAL) };
     // SAFETY: the host queue and a host fence of ours.
     let hr = unsafe { signal(host, host_fence, value) };
+    probe_device_removed(host, "Queue.Signal");
     if hr == S_OK {
         // SAFETY: the registry says this is one of our fence objects.
         unsafe {
@@ -3141,22 +3152,34 @@ extern "system" fn queue_copy_page_mappings_batch_x(
 }
 
 extern "system" fn queue_present_x(
-    _this: *mut QueueObject,
+    this: *mut QueueObject,
     _count: u32,
     _planes: *const c_void,
     _parameters: *const c_void,
 ) -> i32 {
+    if !this.is_null() {
+        // SAFETY: checked non-null; the queue lives for the call.
+        let host = unsafe { (*this).host };
+        probe_device_removed(host, "Queue.PresentX");
+    }
     note_missing_hr("Queue.PresentX", E_NOTIMPL);
     E_NOTIMPL
 }
 
 extern "system" fn queue_execute_x(
-    _this: *mut QueueObject,
+    this: *mut QueueObject,
     _count: u32,
     _lists: *const *mut c_void,
     _token: u64,
     _flags: u32,
 ) {
+    let host: *mut c_void = if this.is_null() {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: checked non-null; the queue lives for the call.
+        unsafe { (*this).host }
+    };
+    probe_device_removed(host, "Queue.ExecuteCommandListsX");
     note_missing_hr("Queue.ExecuteCommandListsX", E_NOTIMPL);
 }
 
@@ -3512,6 +3535,65 @@ type HostCreateCommandAllocator =
     unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
 type HostAllocatorReset = unsafe extern "system" fn(*mut c_void) -> i32;
 type HostDeviceRemovedReason = unsafe extern "system" fn(*mut c_void) -> i32;
+
+fn device_removed_reason_name(reason: i32) -> &'static str {
+    match reason as u32 {
+        0x0000_0000 => "S_OK",
+        0x887A_0001 => "DXGI_ERROR_INVALID_CALL",
+        0x887A_0005 => "DXGI_ERROR_DEVICE_REMOVED",
+        0x887A_0006 => "DXGI_ERROR_DEVICE_HUNG",
+        0x887A_0007 => "DXGI_ERROR_DEVICE_RESET",
+        0x887A_0020 => "DXGI_ERROR_DRIVER_INTERNAL_ERROR",
+        0x8007_000E => "E_OUTOFMEMORY",
+        _ => "unknown",
+    }
+}
+
+static DEVICE_REMOVED_FIRST: AtomicBool = AtomicBool::new(false);
+
+/// Query the host's device-removed reason and log the first non-zero answer.
+/// Called after the host calls that can submit work or create resources, so
+/// the evidence names the first observation, not the call that noticed it.
+fn probe_device_removed(host: *mut c_void, label: &'static str) {
+    if host.is_null() || std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_none() {
+        return;
+    }
+    let removed = unsafe {
+        host_method::<HostDeviceRemovedReason>(host, pc::device::GET_DEVICE_REMOVED_REASON)
+    };
+    // SAFETY: the host device and its own removed-reason method.
+    let reason = unsafe { removed(host) };
+    if reason == S_OK {
+        return;
+    }
+    let first = !DEVICE_REMOVED_FIRST.swap(true, Ordering::Relaxed);
+    eprintln!(
+        "DEVICE-REMOVED first={first} label={label} reason={reason:#010x} ({})",
+        device_removed_reason_name(reason)
+    );
+}
+
+/// Device `GetDeviceRemovedReason` (PC slot 37): return the host's reason.
+extern "system" fn get_device_removed_reason(this: *mut DeviceObject) -> i32 {
+    if this.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let host = unsafe { (*this).host };
+    if host.is_null() || std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_none() {
+        return E_FAIL;
+    }
+    let removed = unsafe {
+        host_method::<HostDeviceRemovedReason>(host, pc::device::GET_DEVICE_REMOVED_REASON)
+    };
+    // SAFETY: the host device and its own removed-reason method.
+    let reason = unsafe { removed(host) };
+    eprintln!(
+        "D3D12-DEVICE-REMOVED query reason={reason:#010x} ({})",
+        device_removed_reason_name(reason)
+    );
+    reason
+}
 
 fn log_allocator_mapping(kind: u32, host: u32) {
     let first = ALLOCATOR_MAPPINGS
@@ -5840,6 +5922,7 @@ fn create_gpu_local_resource(
             &mut host_resource,
         )
     };
+    probe_device_removed(device.host, "Device.CreateCommittedResource");
     if hr < 0 || host_resource.is_null() {
         eprintln!("D3D12-RESOURCE host committed create failed hr={hr:#x}");
         return refuse_backing(address, requested, "host CreateCommittedResource failed");
@@ -6185,6 +6268,7 @@ extern "system" fn create_placed_resource_x(
             )
         };
         unsafe { host_release(device13) };
+        probe_device_removed(device.host, "Device.OpenExistingHeapFromAddress1");
     }
     let mut hr3 = -1i32;
     if heap.is_null() {
@@ -6209,6 +6293,7 @@ extern "system" fn create_placed_resource_x(
                 )
             };
             unsafe { host_release(device3) };
+            probe_device_removed(device.host, "Device.OpenExistingHeapFromAddress");
         }
     }
     eprintln!(
@@ -6242,6 +6327,7 @@ extern "system" fn create_placed_resource_x(
     };
     // The resource holds its own reference to the heap.
     unsafe { host_release(heap) };
+    probe_device_removed(device.host, "Device.CreatePlacedResource");
     if hr < 0 || host_resource.is_null() {
         eprintln!("D3D12-RESOURCE host create failed hr={hr:#x}");
         return refuse_placement(address, &requested, "host CreatePlacedResource failed");
@@ -6568,6 +6654,7 @@ fn device_vtable() -> &'static DeviceVTable {
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
         table[36] = create_fence as *const () as usize;
+        table[37] = get_device_removed_reason as *const () as usize;
         // Console slot 62 (0x1f0): CreateComputePipelineStateX.
         table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;

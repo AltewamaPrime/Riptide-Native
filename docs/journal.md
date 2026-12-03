@@ -2259,3 +2259,14 @@ end=0xfa2400000 alignment=0x10000 bits=40; the title passes it. Next assert: the
 helper int3 at +0x2474606 after Device.CreateRootSignature (slot 16) returned 0x887A0005
 (DXGI_ERROR_DEVICE_REMOVED); last success Device.CreateConstantBufferView; the ignored slot 61
 is not the gate. 53 PSOs, 585 lists, 0 draws; no dump retained, upload refused.
+
+
+## 2026-12-03 - #77: the device was already removed at the CBV (DXGI_ERROR_INVALID_CALL)
+
+The raw root-sig host HR is logged (host_hr=0x887a0005; the wrapper returns it unchanged).
+With RIPTIDE_DEVICE_REMOVED_PROBE=1, the host reason is queried after the creations/submits: the
+first observation is Device.CreateConstantBufferView (call #14, void hr=0x0) with reason
+0x887A0001 (DXGI_ERROR_INVALID_CALL); CreateRootSignature (call #15) only sees it. Not
+HUNG/RESET/DRIVER_INTERNAL. The 6.09 GiB pool is CPU-only and no 40-bit placed resource exists
+before the CBV; the suspect is the CBV host descriptor/handle or GPU address (console VA vs
+host resource GPU VA). 53 PSOs, 0 draws; no dump retained, upload refused.
