@@ -217,7 +217,13 @@ impl FunctionBody {
                 );
             }
             if code == FUNC_DECLAREBLOCKS {
-                let count = cursor.next()? as u32;
+                let requested = cursor.next()?;
+                let count =
+                    usize::try_from(requested).map_err(|_| Error::CountTooLarge(requested))?;
+                if count > block.records.len() {
+                    return Err(Error::CountTooLarge(requested));
+                }
+                let count = u32::try_from(count).map_err(|_| Error::CountTooLarge(requested))?;
                 body.block_count = count;
                 body.blocks = vec![BasicBlock::default(); count as usize];
                 continue;
@@ -852,6 +858,20 @@ mod tests {
         assert_eq!(indices, &[0]);
         assert_eq!(body.insts[0].value, Some(5));
         assert_eq!(body.insts[0].ty, Some(TyId(6)));
+    }
+
+    #[test]
+    fn rejects_an_oversized_block_count_without_allocating() {
+        let block = Block {
+            id: FUNCTION_BLOCK,
+            records: vec![record(FUNC_DECLAREBLOCKS, vec![value(u32::MAX as u64)])],
+            children: Vec::new(),
+        };
+        let mut table = types();
+        assert_eq!(
+            FunctionBody::parse(&block, &[], 0, &mut table),
+            Err(Error::CountTooLarge(u32::MAX as u64))
+        );
     }
 
     #[test]
