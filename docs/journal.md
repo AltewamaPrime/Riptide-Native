@@ -2841,3 +2841,34 @@ Named and stopped per the rule; no batch or widening. The next slice starts
 with that clear (the present image needs it). `+0x3dda76b` remains: the title's
 no-identity path, recorded, not chased. Pack rule unchanged (only #53;
 `bacbbd27...`). #52, the colour twin, placed contents and `#344` unchanged.
+
+## 2026-12-03 - #77: ClearRenderTargetView real; the open clear list blocks ResetX
+
+Slot 52 `ClearRenderTargetView` is real: the title's RTV CPU handle maps through
+`view_handle` to the host heap, `CreateRenderTargetView` records the host
+resource in `RTV_RESOURCES`, the resource is transitioned `COMMON(0)` ->
+`RENDER_TARGET(4)` once (`RTV_STATES`), and the host list records the clear.
+Foreign handle, null RTV/color and null/invalid rects fail by name. Tests
+`a_clear_maps_the_rtv_and_transitions_once`,
+`a_clear_of_a_foreign_handle_is_named`; 217 loader tests, clippy clean.
+
+Submits now wait on a private host fence (decision 0007): run 119
+`D3D12-QUEUE submit wait value=1 completed=1`. The list reset resets the host
+allocator first (`host.rs:7933-7937`) and skips a left-open empty list
+(`host.rs:7927-7931`).
+
+Run 120: the title records the clear into an **open** list it never closes
+(`calls=14 reset_calls=2 closed=0`), submits a different closed list, then
+`ResetX` (slot 139) at `+0x2474cc0` hits `+0x2474ce1` because the host `Reset`
+is `E_INVALIDARG`; a host `Close` on that open list is `E_FAIL` (run 116). The
+clear is recorded but not submitted, so it never reaches the GPU; the present
+is still the blank swapchain. Named and stopped; the next slice is the open
+clear list's Close/Reset. The present image is not done.
+
+Native count reconciliation: every run's unique `SHADER-PREPARE native` set is
+a strict subset of run 113's 642 (run 114 580, only-in-113 62, only-in-114 0;
+runs 115-120 132..174, all subsets). It is a path branch, not a counter change:
+each earlier wall truncates the later branch. 643->581 is the slot-52 clear
+wall; 581->132..174 is the reset wall. Pack rule unchanged (only #53;
+`bacbbd27...`); the flag-1 timestamp deviation stays. #52, colour twin, placed
+contents and #344 unchanged.

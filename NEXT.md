@@ -346,21 +346,32 @@ draws 0. The 625 are created/closed, not submitted. **List state/sync (run 114):
 `IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup` and `SyncTop/BottomOfPipeX` now call the
 host (topology mapping, UAV barriers); the newer layout's writes (slots 71/72) and waits (73/74) are
 real: 16 writes applied at submit, 4 met waits. Run 114: `topo/stencil/barrier/sync_missing=0`,
-`submits=4 presents=2 removed=0 draws=0`, 580 refusals + #53 = 581, #52 accepted. **New wall:**
-`ClearRenderTargetView` (console list slot 52, call `+0x50a62d8`, return `+0x50a62de`) is
-`List.Unknown`; our vtable has no slot 52. Named and stopped per the rule; the next slice starts
-with that clear (the present image needs it). `+0x3dda76b` remains: the title's own no-identity
-path, recorded, not chased. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md` and
-`docs/evidence/2026-12-03/2026-12-03-native-list-state-sync-and-clear-wall.md`. `#344
+`submits=4 presents=2 removed=0 draws=0`, 580 refusals + #53 = 581, #52 accepted. **ClearRenderTargetView (runs 115/120):** slot 52 is real: handle?host RTV
+(`RTV_RESOURCES`), one `COMMON(0)?RENDER_TARGET(4)` barrier, then the host `ClearRenderTargetView`;
+foreign/null/unsupported fail by name; tests `a_clear_maps_the_rtv_and_transitions_once`,
+`a_clear_of_a_foreign_handle_is_named`. The submit now waits on a private host fence (decision
+0007; run 119 `value=1 completed=1`), and the reset resets the allocator first with the left-open
+skip. **New wall:** the title records the clear into an **open** list it never closes
+(`calls=14 reset_calls=2 closed=0`) and submits a different closed list; `ResetX` (slot 139) at
+`+0x2474cc0` then hits `+0x2474ce1` because the host `Reset` returns `E_INVALIDARG`, and a host
+`Close` on that open list returns `E_FAIL`. The clear is recorded but not submitted, so it never
+reaches the GPU; the present is still the blank swapchain. Named and stopped; the next slice is the
+open clear list's Close/Reset. **Native count:** every run's refused set is a strict subset of run
+113's 642 (run 114 580, only-in-113 62, only-in-114 0; runs 115-120 132..174, all subsets). The
+count is the per-run unique `SHADER-PREPARE native` blake3 set; each earlier wall truncates the later
+branch, so 643?581 is the slot-52 clear wall and 581?132..174 is the reset wall. Not a counter
+change. `+0x3dda76b` remains: the title's no-identity path, recorded, not chased. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md`,
+`docs/evidence/2026-12-03/2026-12-03-native-list-state-sync-and-clear-wall.md`, and
+`docs/evidence/2026-12-03/2026-12-03-native-clear-rtv-and-reset-wall.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** the next wall is `ClearRenderTargetView` (console list slot
-52), then the present-image clear/copy/readback; #88 (record draw/dispatch/copy into the host list)
-follows once the title records a draw, then #89 (`ExecuteIndirect`). The submit recorder **#56** is
+**Downstream order (maintainer):** the next wall is the open clear list's Close/Reset, then the
+present-image clear/copy/readback; #88 (record draw/dispatch/copy into the host list) follows once
+the title records a draw, then #89 (`ExecuteIndirect`). The submit recorder **#56** is
 **in** (run 113). Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked.
 Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 

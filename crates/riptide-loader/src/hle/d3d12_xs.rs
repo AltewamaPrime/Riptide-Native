@@ -611,6 +611,7 @@ pub mod pc {
         pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
         pub const OM_SET_STENCIL_REF: usize = 24;
         pub const RESOURCE_BARRIER: usize = 26;
+        pub const CLEAR_RENDER_TARGET_VIEW: usize = 52;
         pub const SET_PIPELINE_STATE: usize = 25;
         pub const SET_DESCRIPTOR_HEAPS: usize = 28;
         pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
@@ -2768,6 +2769,12 @@ fn create_view_impl(
         handle,
         host_handle,
     );
+    if host_slot == pc::device::CREATE_RENDER_TARGET_VIEW {
+        rtv_resources()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(handle, host_resource as usize);
+    }
     0
 }
 
@@ -3724,6 +3731,10 @@ struct QueueObject {
     _console_pad: u32,
     host: *mut c_void,
     device: *mut DeviceObject,
+    /// A private host fence: every submit is signalled and waited for, so the
+    /// title never resets a list the GPU is still running (decision 0007).
+    submit_fence: *mut c_void,
+    submit_value: u64,
 }
 
 const _: () = assert!(std::mem::offset_of!(QueueObject, kind) == 0x10);
@@ -3775,7 +3786,12 @@ extern "system" fn queue_release(this: *mut QueueObject) -> u32 {
     let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     let left = previous - 1;
     if left == 0 {
-        // SAFETY: the last reference releases the host queue and the wrapper.
+        // SAFETY: the last reference releases the submit fence, the host queue
+        // and the wrapper.
+        let fence = unsafe { (*this).submit_fence };
+        if !fence.is_null() {
+            unsafe { host_release(fence) };
+        }
         let host = unsafe { (*this).host };
         if !host.is_null() {
             unsafe { host_release(host) };
@@ -3820,6 +3836,56 @@ fn queue_device_host(this: *mut QueueObject) -> *mut c_void {
 type HostExecuteCommandLists = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
 
 static SUBMITS: AtomicU64 = AtomicU64::new(0);
+
+/// Signs the submit with a private host fence and waits for it. The reference
+/// runs the lists and waits (decision 0007); without the wait the title resets
+/// a list the GPU is still running, and the host `Reset` returns E_INVALIDARG.
+fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), String> {
+    let device = queue_device_host(this);
+    if device.is_null() {
+        eprintln!("D3D12-QUEUE submit wait skipped (no host device; instrument)");
+        return Ok(());
+    }
+    // SAFETY: checked non-null; the queue lives for the call.
+    let mut fence = unsafe { (*this).submit_fence };
+    if fence.is_null() {
+        let create = unsafe { host_method::<HostCreateFence>(device, pc::device::CREATE_FENCE) };
+        let mut created: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe { create(device, 0, 0, &IID_ID3D12_FENCE, &mut created) };
+        if hr < 0 || created.is_null() {
+            return Err(format!("submit fence creation failed hr={hr:#x}"));
+        }
+        fence = created;
+        unsafe { (*this).submit_fence = fence };
+    }
+    let value = unsafe { (*this).submit_value } + 1;
+    unsafe { (*this).submit_value = value };
+    let signal = unsafe { host_method::<HostQueueSignal>(host, pc::queue::SIGNAL) };
+    let hr = unsafe { signal(host, fence, value) };
+    if hr < 0 {
+        return Err(format!("submit signal failed hr={hr:#x}"));
+    }
+    let get =
+        unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut completed = unsafe { get(fence) };
+    while completed < value {
+        if completed == u64::MAX {
+            return Err("submit wait: device removed".to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("submit wait timed out at {completed} < {value}"));
+        }
+        std::thread::sleep(Duration::from_micros(200));
+        completed = unsafe { get(fence) };
+    }
+    static WAIT_LOGGED: AtomicU64 = AtomicU64::new(0);
+    let seen = WAIT_LOGGED.fetch_add(1, Ordering::Relaxed);
+    if seen < 8 {
+        eprintln!("D3D12-QUEUE submit wait value={value} completed={completed}");
+    }
+    Ok(())
+}
 
 /// Runs the host lists behind the console list pointers. A pointer that is not
 /// one of ours, a list with no host list, or a list that has not been closed is
@@ -3885,6 +3951,10 @@ fn execute_lists(
         unsafe { host_method::<HostExecuteCommandLists>(host, pc::queue::EXECUTE_COMMAND_LISTS) };
     // SAFETY: the host queue and the host lists are live; the lists are closed.
     unsafe { execute(host, count, host_lists.as_ptr()) };
+    if let Err(reason) = wait_for_submit(this, host) {
+        eprintln!("D3D12-QUEUE submit {label} {reason} -> E_FAIL");
+        return E_FAIL;
+    }
     for &list in &submitted {
         apply_writes(list);
     }
@@ -5301,6 +5371,8 @@ fn create_queue_object(
         _console_pad: 0,
         host: host_queue,
         device: this,
+        submit_fence: std::ptr::null_mut(),
+        submit_value: 0,
     });
     let pointer = Box::into_raw(queue);
     // SAFETY: checked non-null.
@@ -5500,6 +5572,9 @@ struct ListObject {
     /// Memory waits recorded since the last reset; a submit whose wait is
     /// unmet polls briefly, then fails by name.
     waits: Vec<ValueWait>,
+    /// The `calls` value after the last successful reset (or skip). A reset
+    /// with no calls since then finds the host list open and empty.
+    reset_calls: u64,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -5737,6 +5812,17 @@ extern "system" fn list_reset(
         return E_INVALIDARG;
     }
     list_call(this, "Reset");
+    // The reference leaves a reset list open and empty, and its next reset
+    // finds nothing to undo (`host.rs:7927-7931`). The host refuses to reset an
+    // open list, so skip when no call has been recorded since the last reset.
+    let calls = unsafe { (*this).calls.load(Ordering::Relaxed) };
+    if calls == unsafe { (*this).reset_calls + 1 } {
+        eprintln!(
+            "D3D12-LIST reset open-empty calls={calls} (no call since the last reset) -> S_OK"
+        );
+        unsafe { (*this).closed = 0 };
+        return S_OK;
+    }
     let Some((allocator_kind, _, host_allocator)) = allocator_info(allocator) else {
         let from = describe_caller();
         eprintln!("D3D12-LIST reset allocator is not a real allocator from {from} -> E_INVALIDARG");
@@ -5769,8 +5855,25 @@ extern "system" fn list_reset(
         note_missing("List.Reset");
         return E_NOTIMPL;
     }
+    // D3D12 resets the allocator first, then the list; the reference does the
+    // same (`host.rs:7933-7937`). The title closes the list before this call;
+    // closing it again here returns E_FAIL.
+    eprintln!(
+        "D3D12-LIST reset state ptr={:#x} calls={calls} reset_calls={} closed={} kind={list_kind}",
+        this as usize,
+        unsafe { (*this).reset_calls },
+        unsafe { (*this).closed }
+    );
+    let reset_allocator =
+        unsafe { host_method::<HostAllocatorReset>(host_allocator, pc::allocator::RESET) };
+    // SAFETY: the host allocator behind the title's allocator wrapper.
+    let allocator_hr = unsafe { reset_allocator(host_allocator) };
+    if allocator_hr < 0 {
+        eprintln!("D3D12-LIST reset allocator failed kind={list_kind} hr={allocator_hr:#x}");
+        return allocator_hr;
+    }
     let reset = unsafe { host_method::<HostListReset>(host, pc::list::RESET) };
-    // SAFETY: a host command list, the host allocator and a null pipeline.
+    // SAFETY: a host command list, the reset host allocator and a null pipeline.
     let hr = unsafe { reset(host, host_allocator, std::ptr::null_mut()) };
     oracle_after_call(host, "List.Reset");
     if hr < 0 {
@@ -5788,6 +5891,7 @@ extern "system" fn list_reset(
         unsafe {
             (*this).allocator = allocator;
             (*this).allocator_kind = allocator_kind;
+            (*this).reset_calls = (*this).calls.load(Ordering::Relaxed);
         }
     }
     hr
@@ -6584,6 +6688,134 @@ extern "system" fn list_sync_bottom(
     )
 }
 
+type HostClearRenderTargetView =
+    unsafe extern "system" fn(*mut c_void, u64, *const f32, u32, *const c_void);
+
+/// The console/host rectangle for a partial clear.
+#[repr(C)]
+struct ClearRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+const _: () = assert!(std::mem::size_of::<ClearRect>() == 16);
+
+const D3D12_RESOURCE_STATE_COMMON: u32 = 0;
+const D3D12_RESOURCE_STATE_RENDER_TARGET: u32 = 4;
+
+/// Console list slot 52 `ClearRenderTargetView(handle, color, count, rects)`.
+/// The handle is the title's RTV CPU handle; `view_handle` maps it to the host
+/// heap. The host resource is put in `RENDER_TARGET` once, then the clear is
+/// recorded into the open host list and runs at its submission.
+extern "system" fn list_clear_rtv(
+    this: *mut ListObject,
+    handle: usize,
+    color: usize,
+    count: usize,
+    rects: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "ClearRenderTargetView");
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    let handle = handle as u64;
+    let Some(resource) = rtv_resources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&handle)
+        .copied()
+    else {
+        eprintln!(
+            "D3D12-LIST ClearRenderTargetView handle={handle:#x} is not a host RTV -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    };
+    if resource == 0 {
+        eprintln!(
+            "D3D12-LIST ClearRenderTargetView handle={handle:#x} is a null RTV -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    if color == 0 {
+        eprintln!(
+            "D3D12-LIST ClearRenderTargetView handle={handle:#x} has a null color -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the title passes four floats.
+    let color = unsafe { *(color as *const [f32; 4]) };
+    let count = count as u32;
+    let rects_ptr = rects as *const ClearRect;
+    if count > 0 && rects_ptr.is_null() {
+        eprintln!(
+            "D3D12-LIST ClearRenderTargetView handle={handle:#x} count={count} with null rects -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    if count > 0 {
+        // SAFETY: the title passes `count` rectangles; the console and host
+        // layouts are both four i32s.
+        let rects = unsafe { std::slice::from_raw_parts(rects_ptr, count as usize) };
+        for (index, rect) in rects.iter().enumerate() {
+            if rect.right < rect.left || rect.bottom < rect.top {
+                eprintln!(
+                    "D3D12-LIST ClearRenderTargetView rect {index}=({},{},{},{}) is unsupported -> E_INVALIDARG",
+                    rect.left, rect.top, rect.right, rect.bottom
+                );
+                return E_INVALIDARG as u32 as u64;
+            }
+        }
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some((host_handle, _record)) = view_handle("ClearRenderTargetView", handle) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    {
+        let mut states = rtv_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let before = *states
+            .get(&resource)
+            .unwrap_or(&D3D12_RESOURCE_STATE_COMMON);
+        if before != D3D12_RESOURCE_STATE_RENDER_TARGET {
+            let barrier = Barrier {
+                kind: 0,
+                flags: 0,
+                first: resource as *mut c_void,
+                second: 0xffff_ffff | (u64::from(before) << 32),
+                last: u64::from(D3D12_RESOURCE_STATE_RENDER_TARGET),
+            };
+            let call =
+                unsafe { host_method::<HostResourceBarrier>(host, pc::list::RESOURCE_BARRIER) };
+            // SAFETY: the host list and the host resource are live.
+            unsafe { call(host, 1, &barrier) };
+            states.insert(resource, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            eprintln!(
+                "D3D12-LIST ClearRenderTargetView barrier resource={resource:#x} {before:#x} -> {D3D12_RESOURCE_STATE_RENDER_TARGET:#x}"
+            );
+        }
+    }
+    let call = unsafe {
+        host_method::<HostClearRenderTargetView>(host, pc::list::CLEAR_RENDER_TARGET_VIEW)
+    };
+    // SAFETY: a live host list, a host RTV CPU handle, four floats and the
+    // title's rectangles (or null for the whole resource).
+    unsafe { call(host, host_handle, color.as_ptr(), count, rects_ptr.cast()) };
+    eprintln!(
+        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
+        color[0], color[1], color[2], color[3]
+    );
+    S_OK as u32 as u64
+}
+
 fn record_write(
     this: *mut ListObject,
     address: u64,
@@ -6883,6 +7115,7 @@ fn list_vtable() -> &'static ListVTable {
         table[38] = list_graphics_constant as *const () as usize;
         table[39] = list_compute_constants as *const () as usize;
         table[40] = list_graphics_constants as *const () as usize;
+        table[52] = list_clear_rtv as *const () as usize;
         table[71] = list_write32 as *const () as usize;
         table[72] = list_write64 as *const () as usize;
         table[73] = list_wait_value as *const () as usize;
@@ -7020,6 +7253,7 @@ extern "system" fn create_command_list_x(
         closed: 0,
         writes: Vec::new(),
         waits: Vec::new(),
+        reset_calls: 0,
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -7135,6 +7369,20 @@ fn heap_for_handle(handle: u64) -> Option<HeapRecord> {
         let len = u64::from(record.logical_count) * u64::from(record.stride);
         handle >= record.start && handle < record.start.saturating_add(len)
     })
+}
+
+/// The host resource behind an RTV CPU handle, recorded at
+/// `CreateRenderTargetView`. A clear of a handle not in this map is foreign.
+static RTV_RESOURCES: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
+fn rtv_resources() -> &'static Mutex<HashMap<u64, usize>> {
+    RTV_RESOURCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The last state a host resource was put in by our clear (for the
+/// `RENDER_TARGET` transition, once).
+static RTV_STATES: OnceLock<Mutex<HashMap<usize, u32>>> = OnceLock::new();
+fn rtv_states() -> &'static Mutex<HashMap<usize, u32>> {
+    RTV_STATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 const _: () = assert!(std::mem::offset_of!(DescriptorHeapObject, desc) == 0x10);
@@ -9986,6 +10234,8 @@ mod tests {
             _console_pad: 0,
             host,
             device: std::ptr::null_mut(),
+            submit_fence: std::ptr::null_mut(),
+            submit_value: 0,
         }
     }
 
@@ -10121,6 +10371,7 @@ mod tests {
             closed: 1,
             writes: Vec::new(),
             waits: Vec::new(),
+            reset_calls: 0,
         }
     }
 
@@ -10268,6 +10519,113 @@ mod tests {
         let _ = list_wait_value(&mut list, address, 3, 8, 0, 0, 0);
         let error = check_waits(&mut list).unwrap_err();
         assert!(error.contains("unmet"), "{error}");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    static TEST_CLEARS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_CLEAR_HANDLE: AtomicU64 = AtomicU64::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_CLEAR_RECTS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_TRANSITIONS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_TRANSITION_BEFORE: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_TRANSITION_AFTER: AtomicU32 = AtomicU32::new(0);
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_clear(
+        _this: *mut c_void,
+        handle: u64,
+        _color: *const f32,
+        count: u32,
+        _rects: *const c_void,
+    ) {
+        TEST_CLEARS.fetch_add(1, Ordering::Relaxed);
+        TEST_CLEAR_HANDLE.store(handle, Ordering::Relaxed);
+        TEST_CLEAR_RECTS.store(count, Ordering::Relaxed);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_transition(_this: *mut c_void, count: u32, barriers: *const Barrier) {
+        if count > 0 && !barriers.is_null() {
+            TEST_TRANSITIONS.fetch_add(1, Ordering::Relaxed);
+            // SAFETY: the test passes a barrier array.
+            let barrier = unsafe { &*barriers };
+            TEST_TRANSITION_BEFORE.store((barrier.second >> 32) as u32, Ordering::Relaxed);
+            TEST_TRANSITION_AFTER.store(barrier.last as u32, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_clear_maps_the_rtv_and_transitions_once() {
+        let mut host_table = [0usize; 53];
+        host_table[26] = fake_transition as *const () as usize;
+        host_table[52] = fake_clear as *const () as usize;
+        let mut host_list = host_table.as_ptr();
+        let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+        let host_slots = [0u8; 64];
+        let shadow = [0u8; 64];
+        let record = HeapRecord {
+            start: shadow.as_ptr() as u64,
+            host_start: host_slots.as_ptr() as u64,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+        };
+        register_heap(record);
+        let handle = shadow.as_ptr() as u64 + 32;
+        let resource = 0x2000usize;
+        rtv_resources().lock().unwrap().insert(handle, resource);
+        let color = [0.25f32, 0.5, 0.75, 1.0];
+        let _ = list_clear_rtv(
+            &mut list,
+            handle as usize,
+            color.as_ptr() as usize,
+            0,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(TEST_CLEARS.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            TEST_CLEAR_HANDLE.load(Ordering::Relaxed),
+            host_slots.as_ptr() as u64 + 32
+        );
+        assert_eq!(TEST_CLEAR_RECTS.load(Ordering::Relaxed), 0);
+        assert_eq!(TEST_TRANSITIONS.load(Ordering::Relaxed), 1);
+        assert_eq!(TEST_TRANSITION_BEFORE.load(Ordering::Relaxed), 0);
+        assert_eq!(TEST_TRANSITION_AFTER.load(Ordering::Relaxed), 4);
+
+        // The same resource is already RENDER_TARGET: no second transition.
+        let _ = list_clear_rtv(
+            &mut list,
+            handle as usize,
+            color.as_ptr() as usize,
+            0,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(TEST_TRANSITIONS.load(Ordering::Relaxed), 1);
+
+        unregister_heap(shadow.as_ptr() as u64, host_slots.as_ptr() as u64);
+        rtv_resources().lock().unwrap().remove(&handle);
+        rtv_states().lock().unwrap().remove(&resource);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_clear_of_a_foreign_handle_is_named() {
+        let mut list = test_list(std::ptr::null_mut());
+        let color = [0f32; 4];
+        assert_eq!(
+            list_clear_rtv(&mut list, 0xdead_beef, color.as_ptr() as usize, 0, 0, 0, 0),
+            E_INVALIDARG as u32 as u64
+        );
     }
 
     #[cfg(target_arch = "x86_64")]
