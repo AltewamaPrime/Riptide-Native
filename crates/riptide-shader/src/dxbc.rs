@@ -87,6 +87,7 @@ impl<'a> Container<'a> {
             return Err(ShaderError::Malformed("implausible part count"));
         }
         let mut parts = Vec::with_capacity(count);
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(count);
         for i in 0..count {
             let offset = u32_at(data, HEADER_SIZE + 4 * i)? as usize;
             let fourcc = FourCC(
@@ -96,9 +97,20 @@ impl<'a> Container<'a> {
                     .expect("4 bytes"),
             );
             let size = u32_at(data, offset + 4)? as usize;
-            let body = data
-                .get(offset + 8..offset + 8 + size)
+            let end = offset
+                .checked_add(8)
+                .and_then(|start| start.checked_add(size))
                 .ok_or(ShaderError::Malformed("part data out of bounds"))?;
+            if ranges
+                .iter()
+                .any(|range| offset < range.end && range.start < end)
+            {
+                return Err(ShaderError::Malformed("overlapping parts"));
+            }
+            let body = data
+                .get(offset + 8..end)
+                .ok_or(ShaderError::Malformed("part data out of bounds"))?;
+            ranges.push(offset..end);
             parts.push(Part {
                 fourcc,
                 offset,
@@ -173,6 +185,25 @@ mod tests {
         assert_eq!(c.part(FourCC::SFI0).unwrap().data, &[1, 2, 3, 4]);
         assert_eq!(c.part(FourCC::HASH).unwrap().data.len(), 20);
         assert!(c.part(FourCC::DXIL).is_none());
+    }
+
+    #[test]
+    fn rejects_overlapping_and_duplicate_part_ranges() {
+        let mut bytes = build(&[(FourCC::SFI0, &[1; 8]), (FourCC::HASH, &[2; 20])]);
+        let first = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+        let second = u32::from_le_bytes(bytes[0x24..0x28].try_into().unwrap()) as usize;
+        bytes[0x24..0x28].copy_from_slice(&((first + 4) as u32).to_le_bytes());
+        assert_eq!(
+            Container::parse(&bytes).unwrap_err(),
+            ShaderError::Malformed("overlapping parts")
+        );
+
+        bytes[0x24..0x28].copy_from_slice(&(first as u32).to_le_bytes());
+        assert_eq!(
+            Container::parse(&bytes).unwrap_err(),
+            ShaderError::Malformed("overlapping parts")
+        );
+        let _ = second;
     }
 
     #[test]
