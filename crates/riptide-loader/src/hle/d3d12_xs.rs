@@ -3760,7 +3760,7 @@ fn create_view_impl(
             );
         }
         eprintln!(
-            "D3D12-VIEW desc {label} resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_fmt={:#x} host_res_flags={:#x} title_va={title_va:#x} resource_registered={resource_registered} resource_host_matches={resource_host_matches} heap={:#x} heap_kind={} heap_flags={:#x} heap_slots={} heap_stride={} handle_index={handle_index} heap_ok={heap_ok} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            "D3D12-VIEW desc {label} resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_w={} host_res_h={} host_res_depth={} host_res_mips={} host_res_fmt={:#x} host_res_flags={:#x} host_res_layout={} host_res_sample={} title_va={title_va:#x} resource_registered={resource_registered} resource_host_matches={resource_host_matches} heap={:#x} heap_kind={} heap_flags={:#x} heap_slots={} heap_stride={} handle_index={handle_index} heap_ok={heap_ok} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
             title_resource.dimension,
             title_resource.width,
             title_resource.height,
@@ -3768,8 +3768,14 @@ fn create_view_impl(
             title_resource.format,
             title_resource.flags,
             host_resource_shape.dimension,
+            host_resource_shape.width,
+            host_resource_shape.height,
+            host_resource_shape.depth_or_array_size,
+            host_resource_shape.mip_levels,
             host_resource_shape.format,
             host_resource_shape.flags,
+            host_resource_shape.layout,
+            host_resource_shape.sample_count,
             record.host_heap,
             record.kind,
             record.flags,
@@ -6417,6 +6423,109 @@ fn device_reason(host: *mut c_void) -> i32 {
     unsafe { removed(host) }
 }
 
+/// One host call in the global removal sequence. `before` is `None` for an
+/// after-only probe. `start_ns`/`end_ns` are monotonic so overlapping calls on
+/// different threads can be named.
+#[derive(Clone, Copy)]
+struct HostCallRecord {
+    seq: u64,
+    tid: u32,
+    label: &'static str,
+    before: Option<i32>,
+    after: i32,
+    start_ns: u64,
+    end_ns: u64,
+}
+
+static HOST_CALLS: OnceLock<Mutex<Vec<HostCallRecord>>> = OnceLock::new();
+static HOST_CALL_SEQ: AtomicU64 = AtomicU64::new(0);
+static HOST_CALL_BASE: OnceLock<Instant> = OnceLock::new();
+static HOST_CALL_DUMPED: AtomicBool = AtomicBool::new(false);
+
+fn host_now_ns() -> u64 {
+    HOST_CALL_BASE
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_nanos() as u64
+}
+
+fn record_host_call(
+    label: &'static str,
+    before: Option<i32>,
+    after: i32,
+    start_ns: u64,
+    end_ns: u64,
+) -> u64 {
+    let seq = HOST_CALL_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut calls = HOST_CALLS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    calls.push(HostCallRecord {
+        seq,
+        tid: unsafe { GetCurrentThreadId() },
+        label,
+        before,
+        after,
+        start_ns,
+        end_ns,
+    });
+    if calls.len() > 1024 {
+        calls.remove(0);
+    }
+    seq
+}
+
+/// Print the global sequence around the first transition: every recorded call,
+/// the transition itself, and every call whose time window overlapped it.
+fn dump_host_calls(seq: u64) {
+    let calls = HOST_CALLS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let Some(transition) = calls.iter().find(|record| record.seq == seq).copied() else {
+        return;
+    };
+    eprintln!(
+        "D3CALL-TRANSITION seq={seq} tid={} label={} before={:?} after={:#010x} start_ns={} end_ns={}",
+        transition.tid,
+        transition.label,
+        transition.before,
+        transition.after,
+        transition.start_ns,
+        transition.end_ns
+    );
+    eprintln!("D3CALL-DUMP last={} transition_seq={seq}", calls.len());
+    for record in calls.iter().rev().take(32).rev() {
+        eprintln!(
+            "D3CALL-REC seq={} tid={} label={} before={:?} after={:#010x} start_ns={} end_ns={}",
+            record.seq,
+            record.tid,
+            record.label,
+            record.before,
+            record.after,
+            record.start_ns,
+            record.end_ns
+        );
+    }
+    for record in calls.iter().filter(|record| {
+        record.seq != seq
+            && record.start_ns < transition.end_ns
+            && record.end_ns > transition.start_ns
+    }) {
+        eprintln!(
+            "D3CALL-OVERLAP seq={} tid={} label={} before={:?} after={:#010x} start_ns={} end_ns={}",
+            record.seq,
+            record.tid,
+            record.label,
+            record.before,
+            record.after,
+            record.start_ns,
+            record.end_ns
+        );
+    }
+}
+
 /// Whether a reason pair names a removal transition. `None` means the probe was
 /// not taken on that side; an after-only read can never be a transition.
 fn is_removal_transition(before: Option<i32>, after: Option<i32>) -> bool {
@@ -6431,17 +6540,23 @@ fn bracket_call<T>(host: *mut c_void, label: &'static str, call: impl FnOnce() -
         return call();
     }
     let _serial = host_bracket_lock();
+    let start_ns = host_now_ns();
     let before = device_reason(host);
     let result = call();
     let after = device_reason(host);
+    let end_ns = host_now_ns();
+    let seq = record_host_call(label, Some(before), after, start_ns, end_ns);
     if is_removal_transition(Some(before), Some(after)) {
         static LOGGED: AtomicBool = AtomicBool::new(false);
         let first = !LOGGED.swap(true, Ordering::Relaxed);
         eprintln!(
-            "DEVICE-REMOVED-TRANSITION first={first} label={label} tid={} before={before:#010x} after={after:#010x} ({})",
+            "DEVICE-REMOVED-TRANSITION first={first} seq={seq} label={label} tid={} before={before:#010x} after={after:#010x} ({})",
             unsafe { GetCurrentThreadId() },
             device_removed_reason_name(after)
         );
+        if !HOST_CALL_DUMPED.swap(true, Ordering::Relaxed) {
+            dump_host_calls(seq);
+        }
     }
     result
 }
@@ -6453,6 +6568,8 @@ fn probe_device_removed(host: *mut c_void, label: &'static str) {
         return;
     }
     let reason = device_reason(host);
+    let now = host_now_ns();
+    record_host_call(label, None, reason, now, now);
     if reason == S_OK {
         return;
     }
@@ -11124,7 +11241,8 @@ fn create_gpu_local_resource(
     let created = RESOURCES_GPU_LOCAL.fetch_add(1, Ordering::Relaxed) + 1;
     RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
     eprintln!(
-        "D3D12-RESOURCE backing va={address:#x} class={class_label} kind=gpu-local host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
+        "D3D12-RESOURCE backing va={address:#x} class={class_label} kind=gpu-local heap_type={} host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
+        properties.heap_type,
         info.size,
         info.alignment,
         RESOURCES_REFUSED.load(Ordering::Relaxed),

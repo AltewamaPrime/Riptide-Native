@@ -3373,3 +3373,18 @@ view itself. The last-slot/past-end bound is covered by
 The same-call bracket still reads S_OK -> 0x887A0001. #88 stays open; identity,
 pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin,
 placed contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the global oracle names the buffer SRV, no overlap
+
+`bracket_call` records every instrumented host call in a global sequence
+(thread, label, before/after, monotonic window) and dumps the last 32 records
+and overlapping windows on the first transition. Run 220: `seq=241`,
+tid 10844, `Device.CreateShaderResourceView`, before S_OK, after 0x887A0001, with
+no overlapping call. The buffer SRV is the cause, not a detector for another
+thread. The resource heap is DEFAULT committed, flags 0x4, host desc dim 1 /
+width 460800 / format 0 / ROW_MAJOR / mips 1 / sample 1; the descriptor heap is
+kind 0, flags 0x1, 1,000,000 slots, index 83, heap_ok. All valid; the remaining
+invalid field is inside the host and needs its own removal oracle. PHASE-GUARD 0,
+slot 25 0. #88 stays open; identity, pack/profile, slot pin, allocator fix,
+flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
+debug-layer gap unchanged.

@@ -385,7 +385,10 @@ not the buffer mapping. Runs 217-218 log the resource and the call arguments: bo
 (`dim=1`, 460,800 bytes, format UNKNOWN, flags 0x4), the handle is 32-byte aligned at index 83 of a
 shader-visible CBV/SRV/UAV heap (kind 0, flags 0x1, 1,000,000 slots), and the resource is registered with a
 matching host COM pointer. The two succeeding texture SRVs use the same heap; the only difference is the
-buffer view. No heap-offset or unwrap fix follows from the evidence; the SRV still flips to `0x887A0001`. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
+buffer view. The global cross-thread oracle (run 220) names the buffer SRV as the first `S_OK -> INVALID_CALL`
+transition on tid 10844 with no overlapping call. The resource heap is DEFAULT committed, flags 0x4,
+host desc dim=1/460800/format 0/ROW_MAJOR, all valid; no invalid field appears in the heap, flags or desc.
+The SRV still flips to `0x887A0001`; the remaining cause needs the host's own removal oracle. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-buffer-srv-field-mapping.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
