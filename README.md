@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 142** · **Closed issues: 250**
+**Merged PRs: 143** · **Closed issues: 251**
 
 **Merged PRs**
+- [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
 - [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
 - [#410 fix(tools): make triage surface MISSING-CALL and bare-hex BREAKPOINT (#401/#402)](https://github.com/Nixitov/Riptide-Native/pull/410)
 - [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
 - [#391 feat(render): record stats for accepted swapchain presents](https://github.com/Nixitov/Riptide-Native/pull/391)
 - [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
-- [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
-- _... and 132 more._
+- _... and 133 more._
 
 **Closed issues**
+- [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
 - [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
 - [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
 - [#401 bug(tools): triage ignores MISSING-CALL and reports clean-stop](https://github.com/Nixitov/Riptide-Native/issues/401)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#398 bug(pe): FirstThunk=0 becomes an IAT slot at RVA 0 and the loader writes the DOS header](https://github.com/Nixitov/Riptide-Native/issues/398)
 - [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
 - [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
-- [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
-- _... and 240 more._
+- _... and 241 more._
 <!-- dashboard:end -->
 
 ## The pipeline
