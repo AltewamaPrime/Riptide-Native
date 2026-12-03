@@ -62,3 +62,26 @@ the buffer field order (nor the texture width).
 - `#88` stays open. Zero-clear deviation, identity, pack/profile, slot pin,
   allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
   `#447` and the debug-layer gap unchanged.
+
+## Run 217: the resource is a buffer, not a texture
+
+`D3D12-VIEW desc` now logs the resource record at the view call. The failing
+structured-buffer SRV reports:
+
+```text
+resource=0x25e5cbecd50 resource_dim=1 resource_w=460800 resource_h=1
+resource_mips=1 resource_fmt=0x0 resource_flags=0x4
+host_res_dim=1 host_res_fmt=0x0 host_res_flags=0x4 title_va=0xd57a20000
+words=[00000000, 00000001, 00001688, 00000000, 00000000, 0001c200, 00000004, 00000000]
+```
+
+The console and host resource are both `D3D12_RESOURCE_DIMENSION_BUFFER`, format
+`UNKNOWN`, flags `ALLOW_UNORDERED_ACCESS`; the SRV is a structured buffer over
+it (`NumElements=0x1c200`, `StructureByteStride=4`, 460,800 bytes). There is no
+texture/buffer mismatch to remap. `a_console_buffer_resource_and_its_srv_keep_buffer_types`
+asserts the real resource/view pair (230 tests).
+
+Run 217 still brackets `Device.CreateShaderResourceView` to `S_OK ->
+0x887A0001`; the removal is not the resource/view type pair either. The next
+differentiator is outside this pair (the device-removal oracle / debug layer).
+

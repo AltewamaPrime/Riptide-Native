@@ -3717,8 +3717,25 @@ fn create_view_impl(
             // SAFETY: `desc_readable` checked the 12 words at a user-space address.
             unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 12]>()) }
         };
+        let (title_resource, host_resource_shape, title_va) = if resource.is_null() {
+            (ResourceDesc::default(), ResourceDesc::default(), 0)
+        } else {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            let desc = unsafe { (*resource).desc };
+            let host = host_resource_desc(&desc);
+            (desc, host, unsafe { (*resource).title_address })
+        };
         eprintln!(
-            "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            "D3D12-VIEW desc {label} resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_fmt={:#x} host_res_flags={:#x} title_va={title_va:#x} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            title_resource.dimension,
+            title_resource.width,
+            title_resource.height,
+            title_resource.mip_levels,
+            title_resource.format,
+            title_resource.flags,
+            host_resource_shape.dimension,
+            host_resource_shape.format,
+            host_resource_shape.flags,
             host_words[0],
             &host_words[..host_count]
         );
@@ -14707,5 +14724,36 @@ mod allocator_callback_tests {
             widen_view_desc("Device.CreateShaderResourceView", &no_raw, 0),
             Err("TYPELESS buffer SRV without RAW")
         );
+    }
+
+    /// The real console buffer resource and its SRV stay a buffer/buffer pair:
+    /// `host_resource_desc` must not turn the record into a texture, and the
+    /// view width/fields stay the structured-buffer ones.
+    #[test]
+    fn a_console_buffer_resource_and_its_srv_keep_buffer_types() {
+        let resource = ResourceDesc {
+            dimension: 1,
+            width: 460_800,
+            height: 1,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 0,
+            sample_count: 1,
+            flags: 0x4,
+            ..ResourceDesc::default()
+        };
+        let host = host_resource_desc(&resource);
+        assert_eq!(host.dimension, 1);
+        assert_eq!(host.width, 460_800);
+        assert_eq!(host.format, 0);
+        assert_eq!(host.flags, 0x4);
+        let console = [0u32, 1, 0x1688, 0, 0, 0, 0x1c200, 4, 0];
+        let (words, count) =
+            widen_view_desc("Device.CreateShaderResourceView", &console, host.format).unwrap();
+        assert_eq!(count, 8);
+        assert_eq!(words[1], 1);
+        assert_eq!(words[5], 0x1c200);
+        assert_eq!(words[6], 4);
+        assert_eq!(words[7], 0);
     }
 }

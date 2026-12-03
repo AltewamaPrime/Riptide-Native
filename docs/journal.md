@@ -3346,3 +3346,16 @@ removal at the same call is not the buffer mapping. PHASE-GUARD 0, slot 25 0;
 the bind is still ahead. #88 stays open; identity, pack/profile, slot pin,
 allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the buffer SRV's resource is a buffer, not a texture
+
+Run 217 logs the resource record at the view call: `resource_dim=1`,
+width 460800, format UNKNOWN, flags 0x4; `host_res_dim=1`, same format/flags.
+The SRV is a structured buffer over it (`NumElements=0x1c200`, stride 4,
+460,800 bytes). The console and host types match, so there is no texture/buffer
+mismatch to remap; the real pair is covered by
+`a_console_buffer_resource_and_its_srv_keep_buffer_types` (230 tests). The
+same-call bracket still reads `S_OK -> 0x887A0001`; the remaining cause is not
+the descriptor or the resource/view type pair. #88 stays open; identity,
+pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin,
+placed contents, #344, #447 and the debug-layer gap unchanged.
