@@ -403,6 +403,9 @@ fault address `0x40` is an artifact, not a stored pointer. The populate site is 
 (`mov [rsi+0x10], rax`) stored the getter result `0x0` for the record at `0x76b4250` (and `0x76b42f0` for
 `0x76b4300`); the getter `0x4fd2940` returned 0. The title's own crash log records `Game State: Game Init`,
 `Frame: 0`; the entry thread (tid 9984) is on the CRT exit path while the render thread (16436) still presents.
+Run 33 with the 2679-entry Cs pack: 655 presents, translated=2448, native_refused=241, missing Cs=3,
+Dispatch refusals 0, SetPipelineState=30, NATIVE-BIND pipeline graphics=false, draws=0; the same 0x40 AV/Game
+Init crash remains; slot 57 is the draw gate. #499.
 PHASE-GUARD 0, slot 25 0. #88 stays open. Follow-on: why `0x4fd2940` returns 0 and why `main` returned at Game
 Init. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-0x40-is-memset-alignment.md`. `#344 pitch_texels` is queued;
