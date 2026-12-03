@@ -20,6 +20,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 ![Riptide Native progress](docs/status.svg)
 
 **1/7 milestones done** — 3 partial, 3 not started. PSOs: 53; draws: 0; presents: 0; tests: not measured. Snapshot: 2026-12-03.
+Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
 This is **not** a fork of the Riptide translator. It is the successor project the
@@ -34,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 132** · **Closed issues: 222**
+**Merged PRs: 133** · **Closed issues: 222**
 
 **Merged PRs**
+- [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
 - [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
 - [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
 - [#378 docs: add N4/N5 ahead-of-time plan (submit, draw, present)](https://github.com/Nixitov/Riptide-Native/pull/378)
@@ -46,8 +48,7 @@ starts from zero at N0.
 - [#359 test(texture): independent Mesa 3D oracle for volume SW_4KB_S](https://github.com/Nixitov/Riptide-Native/pull/359)
 - [#358 feat(verify): check compute PSV0 against the module's declarations](https://github.com/Nixitov/Riptide-Native/pull/358)
 - [#357 ci: skip the full suite on the generated dashboard commit](https://github.com/Nixitov/Riptide-Native/pull/357)
-- [#356 docs(plans): source-only PresentX contract note](https://github.com/Nixitov/Riptide-Native/pull/356)
-- _... and 122 more._
+- _... and 123 more._
 
 **Closed issues**
 - [#363 Test: real swapchain + clear + present harness with back-buffer readback (N5)](https://github.com/Nixitov/Riptide-Native/issues/363)
