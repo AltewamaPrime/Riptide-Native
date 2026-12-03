@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 199** · **Closed issues: 327**
+**Merged PRs: 200** · **Closed issues: 329**
 
 **Merged PRs**
+- [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
 - [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
 - [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
 - [#602 fix(tools): require regular visual capture files](https://github.com/Nixitov/Riptide-Native/pull/602)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
 - [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
 - [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
-- [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
-- _... and 189 more._
+- _... and 190 more._
 
 **Closed issues**
+- [#600 \[claim\] Offline dashboard renderer tests (#571)](https://github.com/Nixitov/Riptide-Native/issues/600)
+- [#571 test(tools): test the dashboard renderer offline with injected search results](https://github.com/Nixitov/Riptide-Native/issues/571)
 - [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
 - [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
 - [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
 - [#536 fix(texture): reject unsupported texture block factors](https://github.com/Nixitov/Riptide-Native/issues/536)
 - [#466 research: prove the TLS pattern rewriter only rewrites instruction starts](https://github.com/Nixitov/Riptide-Native/issues/466)
-- [#497 \[claim\] STATUS counter check script (#451)](https://github.com/Nixitov/Riptide-Native/issues/497)
-- [#487 \[claim\] native pack coverage CLI (Nixitov/Riptide-Native#477)](https://github.com/Nixitov/Riptide-Native/issues/487)
-- _... and 317 more._
+- _... and 319 more._
 <!-- dashboard:end -->
 
 ## The pipeline
