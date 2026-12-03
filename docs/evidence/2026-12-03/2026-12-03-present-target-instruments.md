@@ -1,9 +1,9 @@
-`	ext
+```text
 command: target\release\examples\run.exe --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-wall-142\cache --runner-hash A71CB6FDC6EE073448EB0202675E6459C599B8D6E939624AAF8119DCE1FCD7C4
 date: 2026-12-03
 host: Windows, NVIDIA RTX 5070, real D3D12 device (RIPTIDE_D3D12_REAL=1)
 result: exit 3221225477 (0xC0000005); presents=74 draws=223 pso=60145; terminal is the #88 memset(NULL,0,0x3ffc0).
-```n
+```
 # Present-target instruments: the UI draws do bind the present planes, and both targets read zero
 
 **Runs 62-63, 2026-12-03.** Pack `%TEMP%\opencode\riptide-native-mesh2-release.hsh`
@@ -1783,6 +1783,250 @@ roots/remap change, separate from #490.
 
 The mesh gate (0 DrawMeshTasks/DispatchMesh/ExecuteIndirect), the black frame
 (74/74 `nonzero=0`) and #854 remain separate.
+
+## Correction: the run-142 exit is unconditional init, not a main return
+
+**No title-side return check.** `0x26205c0` is a module-initializer body, called
+once from `0x1dc76fa` in `0x1dc7650` with `ecx=2` (the wrapper `0x5bc2e90` is
+`sub rsp,0x28; call 0x1dc7650; mov al,1; ret`, address-taken at `0x5b47cef`).
+The `ecx=2` path runs from `0x2620636` to `0x2620d16` and reaches
+`0x2620a86 call 0x5b82dd0` unconditionally; the preceding `0x2620a81 call
+0x2e7a650` result is not tested. The only branch in the path is
+`0x2620a1c call 0x6c7060; test al,al; je 0x2620a81`, which only skips four
+`0x15ddf70` registrations. No return code, flag or failed HLE result gates the
+call.
+
+**The chain.** `0x5b82dd0` -> `0x5b82e21 call 0x5b82eb0` ->
+`0x5b82eb4 call 0x1d957b0` -> `0x1d959cd jmp 0x5ebea10`. `0x1d957b0` lazily
+registers six records at `0x76b4250..0x76b42f0`; `0x2913410` calls
+`0x4fd2940`, and `0x2913480 mov [rsi+0x10], rax` writes the first record's
+pointer at `0x76b4260`. SLOT-WRITE #7 (run 142) is exactly that write:
+`at=0x7ff8d1254260 rip=0x7ff8cc4b3480 game+0x2913480 rax=0x0`, so the slot is
+NULL. `0x4fd2940` calls `0x4fd2980`, whose `mov rax,[rdx]; call [rax+0x58]`
+returned 0 for the title object `rdx=0x278578d3890`. This is a title-side
+virtual lookup miss, not an HLE `E_NOTIMPL`.
+
+**The AV is `memset(NULL, 0, 0x3ffc0)`.** `0x5ebea10` reads its first
+destination from `0x76b4260` and its size from `dword[0x76b41d8] *
+dword[0x76b41dc] * 4`. Run 143d regs: `r8=0x3ffc0`; the fault shows
+`rcx=0x40 rdx=0x40 r9=0xffffffffffffffc0`. VCRUNTIME140+0x1e250 (`01e20a`) is
+`mov r9,rcx; and r9,0x3f; sub r9,0x40; sub rcx,r9; sub rdx,r9`, then
+`01e250 vmovdqa64 [rcx], zmm0`: a NULL destination aligns up to `0x40` before
+the first store, so `info1=0x40` is the aligned NULL, not an object pointer.
+The exception is the #88 lazy record (`0x76b4260`) still NULL, not a mesh or
+dispatch handler.
+
+**Correction.** The earlier "#490 title main returned" framing is not supported
+by the code: the path is an unconditional module-initializer call, and the AV
+is inside it. The null object (#88) is the first record's lazy registry value;
+the title's `main` return is not the gate.
+
+## user-data 5 is a table, not constants: defer the b0 upload
+
+**Diagnostic.** A temporary `ROOT-MAP missing` line in `map_user_data` printed
+`index=5 slot=1 dword=0 roots=[Some(Table { offset: 0xA1DE00 })]` on run 143e.
+So the declaration is `UserData { index: 5, slot: 1, root: Table, dword: 0 }`;
+the b0 dword 5 is the slot-1 **table offset** (`0x13bf340` in run 142), not a
+constants dword.
+
+**Ordering.** The title binds compute root tables in two calls:
+`DESC-TABLE-RANGE compute table slot=0` then `slot=1`. The slot 0 bind calls
+`set_translated_b0`, but the declaration's slot 1 is not recorded yet, so
+`BindingState::dwords()` returned `MissingTitle { index: 5, slot: 1 }` and the
+bind returned `E_NOTIMPL` (44 times in run 143d). The later slot 1 bind records
+the table, and the b0 upload has `b0[5]=0x12df340` (run 143d) / `0x13bf340`
+(run 142).
+
+**Fix.** `BindingState::dwords_for_bind` returns `BindDwords::Deferred` on
+`MissingTitle`; `set_translated_b0` logs `NATIVE-BIND <label> b0 deferred: a
+declared root is not bound yet` and returns S_OK without uploading. The bind
+that provides the missing table uploads the complete b0. `KindMismatch`,
+`OutOfRange`, `Duplicate` and `Unsupported` stay fatal. `dwords()` itself stays
+strict for callers that need a complete set.
+
+**Test.** `a_bind_before_a_declared_table_defers_until_the_table_is_bound`
+(red before `BindDwords`/`dwords_for_bind`, green after): record table 0,
+assert `Deferred`, record table 1 at `0x1060`, assert `dwords[5]==0x60`.
+
+## Run 143g: the user-data 5 deferral clears the E_NOTIMPL
+
+**Pack.** Rebuilt at the rebased fingerprint with `native_pack
+--merge-manifest` over `missing-all-wave32-nokey.tsv` (7,641 rows):
+`merged=7622 failed=18 mismatch=0 duplicate=1 pack=365353921`,
+`sha256=7273f5e8ccce16fcb645d466dfcc0b6afd125c8acd613c5b74341d73ddac9847`
+
+**Run.** `tools/run-wall.py --timeout 90`, `RIPTIDE_NATIVE_PACK` = the rebuilt
+pack, `RIPTIDE_D3D12_REAL=1`, fresh cache `riptide-wall-143g`. Counters:
+`pso=60144 presents=97 draws=292 SetPipelineState=331 translated=2671
+native_refused=18`; the black frame stays 97/97 `nonzero=0`.
+
+**Remap.** `NATIVE-BIND ... user-data 5 comes from title root 1 ... has not set`
+= 0 (44 in run 143d); `NATIVE-BIND ... b0 deferred: a declared root is not bound
+yet` = 39 (the first table bind of each dispatch set); the last compute b0 is
+`[0,0,0,0,0,0x175f340,0,0]` (the slot-1 table offset). The terminal AV is still
+the #88 `memset(NULL, 0, 0x3ffc0)` at `0x40` (`rcx=0x40 r8=0x3ffc0
+r9=0xffffffffffffffc0`). The mesh gate (0 mesh records), the black frame and
+#854 remain separate; #500 stays draft.
+
+## Run 143h/i: the #88 record expects a console GPU VA
+
+**Who writes the slot.** `0x2913480 mov [rsi+0x10], rax` writes `0x76b4260`
+from `0x4fd2940`. The getter calls `0x4fd2980`, which calls the
+`ResourceObject` vtable slot 11 (`0x58` = `resource_gpu_address`) on the mapped
+value `[[record]+8]+0x20`, then translates the result through the GPU/CPU base
+pair (`0x9e1dad0`, `0x9e1dac8`, `0x9e1dac0`).
+
+**The object (run 143h).** SLOT-WRITE #7: `rdx=0x20bcba322a0`, object
+`vtable=0x7ff7b9cb19d8` (the loader's `ResourceObject`). Fields:
+`title_address=0xd1ee10000`, `gpu_address=0`, desc `dimension=3 width=256
+height=256 format=41 layout=0x100 flags=0x300005`, `host=0x20ce76ddd10`,
+`device=0x208ce9581b0`. It is the 256x256 texture from the last
+`D3D12-RESOURCE` lines, so `GetGPUVirtualAddress` is 0 (a texture has no host
+GPU VA). The getter returns 0, the store writes 0, and `0x5ebea10` calls
+`memset(NULL, 0, 0x3ffc0)`.
+
+**What the getter expects.** `0x4fd2940` translates a console GPU VA to a CPU
+pointer: `rax = GetGPUVirtualAddress(object)`; if `[0x9e1dad0] <= rax <
+[0x9e1dad0]+[0x9e1dac8]`, it returns `rax - base + [0x9e1dac0]`. A console VA
+in the title's GPU heap is required; a texture's host GPU VA (0) is not.
+
+**Experiment (reverted).** `resource_gpu_address` returned the non-zero
+`title_address` instead of the host `gpu_address`; its unit test
+(`the_gpu_address_the_title_reads_is_the_console_address`) was red before and
+green after. Run 143i then hit `RESOURCE-BACKING address=0xd5cdc0000
+reason="host CreateCommittedResource failed"` and a debug `int3` at
+`0x1647d03` (operator new returned 0) during graphics PSO creation, before the
+record. So the console VA alone is not enough; the title's GPU-to-CPU page
+mapping or the resource's CPU backing is the next gap. The change and test are
+reverted; the tree is back to the run-143g behavior.
+
+**Remaining HLE failures.** Run 143g has no `E_NOTIMPL`/`MISSING-*` on the
+crashing thread after the user-data 5 fix; the last `CPP-THROW` is a caught
+`_com_error` at line 138454, and the terminal event is the null memset.
+
+**Main path.** `0x53ebea0` (event/vtable dispatcher) -> `0x53ebfe0` (handler
+switch) -> `0x81b270` -> `0x21b8960`, which waits on `0x5ea6930`
+(`[global] == 2`; it is 2) and then calls `0x5bf0b10` -> `0x1decc30` ->
+`0x5b41260` -> `0x5b47ce0` -> callback `0x5bc2e90` -> `0x1dc7650`
+(`mov ecx,2`) -> `0x26205c0`. The `ecx=2` is a fixed argument, not a branch or
+global. The record is written in this startup handler, not a render loop; the
+wait condition became true, so there is no never-true loop gating the write.
+WinMain does not return before the AV.
+
+## Run 143k: the getter returns the console VA, and the #88 AV clears
+
+**Real base pair.** The corrected probe reads the title's GPU/CPU pair at
+`0x9e1dad0`/`0x9e1dac8`/`0x9e1dac0`: `gpu_base=0x700000000`,
+`gpu_size=0x600000000`, `cpu_base=0x100000000` (sources `0x71bf970`/
+`0x71bf978`/`0x71bf980`, guard `0x1`). The 256x256 texture at `0xd1ee10000` is
+above the GPU range (`0x700000000..0xd00000000`), so `0x4fd2940` returns its
+input unchanged; the input was 0 because `resource_gpu_address` returned the
+host texture GPU VA (0).
+
+**Fix.** `resource_gpu_address` returns the console `title_address` only when
+the caller is the getter (`0x4fd2980`'s return address `0x4fd2995`); every
+other caller keeps the host `gpu_address`. The getter is the only caller that
+treats the result as a CPU pointer; returning the console VA to the descriptor
+and PSO paths caused the run-143i `host CreateCommittedResource`/operator-new
+failure.
+
+**Run 143k.** `SLOT-WRITE #7 rax=0xd1ee10000`; `SLOT-NOW value=0xd1ee10000`;
+no `0x40` AV; `host CreateCommittedResource failed`=0; operator-new int3=0.
+Counters: `pso=60145 presents=101 draws=301 SetPipelineState=345
+translated=2671 native_refused=18`; black 101/101 `nonzero=0`.
+
+**New terminal.** `BREAKPOINT at 0x2219650` after
+`MISSING-D3D12 Device.CreateStream ... E_NOTIMPL` (line 180091). The #88
+`memset` AV is cleared; the next wall is the stream/pipeline path. The mesh
+gate, black frame and #854 remain separate.
+
+## Device.CreateStream (slot 0x2b0): implemented; the pack was the gate
+
+**The title call.** At `0x2479a87` the title executes
+`call [device_vtable+0x2b0]` with `rcx=device`, `rdx=&StreamDesc{size=0x2b0
+(688), stream=rbp-0x80}`, `r8=&IID`, `r9=&out` (`rbp+0x658`). On success it
+stores the object at `[rsi+0x38]` and sets `[rsi+0x1d] |= 0x80`
+(`0x2479ad0`). The slot is the console device slot 86 (`0x2b0`).
+
+**The handler.** `create_stream` (`d3d12_xs.rs`) reads the stream and calls
+`stream_pipeline`, which parses the subobjects and builds the host graphics
+PSO through the translated VS/PS and root signature, returning the host
+object in `out`. It is not a missing stub.
+
+**Why run 143k failed.** `stream_pipeline` -> `prepare_with_state` ->
+`native console shader ... is not in the translation pack` for the stream's
+VS/PS containers, so the handler returned `E_NOTIMPL` (`D3D12-PSO graphics
+stream failed hr=0x80004001 size=688 readable=true`). The fix is to key those
+shaders in the pack; the method then returns a valid host stream/PSO.
+
+**Breakpoint 0x2219650.** Function `0x2219620` calls `[rax+0x30]` and then
+executes an unconditional `int3`; the CreateStream wrapper's error check at
+`0x2479ee4` reads the pending COM error at `[TEB]+0x798` and jumps to the
+raise path. In run 143k it followed the only named failure (the failed
+CreateStream). Run 143u, after the stream shaders were keyed, CreateStream
+succeeds but the raise still occurs: it is not an assertion on CreateStream,
+but the shared unhandled-exception filter (`0x4fac3c0`) calling the
+terminate/report helper `0x2219620`; it is not CreateStream-specific.
+
+**Run 143u.** With `riptide-native-wave32-gfx143.hsh` (the gfx-138 set plus the
+8,564 run-143s dumps; +871 new translations), `Device.CreateStream` returns
+S_OK: no `D3D12-PSO graphics stream failed`, `pso=60667` (from 60145),
+`presents=172`, `draws=517`, `SetPipelineState=633`, `translated=2671`,
+`native_refused=18`; the present image is still black (`nonzero=0`). The
+`0x2219650` raise persists, after `D3D12-ALLOC2 size=2490368`, with no HLE
+`E_NOTIMPL` before it; it is the unhandled-exception path (filter
+`0x4fac3c0`), not CreateStream.
+
+## Run 143u/v/w/x terminal: the CPU-mirror flag, not VirtualAlloc
+
+**Exception.** `EXCEPTION_BREAKPOINT` (0x80000003) at title RVA `0x2219650`
+(the terminate/report `int3`), thread `0x5570`; minidump
+`e190aab4-cdb2-47f8-a1ce-37062e3510c1.dmp`; crash log
+`run-20261204-052104-25376.crash.log` (`Game Init`, Frame 0, TileHeap
+177/6236 MB).
+
+**Stack.** `0x2219650` <- `0x4fac413` (terminate filter `0x4fac3c0`) <-
+`0x193e248` (CreateResource wrapper `0x193de10`) <- `0x34c001` <- `0x1647b18`
+<- `0x1647a0c` <- `0x1eef1b1` <- `0x5b696b6`.
+
+**Last HLE.** `D3D12-ALLOC2 size=2490368` (GetResourceAllocationInfo2, slot
+108, from `0xabfe0d`) succeeded; the next step is the title's own
+CreateResource/mirror allocation.
+
+**Throw site.** `0x193e243 call 0x2474690` (throw/terminate helper);
+`0x24746d0` -> `0x4fac3c0` (terminate) -> `0x2219620` `int3`. This is a title
+C++ throw/terminate, not an HLE `E_NOTIMPL`.
+
+**Condition (corrected, runs 143w/143x).** The thunk `0x5f3fcc0` is
+`xmem.dll!XMemVirtualAlloc`, not host `VirtualAlloc`. The XMem trace has no
+`size=0x260000` request: `0x193e1f9 test byte [rsi+0x45],4; je 0x193e230`
+takes the throw path because the context byte at `+0x45` is 0x01 (bit 2
+clear). The title never attempts the mirror allocation; the throw helper
+`0x193e243 -> 0x2474690` -> `0x4fac3c0` -> `0x2219620` terminates. The
+condition is the missing CPU-mirror flag `[rsi+0x45] & 4`, not a failed
+VirtualAlloc.
+
+**The descriptor at the frame.** size 0x260000, alignment 0x10000, dimension
+3, 0x3c0 x 0x21c (960x540), format 42, layout 0x102, flags 0x300004.
+
+**Expected backing.** The 2,490,368-byte/64 KiB, 960x540, format 42,
+flags 0x300004 resource is expected (the allocation query succeeded; TileHeap
+177/6236 MB, not OOM). The missing state is the CPU-visible mirror flag on
+the resource context, which the HLE GPU-local heap mapping does not set.
+The VirtualAlloc fallback is implemented and tested (and now bound:
+`hle=55 host=460`), but it is not the gate for this resource; the next fix
+is the resource/heap CPU-page property.
+
+**Run 143u counters.** `pso=60667 presents=172 draws=517
+SetPipelineState=633 translated=2671 native_refused=18`; black 172/172
+`nonzero=0`.
+
+**Run 143x.** With the API-set `VirtualAlloc` replacement bound
+(`api-ms-win-core-memory-l1-1-0.dll!VirtualAlloc`, `hle=55 host=460`), the
+run still terminates at `0x2219650` with no `VIRTUALALLOC-LARGE-FALLBACK`
+and no `size=0x260000` XMem request. `pso=60676 presents=102 draws=307
+SetPipelineState=355 translated=2671 native_refused=18`; black 102/102
+`nonzero=0`. The next terminal is the `[rsi+0x45] & 4` CPU-mirror flag gate.
 
 ## Counters
 

@@ -326,6 +326,9 @@ pub struct TranslatedPipeline {
     /// only when the PSO names one; binding it for a depth-less PSO is an
     /// invalid call (the host removes the device).
     pub dsv_format: u32,
+    /// The graphics PSO's first RTV format (0: none). The live RTV probe
+    /// compares it with the bound view's format and the resource's format.
+    pub rtv_format: u32,
 }
 
 impl TranslatedPipeline {
@@ -376,6 +379,7 @@ pub fn register_pso(
     ms: Option<HostShader>,
     root: *mut c_void,
     dsv_format: u32,
+    rtv_format: u32,
 ) {
     pipelines()
         .lock()
@@ -388,6 +392,7 @@ pub fn register_pso(
                 ms,
                 root: root as usize,
                 dsv_format,
+                rtv_format,
             }),
         );
 }
@@ -545,6 +550,7 @@ mod tests {
             ms: None,
             root: 0,
             dsv_format: 0,
+            rtv_format: 0,
         }))
     }
 
@@ -600,6 +606,7 @@ mod tests {
             ms: None,
             root: 0,
             dsv_format: 0,
+            rtv_format: 0,
         }));
         state.set_heap_start(0x1000);
         state.record_table(0, 0x1060).unwrap();
@@ -645,6 +652,7 @@ mod tests {
             ms: None,
             root: 0,
             dsv_format: 0,
+            rtv_format: 0,
         }));
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();

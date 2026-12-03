@@ -3039,6 +3039,7 @@ fn stream_pipeline(
                 ms_shader,
                 root,
                 dsv_format.0,
+                rtv_formats[0].0,
             );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
@@ -3460,6 +3461,7 @@ extern "system" fn create_compute_pipeline_state_x(
                     None,
                     None,
                     translated_root,
+                    0,
                     0,
                 );
                 eprintln!(
@@ -5916,6 +5918,7 @@ struct PresentPipeline {
     fence_value: u64,
     readback: *mut c_void,
     plane_readback: *mut c_void,
+    offscreen_readback: *mut c_void,
 }
 
 struct PresentState {
@@ -5938,6 +5941,7 @@ impl Drop for PresentState {
                     pipeline.fence,
                     pipeline.readback,
                     pipeline.plane_readback,
+                    pipeline.offscreen_readback,
                 ] {
                     if !object.is_null() {
                         host_release(object);
@@ -6153,8 +6157,27 @@ fn present_copy_and_readback(
                 host_release(allocator);
                 return Err(format!("plane readback create failed hr={hr:#x}"));
             }
+            let mut offscreen_readback: *mut c_void = std::ptr::null_mut();
+            let hr = create_resource(
+                device,
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                std::ptr::null(),
+                &IID_ID3D12_RESOURCE,
+                &mut offscreen_readback,
+            );
+            if hr < 0 || offscreen_readback.is_null() {
+                host_release(plane_readback);
+                host_release(readback);
+                host_release(fence);
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("offscreen readback create failed hr={hr:#x}"));
+            }
             eprintln!(
-                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p}"
+                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p}"
             );
             state.pipeline = Some(PresentPipeline {
                 allocator,
@@ -6163,6 +6186,7 @@ fn present_copy_and_readback(
                 fence_value: 0,
                 readback,
                 plane_readback,
+                offscreen_readback,
             });
         }
         let pipeline = state.pipeline.as_mut().expect("created above");
@@ -6259,6 +6283,20 @@ fn present_copy_and_readback(
             D3D12_RESOURCE_STATE_COPY_SOURCE,
             D3D12_RESOURCE_STATE_COMMON,
         );
+        // The offscreen the last draw bound is a separate resource; copy it
+        // too when the readback probe is on, to separate "draws write nothing"
+        // from "the composite is missing".
+        let offscreen = LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
+        if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
+            let before = *rtv_states()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(&(offscreen as usize))
+                .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(offscreen, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            read_region(pipeline.offscreen_readback, offscreen);
+            transition(offscreen, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+        }
         transition(
             back,
             D3D12_RESOURCE_STATE_COPY_DEST,
@@ -6334,6 +6372,15 @@ fn present_copy_and_readback(
         };
         let presented = read(pipeline.readback)?;
         let plane_pixels = read(pipeline.plane_readback)?;
+        if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
+            let pixels = read(pipeline.offscreen_readback)?;
+            let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+            eprintln!(
+                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x}",
+                pixels.len(),
+                fnv1a(&pixels)
+            );
+        }
         let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
         let equal = presented == plane_pixels;
         let mut squared = 0.0f64;
@@ -6488,12 +6535,18 @@ extern "system" fn queue_present_x(
     };
     if let (Some(plane_host), Some(desc)) = (plane_host, plane_desc) {
         eprintln!(
-            "D3D12-PRESENT plane wrapper={resource:p} host={plane_host:p} dim={} width={} height={} format={} flags={:#x}",
-            desc.dimension, desc.width, desc.height, desc.format, desc.flags
+            "D3D12-PRESENT plane wrapper={resource:p} host={plane_host:p} dim={} width={} height={} format={} flags={:#x} from={}",
+            desc.dimension,
+            desc.width,
+            desc.height,
+            desc.format,
+            desc.flags,
+            describe_caller()
         );
     } else {
         eprintln!(
-            "D3D12-PRESENT plane wrapper={resource:p} has no host backing (named deviation; not copied)"
+            "D3D12-PRESENT plane wrapper={resource:p} has no host backing (named deviation; not copied) from={}",
+            describe_caller()
         );
     }
     let frame = frame_count();
@@ -8048,6 +8101,11 @@ struct ListObject {
     /// The title may set it before `SetPipelineState`; the translated binding
     /// is created later and needs the start to map the title's table handles.
     heap_start: u64,
+    /// The last render targets the title set, for the per-draw RTV probe and
+    /// the offscreen readback.
+    target_handles: [u64; 8],
+    target_resources: [usize; 8],
+    target_count: u32,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -8065,6 +8123,11 @@ static LIST_FLAGS_LOGGED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 static LIST_COUNT: AtomicU64 = AtomicU64::new(0);
 static LIST_CALL_TOTAL: AtomicU64 = AtomicU64::new(0);
 static DRAW_CALLS: AtomicU64 = AtomicU64::new(0);
+/// The first render target of the last draw, for the offscreen readback probe.
+static LAST_DRAW_TARGET: AtomicU64 = AtomicU64::new(0);
+/// The first render target of the last draw whose PSO names a depth format
+/// (the offscreen world pass, unlike the depth-less UI draw to a present plane).
+static LAST_OFFSCREEN_TARGET: AtomicU64 = AtomicU64::new(0);
 static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -8745,8 +8808,18 @@ extern "system" fn list_targets(
                 .get(&title)
                 .copied()
                 .unwrap_or(0);
+            // SAFETY: checked non-null; the list lives for the call.
+            unsafe {
+                (*this).target_handles[index] = title;
+                (*this).target_resources[index] = resource;
+            }
             transition_target_to_render_target(host, resource);
         }
+        // SAFETY: checked non-null; the list lives for the call.
+        unsafe { (*this).target_count = count };
+    } else if !this.is_null() {
+        // SAFETY: checked non-null; the list lives for the call.
+        unsafe { (*this).target_count = 0 };
     }
     // D3D12 requires the bound depth view to match the PSO's DSV format. The
     // console title binds a depth view before some depth-less passes; binding
@@ -8846,6 +8919,41 @@ extern "system" fn list_draw(
         eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    let (target_count, target_handles, target_resources) = unsafe {
+        (
+            (*this).target_count,
+            (*this).target_handles,
+            (*this).target_resources,
+        )
+    };
+    if target_count > 0 {
+        LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        if native.binding.pipeline.dsv_format != 0 {
+            LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        }
+    }
+    if std::env::var_os("RIPTIDE_RTV_RESOURCES").is_some() {
+        let count = (target_count as usize).min(8);
+        let view_formats: Vec<u32> = target_handles[..count]
+            .iter()
+            .map(|handle| {
+                rtv_words()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(handle)
+                    .map(|words| words[0])
+                    .unwrap_or(0)
+            })
+            .collect();
+        eprintln!(
+            "RTV_RESOURCES draw vertices={vertices} targets={target_count} handles={:x?} resources={:x?} view_formats={view_formats:?} pso_rtv={} pso_dsv={} from={}",
+            &target_handles[..count],
+            &target_resources[..count],
+            native.binding.pipeline.rtv_format,
+            native.binding.pipeline.dsv_format,
+            describe_caller()
+        );
+    }
     let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
     // SAFETY: a live host list with the bound graphics PSO.
     unsafe {
@@ -8861,8 +8969,10 @@ extern "system" fn list_draw(
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
     if logged < 8 {
         eprintln!(
-            "D3D12-LIST DrawInstanced vertices={vertices} instances={instances} first={first} first_instance={first_instance} host={host:p} root={:#x} stage={:?}",
-            native.binding.pipeline.root, native.binding.pipeline.host.stage
+            "D3D12-LIST DrawInstanced vertices={vertices} instances={instances} first={first} first_instance={first_instance} host={host:p} root={:#x} stage={:?} from={}",
+            native.binding.pipeline.root,
+            native.binding.pipeline.host.stage,
+            describe_caller()
         );
     }
     S_OK as u32 as u64
@@ -8898,6 +9008,41 @@ extern "system" fn list_draw_indexed(
         eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    let (target_count, target_handles, target_resources) = unsafe {
+        (
+            (*this).target_count,
+            (*this).target_handles,
+            (*this).target_resources,
+        )
+    };
+    if target_count > 0 {
+        LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        if native.binding.pipeline.dsv_format != 0 {
+            LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        }
+    }
+    if std::env::var_os("RIPTIDE_RTV_RESOURCES").is_some() {
+        let count = (target_count as usize).min(8);
+        let view_formats: Vec<u32> = target_handles[..count]
+            .iter()
+            .map(|handle| {
+                rtv_words()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(handle)
+                    .map(|words| words[0])
+                    .unwrap_or(0)
+            })
+            .collect();
+        eprintln!(
+            "RTV_RESOURCES draw_indexed indices={indices} targets={target_count} handles={:x?} resources={:x?} view_formats={view_formats:?} pso_rtv={} pso_dsv={} from={}",
+            &target_handles[..count],
+            &target_resources[..count],
+            native.binding.pipeline.rtv_format,
+            native.binding.pipeline.dsv_format,
+            describe_caller()
+        );
+    }
     let call =
         unsafe { host_method::<HostDrawIndexedInstanced>(host, pc::list::DRAW_INDEXED_INSTANCED) };
     // SAFETY: a live host list with the bound graphics PSO.
@@ -8915,8 +9060,9 @@ extern "system" fn list_draw_indexed(
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
     if logged < 8 {
         eprintln!(
-            "D3D12-LIST DrawIndexedInstanced indices={indices} instances={instances} first={first} base={} first_instance={first_instance} host={host:p}",
-            base as i32
+            "D3D12-LIST DrawIndexedInstanced indices={indices} instances={instances} first={first} base={} first_instance={first_instance} host={host:p} from={}",
+            base as i32,
+            describe_caller()
         );
     }
     S_OK as u32 as u64
@@ -10077,8 +10223,12 @@ extern "system" fn list_clear_rtv(
         .map(|words| format!("{words:08x?}"))
         .unwrap_or_else(|| "none".to_owned());
     eprintln!(
-        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} clear_handle={clear_handle:#x} resource={resource:#x} words={words_text} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
-        color[0], color[1], color[2], color[3]
+        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} clear_handle={clear_handle:#x} resource={resource:#x} words={words_text} color=[{:.3},{:.3},{:.3},{:.3}] rects={count} from={}",
+        color[0],
+        color[1],
+        color[2],
+        color[3],
+        describe_caller()
     );
     S_OK as u32 as u64
 }
@@ -10423,6 +10573,18 @@ extern "system" fn list_probe_70(
     e: usize,
     f: usize,
 ) -> u64 {
+    // The R1 map left the slot-70 `+0x200` field open. The title passes the
+    // target resource in `c` at `resource + 0x200` (run 62:
+    // `0x212b11fc2f0` = offscreen `0x212b11fc0f0` + 0x200, and the same for a
+    // present plane); it is the per-resource context pointer, not a field of
+    // `b`. Name it without reading anything else.
+    if c >= 0x200 {
+        eprintln!(
+            "D3D12-LIST probe slot=70 resource+0x200={c:#x} resource={:#x} from={}",
+            c - 0x200,
+            describe_caller()
+        );
+    }
     list_probe_slot(this, 70, a, b, c, d, e, f)
 }
 extern "system" fn list_probe_75(
@@ -10683,6 +10845,9 @@ extern "system" fn create_command_list_x(
         reset_calls: 0,
         host_allocator,
         heap_start: 0,
+        target_handles: [0; 8],
+        target_resources: [0; 8],
+        target_count: 0,
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -12395,13 +12560,14 @@ fn create_gpu_local_resource(
     let created = RESOURCES_GPU_LOCAL.fetch_add(1, Ordering::Relaxed) + 1;
     RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
     eprintln!(
-        "D3D12-RESOURCE backing va={address:#x} class={class_label} kind=gpu-local heap_type={} host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
+        "D3D12-RESOURCE backing va={address:#x} class={class_label} kind=gpu-local heap_type={} host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={} from={}",
         properties.heap_type,
         info.size,
         info.alignment,
         RESOURCES_REFUSED.load(Ordering::Relaxed),
         RESOURCE_BYTES.load(Ordering::Relaxed),
-        DEBUG_COPIES.load(Ordering::Relaxed)
+        DEBUG_COPIES.load(Ordering::Relaxed),
+        describe_caller()
     );
     finish_resource(this, address, *requested, host_resource, gpu_address, out)
 }
@@ -12627,7 +12793,7 @@ fn create_placed_resource_impl(
     // SAFETY: checked non-null; the description is copied out.
     let requested = unsafe { *desc };
     eprintln!(
-        "D3D12-RESOURCE request va={address:#x} dimension={} width={} height={} depth={} mips={} format={} sample={} quality={} flags={:#x} console_layout=0x{:x} initial_layout=0x{layout:x}",
+        "D3D12-RESOURCE request va={address:#x} dimension={} width={} height={} depth={} mips={} format={} sample={} quality={} flags={:#x} console_layout=0x{:x} initial_layout=0x{layout:x} from={}",
         requested.dimension,
         requested.width,
         requested.height,
@@ -12637,10 +12803,14 @@ fn create_placed_resource_impl(
         requested.sample_count,
         requested.sample_quality,
         requested.flags,
-        requested.layout
+        requested.layout,
+        describe_caller()
     );
     let (class, reason) = resource_class(&requested);
-    eprintln!("D3D12-RESOURCE class va={address:#x} class={class:?} reason={reason}");
+    eprintln!(
+        "D3D12-RESOURCE class va={address:#x} class={class:?} reason={reason} from={}",
+        describe_caller()
+    );
     if address == 0 {
         return refuse_placement(address, &requested, "title address is zero");
     }
@@ -12691,11 +12861,13 @@ fn create_placed_resource_impl(
             None => {
                 if title_pool {
                     eprintln!(
-                        "D3D12-PAGE-POOL title-pool va={address:#x} base={title_pool_base:#x} (0x283, committed; creating a real committed host resource from the console record; named deviation)"
+                        "D3D12-PAGE-POOL title-pool va={address:#x} base={title_pool_base:#x} (0x283, committed; creating a real committed host resource from the console record; named deviation) from={}",
+                        describe_caller()
                     );
                 } else if committed_page {
                     eprintln!(
-                        "D3D12-PAGE-POOL committed va={address:#x} outside every registered pool; creating from the committed title page and the resource record (named deviation)"
+                        "D3D12-PAGE-POOL committed va={address:#x} outside every registered pool; creating from the committed title page and the resource record (named deviation) from={}",
+                        describe_caller()
                     );
                 } else {
                     // The title placed a view at an address in its own committed
@@ -12703,7 +12875,8 @@ fn create_placed_resource_impl(
                     // path from the placed-view resource record (the translator's
                     // `texture_at` case); it is a named deviation, not a pool.
                     eprintln!(
-                        "D3D12-PAGE-POOL on-demand va={address:#x} outside every registered pool; creating from the placed-view resource record (named deviation)"
+                        "D3D12-PAGE-POOL on-demand va={address:#x} outside every registered pool; creating from the placed-view resource record (named deviation) from={}",
+                        describe_caller()
                     );
                 }
             }
@@ -14141,6 +14314,9 @@ mod tests {
             reset_calls: 0,
             host_allocator: std::ptr::null_mut(),
             heap_start: 0,
+            target_handles: [0; 8],
+            target_resources: [0; 8],
+            target_count: 0,
         }
     }
 
