@@ -541,6 +541,8 @@ pub mod pc {
         pub const COPY_DESCRIPTORS: usize = 23;
         pub const COPY_DESCRIPTORS_SIMPLE: usize = 24;
         pub const GET_RESOURCE_ALLOCATION_INFO: usize = 25;
+        /// `ID3D12Device8` (`0x360`): `GetResourceAllocationInfo2`.
+        pub const GET_RESOURCE_ALLOCATION_INFO_2: usize = 108;
         pub const GET_CUSTOM_HEAP_PROPERTIES: usize = 26;
         pub const CREATE_COMMITTED_RESOURCE: usize = 27;
         pub const CREATE_HEAP: usize = 28;
@@ -3229,6 +3231,99 @@ extern "system" fn get_resource_allocation_info(
         format!(
             "size={} alignment={} count={host_count}",
             info.size, info.alignment
+        ),
+    );
+    out
+}
+
+/// Console slot 108 (`+0x360`): `GetResourceAllocationInfo2`, the newer
+/// description form with a per-resource placement array. The console ABI is
+/// `(out, this, visible, count, descs, each) -> out`; `each` is
+/// `{offset, alignment, size}` per description (24 bytes).
+extern "system" fn get_resource_allocation_info2(
+    out: *mut ResourceAllocationInfo,
+    this: *mut DeviceObject,
+    visible: u32,
+    count: u32,
+    descs: *const ResourceDesc1,
+    each: *mut AllocationInfo1,
+) -> *mut ResourceAllocationInfo {
+    if out.is_null() {
+        return out;
+    }
+    // SAFETY: the caller passes room for the 16-byte result.
+    unsafe { out.write(ResourceAllocationInfo::default()) };
+    if this.is_null() || descs.is_null() || count == 0 {
+        return out;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.GetResourceAllocationInfo2");
+        return out;
+    }
+    let count = count as usize;
+    // SAFETY: the title passes `count` 72-byte descriptions.
+    let descs = unsafe { std::slice::from_raw_parts(descs, count) };
+    let allocation = unsafe {
+        host_method::<HostAllocationInfo>(device.host, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+    };
+    let mut total = ResourceAllocationInfo {
+        size: 0,
+        alignment: 0x1000,
+    };
+    for (index, desc) in descs.iter().enumerate() {
+        let host_desc = host_resource_desc(&desc.desc);
+        let mut info = ResourceAllocationInfo::default();
+        // SAFETY: the host device, one translated description and our out
+        // struct.
+        unsafe { allocation(device.host, &mut info, visible, 1, &host_desc) };
+        if info.size == 0 || info.size == u64::MAX || info.alignment == 0 {
+            if !each.is_null() {
+                // SAFETY: the title passes room for `count` entries.
+                unsafe {
+                    each.add(index).write(AllocationInfo1 {
+                        offset: u64::MAX,
+                        alignment: 0,
+                        size: u64::MAX,
+                    })
+                };
+            }
+            total = ResourceAllocationInfo {
+                size: u64::MAX,
+                alignment: 0,
+            };
+            break;
+        }
+        let offset = total.size.next_multiple_of(info.alignment);
+        if !each.is_null() {
+            // SAFETY: the title passes room for `count` entries.
+            unsafe {
+                each.add(index).write(AllocationInfo1 {
+                    offset,
+                    alignment: info.alignment,
+                    size: info.size,
+                })
+            };
+        }
+        total.size = offset + info.size;
+        total.alignment = total.alignment.max(info.alignment);
+    }
+    // SAFETY: checked non-null at the top.
+    unsafe { out.write(total) };
+    let caller = crate::thunks::caller();
+    eprintln!(
+        "D3D12-ALLOC2 size={} alignment={} visible={visible} count={count} from={}",
+        total.size,
+        total.alignment,
+        crate::boot::describe(caller)
+    );
+    record_call(
+        "Device.GetResourceAllocationInfo2",
+        0,
+        format!(
+            "size={} alignment={} count={count}",
+            total.size, total.alignment
         ),
     );
     out
@@ -6075,6 +6170,16 @@ struct ResourceAllocationInfo {
     alignment: u64,
 }
 
+/// Where one resource goes in `GetResourceAllocationInfo2`'s placement.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct AllocationInfo1 {
+    offset: u64,
+    alignment: u64,
+    size: u64,
+}
+const _: () = assert!(std::mem::size_of::<AllocationInfo1>() == 24);
+
 /// `D3D12_HEAP_PROPERTIES` for a committed GPU-local default heap.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -6801,32 +6906,48 @@ fn create_placed_resource_impl(
     // A 40-bit placed address is in the console's page-pool space. The early
     // 32-bit resource (the write-heavy span) is unaffected. After the title
     // registers a page pool, a 40-bit placement outside every pool is a broken
-    // pool, not a resource to fake.
+    // pool, not a resource to fake. The title's own 0x283 pool is committed but
+    // never passed to RegisterPagePool; an explicit placement there is the
+    // named title-pool deviation below.
+    let title_pool_base = crate::hle::xmem::pool_283_base() as u64;
+    let title_pool = title_pool_base != 0
+        && address >= title_pool_base
+        && address < title_pool_base.saturating_add(0x8970_0000)
+        && matches!(
+            crate::hle::xmem::query_page(address),
+            riptide_mem::PageState::Committed { .. } | riptide_mem::PageState::Mapped { .. }
+        );
     if address >= (1u64 << 32) {
         match crate::hle::page_pool::containing(address) {
             Some((handle, pool)) => eprintln!(
                 "D3D12-PAGE-POOL resource va={address:#x} pool={handle} base={:#x} bytes={}",
                 pool.base, pool.bytes
             ),
-            None if require_pool => {
+            None if require_pool && !title_pool => {
                 eprintln!(
                     "D3D12-PAGE-POOL resource va={address:#x} outside every registered pool -> E_INVALIDARG"
                 );
                 return E_INVALIDARG;
             }
             None => {
-                // The title placed a view at an address in its own committed
-                // pool and never registered that pool. This is the on-demand
-                // path from the placed-view resource record (the translator's
-                // `texture_at` case); it is a named deviation, not a pool.
-                eprintln!(
-                    "D3D12-PAGE-POOL on-demand va={address:#x} outside every registered pool; creating from the placed-view resource record (named deviation)"
-                );
+                if title_pool {
+                    eprintln!(
+                        "D3D12-PAGE-POOL title-pool va={address:#x} base={title_pool_base:#x} (0x283, committed; creating a real committed host resource from the console record; named deviation)"
+                    );
+                } else {
+                    // The title placed a view at an address in its own committed
+                    // pool and never registered that pool. This is the on-demand
+                    // path from the placed-view resource record (the translator's
+                    // `texture_at` case); it is a named deviation, not a pool.
+                    eprintln!(
+                        "D3D12-PAGE-POOL on-demand va={address:#x} outside every registered pool; creating from the placed-view resource record (named deviation)"
+                    );
+                }
             }
         }
     }
     if class == ResourceClass::WriteHeavy
-        || (!require_pool && class == ResourceClass::ReadOccasionally)
+        || (class == ResourceClass::ReadOccasionally && (!require_pool || title_pool))
     {
         // A resource the title placed in its own memory and never registered:
         // the reference's `create_at_address` hands out a committed resource
@@ -6839,7 +6960,9 @@ fn create_placed_resource_impl(
             layout,
             clear,
             out,
-            if require_pool {
+            if title_pool {
+                "title-pool/committed"
+            } else if require_pool {
                 "WriteHeavy"
             } else {
                 "ReadOccasionally/on-demand"
@@ -7364,6 +7487,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[20] = create_render_target_view as *const () as usize;
         table[21] = create_depth_stencil_view as *const () as usize;
         table[25] = get_resource_allocation_info as *const () as usize;
+        table[pc::device::GET_RESOURCE_ALLOCATION_INFO_2] =
+            get_resource_allocation_info2 as *const () as usize;
         table[26] = get_custom_heap_properties as *const () as usize;
         table[27] = create_committed_resource as *const () as usize;
         table[28] = create_heap as *const () as usize;
@@ -8371,6 +8496,24 @@ mod tests {
     static FAKE_UAV_DESC: AtomicU64 = AtomicU64::new(0);
     static FAKE_UAV_HANDLE: AtomicU64 = AtomicU64::new(0);
 
+    extern "system" fn fake_allocation(
+        _this: *mut c_void,
+        out: *mut ResourceAllocationInfo,
+        _visible: u32,
+        _count: u32,
+        descs: *const ResourceDesc,
+    ) {
+        // The first description's width is its allocation size; 4 KiB alignment.
+        // SAFETY: the caller passes one description and room for the result.
+        let desc = unsafe { *descs };
+        unsafe {
+            out.write(ResourceAllocationInfo {
+                size: desc.width,
+                alignment: 0x1000,
+            })
+        };
+    }
+
     extern "system" fn fake_cbv(_this: *mut c_void, desc: *const c_void, handle: u64) {
         // SAFETY: the caller passes a 16-byte CBV description.
         let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) };
@@ -8409,6 +8552,8 @@ mod tests {
         fake_host.storage[pc::device::CREATE_CONSTANT_BUFFER_VIEW] = fake_cbv as *const () as usize;
         fake_host.storage[pc::device::CREATE_UNORDERED_ACCESS_VIEW] =
             fake_uav as *const () as usize;
+        fake_host.storage[pc::device::GET_RESOURCE_ALLOCATION_INFO] =
+            fake_allocation as *const () as usize;
         fake_host.vtable = fake_host.storage.as_ptr();
         let mut device = DeviceObject {
             vtable: std::ptr::null(),
@@ -8449,6 +8594,50 @@ mod tests {
         assert_eq!(&shadow[32..64], &[0xCBu8; 32]);
         assert_eq!(&shadow[..32], &[0u8; 32]);
         unregister_heap(start, start);
+    }
+
+    #[test]
+    fn allocation_info2_packs_each_resource_and_total() {
+        let (mut device, _host) = fake_device();
+        let first = ResourceDesc1 {
+            desc: ResourceDesc {
+                dimension: 3,
+                width: 4096,
+                height: 1,
+                ..ResourceDesc::default()
+            },
+            mip_region: [0; 3],
+        };
+        let second = ResourceDesc1 {
+            desc: ResourceDesc {
+                dimension: 3,
+                width: 8192,
+                height: 1,
+                ..ResourceDesc::default()
+            },
+            mip_region: [0; 3],
+        };
+        let descs = [first, second];
+        let mut out = ResourceAllocationInfo::default();
+        let mut each = [AllocationInfo1::default(); 2];
+        let result = get_resource_allocation_info2(
+            &mut out,
+            &mut device,
+            1,
+            2,
+            descs.as_ptr(),
+            each.as_mut_ptr(),
+        );
+        assert_eq!(result, &mut out as *mut ResourceAllocationInfo);
+        assert_eq!(
+            (each[0].offset, each[0].alignment, each[0].size),
+            (0, 0x1000, 4096)
+        );
+        assert_eq!(
+            (each[1].offset, each[1].alignment, each[1].size),
+            (4096, 0x1000, 8192)
+        );
+        assert_eq!((out.size, out.alignment), (12_288, 0x1000));
     }
 
     #[test]

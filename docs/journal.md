@@ -2384,3 +2384,23 @@ EnqueueRequest/EnqueueStatus/Submit/IsComplete calls proceed and the status entr
 after the read (initial S_OK entries match the reference). The new first failure is a title heap
 breakpoint at +0xabfe1b with rsi=... owner=private/heap, not XMem/storage. #344 pitch_texels is
 queued; do not change xg.rs until the title call site is checked. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the "heap" breakpoint was slot 108; the title pool is the next wall
+
+The +0xabfe1b int3 is cmp dword [rsi+4],0; je; int3 after call [rax+0x360]. 0x360/8=108,
+GetResourceAllocationInfo2, not a heap validator; rsi is the private-heap block holding the out
+struct. Slot 108 was unimplemented, so the output was stale. Implemented the console ABI
+(out,this,visible,count,descs,each) with per-resource allocations and the total, matching
+resource.rs:934-1009; the TDD test allocation_info2_packs_each_resource_and_total failed on the
+missing function, then passed. Run 78: break_ab=0, D3D12-ALLOC2 size=4194304 alignment=4194304.
+The next wall was explicit CreatePlacedResourceX at 0xd57c00000, inside the committed 0x283
+pool (0xd49400000 + 0xe800000) but outside the registered page pool. Added the named title-pool
+deviation: a committed 0x283 address may create a real committed host resource from the console
+record; normal placements still require a registered pool; removal when the title registers the
+0x283 pool or the real creator path is found. Run 79: break_ab=0 break_cc=0 pso=53 removed=0,
+stage=CBV 0x1; resources/views at 0xd57c00000/title-pool addresses succeed. New first failure:
+AV at game_scarlett_master.exe+0x24840c5, rax=0 rsi=0 info1=0x48, after the 540-byte placed
+buffer at 0xd579c6c80 (view0=0, buffer format 0). Next: that null pointer/540-byte view, not the
+heap. Open: placed contents unfilled until first use; #344 pitch_texels queued. No dump
+retained, no upload.

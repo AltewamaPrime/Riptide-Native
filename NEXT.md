@@ -228,12 +228,21 @@ placeholder is now split with `VirtualFree(MEM_RELEASE|MEM_PRESERVE_PLACEHOLDER)
 `MapViewOfFile3`, and the mapped `SEC_RESERVE` pages are committed with
 `VirtualAlloc(MEM_COMMIT)` (reference `show_as`/`split`, `commit_shown`). `break_f2=0`,
 `av500=0`, `pso=53`, `removed=0`, `stage=CBV 0x1`; DStorage `EnqueueRequest`/`EnqueueStatus`/
-`Submit`/`IsComplete` proceed (status after the read). New first failure: title breakpoint at
-`+0xabfe1b`, `rsi=... owner=private/heap` — the title heap/allocator, not XMem/storage. Next:
-the heap/allocator at `+0xabfe1b`. `#344 pitch_texels` is queued; **do not change `xg.rs`**
-until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid
-(null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the debug probe is
-hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow list stay unchanged.
+`Submit`/`IsComplete` proceed (status after the read). **Slot 108 + title pool (runs 78-79):**
+`+0xabfe1b` was `GetResourceAllocationInfo2` (slot 108), not a heap validator; it is
+implemented and tested. The next wall was explicit `CreatePlacedResourceX` at
+`0xd57c00000`, inside the committed 0x283 pool but outside the registered page pool;
+a named title-pool deviation now creates real committed host resources from the
+console record (normal placements stay pool-gated; removal when the 0x283 pool is
+registered or the real creator path is found). `break_ab=0 break_cc=0 pso=53
+removed=0`, `stage=CBV 0x1`. New first failure: AV at
+`game_scarlett_master.exe+0x24840c5`, `rax=0 rsi=0 info1=0x48`, after the 540-byte
+placed buffer at `0xd579c6c80` (view0=0, buffer format 0). Next: that null pointer/
+540-byte view, not the heap. `#344 pitch_texels` is queued; **do not change `xg.rs`**
+until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED` is a
+crawl aid (null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the
+debug probe is hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow
+list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
