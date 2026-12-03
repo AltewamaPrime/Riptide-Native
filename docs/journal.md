@@ -3226,3 +3226,20 @@ Dispatch state. The clean depth-only state a1d3e20 has no removal (63 presents,
 skipped_views 6). #88 stays open; identity, pack/profile, slot pin, allocator
 fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
 debug-layer gap unchanged.
+
+## 2026-12-03 - #88: slot 44 is a null pipeline clear; the host Dispatch is wired
+
+The title's console SetPipelineState wrapper calls list slot 44 (0x160), not
+PC slot 25; table[44] is now list_pipeline, failing by name when the PSO is not
+a registered host pipeline. The loader's Dispatch was a stub returning
+E_NOTIMPL (it never called the host); it is now wired to the host Dispatch with
+a bound compute PSO and fails by name otherwise.
+
+Run 194: slot 44's runtime argument is pso=0x0 (a null pipeline clear), so the
+54 compute PSOs are bound through another console-only slot; slot 75 (0x258,
+a byte index into a pipeline bank) is the next candidate, with 47/48/50/70 also
+unknown. The compute dispatch still does not run; presents 68, removed 1 from
+another host command; Game Init/Frame 0. The zero-clear content deviation
+stays. #88 stays open; identity, pack/profile, slot pin, allocator fix, flag-1
+deviation, #52, colour twin, placed contents, #344, #447 and the debug-layer
+gap unchanged.

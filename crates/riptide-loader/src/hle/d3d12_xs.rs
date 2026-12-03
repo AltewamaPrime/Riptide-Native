@@ -7454,17 +7454,37 @@ extern "system" fn list_draw_indexed(
 
 extern "system" fn list_dispatch(
     this: *mut ListObject,
-    _a: usize,
-    _b: usize,
-    _c: usize,
+    x: usize,
+    y: usize,
+    z: usize,
     _d: usize,
     _e: usize,
     _f: usize,
 ) -> u64 {
     list_call(this, "Dispatch");
     DISPATCH_CALLS.fetch_add(1, Ordering::Relaxed);
-    note_missing("List.Dispatch");
-    E_NOTIMPL as u32 as u64
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(native) = list_native(this) else {
+        eprintln!(
+            "D3D12-LIST Dispatch without a bound host pipeline (SetPipelineState missing) -> E_NOTIMPL"
+        );
+        return E_NOTIMPL as u32 as u64;
+    };
+    if native.binding.pipeline.host.stage != riptide_shader::HwStage::Cs {
+        eprintln!("D3D12-LIST Dispatch with a non-compute host pipeline -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe { host_method::<HostDispatch>(host, pc::list::DISPATCH) };
+    // SAFETY: a live host list, the bound compute PSO and the three counts.
+    unsafe { call(host, x as u32, y as u32, z as u32) };
+    S_OK as u32 as u64
 }
 
 extern "system" fn list_copy(
@@ -7483,6 +7503,7 @@ extern "system" fn list_copy(
 }
 
 type HostSetPipelineState = unsafe extern "system" fn(*mut c_void, *mut c_void);
+type HostDispatch = unsafe extern "system" fn(*mut c_void, u32, u32, u32);
 type HostSetDescriptorHeaps = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
 type HostSetComputeRootSignature = unsafe extern "system" fn(*mut c_void, *mut c_void);
 type HostSetComputeRootDescriptorTable = unsafe extern "system" fn(*mut c_void, u32, u64);
@@ -7567,35 +7588,34 @@ extern "system" fn list_pipeline(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
+    let Some(pipeline) = crate::hle::native_bind::pipeline(pso as *mut c_void) else {
+        clear_native(this);
+        eprintln!(
+            "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline (native container not in the pack) -> E_NOTIMPL"
+        );
+        return E_NOTIMPL as u32 as u64;
+    };
     let call = unsafe { host_method::<HostSetPipelineState>(host, pc::list::SET_PIPELINE_STATE) };
-    // SAFETY: a live host list and the title's pipeline handle.
+    // SAFETY: a live host list and the registered host pipeline.
     unsafe { call(host, pso as *mut c_void) };
     clear_native(this);
-    if let Some(pipeline) = crate::hle::native_bind::pipeline(pso as *mut c_void) {
-        let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
-        let translated_root = pipeline.root as *mut c_void;
-        let pointer = Box::into_raw(Box::new(crate::hle::native_bind::ListNative::new(pipeline)));
-        // SAFETY: checked non-null; the box is owned by the list now.
-        unsafe { (*this).native = pointer };
-        let set_root = unsafe {
-            if graphics {
-                host_method::<HostSetGraphicsRootSignature>(
-                    host,
-                    pc::list::SET_GRAPHICS_ROOT_SIGNATURE,
-                )
-            } else {
-                host_method::<HostSetComputeRootSignature>(
-                    host,
-                    pc::list::SET_COMPUTE_ROOT_SIGNATURE,
-                )
-            }
-        };
-        // SAFETY: a live host list and the translated root signature.
-        unsafe { set_root(host, translated_root) };
-        eprintln!(
-            "NATIVE-BIND pipeline pso={pso:#x} translated graphics={graphics} root={translated_root:p}"
-        );
-    }
+    let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
+    let translated_root = pipeline.root as *mut c_void;
+    let pointer = Box::into_raw(Box::new(crate::hle::native_bind::ListNative::new(pipeline)));
+    // SAFETY: checked non-null; the box is owned by the list now.
+    unsafe { (*this).native = pointer };
+    let set_root = unsafe {
+        if graphics {
+            host_method::<HostSetGraphicsRootSignature>(host, pc::list::SET_GRAPHICS_ROOT_SIGNATURE)
+        } else {
+            host_method::<HostSetComputeRootSignature>(host, pc::list::SET_COMPUTE_ROOT_SIGNATURE)
+        }
+    };
+    // SAFETY: a live host list and the translated root signature.
+    unsafe { set_root(host, translated_root) };
+    eprintln!(
+        "NATIVE-BIND pipeline pso={pso:#x} translated graphics={graphics} root={translated_root:p}"
+    );
     S_OK as u32 as u64
 }
 
@@ -8669,6 +8689,10 @@ fn list_vtable() -> &'static ListVTable {
         table[23] = list_blend as *const () as usize;
         table[24] = list_stencil as *const () as usize;
         table[25] = list_pipeline as *const () as usize;
+        // The title's console SetPipelineState wrapper calls slot 44
+        // (`+0x3231e` / `[rax+0x160]`, the looped (list, PSO pointer) call);
+        // the PC slot 25 is not called. Map it to the same host binding.
+        table[44] = list_pipeline as *const () as usize;
         table[26] = list_barrier as *const () as usize;
         table[28] = list_begin_query as *const () as usize;
         table[29] = list_end_query as *const () as usize;

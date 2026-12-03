@@ -364,20 +364,20 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-193):** the identity path is real, the graphics adapter is proven, the depth
+**#88 phase (runs 159-194):** the identity path is real, the graphics adapter is proven, the depth
 format-53 resource hosts as D32_FLOAT (40)/R32_FLOAT (41) with dependent views skipped/counted, and
-the format-86 target at `0xdaf7f0000` hosts as the named `86 ? 28` stand-in with a **valid zero host
-clear value** (host format 28; the console B5G5R5A1 colour is not safely mapped to R8G8B8A8, so zero
-is the named content deviation). The RTV/SRV/UAV views stay hosted. Run 193 still removes the device
-(67 presents, `0x887A0005`/`0x887A0001`), so the clear content is **not** the cause; the submitted
-list's trace is `SetComputeRootSignature ? SetComputeRootDescriptorTable ? Dispatch` with the title's
-`SetPipelineState=0` and its compute PSO bound through a console-only list slot the loader leaves
-`Unknown`/`E_NOTIMPL`: the host `Dispatch` runs without a bound host PSO. The next gate is the console
-compute-pipeline binding / `Dispatch` state. The clean depth-only state `a1d3e20` has no removal
-(63 presents, `skipped_views=6`). #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-format-86-zero-clear-and-dispatch.md`. `#344 pitch_texels`
-is queued; **do not change `xg.rs`** until the title's call site for the value is checked.
-`RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+the format-86 target hosts as `86 ? 28` with a valid zero host clear (named content deviation). The
+console `SetPipelineState` wrapper calls list slot **44 (`0x160`)**, not PC slot 25; `table[44]` is now
+`list_pipeline`, which fails by name when the PSO is not a registered host pipeline. The loader's
+`Dispatch` was a stub returning `E_NOTIMPL`; it is now wired to the host `Dispatch` with a bound compute
+PSO and fails by name otherwise. Run 194: slot 44's runtime argument is `pso=0x0` (a null pipeline
+clear), so the 54 compute PSOs are bound through another console-only slot; slot **75 (`0x258`)** is
+the next candidate (its wrapper passes a byte index into a pipeline bank), with 47/48/50/70 also
+unknown. The compute dispatch still does not run; presents 68, removed 1 from another host command;
+Game Init/Frame 0. The zero-clear content deviation stays; #88 open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-console-pipeline-slot-44-and-dispatch.md`. `#344
+pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
+checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
