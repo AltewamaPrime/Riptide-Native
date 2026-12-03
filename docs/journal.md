@@ -3476,3 +3476,18 @@ presents, removed absent, draws=0. PHASE-GUARD 0, slot 25 0. #88 stays open;
 depth UAV guard, zero-clear deviation, identity, pack/profile, slot pin,
 allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #499: 2441 of 2682 missing (Cs) containers merged into the AOT pack
+
+Run 31 with `RIPTIDE_PSO_LOG_ALL=1` and `RIPTIDE_SHADER_DUMP` enumerates 2689
+missing Cs lines / 2682 unique keys, all `node_mask=1` / `flags=0`, with 2682
+dumped containers. `native_pack --merge-manifest` (new per-row node-mask/flags
+mode with expected-key checking) merges 2441, fails 241 (240 unique
+`riptide-verify` `unknown instruction record code 38`), mismatch=0,
+duplicate=0, into a 260 MB pack. Run 32 with that pack: 2173 presents,
+`translated=1994`, `native_refused=151`, Dispatch refusals 0 (down from 25), no
+device removal, no `0x40` AV, draws=0, killed at the 300 s harness bound. The
+remaining 151 are 150 verifier-rejected files plus one unclassified; the
+graphics bind is still missing because slot 57 `CreateGraphicsPipelineStateX`
+is a stub. #490 stays draft for the Game Init return branch. Depth-53 UAV skip,
+slot 25, identity, pack/profile and phase guard unchanged.

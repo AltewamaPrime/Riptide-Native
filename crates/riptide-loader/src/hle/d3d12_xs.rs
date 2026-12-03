@@ -2952,7 +2952,7 @@ extern "system" fn create_compute_pipeline_state_x(
         .map(|module| module.describe())
         .unwrap_or_else(|| format!("{:#x}", head.cs));
     let call = PSO_CALLS.fetch_add(1, Ordering::Relaxed);
-    if call < 64 {
+    if call < 64 || std::env::var_os("RIPTIDE_PSO_LOG_ALL").is_some() {
         eprintln!(
             "D3D12-PSO compute call #{call} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} node_mask={} flags={:#x}",
             head.root_signature,
