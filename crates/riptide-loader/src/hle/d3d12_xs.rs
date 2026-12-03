@@ -14826,7 +14826,6 @@ mod allocator_callback_tests {
             shadow_count: 4,
             logical_count: 4,
             stride: 32,
-            ..HeapRecord::default()
         });
         let last = start + 3 * 32;
         let (host_handle, record) =
