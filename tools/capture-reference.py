@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import tomllib
@@ -35,6 +36,8 @@ def _text(entry: dict, field: str) -> str:
 def _number(value, field: str, *, positive: bool = False) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{field} must be a number")
+    if not math.isfinite(value):
+        raise ValueError(f"{field} must be finite")
     if positive and value <= 0:
         raise ValueError(f"{field} must be positive")
     return float(value)
@@ -107,8 +110,12 @@ def _compare(path: Path) -> dict:
     if not isinstance(differing, int) or isinstance(differing, bool) or differing < 0:
         raise ValueError(f"{path}: differing_pixels must be a non-negative integer")
     psnr = payload.get("psnr_db")
-    if psnr is not None and (not isinstance(psnr, (int, float)) or isinstance(psnr, bool)):
-        raise ValueError(f"{path}: psnr_db must be a number or null")
+    if psnr is not None and (
+        not isinstance(psnr, (int, float))
+        or isinstance(psnr, bool)
+        or not math.isfinite(psnr)
+    ):
+        raise ValueError(f"{path}: psnr_db must be a finite number or null")
     return {
         "width": payload["width"],
         "height": payload["height"],
@@ -194,7 +201,12 @@ def main() -> int:
         print(error, file=sys.stderr)
     if errors:
         return 1
-    Path(args.out).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        encoded = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
+    except ValueError as exc:
+        print(f"capture-reference: invalid manifest number: {exc}", file=sys.stderr)
+        return 2
+    Path(args.out).write_text(encoded + "\n", encoding="utf-8")
     print(f"captures: {manifest['summary']['captures']}; passed: {manifest['summary']['passed']}; failed: {manifest['summary']['failed']}")
     return 0 if manifest["summary"]["failed"] == 0 else 1
 
