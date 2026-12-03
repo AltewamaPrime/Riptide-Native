@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 134** · **Closed issues: 228**
+**Merged PRs: 135** · **Closed issues: 237**
 
 **Merged PRs**
+- [#391 feat(render): record stats for accepted swapchain presents](https://github.com/Nixitov/Riptide-Native/pull/391)
 - [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
 - [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
 - [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#375 feat(render): validate PresentX packets with a fake backend](https://github.com/Nixitov/Riptide-Native/pull/375)
 - [#361 test(render): dispatch a synthetic compute PSO and read back its UAV](https://github.com/Nixitov/Riptide-Native/pull/361)
 - [#359 test(texture): independent Mesa 3D oracle for volume SW_4KB_S](https://github.com/Nixitov/Riptide-Native/pull/359)
-- [#358 feat(verify): check compute PSV0 against the module's declarations](https://github.com/Nixitov/Riptide-Native/pull/358)
-- _... and 124 more._
+- _... and 125 more._
 
 **Closed issues**
+- [#367 Feat: wire present_stats into the swapchain present path (N5)](https://github.com/Nixitov/Riptide-Native/issues/367)
+- [#373 \[claim\] Research: ahead-of-time submit -> draw -> present plan (#362)](https://github.com/Nixitov/Riptide-Native/issues/373)
+- [#371 \[claim\] Standalone triangle draw with readback, no title (#366)](https://github.com/Nixitov/Riptide-Native/issues/371)
+- [#370 \[claim\] PresentX packet parse + plane-to-back-buffer mapping (#364)](https://github.com/Nixitov/Riptide-Native/issues/370)
+- [#369 \[claim\] Real swapchain + present harness with back-buffer readback (#363)](https://github.com/Nixitov/Riptide-Native/issues/369)
+- [#349 Test: synthetic compute PSO dispatch with root UAV readback (N4)](https://github.com/Nixitov/Riptide-Native/issues/349)
+- [#348 Docs: source-only PresentX contract note from the reference translator](https://github.com/Nixitov/Riptide-Native/issues/348)
+- [#347 Test: independent Mesa 3D oracle for volume SW_4KB_S mips (N4)](https://github.com/Nixitov/Riptide-Native/issues/347)
+- [#346 Feat: verifier rejects a compute container whose PSV0 disagrees with the module](https://github.com/Nixitov/Riptide-Native/issues/346)
 - [#381 \[claim\] README progress: descriptive sub-signals under partial milestones](https://github.com/Nixitov/Riptide-Native/issues/381)
-- [#360 Feat: measured sub-signals under partial milestones in the README panel](https://github.com/Nixitov/Riptide-Native/issues/360)
-- [#379 \[claim\] docs: agent process checklist for compaction survival (#372)](https://github.com/Nixitov/Riptide-Native/issues/379)
-- [#386 \[claim\] pack-backed PipelineSource for the PSO builder](https://github.com/Nixitov/Riptide-Native/issues/386)
-- [#374 \[claim\] Pack-backed PipelineSource for the PSO builder (#365)](https://github.com/Nixitov/Riptide-Native/issues/374)
-- [#365 Feat: pack-backed PipelineSource for the PSO builder (N3)](https://github.com/Nixitov/Riptide-Native/issues/365)
-- [#363 Test: real swapchain + clear + present harness with back-buffer readback (N5)](https://github.com/Nixitov/Riptide-Native/issues/363)
-- [#372 Docs: agent process checklist that survives context compaction (skills unload on summarise)](https://github.com/Nixitov/Riptide-Native/issues/372)
-- [#362 Research: ahead-of-time build plan for submit -> draw -> present (N4/N5)](https://github.com/Nixitov/Riptide-Native/issues/362)
-- [#366 Test: standalone triangle draw with readback, no title (N4)](https://github.com/Nixitov/Riptide-Native/issues/366)
-- _... and 218 more._
+- _... and 227 more._
 <!-- dashboard:end -->
 
 ## The pipeline
