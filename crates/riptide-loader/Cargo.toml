@@ -28,7 +28,7 @@ riptide-bcpack = { path = "../riptide-bcpack" }
 riptide-dxbc = { path = "../riptide-dxbc" }
 riptide-dxil = { path = "../riptide-dxil" }
 riptide-verify = { path = "../riptide-verify" }
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 zlib-rs.workspace = true
 
 [dev-dependencies]

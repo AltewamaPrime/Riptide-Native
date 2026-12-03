@@ -19,12 +19,14 @@
 //! Behavioural reference: `victory-gpu/src/device.rs`, `queue.rs:491-580` and
 //! `resource.rs:3859-3889` in the translator checkout.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
@@ -32,6 +34,9 @@ use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+};
 
 use riptide_render::pso::{
     ComputePipelineDesc, GraphicsPipelineDesc, PipelineDevice, RootSignatureDesc,
@@ -3809,6 +3814,78 @@ fn queue_device_host(this: *mut QueueObject) -> *mut c_void {
     unsafe { (*device).host }
 }
 
+type HostExecuteCommandLists = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
+
+static SUBMITS: AtomicU64 = AtomicU64::new(0);
+
+/// Runs the host lists behind the console list pointers. A pointer that is not
+/// one of ours, a list with no host list, or a list that has not been closed is
+/// refused by name; the host queue is never called with a partial array.
+fn execute_lists(
+    this: *mut QueueObject,
+    count: u32,
+    lists: *const *mut c_void,
+    label: &'static str,
+) -> i32 {
+    if this.is_null() {
+        eprintln!("D3D12-QUEUE submit {label} null queue -> E_INVALIDARG");
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the queue lives for the call.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        eprintln!("D3D12-QUEUE submit {label} no host queue -> E_NOTIMPL");
+        return E_NOTIMPL;
+    }
+    if count == 0 {
+        return S_OK;
+    }
+    if lists.is_null() {
+        eprintln!(
+            "D3D12-QUEUE submit {label} count={count} with a null list array -> E_INVALIDARG"
+        );
+        return E_INVALIDARG;
+    }
+    // SAFETY: the title passes `count` list pointers.
+    let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+    let mut host_lists = Vec::with_capacity(pointers.len());
+    for &pointer in pointers {
+        if !is_list_object(pointer) {
+            eprintln!(
+                "D3D12-QUEUE submit {label} list {pointer:p} is not one of ours -> E_INVALIDARG"
+            );
+            return E_INVALIDARG;
+        }
+        let list = pointer as *mut ListObject;
+        // SAFETY: the registry says `pointer` is a live ListObject.
+        let (host_list, closed, kind) = unsafe { ((*list).host, (*list).closed, (*list).kind) };
+        if host_list.is_null() {
+            eprintln!("D3D12-QUEUE submit {label} list {pointer:p} has no host list -> E_NOTIMPL");
+            return E_NOTIMPL;
+        }
+        if closed == 0 {
+            eprintln!(
+                "D3D12-QUEUE submit {label} list {pointer:p} kind={kind} ({}) is not closed -> E_INVALIDARG",
+                queue_kind_name(kind)
+            );
+            return E_INVALIDARG;
+        }
+        host_lists.push(host_list);
+    }
+    let execute =
+        unsafe { host_method::<HostExecuteCommandLists>(host, pc::queue::EXECUTE_COMMAND_LISTS) };
+    // SAFETY: the host queue and the host lists are live; the lists are closed.
+    unsafe { execute(host, count, host_lists.as_ptr()) };
+    let submits = SUBMITS.fetch_add(1, Ordering::Relaxed) + 1;
+    // SAFETY: checked non-null.
+    eprintln!(
+        "D3D12-QUEUE submit {label} count={count} queue_kind={} submits={submits}",
+        unsafe { (*this).kind }
+    );
+    log_stream_totals("after submit");
+    S_OK
+}
+
 extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *const *mut c_void) {
     refresh_constant_uploads();
     if !this.is_null() {
@@ -3818,10 +3895,7 @@ extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *con
         fence_oracle("Queue");
         oracle_after_call(host, "Queue.ExecuteCommandLists");
     }
-    if count == 0 || lists.is_null() {
-        return;
-    }
-    note_missing("Queue.ExecuteCommandLists");
+    let _ = execute_lists(this, count, lists, "Queue.ExecuteCommandLists");
 }
 
 /// A queue may signal a fence that is ours. The host queue takes the host fence
@@ -3980,41 +4054,190 @@ extern "system" fn queue_copy_page_mappings_batch_x(
     }
 }
 
+/// One present plane prefix: frame token, resource count, resource array.
+#[repr(C)]
+struct PresentPlane {
+    token: u64,
+    count: u32,
+    _pad: u32,
+    resources: *const *mut c_void,
+}
+
+struct PresentState {
+    window: HWND,
+    swapchain: Option<riptide_render::Swapchain>,
+}
+
+impl Drop for PresentState {
+    fn drop(&mut self) {
+        // The swapchain must go before its window.
+        self.swapchain.take();
+        // SAFETY: the window was created on this thread and is not visible.
+        unsafe { DestroyWindow(self.window) };
+    }
+}
+
+thread_local! {
+    static PRESENT_STATE: RefCell<Option<PresentState>> = const { RefCell::new(None) };
+}
+
+static PRESENTS: AtomicU64 = AtomicU64::new(0);
+
+fn create_hidden_window() -> HWND {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let title: Vec<u16> = "Riptide present\0".encode_utf16().collect();
+    // SAFETY: STATIC is a system class; no WS_VISIBLE keeps the window hidden.
+    unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            256,
+            256,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    }
+}
+
+fn present_plane_prefix(planes: u32, plane_parameters: *const c_void) -> (u64, u32, *mut c_void) {
+    if planes == 0 || plane_parameters.is_null() {
+        return (0, 0, std::ptr::null_mut());
+    }
+    // SAFETY: the title passes `planes` plane prefixes.
+    let plane = unsafe { &*(plane_parameters as *const PresentPlane) };
+    let resource = if plane.count > 0 && !plane.resources.is_null() {
+        // SAFETY: the plane lists `count` resources.
+        unsafe { *plane.resources }
+    } else {
+        std::ptr::null_mut()
+    };
+    (plane.token, plane.count, resource)
+}
+
+/// A real swapchain present on a hidden window. The first call creates the
+/// swapchain from the title's DIRECT queue; every call presents. The back
+/// buffer is not cleared yet: a present with no draw is the milestone, not a
+/// rendered frame. A queue that is not DIRECT, or a missing host queue/device,
+/// fails by name.
 extern "system" fn queue_present_x(
     this: *mut QueueObject,
-    _count: u32,
-    _planes: *const c_void,
+    count: u32,
+    planes: *const c_void,
     _parameters: *const c_void,
 ) -> i32 {
-    if !this.is_null() {
-        // SAFETY: checked non-null; the queue lives for the call.
-        let host = unsafe { (*this).host };
-        probe_device_removed(queue_device_host(this), "Queue.PresentX");
-        fence_oracle("Queue");
-        oracle_after_call(host, "Queue.PresentX");
+    if this.is_null() {
+        note_missing_hr("Queue.PresentX null queue", E_INVALIDARG);
+        return E_INVALIDARG;
     }
-    note_missing_hr("Queue.PresentX", E_NOTIMPL);
-    E_NOTIMPL
+    // SAFETY: checked non-null; the queue lives for the call.
+    let (kind, host) = unsafe { ((*this).kind, (*this).host) };
+    if kind != 0 {
+        eprintln!(
+            "D3D12-PRESENT present on queue kind={kind} ({}) is not DIRECT -> E_INVALIDARG",
+            queue_kind_name(kind)
+        );
+        return E_INVALIDARG;
+    }
+    let device = queue_device_host(this);
+    if host.is_null() || device.is_null() {
+        note_missing_hr("Queue.PresentX no host queue", E_NOTIMPL);
+        return E_NOTIMPL;
+    }
+    probe_device_removed(device, "Queue.PresentX");
+    fence_oracle("Queue");
+    let (token, resources, resource) = present_plane_prefix(count, planes);
+    let frame = frame_count();
+    let status = PRESENT_STATE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let hwnd = create_hidden_window();
+            if hwnd.is_null() {
+                eprintln!(
+                    "D3D12-PRESENT CreateWindowExW failed error={:?}",
+                    std::io::Error::last_os_error()
+                );
+                return E_FAIL;
+            }
+            let desc = riptide_render::SwapchainDesc {
+                width: 256,
+                height: 256,
+                format: 28, // DXGI_FORMAT_R8G8B8A8_UNORM
+                buffer_count: 2,
+            };
+            // SAFETY: the hidden window, the host device and the title's host
+            // DIRECT queue outlive the swapchain.
+            match unsafe { riptide_render::Swapchain::new(hwnd, device, host, desc) } {
+                Ok(swapchain) => {
+                    eprintln!(
+                        "D3D12-PRESENT swapchain created width=256 height=256 format=28 buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
+                    );
+                    *slot = Some(PresentState {
+                        window: hwnd,
+                        swapchain: Some(swapchain),
+                    });
+                }
+                Err(hr) => {
+                    // SAFETY: the window was just created on this thread.
+                    unsafe { DestroyWindow(hwnd) };
+                    eprintln!("D3D12-PRESENT swapchain creation failed hr={hr:#010x}");
+                    return hr;
+                }
+            }
+        }
+        let state = slot.as_mut().expect("present state created above");
+        let swapchain = state.swapchain.as_mut().expect("swapchain created above");
+        let index = swapchain.current_back_buffer_index();
+        match swapchain.present(1, 0) {
+            Ok(result) => {
+                eprintln!(
+                    "D3D12-PRESENT frame={frame} index={index} token={token:#x} planes={count} resources={resources} resource={resource:p} status={:#010x}",
+                    result.status
+                );
+                result.status
+            }
+            Err(error) => {
+                eprintln!(
+                    "D3D12-PRESENT frame={frame} index={index} token={token:#x} planes={count} resources={resources} resource={resource:p} failed: {error}"
+                );
+                error.present_hr()
+            }
+        }
+    });
+    let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
+    if status >= 0 {
+        eprintln!(
+            "D3D12-PRESENT accepted presents={presents} (back buffer not cleared yet; 0 draws is the milestone, not a rendered frame)"
+        );
+    } else {
+        eprintln!("D3D12-PRESENT presents={presents} failed hr={status:#010x}");
+    }
+    probe_device_removed(device, "Queue.PresentX");
+    oracle_after_call(host, "Queue.PresentX");
+    status
 }
 
 extern "system" fn queue_execute_x(
     this: *mut QueueObject,
-    _count: u32,
-    _lists: *const *mut c_void,
+    count: u32,
+    lists: *const *mut c_void,
     _token: u64,
     _flags: u32,
 ) {
     refresh_constant_uploads();
-    let host: *mut c_void = if this.is_null() {
-        std::ptr::null_mut()
-    } else {
+    if !this.is_null() {
         // SAFETY: checked non-null; the queue lives for the call.
-        unsafe { (*this).host }
-    };
-    probe_device_removed(queue_device_host(this), "Queue.ExecuteCommandListsX");
-    fence_oracle("Queue");
-    oracle_after_call(host, "Queue.ExecuteCommandListsX");
-    note_missing_hr("Queue.ExecuteCommandListsX", E_NOTIMPL);
+        let host = unsafe { (*this).host };
+        probe_device_removed(queue_device_host(this), "Queue.ExecuteCommandListsX");
+        fence_oracle("Queue");
+        oracle_after_call(host, "Queue.ExecuteCommandListsX");
+    }
+    let _ = execute_lists(this, count, lists, "Queue.ExecuteCommandListsX");
 }
 
 extern "system" fn queue_missing_unknown(
@@ -5242,6 +5465,9 @@ struct ListObject {
     /// The title root signatures last set, per stage.
     title_compute_root: *mut c_void,
     title_graphics_root: *mut c_void,
+    /// 1 after a successful host `Close`, 0 after a reset. A submit refuses
+    /// a list that is not closed.
+    closed: u32,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -5263,6 +5489,21 @@ static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static FIRST_LIST: AtomicUsize = AtomicUsize::new(0);
+static LIST_OBJECTS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn list_objects() -> &'static Mutex<HashSet<usize>> {
+    LIST_OBJECTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Whether `pointer` is one of our live console list wrappers. Only those may
+/// be mapped to a host list and submitted.
+fn is_list_object(pointer: *mut c_void) -> bool {
+    !pointer.is_null()
+        && list_objects()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(&(pointer as usize))
+}
 
 type HostCreateCommandList = unsafe extern "system" fn(
     *mut c_void,
@@ -5387,6 +5628,10 @@ extern "system" fn list_release(this: *mut ListObject) -> u32 {
     let previous = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     let left = previous - 1;
     if left == 0 {
+        list_objects()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(this as usize));
         // SAFETY: the last reference releases the host list and the wrapper.
         let host = unsafe { (*this).host };
         if !host.is_null() {
@@ -5432,6 +5677,10 @@ extern "system" fn list_close(this: *mut ListObject) -> i32 {
     let close = unsafe { host_method::<HostListClose>(host, pc::list::CLOSE) };
     // SAFETY: a host command list.
     let hr = unsafe { close(host) };
+    if hr >= 0 {
+        // SAFETY: the list lives for the call.
+        unsafe { (*this).closed = 1 };
+    }
     oracle_after_call(host, "List.Close");
     // SAFETY: checked non-null.
     let kind = unsafe { (*this).kind };
@@ -5499,6 +5748,7 @@ extern "system" fn list_reset(
         unsafe {
             (*this).title_compute_root = std::ptr::null_mut();
             (*this).title_graphics_root = std::ptr::null_mut();
+            (*this).closed = 0;
         }
         // SAFETY: checked non-null; keep the allocator the list now uses.
         unsafe {
@@ -6289,8 +6539,13 @@ extern "system" fn create_command_list_x(
         native: std::ptr::null_mut(),
         title_compute_root: std::ptr::null_mut(),
         title_graphics_root: std::ptr::null_mut(),
+        closed: 0,
     });
     let pointer = Box::into_raw(list);
+    list_objects()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pointer as usize);
     let _ = FIRST_LIST.compare_exchange(0, pointer as usize, Ordering::Relaxed, Ordering::Relaxed);
     LIST_COUNT.fetch_add(1, Ordering::Relaxed);
     // SAFETY: checked non-null.
@@ -9360,6 +9615,109 @@ mod tests {
     }
 
     #[cfg(target_arch = "x86_64")]
+    fn test_list(host: *mut c_void) -> ListObject {
+        ListObject {
+            vtable: list_vtable().0.as_ptr(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            kind: 0,
+            flags: 0,
+            put: [0; 5],
+            reserved: [0; 64],
+            graphics_root_headers: [0; 128],
+            compute_root_headers: [0; 128],
+            pipeline_shadow: [0; 8],
+            newer: [0; 256],
+            desc: CommandListDesc::default(),
+            host,
+            device: std::ptr::null_mut(),
+            allocator: std::ptr::null_mut(),
+            allocator_kind: 0,
+            _pad: 0,
+            calls: AtomicU64::new(0),
+            native: std::ptr::null_mut(),
+            title_compute_root: std::ptr::null_mut(),
+            title_graphics_root: std::ptr::null_mut(),
+            closed: 1,
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    static TEST_SUBMITTED: Mutex<Vec<(u32, Vec<usize>)>> = Mutex::new(Vec::new());
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_queue_execute(
+        _queue: *mut c_void,
+        count: u32,
+        lists: *const *mut c_void,
+    ) {
+        // SAFETY: the test passes `count` list pointers.
+        let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) }
+            .iter()
+            .map(|&pointer| pointer as usize)
+            .collect();
+        TEST_SUBMITTED.lock().unwrap().push((count, pointers));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_submit_runs_only_closed_known_lists() {
+        let mut host_table = [0usize; 11];
+        host_table[10] = fake_queue_execute as *const () as usize;
+        let mut host_queue = host_table.as_ptr();
+        let mut queue = test_queue(std::ptr::from_mut(&mut host_queue).cast());
+        queue.kind = 0;
+        let host_list = 0x1000usize as *mut c_void;
+        let mut list = test_list(host_list);
+        let list_address = std::ptr::from_mut(&mut list).addr();
+        list_objects().lock().unwrap().insert(list_address);
+        let mut pointers = [list_address as *mut c_void];
+        TEST_SUBMITTED.lock().unwrap().clear();
+
+        assert_eq!(
+            execute_lists(&mut queue, 1, pointers.as_ptr(), "test"),
+            S_OK
+        );
+        assert_eq!(
+            TEST_SUBMITTED.lock().unwrap().as_slice(),
+            &[(1, vec![host_list as usize])]
+        );
+
+        pointers[0] = 0xdead_beefusize as *mut c_void;
+        TEST_SUBMITTED.lock().unwrap().clear();
+        assert_eq!(
+            execute_lists(&mut queue, 1, pointers.as_ptr(), "test"),
+            E_INVALIDARG
+        );
+        assert!(TEST_SUBMITTED.lock().unwrap().is_empty());
+
+        // SAFETY: the submit reads this list through `list_address`.
+        unsafe { std::ptr::write(std::ptr::addr_of_mut!(list.closed), 0) };
+        pointers[0] = list_address as *mut c_void;
+        assert_eq!(
+            execute_lists(&mut queue, 1, pointers.as_ptr(), "test"),
+            E_INVALIDARG
+        );
+        assert!(TEST_SUBMITTED.lock().unwrap().is_empty());
+
+        list_objects().lock().unwrap().remove(&list_address);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_present_requires_a_direct_queue() {
+        let host_table = [0usize; 11];
+        let mut host_queue = host_table.as_ptr();
+        let mut queue = test_queue(std::ptr::from_mut(&mut host_queue).cast());
+        queue.kind = 2; // COMPUTE
+        // SAFETY: the queue is live; the kind check runs before any host call.
+        assert_eq!(
+            unsafe { call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 32) },
+            E_INVALIDARG
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn console_queue_unsupported_methods_are_named_missing() {
         let mut queue = test_queue(std::ptr::null_mut());
@@ -9382,21 +9740,15 @@ mod tests {
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 23);
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 24);
             assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 31), S_OK);
-            assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 32), E_NOTIMPL);
+            assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 32), E_INVALIDARG);
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 35);
         }
 
         let missing = DEVICE_MISSING.get().unwrap().lock().unwrap();
-        let absent: Vec<_> = [
-            "Queue.Wait",
-            "Queue.Suspend",
-            "Queue.Resume",
-            "Queue.PresentX",
-            "Queue.ExecuteCommandListsX",
-        ]
-        .into_iter()
-        .filter(|label| !missing.contains(label))
-        .collect();
+        let absent: Vec<_> = ["Queue.Wait", "Queue.Suspend", "Queue.Resume"]
+            .into_iter()
+            .filter(|label| !missing.contains(label))
+            .collect();
         assert!(absent.is_empty(), "methods did not log by name: {absent:?}");
     }
 

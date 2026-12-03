@@ -2780,3 +2780,39 @@ draws 0. 625 recorded lists are setter-only, so there is no first draw; the
 stopping calls are `Queue.ExecuteCommandListsX`/`PresentX`. Pack rule
 unchanged (only #53; `bacbbd27...`). #52, the colour twin, placed contents and
 `#344` unchanged.
+
+## 2026-12-03 - #77: real queue submits and a real swapchain present
+
+`Queue.ExecuteCommandLists`/`X` now map the console list pointers through the
+`ListObject` registry (insert on create, remove on release), require a host list
+and a `closed` flag (set on a successful host `Close`, cleared on `Reset`), and
+call host queue slot 10 `ExecuteCommandLists`. Foreign, unclosed, hostless,
+null-queue and null-array cases are named; the `E_NOTIMPL` note is gone. Tests
+`a_submit_runs_only_closed_known_lists` and `a_present_requires_a_direct_queue`;
+212 loader tests, clippy clean.
+
+`Queue.PresentX` requires a DIRECT queue, creates a hidden-window flip-discard
+`riptide_render::Swapchain` (256x256, R8G8B8A8_UNORM, 2 buffers) on the first
+present, presents every call with `Present(1,0)`, and returns the real DXGI
+status. Non-direct, no-host and swapchain-failure are named. The back buffer is
+not cleared and the title's plane is not copied (named deviations).
+
+Run 113: `exec_missing=0 present_missing=0`, submits=4 (1+1+1+2 = 5 lists),
+presents=2 (index 0/1, S_OK), swapchain=1, removed=0, pso=54 translated=1
+registered=1, 642 refusals + #53 = 643, #52 accepted, draws=0. The title creates
+and closes 625 lists but submits 5; the 625 are the pool, not a submitted batch.
+
+`+0x3dda76b` remains after both real submits and the real present, and the title
+continues past it (present 2 is after it). It is the title's own no-identity
+path: the object carries `guid=00000000-...`, empty `xbox.id`/`xbox.family`,
+`TitleID: unknown`, and the `strncmp` key chain fails. The title writes a
+31,000,379-byte minidump and tries `submit.backtrace.io` (DNS 12007). Recorded,
+not chased; no identity synthesized, no constants decoded.
+
+The first draw is gated by the title's load condition: after both presents it is
+still creating resources and PSOs, and the no-identity crash path ends the run
+before a draw. The only failing D3D12 calls in the direct-list path are the
+state/sync setters (`IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup`,
+`SyncTop/BottomOfPipeX`, and slot 71 `WaitValue`), not a missing resource, PSO,
+root signature or query. Pack rule unchanged (only #53; `bacbbd27...`). #52, the
+colour twin, placed contents and `#344` unchanged.
