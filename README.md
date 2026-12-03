@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 161** · **Closed issues: 283**
+**Merged PRs: 162** · **Closed issues: 284**
 
 **Merged PRs**
+- [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
 - [#478 feat(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/pull/478)
 - [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
 - [#475 fix(tools): report a crashed run from its real removal bracket](https://github.com/Nixitov/Riptide-Native/pull/475)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#445 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/pull/445)
 - [#444 ci: run Python self-test suites](https://github.com/Nixitov/Riptide-Native/pull/444)
 - [#440 feat(tools): classify resource-watch evidence states](https://github.com/Nixitov/Riptide-Native/pull/440)
-- [#439 fix(tools): verify PSNR report ids against the capture pair](https://github.com/Nixitov/Riptide-Native/pull/439)
-- _... and 151 more._
+- _... and 152 more._
 
 **Closed issues**
+- [#469 \[claim\] repeat mode for run-wall (Nixitov/Riptide-Native#449)](https://github.com/Nixitov/Riptide-Native/issues/469)
 - [#449 test(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/issues/449)
 - [#470 \[claim\] bound RTHS vector counts in shader emit/pack (Nixitov/Riptide-Native#460)](https://github.com/Nixitov/Riptide-Native/issues/470)
 - [#460 bug(shader): pack decoder allocates from unvalidated counts](https://github.com/Nixitov/Riptide-Native/issues/460)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#441 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/issues/441)
 - [#442 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/issues/442)
 - [#443 ci: run capture-reference and xmem-replay-parity self-tests](https://github.com/Nixitov/Riptide-Native/issues/443)
-- [#436 feat(tools): classify resource-watch evidence states (triage for #2)](https://github.com/Nixitov/Riptide-Native/issues/436)
-- _... and 273 more._
+- _... and 274 more._
 <!-- dashboard:end -->
 
 ## The pipeline
