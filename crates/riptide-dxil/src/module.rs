@@ -245,7 +245,11 @@ fn symbol_names(module: &Block) -> Result<Vec<Option<String>>, Error> {
             continue;
         }
         let values = record_values(record);
-        let id = *values.first().ok_or(Error::BadRecord)? as usize;
+        let raw_id = *values.first().ok_or(Error::BadRecord)?;
+        if raw_id > bitcode::MAX_COUNT {
+            return Err(Error::CountTooLarge(raw_id));
+        }
+        let id = raw_id as usize;
         let bytes: Vec<u8> = values.iter().skip(1).map(|&value| value as u8).collect();
         let name = String::from_utf8(bytes).map_err(|_| Error::BadRecord)?;
         if names.len() <= id {
@@ -283,6 +287,25 @@ mod tests {
                 Operand::Value(id),
                 Operand::Array(text.bytes().map(u64::from).collect()),
             ],
+        }
+    }
+
+    #[test]
+    fn symbol_table_rejects_an_out_of_range_id() {
+        for id in [1u64 << 32, u64::MAX] {
+            let module = Block {
+                id: MODULE_BLOCK,
+                records: Vec::new(),
+                children: vec![Block {
+                    id: VALUE_SYMTAB_BLOCK,
+                    records: vec![named_record(id, "x")],
+                    children: Vec::new(),
+                }],
+            };
+            assert!(matches!(
+                symbol_names(&module),
+                Err(Error::CountTooLarge(actual)) if actual == id
+            ));
         }
     }
 
