@@ -3722,6 +3722,13 @@ fn srv_upload_eligible(desc: &ResourceDesc) -> bool {
         && desc.width <= SRV_UPLOAD_LIMIT
 }
 
+/// A vertex/index view range small enough to copy at its first IA bind. The
+/// containing resource may be a large write-heavy buffer, so the bound range
+/// (not the resource class) is what matters here.
+fn ia_upload_eligible(size: u32) -> bool {
+    size > 0 && u64::from(size) <= SRV_UPLOAD_LIMIT
+}
+
 type HostCopyBufferRegion =
     unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64);
 
@@ -3741,6 +3748,23 @@ static SRV_UPLOADS: AtomicU64 = AtomicU64::new(0);
 
 fn srv_upload_states() -> &'static Mutex<Vec<SrvUploadState>> {
     SRV_UPLOAD_STATES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+struct IaUploadState {
+    host: usize,
+    offset: u64,
+    size: u32,
+    hash: u64,
+    stale: bool,
+    /// Kept alive for the command list that references it.
+    _staging: usize,
+}
+
+static IA_UPLOAD_STATES: OnceLock<Mutex<Vec<IaUploadState>>> = OnceLock::new();
+static IA_UPLOADS: AtomicU64 = AtomicU64::new(0);
+
+fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
+    IA_UPLOAD_STATES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 fn mirror_bound_table(
@@ -3815,6 +3839,53 @@ fn bound_table_resource(
         })
 }
 
+fn dump_nearest_table_resource(label: &'static str, offset: u64, gpu: u64) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
+        return;
+    }
+    let mut best: Option<(u64, u64, ResourceDesc, u64)> = None;
+    {
+        let registry = resource_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for &pointer in registry.iter() {
+            // SAFETY: the registry holds live resource wrappers.
+            let resource = unsafe { &*(pointer as *const ResourceObject) };
+            if resource.gpu_address == 0 || resource.gpu_address > gpu {
+                continue;
+            }
+            let gap = gpu - resource.gpu_address;
+            if best.is_none_or(|(_, _, _, previous)| gap < previous) {
+                best = Some((
+                    resource.gpu_address,
+                    resource.title_address,
+                    resource.desc,
+                    gap,
+                ));
+            }
+        }
+    }
+    let Some((base, title_va, desc, gap)) = best else {
+        return;
+    };
+    let len = usize::try_from(desc.width.min(256)).unwrap_or(0);
+    let readable = len != 0 && desc_readable(title_va as usize, len);
+    let mut bytes = vec![0u8; len];
+    if readable {
+        // SAFETY: checked above.
+        unsafe {
+            std::ptr::copy_nonoverlapping(title_va as *const u8, bytes.as_mut_ptr(), len);
+        }
+    }
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    eprintln!(
+        "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} nearest_base={base:#x} gap={gap:#x} title_va={title_va:#x} dimension={} width={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} all={hex}",
+        desc.dimension, desc.width, desc.format, desc.flags
+    );
+}
+
 fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
@@ -3831,6 +3902,7 @@ fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
         eprintln!(
             "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} words={words:08x?} no-resource"
         );
+        dump_nearest_table_resource(label, offset, gpu);
         return;
     };
     let len = usize::try_from(desc.width.min(128)).unwrap_or(128);
@@ -4010,6 +4082,154 @@ fn upload_bound_table_srv(
             host: host_resource as usize,
             title: title_va,
             len,
+            hash,
+            stale: false,
+            _staging: staging as usize,
+        });
+}
+
+/// One-time upload of a vertex/index view range at its first IA bind. The
+/// containing resource may be a large write-heavy buffer, so the bound range
+/// is copied into a staging upload buffer and recorded on the list as
+/// COMMON -> COPY_DEST -> CopyBufferRegion(dst, offset) -> COMMON.
+fn upload_ia_buffer(
+    this: *mut ListObject,
+    label: &'static str,
+    address: u64,
+    size: u32,
+    location: u64,
+) {
+    if !ia_upload_eligible(size) {
+        return;
+    }
+    let Some((resource, offset, _gpu, resource_size)) = resource_containing(address) else {
+        return;
+    };
+    if offset.saturating_add(u64::from(size)) > resource_size {
+        return;
+    }
+    // SAFETY: the registry holds live wrappers.
+    let object = unsafe { &*resource };
+    let host_resource = object.host;
+    let len = size as usize;
+    if host_resource.is_null() || !desc_readable(address as usize, len) {
+        eprintln!("IA-UPLOAD {label} address={address:#x} size={size} unreadable -> skipped");
+        return;
+    }
+    let mut bytes = vec![0u8; len];
+    // SAFETY: checked above.
+    unsafe { std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len) };
+    let hash = fnv1a(&bytes);
+    {
+        let mut states = ia_upload_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(state) = states.iter_mut().find(|state| {
+            state.host == host_resource as usize && state.offset == offset && state.size == size
+        }) {
+            if state.hash != hash && !state.stale {
+                state.stale = true;
+                eprintln!(
+                    "IA-STALE {label} address={address:#x} host={host_resource:p} offset={offset:#x} size={size} old={:#x} new={hash:#x} (title changed after the one-time IA upload; needs re-upload)",
+                    state.hash
+                );
+            }
+            return;
+        }
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let (device, list) = unsafe { ((*this).device, (*this).host) };
+    if device.is_null() || list.is_null() {
+        return;
+    }
+    // SAFETY: the device is live; the list belongs to it.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return;
+    }
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: (len as u64).max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        eprintln!("IA-UPLOAD {label} address={address:#x} staging create failed hr={hr:#x}");
+        return;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and the whole subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        eprintln!("IA-UPLOAD {label} staging map failed hr={map_hr:#x}");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return;
+    }
+    // SAFETY: the mapping holds `len` bytes and the title range is committed.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, len) };
+    let barrier = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
+    let transition = |before: u32, after: u32| Barrier {
+        kind: 0,
+        flags: 0,
+        first: host_resource,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(after),
+    };
+    // SAFETY: a live list; the containing resource is created COMMON.
+    unsafe { barrier(list, 1, &transition(0, D3D12_RESOURCE_STATE_COPY_DEST)) };
+    let copy = unsafe { host_method::<HostCopyBufferRegion>(list, pc::list::COPY_BUFFER_REGION) };
+    // SAFETY: a live list, the host buffer at `offset` and the staging buffer.
+    unsafe { copy(list, host_resource, offset, staging, 0, u64::from(size)) };
+    // SAFETY: the same list and resource, back to COMMON.
+    unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_DEST, 0)) };
+    let total = IA_UPLOADS.fetch_add(1, Ordering::Relaxed) + 1;
+    eprintln!(
+        "IA-UPLOAD {label} address={address:#x} location={location:#x} host={host_resource:p} offset={offset:#x} size={size} hash={hash:#x} total={total}"
+    );
+    ia_upload_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(IaUploadState {
+            host: host_resource as usize,
+            offset,
+            size,
             hash,
             stale: false,
             _staging: staging as usize,
@@ -5563,6 +5783,34 @@ fn create_placed_view_impl(
             view_words[2]
         );
     }
+    // Dump a small placed buffer's title bytes once (the 192-byte and 128-byte
+    // per-draw buffers). The title VA is the source; the host backing has no
+    // upload.
+    let small_width = u64::from(resource_words[4]) | (u64::from(resource_words[5]) << 32);
+    if resource_words[0] == 1 && small_width > 0 && small_width <= 256 {
+        static SMALL: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+        let mut dumped = SMALL
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if dumped.insert(address) {
+            let len = small_width as usize;
+            let readable = desc_readable(address as usize, len);
+            let mut bytes = vec![0u8; len];
+            if readable {
+                // SAFETY: checked above.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len);
+                }
+            }
+            let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            eprintln!(
+                "PLACED-SMALL-BUFFER label={label} address={address:#x} width={small_width} view0={:#x} view1={:#x} view2={:#x} readable={readable} nonzero={nonzero} all={hex}",
+                view_words[0], view_words[1], view_words[2]
+            );
+        }
+    }
     // SAFETY: checked non-null; the device lives for the call.
     let device = unsafe { &*this };
     if device.host.is_null() {
@@ -5616,8 +5864,14 @@ fn create_placed_view_impl(
                 );
                 return E_INVALIDARG as u32 as u64;
             }
+            let placed_gpu = unsafe {
+                host_method::<HostResourceGpuAddress>(
+                    created,
+                    pc::resource::GET_GPU_VIRTUAL_ADDRESS,
+                )(created)
+            };
             eprintln!(
-                "DESC-PLACED-RESOURCE created address={address:#x} dimension={} width={} height={} format={} flags={:#x} host={created:p} (on demand from the resource record; named deviation until the title's creator call is implemented)",
+                "DESC-PLACED-RESOURCE created address={address:#x} dimension={} width={} height={} format={} flags={:#x} host={created:p} gpu={placed_gpu:#x} (on demand from the resource record; named deviation until the title's creator call is implemented)",
                 desc.dimension, desc.width, desc.height, desc.format, desc.flags
             );
             created.cast::<ResourceObject>()
@@ -9403,6 +9657,37 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
     None
 }
 
+/// Dump the title bytes behind an IA vertex/index view. A vertex/index buffer
+/// is bound by console VA, not through the SRV table; this names whether the
+/// VS geometry comes from here.
+fn dump_ia_buffer(label: &'static str, address: u64, size: u32, stride: u32, location: u64) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) >= 16 {
+        return;
+    }
+    let (title_va, desc) = match resource_containing(address) {
+        Some((resource, offset, _gpu, _size)) => {
+            // SAFETY: the registry holds live wrappers.
+            let object = unsafe { &*resource };
+            (object.title_address.saturating_add(offset), object.desc)
+        }
+        None => (address, ResourceDesc::default()),
+    };
+    let len = usize::try_from(size.min(256)).unwrap_or(0);
+    let readable = len != 0 && desc_readable(address as usize, len);
+    let mut bytes = vec![0u8; len];
+    if readable {
+        // SAFETY: checked above.
+        unsafe { std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len) };
+    }
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    eprintln!(
+        "D3D12-IA {label} address={address:#x} location={location:#x} size={size} stride={stride} title_va={title_va:#x} dimension={} width={} format={} readable={readable} bytes={len} nonzero={nonzero} all={hex}",
+        desc.dimension, desc.width, desc.format
+    );
+}
+
 /// Console list slot 47 (`0x178`): `IASetIndexBuffer(view)`.
 extern "system" fn list_index_buffer(
     this: *mut ListObject,
@@ -9447,6 +9732,20 @@ extern "system" fn list_index_buffer(
         size_in_bytes: console.size,
         format: console.format,
     };
+    dump_ia_buffer(
+        "IASetIndexBuffer",
+        console.address,
+        console.size,
+        console.format,
+        location,
+    );
+    upload_ia_buffer(
+        this,
+        "IASetIndexBuffer",
+        console.address,
+        console.size,
+        location,
+    );
     // SAFETY: a live host list and the translated view.
     unsafe { call(host, &converted) };
     S_OK as u32 as u64
@@ -9496,6 +9795,20 @@ extern "system" fn list_vertex_buffers(
         let Some(location) = host_buffer_address("IASetVertexBuffers", view.address) else {
             return E_INVALIDARG as u32 as u64;
         };
+        dump_ia_buffer(
+            "IASetVertexBuffers",
+            view.address,
+            view.size,
+            view.stride,
+            location,
+        );
+        upload_ia_buffer(
+            this,
+            "IASetVertexBuffers",
+            view.address,
+            view.size,
+            location,
+        );
         converted.push(HostVertexBufferView {
             buffer_location: location,
             size_in_bytes: view.size,
@@ -15881,6 +16194,16 @@ mod tests {
             ..ResourceDesc::default()
         };
         assert!(!srv_upload_eligible(&empty));
+
+        // A 4080-byte, stride-24 vertex view is eligible; a zero or large view
+        // is not, and the (host, offset, size) key is one-time.
+        assert!(ia_upload_eligible(4080));
+        assert!(!ia_upload_eligible(0));
+        assert!(!ia_upload_eligible(1 << 20));
+        let mut views = HashSet::new();
+        assert!(views.insert((0x1000usize, 0x400u64, 4080u32)));
+        assert!(!views.insert((0x1000usize, 0x400u64, 4080u32)));
+        assert!(views.insert((0x1000usize, 0x1400u64, 4080u32)));
     }
 
     #[test]
