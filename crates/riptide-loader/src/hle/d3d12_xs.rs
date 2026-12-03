@@ -8085,8 +8085,17 @@ fn present_copy_and_readback(
                 match read(resource) {
                     Ok(pixels) => {
                         let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                        let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
+                            let start = index & !3;
+                            [
+                                pixels[start],
+                                pixels[start + 1],
+                                pixels[start + 2],
+                                pixels[start + 3],
+                            ]
+                        });
                         eprintln!(
-                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} hash={:#x}",
+                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} first_rgba={first_rgba:?} hash={:#x}",
                             pixels.len(),
                             fnv1a(&pixels)
                         );
@@ -8329,6 +8338,11 @@ extern "system" fn queue_present_x(
         }
         let state = slot.as_mut().expect("present state created above");
         if let (Some(plane), Some(desc)) = (plane_host, plane_desc) {
+            eprintln!(
+                "PLANE-PAIR frame={frame} last_ui={:#x} plane={plane:p} same={}",
+                LAST_UI_TARGET.load(Ordering::Relaxed),
+                LAST_UI_TARGET.load(Ordering::Relaxed) == plane as u64
+            );
             if state.width == desc.width as u32
                 && state.height == desc.height
                 && state.format == desc.format
