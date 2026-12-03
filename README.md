@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 152** · **Closed issues: 269**
+**Merged PRs: 153** · **Closed issues: 270**
 
 **Merged PRs**
+- [#440 feat(tools): classify resource-watch evidence states](https://github.com/Nixitov/Riptide-Native/pull/440)
 - [#439 fix(tools): verify PSNR report ids against the capture pair](https://github.com/Nixitov/Riptide-Native/pull/439)
 - [#438 feat(tools): emit the applied scatter transcript from the offline harness](https://github.com/Nixitov/Riptide-Native/pull/438)
 - [#433 feat(tools): check scatter replay map parity](https://github.com/Nixitov/Riptide-Native/pull/433)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
 - [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
 - [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
-- [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
-- _... and 142 more._
+- _... and 143 more._
 
 **Closed issues**
+- [#436 feat(tools): classify resource-watch evidence states (triage for #2)](https://github.com/Nixitov/Riptide-Native/issues/436)
 - [#437 fix(tools): verify PSNR report ids against the capture pair in capture-reference](https://github.com/Nixitov/Riptide-Native/issues/437)
 - [#435 \[claim\] offline harness scatter transcript emitter (#434)](https://github.com/Nixitov/Riptide-Native/issues/435)
 - [#434 Feat: emit the applied scatter transcript from the offline harness (N2)](https://github.com/Nixitov/Riptide-Native/issues/434)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
 - [#427 \[claim\] offline root-bind coverage audit (#423)](https://github.com/Nixitov/Riptide-Native/issues/427)
 - [#426 \[claim\] native command IR replay crate (#421)](https://github.com/Nixitov/Riptide-Native/issues/426)
-- [#418 \[claim\] evidence-index command precedence (#390)](https://github.com/Nixitov/Riptide-Native/issues/418)
-- _... and 259 more._
+- _... and 260 more._
 <!-- dashboard:end -->
 
 ## The pipeline
