@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 159** · **Closed issues: 280**
+**Merged PRs: 160** · **Closed issues: 281**
 
 **Merged PRs**
+- [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
 - [#475 fix(tools): report a crashed run from its real removal bracket](https://github.com/Nixitov/Riptide-Native/pull/475)
 - [#476 research: offline wall prediction probes and report](https://github.com/Nixitov/Riptide-Native/pull/476)
 - [#474 fix(loader): decide unmap failure from the host view state (#459)](https://github.com/Nixitov/Riptide-Native/pull/474)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#440 feat(tools): classify resource-watch evidence states](https://github.com/Nixitov/Riptide-Native/pull/440)
 - [#439 fix(tools): verify PSNR report ids against the capture pair](https://github.com/Nixitov/Riptide-Native/pull/439)
 - [#438 feat(tools): emit the applied scatter transcript from the offline harness](https://github.com/Nixitov/Riptide-Native/pull/438)
-- [#433 feat(tools): check scatter replay map parity](https://github.com/Nixitov/Riptide-Native/pull/433)
-- _... and 149 more._
+- _... and 150 more._
 
 **Closed issues**
+- [#460 bug(shader): pack decoder allocates from unvalidated counts](https://github.com/Nixitov/Riptide-Native/issues/460)
 - [#459 bug(loader): unmap success test is inverted and cannot see a mapped view](https://github.com/Nixitov/Riptide-Native/issues/459)
 - [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#447 fix(render): frame_compare_cli test invokes the bare python alias on Windows](https://github.com/Nixitov/Riptide-Native/issues/447)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#436 feat(tools): classify resource-watch evidence states (triage for #2)](https://github.com/Nixitov/Riptide-Native/issues/436)
 - [#437 fix(tools): verify PSNR report ids against the capture pair in capture-reference](https://github.com/Nixitov/Riptide-Native/issues/437)
 - [#435 \[claim\] offline harness scatter transcript emitter (#434)](https://github.com/Nixitov/Riptide-Native/issues/435)
-- [#434 Feat: emit the applied scatter transcript from the offline harness (N2)](https://github.com/Nixitov/Riptide-Native/issues/434)
-- _... and 270 more._
+- _... and 271 more._
 <!-- dashboard:end -->
 
 ## The pipeline
