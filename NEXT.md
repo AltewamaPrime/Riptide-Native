@@ -3,7 +3,7 @@
 Read this first. It answers "what do I do next" in under a minute. Rewritten at the
 end of every work session.
 
-**Updated:** 2026-12-02.
+**Updated:** 2026-12-03.
 
 ## Process (non-negotiable)
 
@@ -188,16 +188,24 @@ Device.Unknown E_NOTIMPL (ignored); last success is Device.CreateRootSignature S
 confirmed (no Queue.ExecuteCommandLists call). `RegisterPagePool` (slot 0x250) is implemented
 per the translator (public-v082 70fb13b, GPL-3.0) plus the modeled-VA range check and a 40-bit
 placement link; run: handle=1 base=0xe1c800000 pages=99776 bytes=6538919936 bits=40, and the
-title passes it. **Probe unverified (2026-12-03):** the 0x887A0001 reason is not accepted. The device
-vtable was dumped at runtime (host 0x1ee5c2b1d10, vtable 0x7ff8eff49078; 36 CreateFence, 37
-GetDeviceRemovedReason, 38 GetCopyableFootprints), but the independent fence oracle failed on
-its own slots: queue Signal 13 returned 0xeff4bab8 (not an HRESULT) and fence
-GetCompletedValue 7 crashed before any stage; 0 PSOs. pc::queue::SIGNAL 14 vs the PC 13 and
-EXECUTE_COMMAND_LISTS 10 vs the PC 9 show the pc table shift. No first stage/reason recorded;
-0x887A0001 unproven. Next: dump the queue/fence vtables, compare with the MinGW-w64 header
-order, fix the oracle slots, then re-run the fence oracle and the reason. Rebuild is
-content-scoped (3/2); the debug probe is hash-scoped. Recompile not required. Writer port #91
-proceeds in parallel; the pre-pass/allow list stay unchanged.
+title passes it. **Probe answered (2026-12-03):** the probe indices were wrong, not `pc`
+(fence `GetCompletedValue` 8, queue `Signal` 14; 7/13 called `GetDevice`/`EndEvent`). The
+corrected oracle signals `S_OK`; the 53 PSOs, root sigs and the null pre-pool CBV stay
+`completed=0x1`, and the first `0xffffffffffffffff` is at the post-pool
+`Device.CreateConstantBufferView`. Slot 37 resolves to `D3D12Core.dll+0x528e0`; a fresh device
+returns `S_OK` from 37, so the title's device is genuinely removed. The per-call oracle shows
+the COPY `CreateCommandQueue` does **not** flip; the CBV does. Its inputs:
+`handle=0x24870320` / host `0x25904de0320`, inside the 10 MiB shadow and 32 MB host heap
+(`offset=0x320`, index 25, stride 32), `BufferLocation=0xd49401b00`, `SizeInBytes=0x80`.
+`0x80` is not a multiple of 256; the address is a console/title VA in the `0xd49400000` title
+pool with `resource=none` (the placed SRVs there have no host resource), so it was not
+translated to a host GPU VA. The pre-pool CBV was `(0,0)` (null). No descriptor write outside
+the shadow. The reason probe is restricted to a device `this` (run 58's `List.Close`
+`0x11`/`0x14` were foreign-vtable reads); run 59's first reason is the CBV, `first=true`.
+Next: translate the CBV (256-byte-aligned upload copy as the translator does at
+`draw.rs:4725-4730` / `:4970-4980`) or reject the untranslated address by name. Rebuild is
+content-scoped (3/2); the debug probe is hash-scoped. Recompile not required. Writer port #91 proceeds in parallel; the pre-pass/allow
+list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

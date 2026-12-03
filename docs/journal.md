@@ -2282,3 +2282,26 @@ any stage; 0 PSOs. pc::queue::SIGNAL is 14 vs the PC 13 and EXECUTE_COMMAND_LIST
 PC 9, so the pc table is shifted. No first stage/reason recorded; the 0x887A0001 is unproven.
 Next: dump the queue/fence vtables, compare with the MinGW-w64 header order, fix the oracle
 slots, then re-run the fence oracle and the reason. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the probe indices were wrong, not pc; the CBV is the exact flip
+
+The fence oracle is corrected: fence GetCompletedValue is 8 and queue Signal is 14 (the earlier
+7/13 called GetDevice/EndEvent). pc was right; only the probe indices changed. The oracle now
+signals S_OK, the 53 PSOs/root sigs/earlier CBV stay completed=0x1, and the first
+0xffffffffffffffff is at stage=CBV. Slot 37 resolves to D3D12Core.dll+0x528e0 and a fresh device
+returns S_OK from 37, so the title's device is genuinely removed. The per-call oracle from
+RegisterPagePool onward shows the COPY CreateCommandQueue does not change the value; the
+post-pool Device.CreateConstantBufferView flips it (previous=0x1 -> MAX). Its inputs: handle
+0x8ec0320 / host 0x21c84ed0320, offset 0x320 index 25 stride 32, in the 10 MiB shadow and 32 MB
+host heap, BufferLocation 0xd49401b00, SizeInBytes 0x80. 0x80 is not a multiple of 256; the
+address is a console/title VA in the 0xd49400000 title pool with resource=none (the placed SRVs
+there have no host resource), so it was not translated to a host GPU VA. The pre-pool CBV was
+(0,0) (null). No descriptor write outside the shadow. Next: translate the CBV (256-byte-aligned
+upload copy as the translator does at draw.rs:4725-4730 / :4970-4980, or reject the
+untranslated address). 53 PSOs stand; dump removed, no upload.
+
+A first run (58) called the reason probe with a list/queue `this`; that read a foreign vtable
+and reported 0x11/0x14 on List.Close, consuming the first-reason flag. `oracle_after_call` now
+checks only the fence, and the reason probe is called only with a device `this`; run 59's first
+reason is the CBV (`first=true`), with the root signature second.
