@@ -364,22 +364,20 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-211):** the identity path is real, the graphics adapter is proven, the depth
+**#88 phase (runs 159-213):** the identity path is real, the graphics adapter is proven, the depth
 format-53 resource hosts as D32_FLOAT (40)/R32_FLOAT (41) with dependent views skipped/counted, and
 the format-86 target hosts as `86 -> 28` with a valid zero host clear (named content deviation). The
-console pipeline setter is **slot 142** (`[ctx+0x12360]` -> `[obj+0x470]`); every observed call passes
-`0xffffffffffffffff` (the null/unbind sentinel), and **no console-slot argument ever carries a registered
-host PSO** (0 of 690 probed calls; all 73 pipeline-handler calls are slot 44 with `pso=0x0`, never slot 25).
-The slot 47/70 bank entries are title wrappers, not host PSOs. So there is no wrapper->host PSO mapping to
-bind yet; the host `Dispatch` guard stays and fails by name. The device removal is
-`0x887A0001` (DXGI_ERROR_INVALID_CALL); its first observed host call is `Device.CreateShaderResourceView`
-(host slot 18), but it is a detector: leaking released resources (run 202) and every host object (203),
-waiting the queue fence after every submit (205), skipping clears (206) and skipping the present copy
-(207) all leave the removal in place and only move the frame. The submit and present fences complete, so
-the invalid call is **CPU-side**, and the next instrument must bracket the remaining host calls
-(resource create, descriptor-heap writes, list reset, submit, present) with before/after
-`GetDeviceRemovedReason`, per thread. Run 195: presents 68, `removed=1`, Game Init/Frame 0. #88 stays
-open. Evidence: `docs/evidence/2026-12-03/2026-12-03-native-pipeline-slot-142-and-removal-detector.md`. `#344 pitch_texels` is queued;
+console slot map is corrected from the reference: **25 = `set_pipeline`** (`list.rs:2842`), **44 = SRV**
+(`list.rs:2856`), **47 = index buffer**, **142 = ignored sample mask** (`list.rs:2144-2159`), not a
+setter. Slot 142 now returns S_OK; slot 25 maps a registered host PSO or one unambiguous host-PSO field
+in a commit-checked wrapper. Run 213: **0 slot-25 calls** (the `[rax+0xc8]` path is skipped while the
+pipeline pointer is null) and **0 hits** at the `0x31d50` phase guard (`RIPTIDE_PHASE_PROBE=1`; the filter
+hooks fired 1047 times), so the title never reaches the pipeline-bind phase. The removal bracket is now
+per-call and tested by a fake host that flips the reason on call N; the first transition is
+`Device.CreateShaderResourceView` on the format-86 stand-in (before S_OK, after `0x887A0001`), and the
+state it invalidates is the **6-word rewritten view description** (a PC TEXTURE2D SRV is seven words).
+Recorded, not fixed. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-slot-map-phase-guard-and-bracket.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

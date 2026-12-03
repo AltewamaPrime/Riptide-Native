@@ -1464,6 +1464,7 @@ extern "system" fn create_committed_resource(
         )
     };
     let mut host_resource: *mut c_void = std::ptr::null_mut();
+    probe_device_removed(device.host, "Device.CreateCommittedResource.before");
     // SAFETY: a live host device; the title's heap, description, state, clear
     // value and IID.
     let hr = unsafe {
@@ -1478,6 +1479,7 @@ extern "system" fn create_committed_resource(
             &mut host_resource,
         )
     };
+    probe_device_removed(device.host, "Device.CreateCommittedResource");
     eprintln!(
         "D3D12-RESOURCE CreateCommittedResource heap_type={} heap_flags={heap_flags:#x} state={initial_state:#x} dim={} width={} height={} format={} flags={:#x} host={host_resource:p} hr={hr:#x} from={}",
         properties.heap_type,
@@ -3280,6 +3282,7 @@ fn constant_upload(device: *mut c_void, title: u64, size: u32, host_handle: u64)
     }
     // SAFETY: the host device, an upload heap and buffer description, the
     // GENERIC_READ initial state and the resource IID.
+    probe_device_removed(device, "Device.CreateCommittedResource(upload).before");
     let hr = unsafe {
         create(
             device,
@@ -3292,6 +3295,7 @@ fn constant_upload(device: *mut c_void, title: u64, size: u32, host_handle: u64)
             &mut resource,
         )
     };
+    probe_device_removed(device, "Device.CreateCommittedResource(upload)");
     if hr < 0 || resource.is_null() {
         eprintln!(
             "CBV-TRANSLATE upload create failed hr={hr:#x} title={title:#x} size={size} host_bytes={host_bytes}"
@@ -3710,25 +3714,12 @@ fn create_view_impl(
             "D3D12-VIEW desc {label} resource={host_resource:p} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={host_words:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
             host_words[0]
         );
-        eprintln!(
-            "D3D12-VIEW before {label} tid={} resource={host_resource:p} title_format={title_format:#x} host_format={:#x} handle={handle:#x}",
-            unsafe { GetCurrentThreadId() },
-            host_words[0]
-        );
-        probe_device_removed(device.host, label);
     }
-    // SAFETY: a host device, a host resource, the (stand-in) description and a
-    // host descriptor handle. The host method returns void.
-    unsafe { create(device.host, host_resource, host_desc, host_handle) };
-    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() && title_format == 0x56 {
-        eprintln!(
-            "D3D12-VIEW after {label} tid={} resource={host_resource:p}",
-            unsafe { GetCurrentThreadId() }
-        );
-    }
-    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
-        probe_device_removed(device.host, label);
-    }
+    bracket_call(device.host, label, || {
+        // SAFETY: a host device, a host resource, the (stand-in) description and
+        // a host descriptor handle. The host method returns void.
+        unsafe { create(device.host, host_resource, host_desc, host_handle) }
+    });
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
     if label == "Device.CreateShaderResourceView" {
@@ -3852,16 +3843,17 @@ extern "system" fn create_constant_buffer_view(
         host_method::<HostCreateCbv>(device.host, pc::device::CREATE_CONSTANT_BUFFER_VIEW)
     };
     log_view_function(create as usize, 17, device.host);
-    // SAFETY: a host device, the translated CBV description and a host
-    // descriptor handle. The host method returns void.
-    unsafe {
-        create(
-            device.host,
-            &host_desc as *const _ as *const c_void,
-            host_handle,
-        )
-    };
-    probe_device_removed(device.host, "Device.CreateConstantBufferView");
+    bracket_call(device.host, "Device.CreateConstantBufferView", || {
+        // SAFETY: a host device, the translated CBV description and a host
+        // descriptor handle. The host method returns void.
+        unsafe {
+            create(
+                device.host,
+                &host_desc as *const _ as *const c_void,
+                host_handle,
+            )
+        }
+    });
     fence_oracle("CBV");
     oracle_after_call(device.host, "Device.CreateConstantBufferView");
     copy_view_to_shadow(record, host_handle, handle);
@@ -4996,8 +4988,10 @@ fn execute_lists(
     let execute =
         unsafe { host_method::<HostExecuteCommandLists>(host, pc::queue::EXECUTE_COMMAND_LISTS) };
     reason_now("before");
-    // SAFETY: the host queue and the host lists are live; the lists are closed.
-    unsafe { execute(host, count, host_lists.as_ptr()) };
+    bracket_call(device, "Queue.ExecuteCommandLists", || {
+        // SAFETY: the host queue and the host lists are live; the lists are closed.
+        unsafe { execute(host, count, host_lists.as_ptr()) }
+    });
     reason_now("after_execute");
     if let Err(reason) = wait_for_submit(this, host) {
         eprintln!("D3D12-QUEUE submit {label} {reason} -> E_FAIL");
@@ -5464,6 +5458,7 @@ fn present_copy_and_readback(
                 pc::device::CREATE_COMMITTED_RESOURCE,
             );
             let mut readback: *mut c_void = std::ptr::null_mut();
+            probe_device_removed(device, "Present.CreateCommittedResource(readback).before");
             let hr = create_resource(
                 device,
                 &heap,
@@ -5474,6 +5469,7 @@ fn present_copy_and_readback(
                 &IID_ID3D12_RESOURCE,
                 &mut readback,
             );
+            probe_device_removed(device, "Present.CreateCommittedResource(readback)");
             if hr < 0 || readback.is_null() {
                 host_release(fence);
                 host_release(list);
@@ -5481,6 +5477,7 @@ fn present_copy_and_readback(
                 return Err(format!("present readback create failed hr={hr:#x}"));
             }
             let mut plane_readback: *mut c_void = std::ptr::null_mut();
+            probe_device_removed(device, "Present.CreateCommittedResource(plane).before");
             let hr = create_resource(
                 device,
                 &heap,
@@ -5491,6 +5488,7 @@ fn present_copy_and_readback(
                 &IID_ID3D12_RESOURCE,
                 &mut plane_readback,
             );
+            probe_device_removed(device, "Present.CreateCommittedResource(plane)");
             if hr < 0 || plane_readback.is_null() {
                 host_release(readback);
                 host_release(fence);
@@ -5513,14 +5511,18 @@ fn present_copy_and_readback(
         let pipeline = state.pipeline.as_mut().expect("created above");
         let reset_allocator =
             host_method::<HostAllocatorReset>(pipeline.allocator, pc::allocator::RESET);
+        probe_device_removed(device, "Present.Reset allocator.before");
         let allocator_hr = reset_allocator(pipeline.allocator);
+        probe_device_removed(device, "Present.Reset allocator");
         if allocator_hr < 0 {
             return Err(format!(
                 "present allocator reset failed hr={allocator_hr:#x}"
             ));
         }
         let reset_list = host_method::<HostListReset>(pipeline.list, pc::list::RESET);
+        probe_device_removed(device, "Present.Reset list.before");
         let hr = reset_list(pipeline.list, pipeline.allocator, std::ptr::null_mut());
+        probe_device_removed(device, "Present.Reset list");
         if hr < 0 {
             return Err(format!("present list reset failed hr={hr:#x}"));
         }
@@ -5866,7 +5868,8 @@ extern "system" fn queue_present_x(
         }
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
-        match swapchain.present(1, 0) {
+        let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
+        match present_result {
             Ok(result) => {
                 eprintln!(
                     "D3D12-PRESENT frame={frame} index={index} token={token:#x} planes={count} resources={resources} resource={resource:p} status={:#010x}",
@@ -6290,18 +6293,70 @@ fn device_removed_reason_name(reason: i32) -> &'static str {
 
 static DEVICE_REMOVED_FIRST: AtomicBool = AtomicBool::new(false);
 
-/// Query the host's device-removed reason and log the first non-zero answer.
-/// Called after the host calls that can submit work or create resources, so
-/// the evidence names the first observation, not the call that noticed it.
-fn probe_device_removed(host: *mut c_void, label: &'static str) {
-    if host.is_null() || std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_none() {
-        return;
+/// Diagnostic: one global lock around the bracketed host calls, so two threads'
+/// calls cannot overlap while the removal oracle reads before/after. Without
+/// it a blocking `Present` (up to a vblank) overlaps a view create and either
+/// can win the first-transition race.
+fn host_bracket_lock() -> Option<std::sync::MutexGuard<'static, ()>> {
+    std::env::var_os("RIPTIDE_SERIALIZE_HOST")?;
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    Some(
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    )
+}
+
+/// Read the host device's removed reason. The caller decides whether the probe
+/// is enabled; this is the single host call both the bracket and the after-only
+/// probe use.
+fn device_reason(host: *mut c_void) -> i32 {
+    if host.is_null() {
+        return S_OK;
     }
     let removed = unsafe {
         host_method::<HostDeviceRemovedReason>(host, pc::device::GET_DEVICE_REMOVED_REASON)
     };
     // SAFETY: the host device and its own removed-reason method.
-    let reason = unsafe { removed(host) };
+    unsafe { removed(host) }
+}
+
+/// Whether a reason pair names a removal transition. `None` means the probe was
+/// not taken on that side; an after-only read can never be a transition.
+fn is_removal_transition(before: Option<i32>, after: Option<i32>) -> bool {
+    before == Some(S_OK) && after.is_some_and(|reason| reason != S_OK)
+}
+
+/// Run one host call between two reason reads on the same thread. A call that
+/// turns `S_OK` into a failure is the first transition; the pair is what names
+/// it, so an after-only probe cannot claim the call.
+fn bracket_call<T>(host: *mut c_void, label: &'static str, call: impl FnOnce() -> T) -> T {
+    if host.is_null() || std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_none() {
+        return call();
+    }
+    let _serial = host_bracket_lock();
+    let before = device_reason(host);
+    let result = call();
+    let after = device_reason(host);
+    if is_removal_transition(Some(before), Some(after)) {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        let first = !LOGGED.swap(true, Ordering::Relaxed);
+        eprintln!(
+            "DEVICE-REMOVED-TRANSITION first={first} label={label} tid={} before={before:#010x} after={after:#010x} ({})",
+            unsafe { GetCurrentThreadId() },
+            device_removed_reason_name(after)
+        );
+    }
+    result
+}
+
+/// After-only observation, for the sites not yet bracketed. It names the first
+/// observation, not the call; the bracket is the authority.
+fn probe_device_removed(host: *mut c_void, label: &'static str) {
+    if host.is_null() || std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_none() {
+        return;
+    }
+    let reason = device_reason(host);
     if reason == S_OK {
         return;
     }
@@ -7527,15 +7582,26 @@ extern "system" fn list_reset(
     );
     let reset_allocator =
         unsafe { host_method::<HostAllocatorReset>(reset_host, pc::allocator::RESET) };
-    // SAFETY: the host allocator behind the title's allocator wrapper.
-    let allocator_hr = unsafe { reset_allocator(reset_host) };
+    // SAFETY: checked non-null. The device wrapper lives with the list.
+    let list_device = unsafe { (*this).device };
+    let list_device_host = if list_device.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { (*list_device).host }
+    };
+    let allocator_hr = bracket_call(list_device_host, "List.Reset allocator", || {
+        // SAFETY: the host allocator behind the title's allocator wrapper.
+        unsafe { reset_allocator(reset_host) }
+    });
     if allocator_hr < 0 {
         eprintln!("D3D12-LIST reset allocator failed kind={list_kind} hr={allocator_hr:#x}");
         return allocator_hr;
     }
     let reset = unsafe { host_method::<HostListReset>(host, pc::list::RESET) };
-    // SAFETY: a host command list, the reset host allocator and a null pipeline.
-    let hr = unsafe { reset(host, reset_host, std::ptr::null_mut()) };
+    let hr = bracket_call(list_device_host, "List.Reset", || {
+        // SAFETY: a host command list, the reset host allocator and a null pipeline.
+        unsafe { reset(host, reset_host, std::ptr::null_mut()) }
+    });
     oracle_after_call(host, "List.Reset");
     if hr < 0 {
         eprintln!("D3D12-LIST reset failed kind={list_kind} hr={hr:#x}");
@@ -7741,17 +7807,52 @@ extern "system" fn list_pipeline(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
-    let Some(pipeline) = crate::hle::native_bind::pipeline(pso as *mut c_void) else {
-        clear_native(this);
-        eprintln!(
-            "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline (native container not in the pack) from={} -> E_NOTIMPL",
-            describe_caller()
-        );
-        return E_NOTIMPL as u32 as u64;
+    // Slot 25 `SetPipelineState` (`list.rs:2842`, `0xc8`). The console PSO is
+    // the registry entry the loader returned from Create*PipelineState, so the
+    // title's argument must be one of those keys. If it is a title wrapper
+    // instead, only a single registered host PSO in its first 16 words is
+    // accepted as the mapping; anything else fails by name.
+    let (host_pso, pipeline) = if let Some(pipeline) =
+        crate::hle::native_bind::pipeline(pso as *mut c_void)
+    {
+        (pso, pipeline)
+    } else {
+        const USER_LIMIT: usize = 0x0000_8000_0000_0000;
+        let mut hits: Vec<(
+            usize,
+            usize,
+            std::sync::Arc<crate::hle::native_bind::TranslatedPipeline>,
+        )> = Vec::new();
+        if (0x1_0000..USER_LIMIT).contains(&pso) && desc_readable(pso, 128) {
+            for index in 0..16 {
+                // SAFETY: `desc_readable` checked the 16 words read here.
+                let word = unsafe { std::ptr::read_unaligned((pso as *const usize).add(index)) };
+                if let Some(pipeline) = crate::hle::native_bind::pipeline(word as *mut c_void) {
+                    hits.push((index, word, pipeline));
+                }
+            }
+        }
+        if hits.len() == 1 {
+            let (index, word, pipeline) = hits.pop().expect("one hit");
+            eprintln!(
+                "NATIVE-BIND pipeline wrapper={pso:#x} host={word:#x} field=+{} from={}",
+                index * 8,
+                describe_caller()
+            );
+            (word, pipeline)
+        } else {
+            clear_native(this);
+            eprintln!(
+                "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline and has {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
+                hits.len(),
+                describe_caller()
+            );
+            return E_NOTIMPL as u32 as u64;
+        }
     };
     let call = unsafe { host_method::<HostSetPipelineState>(host, pc::list::SET_PIPELINE_STATE) };
     // SAFETY: a live host list and the registered host pipeline.
-    unsafe { call(host, pso as *mut c_void) };
+    unsafe { call(host, host_pso as *mut c_void) };
     clear_native(this);
     let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
     let translated_root = pipeline.root as *mut c_void;
@@ -7768,7 +7869,7 @@ extern "system" fn list_pipeline(
     // SAFETY: a live host list and the translated root signature.
     unsafe { set_root(host, translated_root) };
     eprintln!(
-        "NATIVE-BIND pipeline pso={pso:#x} translated graphics={graphics} root={translated_root:p}"
+        "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p}"
     );
     S_OK as u32 as u64
 }
@@ -8828,6 +8929,28 @@ fn check_waits(this: *mut ListObject) -> Result<(), String> {
     }
 }
 
+/// Console slot 142 (`0x470`, newer lists) is `OMSetSampleMaskX`; the reference
+/// treats it as ignored state (`list.rs:2144-2159`, `sample_mask_x`), so the
+/// host is not called. Log it and accept.
+extern "system" fn list_ignored_state(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    list_call(this, "IgnoredState");
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST ignored state slot=142 a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} from={}",
+            describe_caller()
+        );
+    }
+    S_OK as u32 as u64
+}
+
 /// A console-only list slot whose arguments we must see before mapping it.
 /// Logs the object and every argument, then refuses by name.
 #[allow(clippy::too_many_arguments)] // the vtable's own six arguments plus the list
@@ -8899,18 +9022,6 @@ extern "system" fn list_probe_126(
 ) -> u64 {
     list_probe_slot(this, 126, a, b, c, d, e, f)
 }
-extern "system" fn list_probe_142(
-    this: *mut ListObject,
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    f: usize,
-) -> u64 {
-    list_probe_slot(this, 142, a, b, c, d, e, f)
-}
-
 extern "system" fn list_probe_47(
     this: *mut ListObject,
     a: usize,
@@ -9016,7 +9127,9 @@ fn list_vtable() -> &'static ListVTable {
         // live host PSO table. No slot is guessed.
         table[44] = list_probe_44 as *const () as usize;
         table[126] = list_probe_126 as *const () as usize;
-        table[142] = list_probe_142 as *const () as usize;
+        // Slot 142 is `OMSetSampleMaskX` on newer console lists; the reference
+        // treats it as ignored state, not a pipeline setter (list.rs:2144-2159).
+        table[142] = list_ignored_state as *const () as usize;
         // Console-only slots seen in the title's list wrappers: log their
         // arguments before mapping (the PSO bank/index must not be guessed).
         table[47] = list_probe_47 as *const () as usize;
@@ -10760,6 +10873,7 @@ fn create_gpu_local_resource(
         clear
     };
     let mut host_resource: *mut c_void = std::ptr::null_mut();
+    probe_device_removed(device.host, "Device.CreateCommittedResource.before");
     // SAFETY: the host device, a default heap description, the console
     // description and the clear value (converted or omitted for the depth
     // stand-in).
@@ -10871,6 +10985,7 @@ extern "system" fn create_committed_resource3(
     let qi = unsafe { query(device.host, &IID_ID3D12_DEVICE10, &mut device10) };
     let used_device10 = qi >= 0 && !device10.is_null();
     let mut host_resource: *mut c_void = std::ptr::null_mut();
+    probe_device_removed(device.host, "Device.CreateCommittedResource3.before");
     let hr = if used_device10 {
         let create = unsafe {
             host_method::<HostCreateCommittedResource3>(
@@ -10928,6 +11043,7 @@ extern "system" fn create_committed_resource3(
             )
         }
     };
+    probe_device_removed(device.host, "Device.CreateCommittedResource3");
     oracle_after_call(device.host, "Device.CreateCommittedResource3");
     if hr < 0 || host_resource.is_null() {
         eprintln!(
@@ -11305,6 +11421,7 @@ fn create_placed_resource_impl(
         );
     }
     let mut host_resource: *mut c_void = std::ptr::null_mut();
+    probe_device_removed(device.host, "Device.CreatePlacedResource.before");
     // SAFETY: the host heap, one description and the title's clear value.
     let hr = unsafe {
         create(
@@ -14363,5 +14480,47 @@ mod allocator_callback_tests {
             allocator_allocation_callback(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0) as u32,
             E_INVALIDARG as u32
         );
+    }
+
+    /// A host that removes the device on call N: the before/after pair names
+    /// exactly that call, and an after-only read cannot. Table-driven over N so
+    /// a probe that never records the before (or reads only after) goes red.
+    #[test]
+    fn the_bracket_names_the_call_that_flips_the_reason() {
+        static REASON: AtomicUsize = AtomicUsize::new(0);
+        extern "system" fn fake_removed(_this: *mut c_void) -> i32 {
+            REASON.load(Ordering::Relaxed) as i32
+        }
+        #[repr(C)]
+        struct FakeHost {
+            vtable: *const usize,
+            storage: [usize; 96],
+        }
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 96],
+        });
+        host.storage[pc::device::GET_DEVICE_REMOVED_REASON] = fake_removed as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let fake = &*host as *const FakeHost as *mut c_void;
+        const REMOVED: usize = 0x887a_0001;
+        for flip in 1..=5usize {
+            REASON.store(0, Ordering::Relaxed);
+            for call in 1..=5usize {
+                let before = device_reason(fake);
+                if call == flip {
+                    REASON.store(REMOVED, Ordering::Relaxed);
+                }
+                let after = device_reason(fake);
+                assert_eq!(
+                    is_removal_transition(Some(before), Some(after)),
+                    call == flip,
+                    "flip={flip} call={call} before={before:#x} after={after:#x}"
+                );
+                // The same observation without a before token is not a transition.
+                assert!(!is_removal_transition(None, Some(after)));
+            }
+        }
+        REASON.store(0, Ordering::Relaxed);
     }
 }

@@ -3280,3 +3280,23 @@ CPU-side; the next instrument brackets resource create, descriptor writes, reset
 and present with before/after GetDeviceRemovedReason, per thread. #88 stays open; identity,
 pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents,
 #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: slot map corrected; phase guard and slot 25 not reached; the bracket names the SRV
+
+The reference fixes the console slots: 25 (`0xc8`) is `set_pipeline`, 44 (`0x160`)
+is the SRV setter, 47 is the index buffer, 142 (`0x470`) is the ignored sample
+mask. Slot 142 now returns S_OK; slot 25 maps a registered host PSO or one
+unambiguous host-PSO field in a commit-checked wrapper. The state flush skips
+`[rax+0xc8]` while the pipeline pointer is null, and run 213 records 0 slot-25
+calls. The `0x31d50` phase guard, instrumented with the same int3/single-step
+hook as the filter probes, gets 0 hits (the filter hooks fired 1047 times), so
+the menu phase is behind the removal.
+
+The removal bracket is now per-call (before/after on the same call) and tested by
+a fake host that flips the reason on call N for N = 1..=5. Run 213's first
+transition is `Device.CreateShaderResourceView` on the format-86 stand-in, before
+S_OK and after DXGI_ERROR_INVALID_CALL. The state it invalidates is the 6-word
+rewritten view description: a PC TEXTURE2D SRV is seven words, and the format
+rewrite passes the stack copy. Recorded, not fixed. #88 stays open; identity,
+pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
+contents, #344, #447 and the debug-layer gap unchanged.

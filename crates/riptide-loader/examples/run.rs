@@ -55,15 +55,27 @@ mod windows_impl {
     static GUARD_TRACE: AtomicUsize = AtomicUsize::new(0);
     static EXCEPTION_TRACE: AtomicUsize = AtomicUsize::new(0);
 
-    /// The title's deferred-filter registration and filter body. A software
-    /// breakpoint names the thread and the arguments that register or run the
-    /// trace guard handler; the registration hook is the loader's XMem bridge.
-    const HOOK_RVAS: [usize; 2] = [0x5c8f990, 0x56a2a60];
-    const HOOK_NAMES: [&str; 2] = ["filter-register", "filter"];
-    static HOOK_ADDRESS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-    static HOOK_ORIGINAL: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    /// The title's deferred-filter registration and filter body, plus the
+    /// Game Init phase guard at 0x31d50 (`[rbx+0x30]==2`, caller `sil==3`).
+    /// A software breakpoint names the thread and the arguments that register
+    /// or run the trace guard handler; the registration hook is the loader's
+    /// XMem bridge.
+    const HOOK_RVAS: [usize; 3] = [0x5c8f990, 0x56a2a60, 0x31d50];
+    const HOOK_NAMES: [&str; 3] = ["filter-register", "filter", "phase-guard"];
+    static HOOK_ADDRESS: [AtomicUsize; 3] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    ];
+    static HOOK_ORIGINAL: [AtomicUsize; 3] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    ];
     static HOOK_REINSERT: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
+    static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
+    static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
@@ -80,10 +92,15 @@ mod windows_impl {
         }
     }
 
-    /// Patches `int3` into the title's filter registration and filter body. The
+    /// Patches `int3` into the title's filter registration/filter body and,
+    /// when `RIPTIDE_PHASE_PROBE` is set, the Game Init phase guard. The
     /// vectored handler restores the byte, single-steps it, and patches it back.
     fn install_title_hooks(base: usize) {
+        let phase_probe = std::env::var_os("RIPTIDE_PHASE_PROBE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
+            if index == 2 && !phase_probe {
+                continue;
+            }
             let address = base + rva;
             // SAFETY: the mapped title image holds the byte.
             let original = unsafe { (address as *const u8).read_volatile() } as usize;
@@ -92,7 +109,7 @@ mod windows_impl {
             set_byte(address, 0xCC);
         }
         eprintln!(
-            "HOOK installed {} at {:x} / {:x}",
+            "HOOK installed {} at {:x} / {:x} phase_probe={phase_probe}",
             HOOK_NAMES.join(","),
             base + HOOK_RVAS[0],
             base + HOOK_RVAS[1]
@@ -424,7 +441,31 @@ mod windows_impl {
             let rip = unsafe { (*context).Rip as usize };
             if let Some(index) = hook_at(rip) {
                 let hits = HOOK_HITS.fetch_add(1, Ordering::Relaxed);
-                if hits < 16 {
+                if index == 2 {
+                    // SAFETY: the context the system passes.
+                    let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
+                    let mode = if readable_len(rcx + 0x30, 1) == 1 {
+                        // SAFETY: readable_len checked the byte.
+                        unsafe { *((rcx + 0x30) as *const u8) }
+                    } else {
+                        0xff
+                    };
+                    let sil = (rdx & 0xff) as u8;
+                    let phase = PHASE_GUARD_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if mode == 2 && sil == 3 {
+                        let menu = PHASE_GUARD_MENU.fetch_add(1, Ordering::Relaxed) + 1;
+                        eprintln!(
+                            "PHASE-GUARD menu hits={phase} menu_hits={menu} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    } else if phase <= 32 {
+                        eprintln!(
+                            "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index != 2 && hits < 16 {
                     // SAFETY: the context and the title's registers are readable.
                     unsafe {
                         eprintln!(
