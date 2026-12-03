@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 139** · **Closed issues: 243**
+**Merged PRs: 140** · **Closed issues: 245**
 
 **Merged PRs**
+- [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
 - [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
 - [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
 - [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
-- [#378 docs: add N4/N5 ahead-of-time plan (submit, draw, present)](https://github.com/Nixitov/Riptide-Native/pull/378)
-- _... and 129 more._
+- _... and 130 more._
 
 **Closed issues**
+- [#407 \[claim\] PE malformed metadata: FirstThunk, pdata precedence, export bounds (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/issues/407)
+- [#398 bug(pe): FirstThunk=0 becomes an IAT slot at RVA 0 and the loader writes the DOS header](https://github.com/Nixitov/Riptide-Native/issues/398)
 - [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
 - [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
 - [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#368 Feat: reference capture manifest and comparison rule (N4/N6)](https://github.com/Nixitov/Riptide-Native/issues/368)
 - [#367 Feat: wire present_stats into the swapchain present path (N5)](https://github.com/Nixitov/Riptide-Native/issues/367)
 - [#373 \[claim\] Research: ahead-of-time submit -> draw -> present plan (#362)](https://github.com/Nixitov/Riptide-Native/issues/373)
-- [#371 \[claim\] Standalone triangle draw with readback, no title (#366)](https://github.com/Nixitov/Riptide-Native/issues/371)
-- [#370 \[claim\] PresentX packet parse + plane-to-back-buffer mapping (#364)](https://github.com/Nixitov/Riptide-Native/issues/370)
-- _... and 233 more._
+- _... and 235 more._
 <!-- dashboard:end -->
 
 ## The pipeline
