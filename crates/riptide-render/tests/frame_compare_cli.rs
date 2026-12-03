@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use riptide_render::compare::cli::run_cli;
 
@@ -239,24 +240,32 @@ fn png_inputs_compare_rgba_pixels_and_reject_bad_files_with_names() {
     )
     .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let consumer = std::process::Command::new("python3")
-        .arg(root.join("tools/capture-report.py"))
-        .arg("--dir")
-        .arg(&dir)
-        .arg("--list")
-        .arg(&list)
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(
-        consumer.status.success(),
-        "capture-report failed: {}",
-        String::from_utf8_lossy(&consumer.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(consumer.stdout).unwrap(),
-        "compared: 1\nexact: 0\nwithin threshold: 1\nover threshold: 0\nmissing: 0\n"
-    );
+    match python_interpreter() {
+        Some(mut python) => {
+            let consumer = python
+                .arg(root.join("tools/capture-report.py"))
+                .arg("--dir")
+                .arg(&dir)
+                .arg("--list")
+                .arg(&list)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(
+                consumer.status.success(),
+                "capture-report failed: {}",
+                String::from_utf8_lossy(&consumer.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(consumer.stdout).unwrap(),
+                "compared: 1\nexact: 0\nwithin threshold: 1\nover threshold: 0\nmissing: 0\n"
+            );
+        }
+        None => eprintln!(
+            "skipping the capture-report check: no Python interpreter found \
+             (tried RIPTIDE_PYTHON, python3, python, py -3)"
+        ),
+    }
 
     fs::write(&b, b"\x89PNG\r\n\x1a\nbad").unwrap();
     let (code, stdout, stderr) = run(&["--png"]);
@@ -266,6 +275,43 @@ fn png_inputs_compare_rgba_pixels_and_reject_bad_files_with_names() {
     assert!(error.contains("b.png"), "{error}");
     assert!(error.contains("PNG decode:"), "{error}");
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn python_interpreter() -> Option<Command> {
+    // The repository documents `python3` (Linux CI runs the tool tests with it).
+    // Windows installs the interpreter as `python` or the `py -3` launcher, and
+    // a Store execution alias named `python3` exits nonzero without running.
+    // `RIPTIDE_PYTHON` pins the interpreter that runs the harness, so a
+    // Python-driven run can pass `sys.executable` here.
+    let mut candidates: Vec<Vec<OsString>> = Vec::new();
+    if let Some(python) = std::env::var_os("RIPTIDE_PYTHON")
+        && !python.is_empty()
+    {
+        candidates.push(vec![python]);
+    }
+    candidates.push(vec![OsString::from("python3")]);
+    candidates.push(vec![OsString::from("python")]);
+    if cfg!(windows) {
+        candidates.push(vec![OsString::from("py"), OsString::from("-3")]);
+    }
+
+    candidates.into_iter().find_map(|mut argv| {
+        let executable = argv.remove(0);
+        let mut probe = Command::new(&executable);
+        probe
+            .args(&argv)
+            .arg("-c")
+            .arg("import sys")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if !probe.status().is_ok_and(|status| status.success()) {
+            return None;
+        }
+        let mut command = Command::new(executable);
+        command.args(argv);
+        Some(command)
+    })
 }
 
 fn write_test_png(path: &Path, pixel: &[u8; 4]) {
