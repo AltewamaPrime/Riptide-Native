@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 164** · **Closed issues: 286**
+**Merged PRs: 165** · **Closed issues: 287**
 
 **Merged PRs**
+- [#491 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/pull/491)
 - [#482 fix(loader): watch a title slot and name the 0x40 as memset alignment](https://github.com/Nixitov/Riptide-Native/pull/482)
 - [#481 fix(render): preserve native pack input argument](https://github.com/Nixitov/Riptide-Native/pull/481)
 - [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#476 research: offline wall prediction probes and report](https://github.com/Nixitov/Riptide-Native/pull/476)
 - [#474 fix(loader): decide unmap failure from the host view state (#459)](https://github.com/Nixitov/Riptide-Native/pull/474)
 - [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
-- [#445 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/pull/445)
-- _... and 154 more._
+- _... and 155 more._
 
 **Closed issues**
+- [#484 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/issues/484)
 - [#472 fix(render): single-entry native_pack loses first path to merge probe](https://github.com/Nixitov/Riptide-Native/issues/472)
 - [#471 \[claim\] CI-only run-wall.test.py hookup (Nixitov/Riptide-Native#451)](https://github.com/Nixitov/Riptide-Native/issues/471)
 - [#469 \[claim\] repeat mode for run-wall (Nixitov/Riptide-Native#449)](https://github.com/Nixitov/Riptide-Native/issues/469)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#459 bug(loader): unmap success test is inverted and cannot see a mapped view](https://github.com/Nixitov/Riptide-Native/issues/459)
 - [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#447 fix(render): frame_compare_cli test invokes the bare python alias on Windows](https://github.com/Nixitov/Riptide-Native/issues/447)
-- [#441 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/issues/441)
-- _... and 276 more._
+- _... and 277 more._
 <!-- dashboard:end -->
 
 ## The pipeline
