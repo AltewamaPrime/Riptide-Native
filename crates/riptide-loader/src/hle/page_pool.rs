@@ -40,6 +40,7 @@ pub enum RegisterError {
     Alignment,
     Overflow,
     OutsideModeledRange,
+    Overlap,
 }
 
 impl std::fmt::Display for RegisterError {
@@ -49,6 +50,7 @@ impl std::fmt::Display for RegisterError {
             Self::Alignment => formatter.write_str("address is not 64 KiB aligned"),
             Self::Overflow => formatter.write_str("page count overflows the address"),
             Self::OutsideModeledRange => formatter.write_str("range is outside the modeled VA"),
+            Self::Overlap => formatter.write_str("range overlaps a live page pool"),
         }
     }
 }
@@ -76,6 +78,13 @@ pub fn register(base: u64, pages: u32) -> Result<usize, RegisterError> {
     let bits =
         crate::hle::xmem::modeled_range(base, end).ok_or(RegisterError::OutsideModeledRange)?;
     let mut pools = pools().lock().unwrap_or_else(|error| error.into_inner());
+    if pools
+        .iter()
+        .flatten()
+        .any(|pool| base < pool.end() && pool.base < end)
+    {
+        return Err(RegisterError::Overlap);
+    }
     pools.push(Some(PagePool {
         base,
         pages,
@@ -167,10 +176,30 @@ mod tests {
 
     #[test]
     fn an_unregistered_handle_cannot_be_reused() {
-        let handle = register(1 << 33, 1).expect("pool");
+        let handle = register(1 << 46, 1).expect("pool");
         assert!(unregister(handle));
         assert!(!unregister(handle));
         assert!(!unregister(0));
         assert!(!unregister(usize::MAX));
+    }
+
+    #[test]
+    fn duplicate_and_overlapping_live_pools_are_rejected_atomically() {
+        let base = 1 << 45;
+        let first = register(base, 2).expect("first pool");
+        assert_eq!(register(base, 2), Err(RegisterError::Overlap));
+        assert_eq!(register(base + PAGE_BYTES, 1), Err(RegisterError::Overlap));
+        let adjacent = register(base + 2 * PAGE_BYTES, 1).expect("adjacent pool");
+        assert_eq!(get(first).expect("first remains").base, base);
+        assert_eq!(
+            get(adjacent).expect("adjacent remains").base,
+            base + 2 * PAGE_BYTES
+        );
+        assert!(unregister(adjacent));
+        assert!(unregister(first));
+        assert!(register(base, 2).is_ok_and(|handle| {
+            let pool = get(handle).expect("re-registered pool");
+            pool.base == base && pool.pages == 2 && unregister(handle)
+        }));
     }
 }
