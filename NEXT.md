@@ -313,13 +313,21 @@ heap wrappers (D3D12Core string ?Node mask mismatch between descriptor heap and 
 binding heap base is the console heap start. Run 108: `pso=54`, `failed=0`, `translated=1`,
 `registered=1`, `removed=0`, `native_refused=213` (+#53 = 214/219 reached), `EXCEPTION first=0`,
 #52 accepted; the run reaches `+0xf2cc4b` and `+0x3dda76b` (not chased). The five unreached are
-the run-102 tail (`17fba369?`, `305809281?`, `6b60e764?`, `7dfd9a07?`, `e4d850a7?`). The next
-named missing is `Queue.CopyPageMappingsBatchX` (slot 31, `+0xf2cc86`); the graphics list
-setters are the next graphics slice. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-allocator-callback-and-heaps.md`. Pack rule:
-offline failure is a build error; live miss is counted and named, never silent. The 219 are not
-batched. A formatting-only translator change changes the pack key; rebuild the pack with the
-loader's source.
+the run-102 tail (`17fba369?`, `305809281?`, `6b60e764?`, `7dfd9a07?`, `e4d850a7?`). The
+next slice is in: `Queue.CopyPageMappingsBatchX` is a real page alias (kinds 0/1/2/3, 64 KiB,
+pool frames -> `map_pages`, `UnmapViewOfFile2` for kind 2, named failures; unit test), and the
+graphics setters (`SetGraphicsRootSignature`/`SetGraphicsRootDescriptorTable` stage-aware,
+`RSSetViewports`/`RSSetScissorRects`/`OMSetBlendFactor` forwarded) reach the host. Run 110:
+`pso=54 translated=1 registered=1 removed=0`, `native_refused=259` (+#53 = 260), `EXCEPTION
+first=0`, page mapping `count=1 pool=0xe1c800000` with no failure, all four graphics setters no
+longer missing, #52 accepted; reaches `+0xf2cc4b`/`+0x3dda76b` (not chased). All 219 run-102
+native containers (including the five previous tail hashes) are reached; the other 41 of 260 are
+new native containers on the further path. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-pagebatch-graphics.md`. Pack rule: the key includes
+the translator source revision; a formatting-only shader change changes it (`0ecc2a` ->
+`bacbbd27`), so rebuild the pack with the loader's source. A mismatched pack is refused by name
+("is not in the translation pack: pipeline ..."); offline failure is a build error, live miss is
+counted. The 219 are not batched.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

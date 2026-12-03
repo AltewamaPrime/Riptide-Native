@@ -445,6 +445,30 @@ mod tests {
     }
 
     #[test]
+    fn a_graphics_table_maps_into_b0() {
+        let mut host = host();
+        host.stage = HwStage::Vs;
+        host.user_data = vec![UserData {
+            index: 0,
+            slot: 0,
+            root: RootType::Table,
+            dword: 0,
+        }];
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline { host, root: 0 }));
+        state.set_heap_start(0x1000);
+        state.record_table(0, 0x1060).unwrap();
+        let dwords = state.dwords().unwrap();
+        assert_eq!(dwords[0], 0x60, "the graphics table offset");
+        let (parameters, _) = description(&state.pipeline.host);
+        assert_eq!(parameters[0].kind, ROOT_PARAMETER_TYPE_32BIT_CONSTANTS);
+        // SAFETY: the first parameter is the constants arm set above.
+        assert_eq!(
+            unsafe { parameters[0].parameter.constants }.num_32bit_values,
+            4
+        );
+    }
+
+    #[test]
     fn a_missing_or_unexpressible_binding_fails_by_name() {
         let mut state = binding_state();
         let error = state.dwords().unwrap_err();

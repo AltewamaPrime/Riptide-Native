@@ -24,8 +24,9 @@ use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, GetProcessHeap, HEAP_ZERO_MEMORY, HeapAlloc, HeapFree,
     MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_PRESERVE_PLACEHOLDER,
     MEM_RELEASE, MEM_REPLACE_PLACEHOLDER, MEM_RESERVE, MEM_RESERVE_PLACEHOLDER,
-    MEMORY_BASIC_INFORMATION, MapViewOfFile3, PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE,
-    VirtualAlloc, VirtualAlloc2, VirtualFree, VirtualQuery, VirtualQueryEx,
+    MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile3, PAGE_NOACCESS,
+    PAGE_READWRITE, SEC_RESERVE, UnmapViewOfFile2, VirtualAlloc, VirtualAlloc2, VirtualFree,
+    VirtualQuery, VirtualQueryEx,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -670,6 +671,164 @@ extern "system" fn xmem_free_physical_pages(n: usize, pages: *const usize) -> i3
     }
 }
 
+/// One range of a console `CopyPageMappingsBatchX` batch, 64 KiB pages.
+/// The console's order is kind, start, count.
+#[repr(C)]
+pub(crate) struct PageRange {
+    kind: u32,
+    start: u32,
+    count: u32,
+}
+
+/// One batch: the destination address and the ranges mapped from it.
+#[repr(C)]
+pub(crate) struct PageBatch {
+    destination: u64,
+    count: u32,
+    _pad: u32,
+    ranges: *const PageRange,
+}
+
+/// The pool page at `address` as a physical frame number, or a named reason.
+fn source_frame(address: u64) -> Result<usize, String> {
+    let state = space().query(address);
+    match state {
+        riptide_mem::PageState::Mapped { physical } => Ok(physical.frame() as usize),
+        other => Err(format!(
+            "pool page {address:#x} is {other:?}, not mapped physical memory"
+        )),
+    }
+}
+
+fn source_frames(address: u64, count: u32) -> Result<Vec<usize>, String> {
+    let mut frames = Vec::with_capacity(count as usize);
+    let guard = space();
+    for index in 0..count {
+        let at = address + u64::from(index) * PAGE as u64;
+        match guard.query(at) {
+            riptide_mem::PageState::Mapped { physical } => frames.push(physical.frame() as usize),
+            other => {
+                return Err(format!(
+                    "pool page {at:#x} is {other:?}, not mapped physical memory"
+                ));
+            }
+        }
+    }
+    Ok(frames)
+}
+
+fn map_frames(address: u64, frames: &[usize]) -> Result<(), String> {
+    let view = map_pages(address as *mut c_void, frames.len(), frames.as_ptr());
+    if view.is_null() {
+        Err(format!(
+            "host mapping of {} page(s) at {address:#x} failed",
+            frames.len()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn unmap_frames(address: u64, count: u32) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    let _ = space().unmap(address, count as usize);
+    let view = MEMORY_MAPPED_VIEW_ADDRESS {
+        Value: address as *mut c_void,
+    };
+    // SAFETY: the address is a view this module mapped, or unmapped already.
+    let unmapped = unsafe { UnmapViewOfFile2(GetCurrentProcess(), view, MEM_PRESERVE_PLACEHOLDER) };
+    if unmapped == 0 {
+        // An absent view is not a failure: the model's unmap above is the
+        // real state and the console's kind 2 may cover pages never viewed.
+        let state = pool_state(address as usize);
+        if state.contains("mapped") {
+            return Err(format!("UnmapViewOfFile2 at {address:#x} failed ({state})"));
+        }
+    }
+    Ok(())
+}
+
+/// Queue slot 31 `CopyPageMappingsBatchX(count, batches, pool, pool_pages,
+/// flags)`: maps pages of the title's pool at the batches' destinations, at
+/// once. Kinds: 0 map `count` pool pages; 1 map one pool page to `count`
+/// destinations; 2 unmap; 3 no-op. The pool pages must be mapped physical
+/// memory; anything else fails by name.
+pub(crate) fn copy_page_mappings(
+    count: u32,
+    batches: *const PageBatch,
+    pool: u64,
+    pool_pages: u32,
+    flags: u32,
+) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    if batches.is_null() {
+        return Err("null batch array".to_owned());
+    }
+    if flags != 0 {
+        eprintln!("D3D12-QUEUE page mappings flags={flags:#x} (ignored)");
+    }
+    // SAFETY: the title passes `count` batches.
+    let batches = unsafe { std::slice::from_raw_parts(batches, count as usize) };
+    for batch in batches {
+        if batch.count > 0 && batch.ranges.is_null() {
+            return Err(format!("batch at {:#x} has no ranges", batch.destination));
+        }
+        if batch.count == 0 {
+            continue;
+        }
+        // SAFETY: the batch holds `count` ranges.
+        let ranges = unsafe { std::slice::from_raw_parts(batch.ranges, batch.count as usize) };
+        let mut at = batch.destination;
+        for range in ranges {
+            let len = u64::from(range.count) * PAGE as u64;
+            match range.kind {
+                0 => {
+                    let inside = range
+                        .start
+                        .checked_add(range.count)
+                        .is_some_and(|end| end <= pool_pages);
+                    if !inside {
+                        return Err(format!(
+                            "range start={} count={} is outside the {pool_pages}-page pool",
+                            range.start, range.count
+                        ));
+                    }
+                    let frames =
+                        source_frames(pool + u64::from(range.start) * PAGE as u64, range.count)?;
+                    map_frames(at, &frames)?;
+                }
+                1 => {
+                    let inside = range.start < pool_pages;
+                    if !inside {
+                        return Err(format!(
+                            "range start={} is outside the {pool_pages}-page pool",
+                            range.start
+                        ));
+                    }
+                    let frame = source_frame(pool + u64::from(range.start) * PAGE as u64)?;
+                    let frames = vec![frame; range.count as usize];
+                    map_frames(at, &frames)?;
+                }
+                2 => unmap_frames(at, range.count)?,
+                3 => {}
+                other => {
+                    return Err(format!(
+                        "range kind {other} at {at:#x} is not a page-mapping kind"
+                    ));
+                }
+            }
+            at = at
+                .checked_add(len)
+                .ok_or_else(|| format!("destination overflow at {at:#x}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void {
     if pages.is_null() {
         return address;
@@ -1248,5 +1407,57 @@ mod tests {
         assert_eq!(xmem_transfer_memory(0, 0), 1);
         assert_eq!(xmem_transfer_memory(2, 0), 0);
         assert_eq!(xmem_transfer_memory(0, 4096), 0);
+    }
+}
+
+#[cfg(test)]
+mod page_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn the_batch_decodes_and_fails_by_name() {
+        let range = PageRange {
+            kind: 0,
+            start: 1,
+            count: 1,
+        };
+        let batch = PageBatch {
+            destination: 0x1000,
+            count: 1,
+            _pad: 0,
+            ranges: &range,
+        };
+        // A null batch array is refused.
+        assert!(copy_page_mappings(1, std::ptr::null(), 0, 0, 0).is_err());
+        // A range outside the pool is refused by name.
+        let error = copy_page_mappings(1, &batch, 0, 0, 0).unwrap_err();
+        assert!(error.contains("outside the"), "{error}");
+        // Kind 3 is the console's no-op and succeeds without touching memory.
+        let noop = PageRange {
+            kind: 3,
+            start: 0,
+            count: 4,
+        };
+        let batch = PageBatch {
+            destination: 0x2000,
+            count: 1,
+            _pad: 0,
+            ranges: &noop,
+        };
+        copy_page_mappings(1, &batch, 0, 0, 0).unwrap();
+        // An unknown kind is refused by name.
+        let bad = PageRange {
+            kind: 9,
+            start: 0,
+            count: 1,
+        };
+        let batch = PageBatch {
+            destination: 0x3000,
+            count: 1,
+            _pad: 0,
+            ranges: &bad,
+        };
+        let error = copy_page_mappings(1, &batch, 0, 0, 0).unwrap_err();
+        assert!(error.contains("kind 9"), "{error}");
     }
 }

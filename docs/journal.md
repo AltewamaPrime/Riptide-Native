@@ -2715,3 +2715,38 @@ the graphics list setters are the next graphics slice. The pack had to be
 rebuilt because a formatting-only translator change altered the source hash
 (release key bacbbd27...). The 219 are not batched; +0xf2cc4b stays unchased;
 colour twin, placed contents and #344 stay open.
+
+## 2026-12-03 - #77: real page-mapping batch; graphics setters reach the host
+
+Read the reference queue.rs:1192-1256 and queue/behind.rs:35-37 first.
+CopyPageMappingsBatchX(count, batches, pool, pool_pages, flags) maps pool
+pages into the tiled heap at once; PageBatch { destination, count, ranges },
+PageRange { kind, start, count }, 64 KiB pages, kinds 0 map / 1 one source to
+many / 2 unmap / 3 no-op. It executes on the PC path through the page mapper,
+not a recorded no-op.
+
+Implemented xmem::copy_page_mappings: source PageState::Mapped frames ->
+map_pages (MapViewOfFile3 + model map), kind 2 via UnmapViewOfFile2 with
+MEM_PRESERVE_PLACEHOLDER; outside the pool, non-physical source, unknown kind
+and host-map failure are named E_INVALIDARG. Loader test
+the_batch_decodes_and_fails_by_name. Run 110: D3D12-QUEUE page mappings
+count=1 pool=0xe1c800000 pool_pages=99776 with no failure.
+
+Graphics: SetGraphicsRootSignature and SetGraphicsRootDescriptorTable are
+stage-aware (translated root and b0 via SetGraphicsRoot32BitConstants for a
+translated graphics PSO, title host root/handle otherwise); RSSetViewports,
+RSSetScissorRects and OMSetBlendFactor forward. The translated table base is
+the host GPU heap start, because GetGPUDescriptorHandleForHeapStart returns
+that to the title. Unit test a_graphics_table_maps_into_b0 pins b0[0]=0x60.
+
+Run 110: pso=54 translated=1 registered=1 removed=0,
+native_refused=259 (+#53 = 260), EXCEPTION first=0, all four graphics setters
+no longer missing, #52 accepted. All 219 run-102 native containers incl. the
+five previous tail hashes are reached; the other 41 are new on the further
+path. Reaches +0xf2cc4b/+0x3dda76b, not chased.
+
+Pack/source rule recorded: the key includes the translator source revision and
+settings, so a formatting-only shader change moved the release key 0ecc2a to
+bacbbd27; the loader refuses a mismatched pack by name ("is not in the
+translation pack: pipeline ..."). The 219 are not batched; +0xf2cc4b stays
+unchased; colour twin, placed contents and #344 stay open.

@@ -606,9 +606,16 @@ pub mod pc {
         pub const SET_PIPELINE_STATE: usize = 25;
         pub const SET_DESCRIPTOR_HEAPS: usize = 28;
         pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
+        pub const SET_GRAPHICS_ROOT_SIGNATURE: usize = 30;
         pub const SET_COMPUTE_ROOT_DESCRIPTOR_TABLE: usize = 31;
+        pub const SET_GRAPHICS_ROOT_DESCRIPTOR_TABLE: usize = 32;
         pub const SET_COMPUTE_ROOT_32BIT_CONSTANT: usize = 33;
+        pub const SET_GRAPHICS_ROOT_32BIT_CONSTANT: usize = 34;
         pub const SET_COMPUTE_ROOT_32BIT_CONSTANTS: usize = 35;
+        pub const SET_GRAPHICS_ROOT_32BIT_CONSTANTS: usize = 36;
+        pub const RS_SET_VIEWPORTS: usize = 21;
+        pub const RS_SET_SCISSOR_RECTS: usize = 22;
+        pub const OM_SET_BLEND_FACTOR: usize = 23;
     }
 
     pub mod heap {
@@ -3937,15 +3944,40 @@ extern "system" fn queue_resume(_this: *mut QueueObject) -> i32 {
 }
 
 extern "system" fn queue_copy_page_mappings_batch_x(
-    _this: *mut QueueObject,
-    _count: u32,
-    _batches: *const c_void,
-    _pool: u64,
-    _pool_pages: u32,
-    _flags: u32,
+    this: *mut QueueObject,
+    count: u32,
+    batches: *const c_void,
+    pool: u64,
+    pool_pages: u32,
+    flags: u32,
 ) -> i32 {
-    note_missing_hr("Queue.CopyPageMappingsBatchX", E_NOTIMPL);
-    E_NOTIMPL
+    if this.is_null() {
+        note_missing_hr("Queue.CopyPageMappingsBatchX null queue", E_INVALIDARG);
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null; the queue lives for the call.
+    let host = unsafe { (*this).host };
+    probe_device_removed(queue_device_host(this), "Queue.CopyPageMappingsBatchX");
+    fence_oracle("Queue");
+    oracle_after_call(host, "Queue.CopyPageMappingsBatchX");
+    match crate::hle::xmem::copy_page_mappings(
+        count,
+        batches as *const crate::hle::xmem::PageBatch,
+        pool,
+        pool_pages,
+        flags,
+    ) {
+        Ok(()) => {
+            eprintln!(
+                "D3D12-QUEUE page mappings count={count} pool={pool:#x} pool_pages={pool_pages}"
+            );
+            S_OK
+        }
+        Err(reason) => {
+            eprintln!("D3D12-QUEUE page mappings {reason} -> E_INVALIDARG");
+            E_INVALIDARG
+        }
+    }
 }
 
 extern "system" fn queue_present_x(
@@ -5207,9 +5239,9 @@ struct ListObject {
     /// The translated pipeline bindings for this list, or null on the bitcode
     /// path.
     native: *mut crate::hle::native_bind::ListNative,
-    /// The title root signature last set, so a translated pipeline can bind
-    /// its own root without another title call.
-    title_root: *mut c_void,
+    /// The title root signatures last set, per stage.
+    title_compute_root: *mut c_void,
+    title_graphics_root: *mut c_void,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -5464,7 +5496,10 @@ extern "system" fn list_reset(
         eprintln!("D3D12-LIST reset failed kind={list_kind} hr={hr:#x}");
     } else {
         clear_native(this);
-        unsafe { (*this).title_root = std::ptr::null_mut() };
+        unsafe {
+            (*this).title_compute_root = std::ptr::null_mut();
+            (*this).title_graphics_root = std::ptr::null_mut();
+        }
         // SAFETY: checked non-null; keep the allocator the list now uses.
         unsafe {
             (*this).allocator = allocator;
@@ -5538,9 +5573,16 @@ type HostSetPipelineState = unsafe extern "system" fn(*mut c_void, *mut c_void);
 type HostSetDescriptorHeaps = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
 type HostSetComputeRootSignature = unsafe extern "system" fn(*mut c_void, *mut c_void);
 type HostSetComputeRootDescriptorTable = unsafe extern "system" fn(*mut c_void, u32, u64);
+type HostSetGraphicsRootSignature = unsafe extern "system" fn(*mut c_void, *mut c_void);
+type HostSetGraphicsRootDescriptorTable = unsafe extern "system" fn(*mut c_void, u32, u64);
 type HostSetComputeRoot32BitConstant = unsafe extern "system" fn(*mut c_void, u32, u32, u32);
 type HostSetComputeRoot32BitConstants =
     unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void, u32);
+type HostSetGraphicsRoot32BitConstants =
+    unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void, u32);
+type HostRSSetViewports = unsafe extern "system" fn(*mut c_void, u32, *const c_void);
+type HostRSSetScissorRects = unsafe extern "system" fn(*mut c_void, u32, *const c_void);
+type HostOMSetBlendFactor = unsafe extern "system" fn(*mut c_void, *const f32);
 
 fn list_native(this: *mut ListObject) -> Option<&'static mut crate::hle::native_bind::ListNative> {
     if this.is_null() {
@@ -5562,6 +5604,7 @@ fn set_translated_b0(
     this: *mut ListObject,
     native: &crate::hle::native_bind::ListNative,
     label: &str,
+    graphics: bool,
 ) -> u64 {
     let dwords = match native.binding.dwords() {
         Ok(dwords) => dwords,
@@ -5575,10 +5618,17 @@ fn set_translated_b0(
         return E_NOTIMPL as u32 as u64;
     }
     let set = unsafe {
-        host_method::<HostSetComputeRoot32BitConstants>(
-            host,
-            pc::list::SET_COMPUTE_ROOT_32BIT_CONSTANTS,
-        )
+        if graphics {
+            host_method::<HostSetGraphicsRoot32BitConstants>(
+                host,
+                pc::list::SET_GRAPHICS_ROOT_32BIT_CONSTANTS,
+            )
+        } else {
+            host_method::<HostSetComputeRoot32BitConstants>(
+                host,
+                pc::list::SET_COMPUTE_ROOT_32BIT_CONSTANTS,
+            )
+        }
     };
     // SAFETY: the host list is live and dwords is alive through the call.
     unsafe { set(host, 0, dwords.len() as u32, dwords.as_ptr().cast(), 0) };
@@ -5608,33 +5658,37 @@ extern "system" fn list_pipeline(
     // SAFETY: a live host list and the title's pipeline handle.
     unsafe { call(host, pso as *mut c_void) };
     clear_native(this);
-    let title_root = unsafe { (*this).title_root };
     if let Some(pipeline) = crate::hle::native_bind::pipeline(pso as *mut c_void) {
+        let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
         let translated_root = pipeline.root as *mut c_void;
         let pointer = Box::into_raw(Box::new(crate::hle::native_bind::ListNative::new(pipeline)));
         // SAFETY: checked non-null; the box is owned by the list now.
         unsafe { (*this).native = pointer };
         let set_root = unsafe {
-            host_method::<HostSetComputeRootSignature>(host, pc::list::SET_COMPUTE_ROOT_SIGNATURE)
+            if graphics {
+                host_method::<HostSetGraphicsRootSignature>(
+                    host,
+                    pc::list::SET_GRAPHICS_ROOT_SIGNATURE,
+                )
+            } else {
+                host_method::<HostSetComputeRootSignature>(
+                    host,
+                    pc::list::SET_COMPUTE_ROOT_SIGNATURE,
+                )
+            }
         };
         // SAFETY: a live host list and the translated root signature.
         unsafe { set_root(host, translated_root) };
         eprintln!(
-            "NATIVE-BIND pipeline pso={pso:#x} translated root={translated_root:p} title_root={title_root:p}"
+            "NATIVE-BIND pipeline pso={pso:#x} translated graphics={graphics} root={translated_root:p}"
         );
-    } else if !title_root.is_null() {
-        let set_root = unsafe {
-            host_method::<HostSetComputeRootSignature>(host, pc::list::SET_COMPUTE_ROOT_SIGNATURE)
-        };
-        // SAFETY: a live host list and the title's root signature.
-        unsafe { set_root(host, title_root) };
-        eprintln!("NATIVE-BIND pipeline pso={pso:#x} bitcode title_root={title_root:p}");
     }
     S_OK as u32 as u64
 }
 
 /// The host descriptor heap behind one of our console heap wrappers, and the
-/// console heap start the title's table handles are relative to.
+/// host GPU handle the title's table handles are relative to (the heap's
+/// GetGPUDescriptorHandleForHeapStart, which is what the title stores).
 fn descriptor_heap_parts(pointer: *mut c_void) -> Option<(*mut c_void, u64)> {
     if pointer.is_null() {
         return None;
@@ -5647,7 +5701,7 @@ fn descriptor_heap_parts(pointer: *mut c_void) -> Option<(*mut c_void, u64)> {
         if (*object).vtable != expected || (*object).host.is_null() {
             return None;
         }
-        Some(((*object).host, (*object).start))
+        Some(((*object).host, (*object).host_start))
     }
 }
 
@@ -5673,12 +5727,12 @@ extern "system" fn list_heaps(
         // The host takes its own descriptor heaps, never our console wrappers.
         let wrappers = unsafe { std::slice::from_raw_parts(heaps as *const *mut c_void, count) };
         let mut host_heaps: Vec<*mut c_void> = Vec::with_capacity(count);
-        let mut console_start = None;
+        let mut gpu_start = None;
         for (index, &wrapper) in wrappers.iter().enumerate() {
             match descriptor_heap_parts(wrapper) {
                 Some((heap, start)) => {
                     if index == 0 {
-                        console_start = Some(start);
+                        gpu_start = Some(start);
                     }
                     host_heaps.push(heap);
                 }
@@ -5694,9 +5748,9 @@ extern "system" fn list_heaps(
             unsafe { host_method::<HostSetDescriptorHeaps>(host, pc::list::SET_DESCRIPTOR_HEAPS) };
         // SAFETY: the host heaps are live and the array lives through the call.
         unsafe { call(host, count as u32, host_heaps.as_ptr()) };
-        if let (Some(start), Some(native)) = (console_start, list_native(this)) {
+        if let (Some(start), Some(native)) = (gpu_start, list_native(this)) {
             native.binding.set_heap_start(start);
-            eprintln!("NATIVE-BIND heap console_start={start:#x} host_heaps={count}");
+            eprintln!("NATIVE-BIND heap host_gpu_start={start:#x} host_heaps={count}");
         }
         return S_OK as u32 as u64;
     }
@@ -5727,10 +5781,12 @@ extern "system" fn list_compute_root(
     }
     let title_root = root as *mut c_void;
     // SAFETY: checked non-null.
-    unsafe { (*this).title_root = title_root };
+    unsafe { (*this).title_compute_root = title_root };
     let target = match list_native(this) {
-        Some(native) => native.binding.pipeline.root as *mut c_void,
-        None => title_root,
+        Some(native) if native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs => {
+            native.binding.pipeline.root as *mut c_void
+        }
+        _ => title_root,
     };
     let call = unsafe {
         host_method::<HostSetComputeRootSignature>(host, pc::list::SET_COMPUTE_ROOT_SIGNATURE)
@@ -5761,7 +5817,9 @@ extern "system" fn list_compute_table(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
-    if list_native(this).is_none() {
+    let Some(native) = list_native(this)
+        .filter(|native| native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs)
+    else {
         let call = unsafe {
             host_method::<HostSetComputeRootDescriptorTable>(
                 host,
@@ -5771,13 +5829,12 @@ extern "system" fn list_compute_table(
         // SAFETY: a live host list; the title's slot and handle.
         unsafe { call(host, slot as u32, handle as u64) };
         return S_OK as u32 as u64;
-    }
-    let native = list_native(this).expect("checked above");
+    };
     if let Err(error) = native.binding.record_table(slot as u8, handle as u64) {
         eprintln!("NATIVE-BIND table slot={slot} {error} -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
-    set_translated_b0(this, native, "table")
+    set_translated_b0(this, native, "table", false)
 }
 
 extern "system" fn list_compute_constant(
@@ -5798,7 +5855,9 @@ extern "system" fn list_compute_constant(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
-    if list_native(this).is_none() {
+    let Some(native) = list_native(this)
+        .filter(|native| native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs)
+    else {
         let call = unsafe {
             host_method::<HostSetComputeRoot32BitConstant>(
                 host,
@@ -5808,12 +5867,11 @@ extern "system" fn list_compute_constant(
         // SAFETY: a live host list; the title's slot, value and dword.
         unsafe { call(host, slot as u32, value as u32, dest as u32) };
         return S_OK as u32 as u64;
-    }
-    let native = list_native(this).expect("checked above");
+    };
     native
         .binding
         .record_constants(slot as u8, dest as u32, &[value as u32]);
-    set_translated_b0(this, native, "constant")
+    set_translated_b0(this, native, "constant", false)
 }
 
 extern "system" fn list_compute_constants(
@@ -5834,7 +5892,9 @@ extern "system" fn list_compute_constants(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
-    if list_native(this).is_none() {
+    let Some(native) = list_native(this)
+        .filter(|native| native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs)
+    else {
         let call = unsafe {
             host_method::<HostSetComputeRoot32BitConstants>(
                 host,
@@ -5852,18 +5912,166 @@ extern "system" fn list_compute_constants(
             )
         };
         return S_OK as u32 as u64;
-    }
+    };
     if count > 0 && data == 0 {
         eprintln!("NATIVE-BIND constants slot={slot} has no data -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
     // SAFETY: the title passes `count` dwords.
     let values = unsafe { std::slice::from_raw_parts(data as *const u32, count) };
-    let native = list_native(this).expect("checked above");
     native
         .binding
         .record_constants(slot as u8, dest as u32, values);
-    set_translated_b0(this, native, "constants")
+    set_translated_b0(this, native, "constants", false)
+}
+
+extern "system" fn list_graphics_root(
+    this: *mut ListObject,
+    root: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "SetGraphicsRootSignature");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let title_root = root as *mut c_void;
+    // SAFETY: checked non-null.
+    unsafe { (*this).title_graphics_root = title_root };
+    let target = match list_native(this) {
+        Some(native) if native.binding.pipeline.host.stage != riptide_shader::HwStage::Cs => {
+            native.binding.pipeline.root as *mut c_void
+        }
+        _ => title_root,
+    };
+    let call = unsafe {
+        host_method::<HostSetGraphicsRootSignature>(host, pc::list::SET_GRAPHICS_ROOT_SIGNATURE)
+    };
+    // SAFETY: a live host list and one of the two root signatures.
+    unsafe { call(host, target) };
+    if !std::ptr::eq(target, title_root) {
+        eprintln!("NATIVE-BIND graphics root title={title_root:p} translated={target:p}");
+    }
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_graphics_table(
+    this: *mut ListObject,
+    slot: usize,
+    handle: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "SetGraphicsRootDescriptorTable");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(native) = list_native(this)
+        .filter(|native| native.binding.pipeline.host.stage != riptide_shader::HwStage::Cs)
+    else {
+        let call = unsafe {
+            host_method::<HostSetGraphicsRootDescriptorTable>(
+                host,
+                pc::list::SET_GRAPHICS_ROOT_DESCRIPTOR_TABLE,
+            )
+        };
+        // SAFETY: a live host list; the title's slot and handle.
+        unsafe { call(host, slot as u32, handle as u64) };
+        return S_OK as u32 as u64;
+    };
+    if let Err(error) = native.binding.record_table(slot as u8, handle as u64) {
+        eprintln!("NATIVE-BIND graphics table slot={slot} {error} -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    }
+    set_translated_b0(this, native, "graphics table", true)
+}
+
+extern "system" fn list_viewports(
+    this: *mut ListObject,
+    count: usize,
+    viewports: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "RSSetViewports");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe { host_method::<HostRSSetViewports>(host, pc::list::RS_SET_VIEWPORTS) };
+    // SAFETY: the title passes `count` viewports.
+    unsafe { call(host, count as u32, viewports as *const c_void) };
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_scissors(
+    this: *mut ListObject,
+    count: usize,
+    rects: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "RSSetScissorRects");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call =
+        unsafe { host_method::<HostRSSetScissorRects>(host, pc::list::RS_SET_SCISSOR_RECTS) };
+    // SAFETY: the title passes `count` rectangles.
+    unsafe { call(host, count as u32, rects as *const c_void) };
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_blend(
+    this: *mut ListObject,
+    factor: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "OMSetBlendFactor");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe { host_method::<HostOMSetBlendFactor>(host, pc::list::OM_SET_BLEND_FACTOR) };
+    // SAFETY: the title passes four floats (or null).
+    unsafe { call(host, factor as *const f32) };
+    S_OK as u32 as u64
 }
 
 macro_rules! missing_list {
@@ -5886,16 +6094,11 @@ macro_rules! missing_list {
 
 missing_list!(list_resolve, "List.ResolveSubresource");
 missing_list!(list_topology, "List.IASetPrimitiveTopology");
-missing_list!(list_viewports, "List.RSSetViewports");
-missing_list!(list_scissors, "List.RSSetScissorRects");
-missing_list!(list_blend, "List.OMSetBlendFactor");
 missing_list!(list_stencil, "List.OMSetStencilRef");
 missing_list!(list_barrier, "List.ResourceBarrier");
 missing_list!(list_begin_query, "List.BeginQuery");
 missing_list!(list_end_query, "List.EndQuery");
 missing_list!(list_resolve_query, "List.ResolveQueryData");
-missing_list!(list_graphics_root, "List.SetGraphicsRootSignature");
-missing_list!(list_graphics_table, "List.SetGraphicsRootDescriptorTable");
 missing_list!(list_graphics_constant, "List.SetGraphicsRoot32BitConstant");
 missing_list!(
     list_graphics_constants,
@@ -6084,7 +6287,8 @@ extern "system" fn create_command_list_x(
         _pad: 0,
         calls: AtomicU64::new(0),
         native: std::ptr::null_mut(),
-        title_root: std::ptr::null_mut(),
+        title_compute_root: std::ptr::null_mut(),
+        title_graphics_root: std::ptr::null_mut(),
     });
     let pointer = Box::into_raw(list);
     let _ = FIRST_LIST.compare_exchange(0, pointer as usize, Ordering::Relaxed, Ordering::Relaxed);
@@ -9177,7 +9381,7 @@ mod tests {
             );
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 23);
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 24);
-            assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 31), E_NOTIMPL);
+            assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 31), S_OK);
             assert_eq!(call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 32), E_NOTIMPL);
             let _ = call_queue_slot(&mut queue, 0, 0, 0, 0, 0, 35);
         }
@@ -9187,7 +9391,6 @@ mod tests {
             "Queue.Wait",
             "Queue.Suspend",
             "Queue.Resume",
-            "Queue.CopyPageMappingsBatchX",
             "Queue.PresentX",
             "Queue.ExecuteCommandListsX",
         ]
