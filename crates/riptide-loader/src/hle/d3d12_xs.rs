@@ -3012,6 +3012,34 @@ fn stream_pipeline(
             return E_NOTIMPL;
         }
     };
+    // A one-shot dump of the first-stage shader whose user data is a table:
+    // this is the UI VS. It writes the title's console container and the
+    // translated DXIL, so the bound container and its transform can be
+    // compared offline.
+    if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP")
+        && first
+            .user_data
+            .iter()
+            .any(|data| data.root == riptide_shader::RootType::Table)
+    {
+        static DUMPED: AtomicBool = AtomicBool::new(false);
+        if !DUMPED.swap(true, Ordering::Relaxed) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                std::path::Path::new(&dir).join("ui-vs-container.bin"),
+                first_container,
+            );
+            let _ = std::fs::write(std::path::Path::new(&dir).join("ui-vs.dxil"), &first.dxil);
+            let hash = blake3::hash(first_container);
+            eprintln!(
+                "UI-VS-DUMP container={} dxil={} blake3={} stage={first_label} user_data={:?}",
+                first_container.len(),
+                first.dxil.len(),
+                hash.to_hex(),
+                first.user_data
+            );
+        }
+    }
     // A depth-only pass (shadow/depth prepass) has no pixel shader.
     let ps = match ps_container {
         Some(bytes) => match crate::hle::shader::prepare_with_state(bytes, 0, 0) {
@@ -3110,6 +3138,7 @@ fn stream_pipeline(
                         )
                     })
                     .collect(),
+                *blake3::hash(first_container).as_bytes(),
             );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
@@ -3542,6 +3571,7 @@ extern "system" fn create_compute_pipeline_state_x(
                     false,
                     false,
                     Vec::new(),
+                    [0; 32],
                 );
                 eprintln!(
                     "NATIVE-PSO registered pso={object:p} root={translated_root:p} cs={:#x} blake3={}",
@@ -3811,15 +3841,69 @@ fn mirror_bound_table(
     };
     // SAFETY: the caller checked the list is non-null and live.
     let record = unsafe { (*this).heap_record };
-    let mirrored = mirror_table_cells(record, *offset, 1);
+    // The shader's user data names the table offset; it reads the first cell
+    // plus a second descriptor at +64 (the CBV transform). Mirror the small
+    // bound range, not just the first cell.
+    const TABLE_MIRROR_CELLS: u64 = 4;
+    let mirrored = mirror_table_cells(record, *offset, TABLE_MIRROR_CELLS);
     if mirrored == 0 {
         eprintln!(
             "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
             record.start, record.host_start, record.stride, record.logical_count
         );
     } else {
-        dump_bound_table_srv(label, record, *offset);
-        upload_bound_table_srv(this, label, record, *offset);
+        for cell in 0..TABLE_MIRROR_CELLS {
+            let cell_offset = offset.saturating_add(cell * 32);
+            dump_bound_table_srv(label, record, cell_offset);
+            upload_bound_table_srv(this, label, record, cell_offset);
+        }
+        if watched_descriptor_offset() == Some(*offset) {
+            for cell in 0..TABLE_MIRROR_CELLS {
+                let title_at = record
+                    .start
+                    .saturating_add(*offset)
+                    .saturating_add(cell * 32);
+                let host_at = record
+                    .host_start
+                    .saturating_add(*offset)
+                    .saturating_add(cell * 32);
+                let mut title_words = [0u32; 8];
+                let mut host_words = [0u32; 8];
+                if desc_readable(title_at as usize, 32) {
+                    // SAFETY: checked above.
+                    title_words = unsafe { std::ptr::read_unaligned(title_at as *const [u32; 8]) };
+                }
+                if desc_readable(host_at as usize, 32) {
+                    // SAFETY: checked above.
+                    host_words = unsafe { std::ptr::read_unaligned(host_at as *const [u32; 8]) };
+                }
+                eprintln!(
+                    "DESC-TABLE-CELLS cell={cell} title={title_at:#x} title_words={title_words:08x?} host={host_at:#x} host_words={host_words:08x?}"
+                );
+                if cell == 2 {
+                    let gpu = u64::from(host_words[0]) | (u64::from(host_words[1]) << 32);
+                    let uploads = constant_uploads()
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    if let Some(upload) = uploads.iter().find(|upload| upload.gpu == gpu) {
+                        let mut matrix = [0f32; 16];
+                        if upload.host_bytes >= 416 {
+                            // SAFETY: the persistent mapping covers host_bytes.
+                            let cpu = upload.cpu as *const f32;
+                            for (index, value) in matrix.iter_mut().enumerate() {
+                                *value = unsafe { cpu.add(88 + index).read_volatile() };
+                            }
+                        }
+                        eprintln!(
+                            "CBV-DATA gpu={gpu:#x} title={:#x} size={} host_bytes={} m352={matrix:?}",
+                            upload.title, upload.size, upload.host_bytes
+                        );
+                    } else {
+                        eprintln!("CBV-DATA gpu={gpu:#x} no constant upload (descriptor d0)");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -10361,6 +10445,34 @@ fn maybe_draw_check(
         pipeline.root,
         pipeline.input_layout
     );
+    if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP") {
+        let container: String = pipeline
+            .first_container
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Some(vs) = pipeline.vs.as_ref() {
+            let _ = std::fs::write(
+                std::path::Path::new(&dir).join("ui-vs-bound.dxil"),
+                &vs.dxil,
+            );
+            eprintln!(
+                "UI-VS-DUMP bound stage={:?} dxil={} container={container} user_data={:?}",
+                vs.stage,
+                vs.dxil.len(),
+                vs.user_data
+            );
+        }
+        let _ = std::fs::write(
+            std::path::Path::new(&dir).join("ui-ps-bound.dxil"),
+            &pipeline.host.dxil,
+        );
+        eprintln!(
+            "UI-VS-DUMP bound-ps dxil={} container={container}",
+            pipeline.host.dxil.len()
+        );
+    }
     dump_ia_reality(vertices, first);
 }
 

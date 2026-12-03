@@ -344,6 +344,8 @@ pub struct TranslatedPipeline {
     pub depth_clip: bool,
     /// `(semantic, index, input slot, byte offset)` for each input element.
     pub input_layout: Vec<(String, u32, u32, u32)>,
+    /// The title's first-stage container hash (VS or MS) the pack was hit for.
+    pub first_container: [u8; 32],
 }
 
 impl TranslatedPipeline {
@@ -405,6 +407,7 @@ pub fn register_pso(
     front_ccw: bool,
     depth_clip: bool,
     input_layout: Vec<(String, u32, u32, u32)>,
+    first_container: [u8; 32],
 ) {
     pipelines()
         .lock()
@@ -427,6 +430,7 @@ pub fn register_pso(
                 front_ccw,
                 depth_clip,
                 input_layout,
+                first_container,
             }),
         );
 }
@@ -599,6 +603,7 @@ mod tests {
             front_ccw: false,
             depth_clip: false,
             input_layout: Vec::new(),
+            first_container: [0; 32],
         }))
     }
 
@@ -664,6 +669,7 @@ mod tests {
             front_ccw: false,
             depth_clip: false,
             input_layout: Vec::new(),
+            first_container: [0; 32],
         }));
         state.set_heap_start(0x1000);
         state.record_table(0, 0x1060).unwrap();
@@ -719,6 +725,7 @@ mod tests {
             front_ccw: false,
             depth_clip: false,
             input_layout: Vec::new(),
+            first_container: [0; 32],
         }));
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();
