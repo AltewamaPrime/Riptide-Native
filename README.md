@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 148** · **Closed issues: 264**
+**Merged PRs: 149** · **Closed issues: 265**
 
 **Merged PRs**
+- [#429 feat(verify): offline root-bind coverage audit for compute containers](https://github.com/Nixitov/Riptide-Native/pull/429)
 - [#425 test(render): real ExecuteIndirect indexed draw with GPU-count readback](https://github.com/Nixitov/Riptide-Native/pull/425)
 - [#428 feat(cmd): add native command IR replay seed](https://github.com/Nixitov/Riptide-Native/pull/428)
 - [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
 - [#410 fix(tools): make triage surface MISSING-CALL and bare-hex BREAKPOINT (#401/#402)](https://github.com/Nixitov/Riptide-Native/pull/410)
 - [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
-- [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
-- _... and 138 more._
+- _... and 139 more._
 
 **Closed issues**
+- [#423 Feat: offline root-bind coverage audit for compute containers (N3)](https://github.com/Nixitov/Riptide-Native/issues/423)
 - [#422 Test: real ExecuteIndirect dispatch with readback on a real device (N4)](https://github.com/Nixitov/Riptide-Native/issues/422)
 - [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
 - [#427 \[claim\] offline root-bind coverage audit (#423)](https://github.com/Nixitov/Riptide-Native/issues/427)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
 - [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
 - [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
-- [#413 \[claim\] capture-reference finite thresholds (#404)](https://github.com/Nixitov/Riptide-Native/issues/413)
-- _... and 254 more._
+- _... and 255 more._
 <!-- dashboard:end -->
 
 ## The pipeline
