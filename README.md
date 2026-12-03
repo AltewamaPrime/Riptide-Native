@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 156** · **Closed issues: 273**
+**Merged PRs: 156** · **Closed issues: 277**
 
 **Merged PRs**
 - [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
@@ -58,10 +58,10 @@ starts from zero at N0.
 - [#437 fix(tools): verify PSNR report ids against the capture pair in capture-reference](https://github.com/Nixitov/Riptide-Native/issues/437)
 - [#435 \[claim\] offline harness scatter transcript emitter (#434)](https://github.com/Nixitov/Riptide-Native/issues/435)
 - [#434 Feat: emit the applied scatter transcript from the offline harness (N2)](https://github.com/Nixitov/Riptide-Native/issues/434)
-- [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#423 Feat: offline root-bind coverage audit for compute containers (N3)](https://github.com/Nixitov/Riptide-Native/issues/423)
 - [#422 Test: real ExecuteIndirect dispatch with readback on a real device (N4)](https://github.com/Nixitov/Riptide-Native/issues/422)
-- _... and 263 more._
+- [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
+- _... and 267 more._
 <!-- dashboard:end -->
 
 ## The pipeline
