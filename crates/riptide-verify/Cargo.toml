@@ -14,9 +14,14 @@ riptide-dxil = { path = "../riptide-dxil" }
 [dev-dependencies]
 riptide-dxil-writer = { path = "../riptide-dxil-writer" }
 riptide-pack = { path = "../riptide-pack" }
+riptide-render = { path = "../riptide-render" }
 
 [[example]]
 name = "verify_pack"
+test = true
+
+[[example]]
+name = "audit_rootbind"
 test = true
 
 [lints]
