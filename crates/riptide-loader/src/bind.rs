@@ -641,6 +641,36 @@ pub const CLAIMS: &[SignatureClaim] = &[
         convention: Convention::System,
         checked_by: "u32 XApuGetResultCount(Connection*, u32* total); victory-hle/src/modules/apu.rs:391-402; hand-checked 2026-12-03",
     },
+    SignatureClaim {
+        function: "XDspConnectWithMaximumStreamLimit",
+        arity: 6,
+        convention: Convention::System,
+        checked_by: "HRESULT XDspConnectWithMaximumStreamLimit(void* base, u32 base_length, u32 ir_seconds, u32 max_streams, u32 max_channels, Dsp** out); victory-hle/src/modules/dsp.rs:100-133; title +0x5b52633; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XDspDisconnect",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT XDspDisconnect(Dsp*); victory-hle/src/modules/dsp.rs:135-143; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XDspActivate",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "HRESULT XDspActivate(Dsp*, const StreamDesc*, const Status**, Stream**); victory-hle/src/modules/dsp.rs:157-218; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XDspDeactivate",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT XDspDeactivate(Stream*); victory-hle/src/modules/dsp.rs:220-230; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XDspSubmitCommand",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT XDspSubmitCommand(Stream*, const Command*, u32* ticket); victory-hle/src/modules/dsp.rs:234-268; hand-checked 2026-12-03",
+    },
 ];
 
 /// The claim for `name`, case-insensitively. `None` means the import must not

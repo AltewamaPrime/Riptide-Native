@@ -8,6 +8,7 @@
 pub mod acphal;
 pub(crate) mod bind_cache;
 pub mod d3d12_xs;
+pub mod dsp;
 pub mod dstorage;
 pub mod files;
 pub mod gameinput;
@@ -48,6 +49,7 @@ fn modules() -> &'static [HleModule] {
             xmem::module(),
             acphal::module(),
             xapu::module(),
+            dsp::module(),
             d3d12_xs::module(),
             kernel::module(),
             xg::module(),

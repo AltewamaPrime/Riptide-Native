@@ -266,9 +266,13 @@ logs now. Run 95 (default): `pso=53 removed=0 refused=0 break5707=0 deviation=1`
 now real: `acphal` implements the heap (`ApuCreateHeap`/`ApuAlloc`/`ApuFree`/maps), the SHAPE context
 arrays, and `AcpHalCreate` with a real Acp object (`connect`/`submit`/messages); `xapu` implements
 `XApuConnect`/`Disconnect` and the control command/result queue, with `PROCESS` a named `E_NOTIMPL`
-(no Opus/XMA decode). Run 100 has no APU/AcP/XApu `MISSING-CALL`; the shared `+0x43ad94e` assert is
-now reached from `chad.dll!XDspConnectWithMaximumStreamLimit`, the separate DSP slice (reference
-`dsp.rs`), a named failure. Run 100: `pso=53 removed=0 refused=0 deviation=1`. `#344
+(no Opus/XMA decode). The DSP slice is now real too: `dsp` implements
+`XDspConnectWithMaximumStreamLimit` with the reference validation, real `Dsp`/`Stream`/`Status`
+objects, `XDspActivate`/`Deactivate`/`Disconnect`, and `XDspSubmitCommand` with the real
+status/ticket (output silence; convolution not computed, named). Run 101: `break43ad94e=0`,
+`apu_missing=0`, `dsp_missing=0`, `pso=53 removed=0 refused=0 deviation=1`. The breakpoint clears
+because the DSP calls are real, not a stub. New first failure is 191 compute PSOs `hr=0x80070057`
+(`E_INVALIDARG`) after Bink, then the `+0xf2cc4b` breakpoint: a shader/PSO slice, not audio. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

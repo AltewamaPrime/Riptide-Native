@@ -2520,3 +2520,23 @@ passes back are real; playback is deliberately not faked.
 
 Colour twin still unimplemented; placed contents unfilled until first use; #344
 pitch_texels queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: chad.dll DSP control path real; +0x43ad94e clears
+
+Ported the reference DSP control path: hle/dsp.rs has a real Dsp/Stream/Status/
+Command set, XDspConnectWithMaximumStreamLimit with the reference validation,
+XDspActivate/Deactivate/Disconnect, and XDspSubmitCommand with the real
+submitted/completed/result and ticket. The convolution is not computed; the
+output block is silence and the log names it. Two tests (round-trip, bad args);
+202 loader tests, clippy clean.
+
+Run 101: D12-DSP connect base=0x1571746efc0 length=393216 ir_seconds=30
+max_streams=128 max_channels=1; break43ad94e=0, apu_missing=0, dsp_missing=0,
+pso=53 removed=0 refused=0 deviation=1. The breakpoint clears because the DSP
+calls are real, not a stub.
+
+The title then reaches Bink and fails 191 new compute PSOs with hr=0x80070057
+(E_INVALIDARG), then hits the +0xf2cc4b breakpoint. That is a shader/PSO slice,
+not the DSP; named here and not widened. Colour twin, placed contents and #344
+stay open. No dump retained, no upload.
