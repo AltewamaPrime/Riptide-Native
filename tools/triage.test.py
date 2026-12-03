@@ -71,7 +71,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertIn("last calls: not present", text)
         self.assertIn("exception: not present", text)
 
-    def test_ignored_hresults_deduplicate(self):
+    def test_nonzero_hresults_deduplicate(self):
         report = _mod.analyse(
             """\
 BEHAVIOR call #1 Device.A hr=0x80004001
@@ -80,7 +80,7 @@ BEHAVIOR call #3 Device.B hr=0x80070057
 """.splitlines()
         )
         self.assertEqual(
-            report["ignored_hresults"],
+            report["nonzero_hresults"],
             [
                 {"method": "Device.A", "hr": "0x80004001", "count": 2},
                 {"method": "Device.B", "hr": "0x80070057", "count": 1},
@@ -92,6 +92,8 @@ BEHAVIOR call #3 Device.B hr=0x80070057
         encoded = json.loads(json.dumps(report))
         self.assertEqual(encoded["verdict"], "assert-after-removal")
         self.assertEqual(encoded["last_calls"][-1]["call"], 7)
+        self.assertIn("nonzero_hresults", encoded)
+        self.assertNotIn("ignored_hresults", encoded)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 command: python3 tools/triage.test.py && python3 tools/triage.py docs/evidence/2026-12-02/2026-12-02-triage-redacted.log
 date: 2026-12-03
 host: WSL Kali Linux; Python 3 stdlib; redacted synthetic loader log, no game data
-result: six synthetic tests pass; the redacted log produces a one-page report with first removal, calls before it, ignored HRESULT counts, exception and verdict assert-after-removal.
+result: six synthetic tests pass; the redacted log produces a one-page report with first removal, calls before it, non-zero HRESULT counts, exception and verdict assert-after-removal.
 
 # Loader-log triage (#321)
 
@@ -25,7 +25,7 @@ last calls:
   #2 Device.CreateConstantBufferView 0x00000000
   #3 Device.CreateRootSignature 0x887a0005
   #4 Device.CreateRootSignature 0x887a0005
-ignored HRESULTs:
+non-zero HRESULTs:
   Device.CreateRootSignature 0x887a0005 x2
 exception: rip=0x7ffe00001234 game.exe+0x1234
 verdict: assert-after-removal
@@ -39,7 +39,7 @@ Ran 6 tests ... OK
 ```
 
 Cases: clean 53-PSO/stream log, E_NOTIMPL wall, device-removed-then-assert, a log
-with every optional section absent, ignored-HRESULT deduplication, and JSON
+with every optional section absent, non-zero HRESULT deduplication, and JSON
 serialisation.
 
 ## Verdict rules
