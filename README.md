@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 162** · **Closed issues: 284**
+**Merged PRs: 163** · **Closed issues: 286**
 
 **Merged PRs**
+- [#481 fix(render): preserve native pack input argument](https://github.com/Nixitov/Riptide-Native/pull/481)
 - [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
 - [#478 feat(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/pull/478)
 - [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
 - [#445 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/pull/445)
 - [#444 ci: run Python self-test suites](https://github.com/Nixitov/Riptide-Native/pull/444)
-- [#440 feat(tools): classify resource-watch evidence states](https://github.com/Nixitov/Riptide-Native/pull/440)
-- _... and 152 more._
+- _... and 153 more._
 
 **Closed issues**
+- [#472 fix(render): single-entry native_pack loses first path to merge probe](https://github.com/Nixitov/Riptide-Native/issues/472)
+- [#471 \[claim\] CI-only run-wall.test.py hookup (Nixitov/Riptide-Native#451)](https://github.com/Nixitov/Riptide-Native/issues/471)
 - [#469 \[claim\] repeat mode for run-wall (Nixitov/Riptide-Native#449)](https://github.com/Nixitov/Riptide-Native/issues/469)
 - [#449 test(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/issues/449)
 - [#470 \[claim\] bound RTHS vector counts in shader emit/pack (Nixitov/Riptide-Native#460)](https://github.com/Nixitov/Riptide-Native/issues/470)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#447 fix(render): frame_compare_cli test invokes the bare python alias on Windows](https://github.com/Nixitov/Riptide-Native/issues/447)
 - [#441 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/issues/441)
-- [#442 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/issues/442)
-- [#443 ci: run capture-reference and xmem-replay-parity self-tests](https://github.com/Nixitov/Riptide-Native/issues/443)
-- _... and 274 more._
+- _... and 276 more._
 <!-- dashboard:end -->
 
 ## The pipeline
