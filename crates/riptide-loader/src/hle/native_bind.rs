@@ -314,9 +314,11 @@ pub fn create_root_signature_many(
 #[derive(Debug)]
 pub struct TranslatedPipeline {
     /// The pipeline's primary shader: the PS for a graphics PSO, the CS for a
-    /// compute PSO. `vs` is the graphics vertex shader.
+    /// compute PSO. `vs` or `ms` is the graphics first stage.
     pub host: HostShader,
     pub vs: Option<HostShader>,
+    /// The mesh shader when the pipeline has no vertex stage.
+    pub ms: Option<HostShader>,
     /// The translated root signature, as a host pointer (kept as an address so
     /// the registry is `Send`).
     pub root: usize,
@@ -328,9 +330,12 @@ pub struct TranslatedPipeline {
 
 impl TranslatedPipeline {
     fn stages(&self) -> impl Iterator<Item = &HostShader> {
-        // The combined root signature is built from `[&vs, &ps]`, so the VS's
-        // descriptors come first.
-        self.vs.iter().chain(std::iter::once(&self.host))
+        // The combined root signature is built from `[&first, &ps]`, where the
+        // first stage is the mesh or the vertex shader.
+        self.ms
+            .iter()
+            .chain(self.vs.iter())
+            .chain(std::iter::once(&self.host))
     }
 
     /// The translated root signature has one b0 parameter (when any stage
@@ -368,6 +373,7 @@ pub fn register_pso(
     pso: *mut c_void,
     host: HostShader,
     vs: Option<HostShader>,
+    ms: Option<HostShader>,
     root: *mut c_void,
     dsv_format: u32,
 ) {
@@ -379,6 +385,7 @@ pub fn register_pso(
             Arc::new(TranslatedPipeline {
                 host,
                 vs,
+                ms,
                 root: root as usize,
                 dsv_format,
             }),
@@ -535,6 +542,7 @@ mod tests {
         BindingState::new(Arc::new(TranslatedPipeline {
             host: host(),
             vs: None,
+            ms: None,
             root: 0,
             dsv_format: 0,
         }))
@@ -589,6 +597,7 @@ mod tests {
         let mut state = BindingState::new(Arc::new(TranslatedPipeline {
             host,
             vs: None,
+            ms: None,
             root: 0,
             dsv_format: 0,
         }));
@@ -633,6 +642,7 @@ mod tests {
         let mut state = BindingState::new(Arc::new(TranslatedPipeline {
             host,
             vs: None,
+            ms: None,
             root: 0,
             dsv_format: 0,
         }));

@@ -39,12 +39,12 @@ COMPUTE_RE = re.compile(
     r"node_mask=(?P<node_mask>\d+) flags=(?P<flags>0x[0-9a-fA-F]+|\d+)"
 )
 GRAPHICS_PREPARE_RE = re.compile(
-    r"D3D12-PSO graphics (?P<stage>VS|PS) native console shader: "
+    r"D3D12-PSO graphics (?P<stage>VS|PS|MS) native console shader: "
     r"native container (?P<key>[0-9a-f]{64}) is not in the translation pack: "
-    r"pipeline (?P=key) \((?P<shader>Vs|Ps)\) is not in the pack"
+    r"pipeline (?P=key) \((?P<shader>Vs|Ps|Ms)\) is not in the pack"
 )
 GRAPHICS_DUMP_RE = re.compile(
-    r"SHADER-GRAPHICS stage=(?P<stage>Vs|Ps) bytes=(?P<bytes>\d+) "
+    r"SHADER-GRAPHICS stage=(?P<stage>Vs|Ps|Ms) bytes=(?P<bytes>\d+) "
     r"blake3=(?P<blake3>[0-9a-f]+) key=(?P<key>[0-9a-f]{64})"
 )
 

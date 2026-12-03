@@ -2082,6 +2082,67 @@ type HostCreateGraphicsPipelineState = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> i32;
 
+/// One pipeline-state stream subobject: its type (4 bytes) and the data
+/// aligned as the runtime expects. `D3D12_PIPELINE_STATE_STREAM_DESC` is the
+/// only host form that can carry a mesh shader (`D3D12_GRAPHICS_PIPELINE_STATE_DESC`
+/// has no MS stage).
+#[repr(C, align(8))]
+struct PipelineSubobject<T> {
+    kind: u32,
+    data: T,
+}
+
+#[repr(C)]
+struct HostRtFormatArray {
+    formats: [u32; 8],
+    num_render_targets: u32,
+}
+
+#[repr(C)]
+struct HostPipelineStateStreamDesc {
+    size_in_bytes: usize,
+    subobject_stream: *const c_void,
+}
+
+type HostCreatePipelineState = unsafe extern "system" fn(
+    *mut c_void,
+    *const HostPipelineStateStreamDesc,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+
+const SUBOBJECT_ROOT_SIGNATURE: u32 = 0;
+const SUBOBJECT_PS: u32 = 2;
+const SUBOBJECT_BLEND: u32 = 8;
+const SUBOBJECT_SAMPLE_MASK: u32 = 9;
+const SUBOBJECT_RASTERIZER: u32 = 10;
+const SUBOBJECT_DEPTH_STENCIL: u32 = 11;
+const SUBOBJECT_PRIMITIVE_TOPOLOGY: u32 = 14;
+const SUBOBJECT_RENDER_TARGET_FORMATS: u32 = 15;
+const SUBOBJECT_DEPTH_STENCIL_FORMAT: u32 = 16;
+const SUBOBJECT_SAMPLE_DESC: u32 = 17;
+const SUBOBJECT_MS: u32 = 25;
+const PIPELINE_TOPOLOGY_TRIANGLE: u32 = 3;
+
+/// The host's `ID3D12Device2::CreatePipelineState` slot (ID3D12Device ends at
+/// 43, Device1 adds 44-46, Device2 adds 47).
+const DEVICE_CREATE_PIPELINE_STATE: usize = 47;
+
+#[repr(C)]
+struct MeshPipelineStream {
+    root: PipelineSubobject<*mut c_void>,
+    ms: PipelineSubobject<ComputeShaderBytecode>,
+    ps: PipelineSubobject<ComputeShaderBytecode>,
+    blend: PipelineSubobject<HostBlendDesc>,
+    mask: PipelineSubobject<u32>,
+    raster: PipelineSubobject<HostRasterizerDesc>,
+    depth: PipelineSubobject<HostDepthStencilDesc>,
+    targets: PipelineSubobject<HostRtFormatArray>,
+    dsv: PipelineSubobject<u32>,
+    samples: PipelineSubobject<HostSampleDesc>,
+    topology: PipelineSubobject<u32>,
+}
+
 fn host_blend(desc: &riptide_render::pso::BlendDesc) -> HostBlendDesc {
     let mut targets = [HostRenderTargetBlendDesc {
         blend_enable: 0,
@@ -2200,6 +2261,79 @@ impl PipelineDevice for HostPipelineDevice {
             code: bytes.map_or(std::ptr::null(), |bytes| bytes.as_ptr().cast()),
             size: bytes.map_or(0, <[u8]>::len),
         };
+        if let Some(ms) = desc.ms {
+            // A mesh pipeline has no VS slot; the host can only take it as a
+            // pipeline-state stream (D3D12_GRAPHICS_PIPELINE_STATE_DESC has no
+            // mesh stage). The stream names a triangle topology, which the
+            // translation's mesh prologue requires.
+            let stream = MeshPipelineStream {
+                root: PipelineSubobject {
+                    kind: SUBOBJECT_ROOT_SIGNATURE,
+                    data: *desc.root_signature,
+                },
+                ms: PipelineSubobject {
+                    kind: SUBOBJECT_MS,
+                    data: bytecode(Some(ms)),
+                },
+                ps: PipelineSubobject {
+                    kind: SUBOBJECT_PS,
+                    data: bytecode(desc.ps),
+                },
+                blend: PipelineSubobject {
+                    kind: SUBOBJECT_BLEND,
+                    data: host_blend(&desc.blend_state),
+                },
+                mask: PipelineSubobject {
+                    kind: SUBOBJECT_SAMPLE_MASK,
+                    data: desc.sample_mask,
+                },
+                raster: PipelineSubobject {
+                    kind: SUBOBJECT_RASTERIZER,
+                    data: host_rasterizer(&desc.rasterizer_state),
+                },
+                depth: PipelineSubobject {
+                    kind: SUBOBJECT_DEPTH_STENCIL,
+                    data: host_depth_stencil(&desc.depth_stencil_state),
+                },
+                targets: PipelineSubobject {
+                    kind: SUBOBJECT_RENDER_TARGET_FORMATS,
+                    data: HostRtFormatArray {
+                        formats: desc.rtv_formats.map(|format| format.0),
+                        num_render_targets: desc.num_render_targets,
+                    },
+                },
+                dsv: PipelineSubobject {
+                    kind: SUBOBJECT_DEPTH_STENCIL_FORMAT,
+                    data: desc.dsv_format.0,
+                },
+                samples: PipelineSubobject {
+                    kind: SUBOBJECT_SAMPLE_DESC,
+                    data: HostSampleDesc {
+                        count: desc.sample_desc.count,
+                        quality: desc.sample_desc.quality,
+                    },
+                },
+                topology: PipelineSubobject {
+                    kind: SUBOBJECT_PRIMITIVE_TOPOLOGY,
+                    data: PIPELINE_TOPOLOGY_TRIANGLE,
+                },
+            };
+            let stream_desc = HostPipelineStateStreamDesc {
+                size_in_bytes: std::mem::size_of::<MeshPipelineStream>(),
+                subobject_stream: std::ptr::from_ref(&stream).cast(),
+            };
+            let call = unsafe {
+                host_method::<HostCreatePipelineState>(self.host, DEVICE_CREATE_PIPELINE_STATE)
+            };
+            let mut object = std::ptr::null_mut();
+            // SAFETY: the device is live and the stream outlives the call.
+            let hr = unsafe { call(self.host, &stream_desc, self.iid, &mut object) };
+            return if hr < 0 {
+                Err(PipelineCreateError(hr))
+            } else {
+                Ok(object)
+            };
+        }
         let inputs: Vec<HostInputElementDesc> = desc
             .input_layout
             .iter()
@@ -2490,6 +2624,18 @@ extern "system" fn create_stream(
     let host = unsafe { (*this).host };
     let status = stream_pipeline(host, iid, stream_desc, out);
     if status != S_OK {
+        static FAILED: AtomicU64 = AtomicU64::new(0);
+        if FAILED.fetch_add(1, Ordering::Relaxed) < 4 {
+            eprintln!(
+                "D3D12-PSO graphics stream failed hr={status:#x} size={} stream={:p} readable={} from={}",
+                stream_desc.size,
+                stream_desc.stream,
+                !stream_desc.stream.is_null()
+                    && stream_desc.size > 0
+                    && desc_readable(stream_desc.stream as usize, stream_desc.size),
+                describe_caller()
+            );
+        }
         note_missing_hr("Device.CreateStream", status);
     }
     status
@@ -2599,6 +2745,8 @@ fn stream_pipeline(
     }
     let mut vs_container: Option<&[u8]> = None;
     let mut ps_container: Option<&[u8]> = None;
+    let mut ms_container: Option<&[u8]> = None;
+    let mut as_container: Option<&[u8]> = None;
     let defaults = riptide_render::pso::GraphicsState::default();
     let mut blend = defaults.blend_state;
     let mut rasterizer = defaults.rasterizer_state;
@@ -2613,6 +2761,7 @@ fn stream_pipeline(
         quality: 0,
     };
     let mut inputs: Vec<riptide_render::pso::InputElementDesc> = Vec::new();
+    let mut kinds: Vec<(u32, usize)> = Vec::new();
     let mut at = 0usize;
     while at + 8 <= desc.size {
         // SAFETY: inside the readable stream.
@@ -2623,9 +2772,10 @@ fn stream_pipeline(
         if at + size > desc.size {
             break;
         }
+        kinds.push((kind, size));
         let data = unsafe { desc.stream.add(at + 4) };
         match kind {
-            1 | 2 => {
+            1 | 2 | 23 | 24 => {
                 // SAFETY: a shader subobject has its Bytecode at +8.
                 let code = unsafe { &*(desc.stream.add(at + 8) as *const Bytecode) };
                 if !code.code.is_null()
@@ -2638,6 +2788,10 @@ fn stream_pipeline(
                         vs_container = Some(bytes);
                     } else if stage == Some("pixel") {
                         ps_container = Some(bytes);
+                    } else if stage == Some("mesh") {
+                        ms_container = Some(bytes);
+                    } else if stage == Some("amplification") {
+                        as_container = Some(bytes);
                     }
                 }
             }
@@ -2762,31 +2916,67 @@ fn stream_pipeline(
         }
         at += size;
     }
-    let (Some(vs), Some(ps)) = (vs_container, ps_container) else {
-        eprintln!("D3D12-PSO graphics stream has no VS/PS");
-        return E_INVALIDARG;
+    // The PSO's formats must match the host resources and views: map the
+    // console number, then the target/depth stand-in the resource uses.
+    let rtv_formats = rtv_formats.map(|format| {
+        let format = pc_format(format.0);
+        riptide_render::pso::Format(target_stand_in(format).unwrap_or(format))
+    });
+    let dsv_format = {
+        let format = pc_format(dsv_format.0);
+        riptide_render::pso::Format(depth_stand_in(format).unwrap_or(format))
     };
-    note_graphics_shader("Vs", vs);
-    note_graphics_shader("Ps", ps);
-    let vs = match crate::hle::shader::prepare_with_state(vs, 0, 0) {
+    if as_container.is_some() {
+        eprintln!("D3D12-PSO graphics stream has an amplification shader; not translated yet");
+        return E_NOTIMPL;
+    }
+    let (first_container, first_label, is_mesh) = match (ms_container, vs_container) {
+        (Some(ms), None) => (ms, "Ms", true),
+        (None, Some(vs)) => (vs, "Vs", false),
+        (Some(_), Some(_)) => {
+            eprintln!("D3D12-PSO graphics stream has both a mesh and a vertex shader");
+            return E_INVALIDARG;
+        }
+        (None, None) => {
+            static LOGGED: AtomicU64 = AtomicU64::new(0);
+            if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+                eprintln!(
+                    "D3D12-PSO graphics stream has no VS/MS size={} kinds={kinds:?} from={}",
+                    desc.size,
+                    describe_caller()
+                );
+            }
+            return E_INVALIDARG;
+        }
+    };
+    note_graphics_shader(first_label, first_container);
+    if let Some(ps) = ps_container {
+        note_graphics_shader("Ps", ps);
+    }
+    let first = match crate::hle::shader::prepare_with_state(first_container, 0, 0) {
         Ok(crate::hle::shader::Prepared::Translated(host)) => host,
         Ok(_) => return E_NOTIMPL,
         Err(error) => {
-            eprintln!("D3D12-PSO graphics VS {error}");
+            eprintln!("D3D12-PSO graphics {first_label} {error}");
             return E_NOTIMPL;
         }
     };
-    let ps = match crate::hle::shader::prepare_with_state(ps, 0, 0) {
-        Ok(crate::hle::shader::Prepared::Translated(host)) => host,
-        Ok(_) => return E_NOTIMPL,
-        Err(error) => {
-            eprintln!("D3D12-PSO graphics PS {error}");
-            return E_NOTIMPL;
-        }
+    // A depth-only pass (shadow/depth prepass) has no pixel shader.
+    let ps = match ps_container {
+        Some(bytes) => match crate::hle::shader::prepare_with_state(bytes, 0, 0) {
+            Ok(crate::hle::shader::Prepared::Translated(host)) => Some(host),
+            Ok(_) => return E_NOTIMPL,
+            Err(error) => {
+                eprintln!("D3D12-PSO graphics PS {error}");
+                return E_NOTIMPL;
+            }
+        },
+        None => None,
     };
     static SHADER_LOGGED: AtomicU64 = AtomicU64::new(0);
     if SHADER_LOGGED.fetch_add(1, Ordering::Relaxed) < 2 {
-        for (name, shader) in [("VS", &vs), ("PS", &ps)] {
+        let shaders = std::iter::once((first_label, &first)).chain(ps.iter().map(|ps| ("PS", ps)));
+        for (name, shader) in shaders {
             eprintln!(
                 "D3D12-PSO graphics shader {name} user_data={:?} dwords={} cbvs={:?} srvs={:?} uavs={:?} indexed={:?}",
                 shader.user_data,
@@ -2798,15 +2988,19 @@ fn stream_pipeline(
             );
         }
     }
-    let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &[&vs, &ps]) else {
+    let hosts: Vec<&riptide_shader::emit::HostShader> = match ps.as_ref() {
+        Some(ps) => vec![&first, ps],
+        None => vec![&first],
+    };
+    let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
         return E_FAIL;
     };
     let root_pointer = root;
     let pipeline = riptide_render::pso::GraphicsPipelineDesc {
         root_signature: &root_pointer,
-        vs: Some(&vs.dxil),
-        ps: Some(&ps.dxil),
-        ms: None,
+        vs: if is_mesh { None } else { Some(&first.dxil) },
+        ps: ps.as_ref().map(|ps| ps.dxil.as_slice()),
+        ms: if is_mesh { Some(&first.dxil) } else { None },
         input_layout: &inputs,
         blend_state: blend,
         sample_mask,
@@ -2823,11 +3017,29 @@ fn stream_pipeline(
     let mut device = HostPipelineDevice { host, iid };
     match device.create_graphics_pipeline(&pipeline) {
         Ok(object) => {
-            let vs_len = vs.dxil.len();
-            let ps_len = ps.dxil.len();
+            let first_len = first.dxil.len();
+            let ps_len = ps.as_ref().map_or(0, |ps| ps.dxil.len());
             // SAFETY: the caller's out pointer is non-null and writable.
             unsafe { *out = object };
-            crate::hle::native_bind::register_pso(object, ps, Some(vs), root, dsv_format.0);
+            let (primary, vs_shader, ms_shader) = match ps {
+                Some(ps) => {
+                    let (vs, ms) = if is_mesh {
+                        (None, Some(first))
+                    } else {
+                        (Some(first), None)
+                    };
+                    (ps, vs, ms)
+                }
+                None => (first, None, None),
+            };
+            crate::hle::native_bind::register_pso(
+                object,
+                primary,
+                vs_shader,
+                ms_shader,
+                root,
+                dsv_format.0,
+            );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
                 let mut slot = cache.lock().unwrap_or_else(|error| error.into_inner());
@@ -2835,18 +3047,24 @@ fn stream_pipeline(
                     host: host as usize,
                     object: object as usize,
                     root: root as usize,
-                    vs: vs_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+                    vs: vs_container
+                        .or(ms_container)
+                        .map(|bytes| bytes.to_vec())
+                        .unwrap_or_default(),
                     ps: ps_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
                 });
             }
             eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} vs={vs_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?}",
+                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?}",
                 rtv_formats[0].0, dsv_format.0, topology
             );
             S_OK
         }
         Err(error) => {
-            eprintln!("D3D12-PSO graphics failed hr={:#x}", error.0 as u32);
+            eprintln!(
+                "D3D12-PSO graphics failed hr={:#x} stage={first_label} mesh={is_mesh} rtv={} dsv={} targets={num_render_targets} topology={:?} kinds={kinds:?}",
+                error.0 as u32, rtv_formats[0].0, dsv_format.0, topology
+            );
             error.0
         }
     }
@@ -2855,10 +3073,10 @@ fn stream_pipeline(
 fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
     let hash = blake3::hash(bytes);
     let short = &hash.to_hex()[..16];
-    let hw = if stage == "Vs" {
-        riptide_shader::native::HwStage::Vs
-    } else {
-        riptide_shader::native::HwStage::Ps
+    let hw = match stage {
+        "Vs" => riptide_shader::native::HwStage::Vs,
+        "Ms" => riptide_shader::native::HwStage::Ms,
+        _ => riptide_shader::native::HwStage::Ps,
     };
     let key = riptide_render::roots::native_pack_key(hw, bytes, 0, 0);
     let key_hex = key
@@ -2890,6 +3108,9 @@ fn pso_topology(value: u32) -> riptide_render::pso::PrimitiveTopologyType {
         2 => riptide_render::pso::PrimitiveTopologyType::Line,
         3 => riptide_render::pso::PrimitiveTopologyType::Triangle,
         4 => riptide_render::pso::PrimitiveTopologyType::Patch,
+        // Console-only shapes (rectangles 19, quads 32, and the same family
+        // the list topology maps) draw as triangles on the host.
+        6 | 17..=20 | 32 => riptide_render::pso::PrimitiveTopologyType::Triangle,
         _ => riptide_render::pso::PrimitiveTopologyType::Undefined,
     }
 }
@@ -3236,6 +3457,7 @@ extern "system" fn create_compute_pipeline_state_x(
                 crate::hle::native_bind::register_pso(
                     object,
                     host_shader,
+                    None,
                     None,
                     translated_root,
                     0,
@@ -11268,6 +11490,18 @@ fn depth_stand_in(format: u32) -> Option<u32> {
     (format == 53).then_some(40)
 }
 
+/// Console formats with a direct PC counterpart by a different number: the
+/// 16-bit depth-with-stencil family (118-120) has no DXGI format, so the
+/// 24-bit depth formats stand in (the reference's `resource.rs:243-251`).
+fn pc_format(format: u32) -> u32 {
+    match format {
+        118 => 45,
+        119 => 46,
+        120 => 47,
+        other => other,
+    }
+}
+
 /// Whether `desc` names a texture the title renders to or writes as unordered
 /// access. A buffer has no target format.
 fn is_target(desc: &ResourceDesc) -> bool {
@@ -11285,6 +11519,7 @@ fn is_depth_resource(desc: &ResourceDesc, host_format: u32) -> bool {
 /// when the view names the console target format and the resource really is in
 /// that stand-in; a sampled format-67 texture keeps 67.
 fn host_view_format(view_format: u32, resource_host_format: u32, depth_view: bool) -> u32 {
+    let view_format = pc_format(view_format);
     if let Some(resource_stand_in) = depth_stand_in(view_format)
         && resource_stand_in == resource_host_format
     {
@@ -11489,12 +11724,7 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     if host.sample_count == 1 {
         host.sample_quality = 0;
     }
-    host.format = match desc.format {
-        118 => 45,
-        119 => 46,
-        120 => 47,
-        other => other,
-    };
+    host.format = pc_format(desc.format);
     if is_target(desc) {
         host.format = target_stand_in(host.format).unwrap_or(host.format);
     }
