@@ -21,6 +21,12 @@ N3 = "partial"
 N4 = "not-started"
 N5 = "not-started"
 N6 = "not-started"
+
+[progress.detail]
+N0 = "boot · real device and queues"
+N1 = "page model · budget conformance"
+N2 = "page-pool registration · overlap contract"
+N3 = "53 PSOs · 3 containers rebuilt · storage read"
 ```
 <!-- progress:end -->
 

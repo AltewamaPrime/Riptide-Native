@@ -34,8 +34,18 @@ after
 """
 
 
+DETAIL_SAMPLE = SAMPLE.replace(
+    "[progress.milestones]",
+    '[progress.detail]\nN0 = "boot · device and queues"\nN3 = "53 PSOs · 3 containers rebuilt · storage read"\n\n[progress.milestones]',
+)
+
+
 def sample():
     return _mod.parse_status(SAMPLE)
+
+
+def detail_sample():
+    return _mod.parse_status(DETAIL_SAMPLE)
 
 
 class ParseTest(unittest.TestCase):
@@ -43,6 +53,27 @@ class ParseTest(unittest.TestCase):
         progress = sample()
         self.assertEqual(progress["psos"], 53)
         self.assertEqual(progress["milestones"]["N3"], "partial")
+        self.assertEqual(progress["detail"], {})
+
+    def test_valid_detail_table(self):
+        progress = detail_sample()
+        self.assertEqual(progress["detail"]["N0"], "boot · device and queues")
+        self.assertEqual(progress["detail"]["N3"], "53 PSOs · 3 containers rebuilt · storage read")
+
+    def test_unknown_detail_is_named(self):
+        text = DETAIL_SAMPLE.replace("[progress.detail]", "[progress.detail]\nN7 = \"x\"", 1)
+        with self.assertRaises(ValueError) as caught:
+            _mod.parse_status(text)
+        self.assertIn("N7", str(caught.exception))
+
+    def test_overlong_detail_is_named(self):
+        text = DETAIL_SAMPLE.replace(
+            'N3 = "53 PSOs · 3 containers rebuilt · storage read"',
+            'N3 = "' + ("x" * 65) + '"',
+        )
+        with self.assertRaises(ValueError) as caught:
+            _mod.parse_status(text)
+        self.assertIn("N3 detail exceeds 64", str(caught.exception))
 
     def test_missing_counter_is_named(self):
         text = SAMPLE.replace("psos = 53\n", "")
@@ -77,6 +108,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn("3 partial, 3 not started", readme)
         self.assertIn("Snapshot: 2026-12-03", readme)
         self.assertIn("PSOs: 53", readme)
+
+    def test_details_render_under_the_matching_milestone(self):
+        svg = _mod.render_svg(detail_sample(), TODAY)
+        readme = _mod.render_readme(detail_sample(), TODAY)
+        self.assertIn('class="detail">boot · device and queues</text>', svg)
+        self.assertIn('class="detail">53 PSOs · 3 containers rebuilt · storage read</text>', svg)
+        self.assertIn("N0: boot · device and queues; N3: 53 PSOs", readme)
+        self.assertEqual(_mod.counts(detail_sample()), (1, 3, 3))
+
+    def test_absent_details_are_byte_identical_to_the_old_contract(self):
+        svg = _mod.render_svg(sample(), TODAY)
+        readme = _mod.render_readme(sample(), TODAY)
+        self.assertNotIn('class="detail"', svg)
+        self.assertNotIn("Details:", readme)
 
     def test_svg_is_accessible_and_phone_sized(self):
         svg = _mod.render_svg(sample(), TODAY)
