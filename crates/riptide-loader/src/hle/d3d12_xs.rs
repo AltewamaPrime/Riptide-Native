@@ -3929,6 +3929,28 @@ fn resource_by_host(host: usize) -> Option<(u64, u64, ResourceDesc)> {
     })
 }
 
+/// Print the registry identity of one host resource: title VA, GPU VA,
+/// description and whether it is registered at all.
+fn log_resource_identity(label: &str, host: *mut c_void) {
+    if host.is_null() {
+        eprintln!("RESOURCE-IDENTITY {label} host=null");
+        return;
+    }
+    match resource_by_host(host as usize) {
+        Some((title, gpu, desc)) => eprintln!(
+            "RESOURCE-IDENTITY {label} host={host:p} registered=true title={title:#x} gpu={gpu:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x}",
+            desc.dimension,
+            desc.width,
+            desc.height,
+            desc.depth_or_array_size,
+            desc.mip_levels,
+            desc.format,
+            desc.flags
+        ),
+        None => eprintln!("RESOURCE-IDENTITY {label} host={host:p} registered=false"),
+    }
+}
+
 fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
@@ -7485,6 +7507,23 @@ fn present_copy_and_readback(
                     first_ui == plane,
                     last_ui == plane,
                     last_ui == offscreen
+                );
+                log_resource_identity("first_ui", first_ui);
+                log_resource_identity("plane", plane);
+                log_resource_identity("offscreen", offscreen);
+                let title_of = |host: *mut c_void| {
+                    resource_by_host(host as usize)
+                        .map(|(title, _, _)| title)
+                        .filter(|title| *title != 0)
+                };
+                let titles = [
+                    ("first_ui", title_of(first_ui)),
+                    ("plane", title_of(plane)),
+                    ("offscreen", title_of(offscreen)),
+                ];
+                eprintln!(
+                    "RESOURCE-IDENTITY shared_nonzero_title={:?} (title 0 = no console VA)",
+                    titles
                 );
                 match read(resource) {
                     Ok(pixels) => {
