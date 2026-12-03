@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 169** · **Closed issues: 291**
+**Merged PRs: 170** · **Closed issues: 291**
 
 **Merged PRs**
+- [#498 tools: add status-check.py to compare STATUS counters with the wall report (Refs #451)](https://github.com/Nixitov/Riptide-Native/pull/498)
 - [#495 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/pull/495)
 - [#494 feat(tools): audit native graphics pack coverage](https://github.com/Nixitov/Riptide-Native/pull/494)
 - [#493 test(mem): cover physical limit cutoff](https://github.com/Nixitov/Riptide-Native/pull/493)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#481 fix(render): preserve native pack input argument](https://github.com/Nixitov/Riptide-Native/pull/481)
 - [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
 - [#478 feat(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/pull/478)
-- [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
-- _... and 159 more._
+- _... and 160 more._
 
 **Closed issues**
 - [#488 fix(tools): reject a contradictory PSNR pass flag in capture-report](https://github.com/Nixitov/Riptide-Native/issues/488)
