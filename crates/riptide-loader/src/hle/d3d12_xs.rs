@@ -4480,6 +4480,30 @@ fn try_upload_root_srv(this: *mut ListObject) {
         "ROOT-SRV-UPLOAD resource={host:#x} title={title:#x} offset={offset:#x} bytes={len} vertices={vertices} header={header:02x?} nonzero={nonzero} hash={:#x}",
         fnv1a(&bytes)
     );
+    let dword = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|slice| f32::from_le_bytes(slice.try_into().expect("4 bytes")))
+    };
+    let stream = |base_dword: u32, count: usize| {
+        let stride = ((base_dword >> 3) & 60) as usize;
+        let base = ((base_dword >> 7) & 0x01FF_FFFC) as usize;
+        (0..vertices as usize)
+            .map(|vertex| {
+                let at = base + stride * vertex;
+                (0..count)
+                    .filter_map(|component| dword(at + component * 4))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let h0 = u32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
+    let h1 = u32::from_le_bytes(header[12..16].try_into().expect("4 bytes"));
+    eprintln!(
+        "ROOT-SRV-VERT offset={offset:#x} positions={:?} second={:?}",
+        stream(h0, 3),
+        stream(h1, 4)
+    );
 }
 
 /// Print the registry identity of one host resource: title VA, GPU VA,
@@ -8117,8 +8141,35 @@ fn present_copy_and_readback(
                     pixels[start + 3],
                 ]
             });
+            let sample_rgba = |u: f32, v: f32| {
+                let x = ((u * width as f32) as usize).min(width as usize - 1);
+                let y = ((v * height as f32) as usize).min(height as usize - 1);
+                let index = (y * width as usize + x) * 4;
+                [
+                    pixels[index],
+                    pixels[index + 1],
+                    pixels[index + 2],
+                    pixels[index + 3],
+                ]
+            };
+            let covered = sample_rgba(0.25, 0.75);
+            let uncovered = sample_rgba(0.75, 0.25);
+            let mut upper = 0u64;
+            let mut lower = 0u64;
+            for y in 0..height as usize {
+                let row = y * width as usize;
+                for x in 0..width as usize {
+                    if pixels[(row + x) * 4 + 3] != 0 {
+                        if (x as u64) * (height as u64) > (y as u64) * (width as u64) {
+                            upper += 1;
+                        } else {
+                            lower += 1;
+                        }
+                    }
+                }
+            }
             eprintln!(
-                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?}",
+                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?} covered={covered:?} uncovered={uncovered:?} upper_u_gt_v={upper} lower_u_le_v={lower}",
                 pixels.len(),
                 fnv1a(&pixels)
             );
@@ -10874,6 +10925,113 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
     }
 }
 
+/// Dump every distinct depth-enabled (offscreen) pipeline's VS/PS DXIL once,
+/// with its bound target, so the pass that rewrites the offscreen is visible.
+fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if native.binding.pipeline.dsv_format == 0 {
+        return;
+    }
+    let Ok(dir) = std::env::var("RIPTIDE_OFFSCREEN_PSO_DUMP") else {
+        return;
+    };
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    let ps_len = native.binding.pipeline.host.dxil.len();
+    static DUMPED: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None);
+    {
+        let mut seen = DUMPED.lock().unwrap_or_else(|error| error.into_inner());
+        if !seen
+            .get_or_insert_with(HashSet::new)
+            .insert((vs_len, ps_len))
+        {
+            return;
+        }
+    }
+    let path = std::path::Path::new(&dir);
+    let _ = std::fs::create_dir_all(path);
+    if let Some(vs) = native.binding.pipeline.vs.as_ref() {
+        let _ = std::fs::write(path.join(format!("vs-{vs_len}.dxil")), &vs.dxil);
+    }
+    let _ = std::fs::write(
+        path.join(format!("ps-{ps_len}.dxil")),
+        &native.binding.pipeline.host.dxil,
+    );
+    // SAFETY: the caller checked the list is non-null and live.
+    let target = unsafe {
+        if this.is_null() {
+            0
+        } else {
+            (*this).target_resources[0]
+        }
+    };
+    let title = resource_by_host(target)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    eprintln!(
+        "OFFSCREEN-PSO-DUMP vs={vs_len} ps={ps_len} target={target:#x} title={title:#x} vssrvs={:?} pssrvs={:?}",
+        native
+            .binding
+            .pipeline
+            .vs
+            .as_ref()
+            .map(|vs| vs.root_srvs.clone()),
+        native.binding.pipeline.host.root_srvs
+    );
+}
+
+/// Log the first draws of the run: depth format, shader lengths, target
+/// identity and draw parameters, so one frame's pass order is visible.
+fn trace_draw(
+    native: &crate::hle::native_bind::ListNative,
+    target: usize,
+    vertices: usize,
+    first: usize,
+) {
+    if std::env::var_os("RIPTIDE_DRAW_TRACE").is_none() {
+        return;
+    }
+    static TRACED: AtomicU64 = AtomicU64::new(0);
+    let n = TRACED.fetch_add(1, Ordering::Relaxed);
+    if n >= 40 {
+        return;
+    }
+    let (title, dimension, width, height, format) = resource_by_host(target)
+        .map(|(title, _gpu, desc)| (title, desc.dimension, desc.width, desc.height, desc.format))
+        .unwrap_or((0, 0, 0, 0, 0));
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    let pipeline = &native.binding.pipeline;
+    eprintln!(
+        "DRAW-TRACE #{n} dsv={} rtv={} vs={} ps={} vertices={vertices} first={first} target={target:#x} title={title:#x} dim={dimension} {width}x{height} fmt={format} layout={:?} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={}",
+        pipeline.dsv_format,
+        pipeline.rtv_format,
+        vs_len,
+        pipeline.host.dxil.len(),
+        pipeline.input_layout,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.write_mask,
+        pipeline.depth_enable,
+        pipeline.cull_mode
+    );
+    if vs_len == 2619 {
+        dump_ia_reality(vertices as u32, first as u32);
+    }
+}
+
 /// First `dsv=0` UI draw: compare the bound PSO (RTV/depth/blend/write mask/
 /// primitive), the RTV, viewport/scissor, topology, root signature and the
 /// draw parameters, and name the first mismatch.
@@ -11002,6 +11160,64 @@ fn maybe_draw_check(
                 "UI-SRV table={:#x} cell=1 host={at:#x} words={words:08x?} mapped={mapped:?}",
                 record.host_start.saturating_add(*offset)
             );
+            let cbv_at = at.saturating_add(32);
+            let views = IA_VIEWS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            if let Some(&(address, size, stride, _location)) = views.first()
+                && stride >= 12
+                && desc_readable(cbv_at as usize, 32)
+                && u64::from(size)
+                    >= (first as u64 + vertices as u64).saturating_mul(u64::from(stride))
+            {
+                // SAFETY: checked above.
+                let cbv = unsafe { std::ptr::read_unaligned(cbv_at as *const [u32; 8]) };
+                let gpu = u64::from(cbv[0]) | (u64::from(cbv[1]) << 32);
+                let uploads = constant_uploads()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if let Some(upload) = uploads.iter().find(|upload| upload.gpu == gpu)
+                    && upload.host_bytes >= 416
+                {
+                    // SAFETY: the persistent mapping covers host_bytes.
+                    let cpu = upload.cpu as *const f32;
+                    let mut m = [0f32; 16];
+                    for (index, value) in m.iter_mut().enumerate() {
+                        *value = unsafe { cpu.add(88 + index).read_volatile() };
+                    }
+                    let viewport = *LAST_VIEWPORT
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let start = address.saturating_add(u64::from(first) * u64::from(stride));
+                    let mut screen = [(0f32, 0f32); 3];
+                    for (index, point) in screen.iter_mut().enumerate() {
+                        let vertex = start + index as u64 * u64::from(stride);
+                        if !desc_readable(vertex as usize, 12) {
+                            continue;
+                        }
+                        // SAFETY: checked above.
+                        let p = unsafe { std::ptr::read_unaligned(vertex as *const [f32; 3]) };
+                        let x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+                        let y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+                        let w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+                        let ndc_x = x / w;
+                        let ndc_y = y / w;
+                        *point = (
+                            (ndc_x + 1.0) * 0.5 * viewport[2],
+                            (1.0 - ndc_y) * 0.5 * viewport[3],
+                        );
+                    }
+                    let area = (screen[1].0 - screen[0].0) * (screen[2].1 - screen[0].1)
+                        - (screen[2].0 - screen[0].0) * (screen[1].1 - screen[0].1);
+                    eprintln!(
+                        "UI-WINDING m352={m:?} screen={screen:?} area={area} front_ccw={} cull={} culled={}",
+                        pipeline.front_ccw,
+                        pipeline.cull_mode,
+                        pipeline.cull_mode != 1 && ((area < 0.0) == pipeline.front_ccw)
+                    );
+                }
+            }
         }
     }
     if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP") {
@@ -11131,7 +11347,19 @@ fn dump_ia_reality(vertices: u32, first: u32) {
 /// copy). The map/log happens in the next present, after the queue completes.
 fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
     static ARMED: AtomicBool = AtomicBool::new(false);
-    if native.binding.pipeline.dsv_format != 0 || ARMED.swap(true, Ordering::Relaxed) {
+    let mode = std::env::var("RIPTIDE_READBACK_PRODUCER").ok();
+    let want = match mode.as_deref() {
+        None => native.binding.pipeline.dsv_format == 0,
+        Some("1") => native.binding.pipeline.dsv_format != 0,
+        Some(length) => native
+            .binding
+            .pipeline
+            .vs
+            .as_ref()
+            .map(|vs| vs.dxil.len().to_string() == length)
+            .unwrap_or(false),
+    };
+    if !want || ARMED.swap(true, Ordering::Relaxed) {
         return;
     }
     // SAFETY: the caller checked the list is non-null and live.
@@ -11300,6 +11528,7 @@ extern "system" fn list_draw(
     LAST_DRAW_VERTICES.store(vertices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
+    maybe_dump_offscreen_pso(this, native);
     maybe_draw_check(
         this,
         native,
@@ -11315,10 +11544,20 @@ extern "system" fn list_draw(
             (*this).target_resources,
         )
     };
+    trace_draw(
+        native,
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
+        LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
+    );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
-        if n < 4 {
+        if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
                 LAST_DRAW_VERTICES.load(Ordering::Relaxed),
@@ -11344,14 +11583,24 @@ extern "system" fn list_draw(
                     let scissor = *LAST_SCISSOR
                         .lock()
                         .unwrap_or_else(|error| error.into_inner());
+                    let pipeline = &native.binding.pipeline;
                     eprintln!(
-                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={}",
+                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={} depth_enable={} blend_enable={} src={} dst={} src_a={} dst_a={} write_mask={} cull={} front_ccw={}",
                         frame_count(),
-                        native.binding.pipeline.host.stage,
-                        native.binding.pipeline.dsv_format,
-                        native.binding.pipeline.rtv_format,
+                        pipeline.host.stage,
+                        pipeline.dsv_format,
+                        pipeline.rtv_format,
                         target_resources[0],
-                        LAST_TOPOLOGY.load(Ordering::Relaxed)
+                        LAST_TOPOLOGY.load(Ordering::Relaxed),
+                        pipeline.depth_enable,
+                        pipeline.blend_enable,
+                        pipeline.src_blend,
+                        pipeline.dest_blend,
+                        pipeline.src_blend_alpha,
+                        pipeline.dest_blend_alpha,
+                        pipeline.write_mask,
+                        pipeline.cull_mode,
+                        pipeline.front_ccw
                     );
                     let roots = unsafe { (*this).root_views };
                     for (index, &address) in roots.iter().enumerate() {
@@ -11441,6 +11690,28 @@ extern "system" fn list_draw(
             describe_caller()
         );
     }
+    let skip_vs = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    if std::env::var("RIPTIDE_SKIP_VS")
+        .ok()
+        .map(|value| {
+            value
+                .split(',')
+                .any(|part| part.trim() == skip_vs.to_string())
+        })
+        .unwrap_or(false)
+    {
+        eprintln!(
+            "DRAW-SKIP vs={skip_vs} dsv={} vertices={vertices}",
+            native.binding.pipeline.dsv_format
+        );
+        return S_OK as u32 as u64;
+    }
     let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
     // SAFETY: a live host list with the bound graphics PSO.
     unsafe {
@@ -11452,7 +11723,9 @@ extern "system" fn list_draw(
             first_instance as u32,
         )
     };
-    if native.binding.pipeline.dsv_format == 0 {
+    if native.binding.pipeline.dsv_format == 0
+        || std::env::var_os("RIPTIDE_READBACK_PRODUCER").is_some()
+    {
         arm_post_draw_readback(this, native);
     }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
@@ -11501,6 +11774,7 @@ extern "system" fn list_draw_indexed(
     LAST_DRAW_VERTICES.store(indices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
+    maybe_dump_offscreen_pso(this, native);
     maybe_draw_check(
         this,
         native,
@@ -11516,10 +11790,20 @@ extern "system" fn list_draw_indexed(
             (*this).target_resources,
         )
     };
+    trace_draw(
+        native,
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
+        LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
+    );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
-        if n < 4 {
+        if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
                 LAST_DRAW_VERTICES.load(Ordering::Relaxed),
@@ -11545,14 +11829,24 @@ extern "system" fn list_draw_indexed(
                     let scissor = *LAST_SCISSOR
                         .lock()
                         .unwrap_or_else(|error| error.into_inner());
+                    let pipeline = &native.binding.pipeline;
                     eprintln!(
-                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={}",
+                        "OFFSCREEN-PRODUCER-FIRST frame={} stage={:?} dsv={} rtv={} target={:#x} title={title:#x} viewport={viewport:?} scissor={scissor:?} topology={} depth_enable={} blend_enable={} src={} dst={} src_a={} dst_a={} write_mask={} cull={} front_ccw={}",
                         frame_count(),
-                        native.binding.pipeline.host.stage,
-                        native.binding.pipeline.dsv_format,
-                        native.binding.pipeline.rtv_format,
+                        pipeline.host.stage,
+                        pipeline.dsv_format,
+                        pipeline.rtv_format,
                         target_resources[0],
-                        LAST_TOPOLOGY.load(Ordering::Relaxed)
+                        LAST_TOPOLOGY.load(Ordering::Relaxed),
+                        pipeline.depth_enable,
+                        pipeline.blend_enable,
+                        pipeline.src_blend,
+                        pipeline.dest_blend,
+                        pipeline.src_blend_alpha,
+                        pipeline.dest_blend_alpha,
+                        pipeline.write_mask,
+                        pipeline.cull_mode,
+                        pipeline.front_ccw
                     );
                     let roots = unsafe { (*this).root_views };
                     for (index, &address) in roots.iter().enumerate() {
@@ -11642,6 +11936,28 @@ extern "system" fn list_draw_indexed(
             describe_caller()
         );
     }
+    let skip_vs = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    if std::env::var("RIPTIDE_SKIP_VS")
+        .ok()
+        .map(|value| {
+            value
+                .split(',')
+                .any(|part| part.trim() == skip_vs.to_string())
+        })
+        .unwrap_or(false)
+    {
+        eprintln!(
+            "DRAW-SKIP vs={skip_vs} dsv={} indices={indices}",
+            native.binding.pipeline.dsv_format
+        );
+        return S_OK as u32 as u64;
+    }
     let call =
         unsafe { host_method::<HostDrawIndexedInstanced>(host, pc::list::DRAW_INDEXED_INSTANCED) };
     // SAFETY: a live host list with the bound graphics PSO.
@@ -11655,7 +11971,9 @@ extern "system" fn list_draw_indexed(
             first_instance as u32,
         )
     };
-    if native.binding.pipeline.dsv_format == 0 {
+    if native.binding.pipeline.dsv_format == 0
+        || std::env::var_os("RIPTIDE_READBACK_PRODUCER").is_some()
+    {
         arm_post_draw_readback(this, native);
     }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
