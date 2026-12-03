@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 125** · **Closed issues: 217**
+**Merged PRs: 126** · **Closed issues: 217**
 
 **Merged PRs**
+- [#359 test(texture): independent Mesa 3D oracle for volume SW_4KB_S](https://github.com/Nixitov/Riptide-Native/pull/359)
 - [#358 feat(verify): check compute PSV0 against the module's declarations](https://github.com/Nixitov/Riptide-Native/pull/358)
 - [#357 ci: skip the full suite on the generated dashboard commit](https://github.com/Nixitov/Riptide-Native/pull/357)
 - [#356 docs(plans): source-only PresentX contract note](https://github.com/Nixitov/Riptide-Native/pull/356)
@@ -46,8 +47,7 @@ starts from zero at N0.
 - [#341 ci: refresh the README dashboard on every master push](https://github.com/Nixitov/Riptide-Native/pull/341)
 - [#340 test(render): GPU readback of a detiled texture upload](https://github.com/Nixitov/Riptide-Native/pull/340)
 - [#339 feat(tools): derive p10/p50 FPS from samples (#311)](https://github.com/Nixitov/Riptide-Native/pull/339)
-- [#336 fix(tools): emit LF from capture-report on Windows (#335)](https://github.com/Nixitov/Riptide-Native/pull/336)
-- _... and 115 more._
+- _... and 116 more._
 
 **Closed issues**
 - [#354 \[claim\] triage: rename ignored HRESULT section to non-zero](https://github.com/Nixitov/Riptide-Native/issues/354)
