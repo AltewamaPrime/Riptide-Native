@@ -3020,3 +3020,22 @@ that returns `E_NOTIMPL`. The root signature in `w[0]` is also a console VA and
 needs the title's record. #88 stays open; no PSO/draw/readback was fabricated.
 Pack unchanged (only #53); the slot pin, allocator fix, flag-1 deviation, #52,
 colour twin, placed contents and #344 are unchanged.
+
+## 2026-12-03 - #88: Route 1 recovers the fixed-function state from slot 86
+
+Device slot 86 (`0x2b0`) is the reference's `create_stream`; the title calls it
+and the `StreamDesc` uses the decoded subobject kinds: 8 blend, 9 sample mask,
+10 rasterizer, 21 depth-stencil, 12 input layout, 14 topology, 15 RT formats,
+16 depth format, 17 samples, plus the VS/PS bytecodes. Run 164 decoded e.g.
+blend `rt0 enable=1 src=5 dst=6`, raster `fill=3 cull=1`, depth `enable=0
+func=8`, `topology=3`, RT `count=1 format=87`, `samples=1`. This bypasses the
+388-byte slot-57 register block, and the written path makes its own root
+signature from the translated shaders, so the console root-signature VA is not
+needed for it.
+
+The loader still returns `E_NOTIMPL` for slot 86 (and slot 57), so the title
+never gets these PSOs and never draws. The remaining gate is translating one UI
+shader pair through the #53 AOT path and creating the host graphics PSO; no PSO
+or draw was fabricated. #88 stays open. Pack unchanged (only #53); the slot pin,
+allocator fix, flag-1 deviation, #52, colour twin, placed contents and #344 are
+unchanged.

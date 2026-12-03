@@ -2013,6 +2013,231 @@ fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
     }
 }
 
+/// Console device slot 86 (`0x2b0`): the written pipeline stream. The title
+/// passes `StreamDesc { size, stream }`; the stream is the reference's
+/// subobject format (kinds 8/10/11/12/15 ...). Dump it under
+/// `RIPTIDE_PSO86_DUMP`; refuse for now so the title's path is unchanged.
+extern "system" fn create_stream(
+    _this: *mut DeviceObject,
+    desc: *const c_void,
+    _iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if desc.is_null() || out.is_null() || !desc_readable(desc as usize, 16) {
+        note_missing_hr("Device.CreateStream", E_INVALIDARG);
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked readable; the reference's StreamDesc is { size, stream }.
+    let stream_desc = unsafe { &*(desc as *const StreamDesc) };
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(folder) = std::env::var_os("RIPTIDE_PSO86_DUMP") {
+        dump_pso86(std::path::Path::new(&folder), call, stream_desc);
+    }
+    note_missing_hr("Device.CreateStream", E_NOTIMPL);
+    E_NOTIMPL
+}
+
+#[repr(C)]
+struct StreamDesc {
+    size: usize,
+    stream: *const u8,
+}
+
+#[repr(C)]
+struct Bytecode {
+    code: *const u8,
+    size: usize,
+}
+
+fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
+    let stage = |name| Some((24, Some(name)));
+    match kind {
+        1 => stage("vertex"),
+        2 => stage("pixel"),
+        3 => stage("domain"),
+        4 => stage("hull"),
+        5 => stage("geometry"),
+        6 => stage("compute"),
+        23 => stage("amplification"),
+        24 => stage("mesh"),
+        0 => Some((16, None)),
+        12 | 19 => Some((24, None)),
+        7 | 15 => Some((40, None)),
+        8 => Some((336, None)),
+        10 => Some((48, None)),
+        11 => Some((56, None)),
+        17 => Some((16, None)),
+        21 => Some((64, None)),
+        22 => Some((32, None)),
+        9 | 13 | 14 | 16 | 18 | 20 => Some((8, None)),
+        _ => None,
+    }
+}
+
+fn dump_pso86(folder: &std::path::Path, call: u64, desc: &StreamDesc) {
+    if call > 24
+        || desc.stream.is_null()
+        || desc.size == 0
+        || !desc_readable(desc.stream as usize, desc.size)
+    {
+        return;
+    }
+    let _ = std::fs::create_dir_all(folder);
+    let mut text = format!("call={call} size={} stream={:p}\n", desc.size, desc.stream);
+    let mut at = 0usize;
+    while at + 8 <= desc.size {
+        // SAFETY: inside the readable stream.
+        let kind = unsafe { *(desc.stream.add(at) as *const u32) };
+        let Some((size, stage)) = subobject(kind) else {
+            text.push_str(&format!("  at={at:#x} kind={kind} unknown\n"));
+            break;
+        };
+        if at + size > desc.size {
+            text.push_str(&format!("  at={at:#x} kind={kind} size={size} past end\n"));
+            break;
+        }
+        match stage {
+            Some(stage) => {
+                // SAFETY: a shader subobject has its Bytecode at +8.
+                let code = unsafe { &*(desc.stream.add(at + 8) as *const Bytecode) };
+                text.push_str(&format!(
+                    "  at={at:#x} kind={kind} size={size} stage={stage} code={:p} bytes={}\n",
+                    code.code, code.size
+                ));
+                if !code.code.is_null()
+                    && code.size > 0
+                    && desc_readable(code.code as usize, code.size)
+                {
+                    // SAFETY: checked readable.
+                    let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
+                    let _ = std::fs::write(folder.join(format!("{call:02}-{stage}.bin")), bytes);
+                }
+            }
+            None => {
+                text.push_str(&format!("  at={at:#x} kind={kind} size={size}\n"));
+                let data = unsafe { desc.stream.add(at + 4) };
+                // SAFETY: the subobject lies inside the readable stream.
+                let word = |offset: usize| unsafe { *(data.add(offset) as *const u32) };
+                let float = |offset: usize| f32::from_bits(word(offset));
+                match kind {
+                    8 => {
+                        text.push_str(&format!(
+                            "    blend a2c={} indep={} rt0: enable={} logic={} src={} dst={} op={} srcA={} dstA={} opA={} logicOp={} mask={}\n",
+                            word(0), word(4), word(8), word(12), word(16), word(20),
+                            word(24), word(28), word(32), word(36), word(40), unsafe {
+                                *data.add(44)
+                            }
+                        ));
+                    }
+                    9 => text.push_str(&format!("    sample_mask={:#x}\n", word(0))),
+                    10 => {
+                        text.push_str(&format!(
+                            "    raster fill={} cull={} front_ccw={} bias={} clamp={} slope={} clip={} multi={} aa={} forced={} cons={}\n",
+                            word(0), word(4), word(8), word(12) as i32, float(16), float(20),
+                            word(24), word(28), word(32), word(36), word(40)
+                        ));
+                    }
+                    21 => {
+                        text.push_str(&format!(
+                            "    depth enable={} write={} func={} stencil={} read={} writeMask={} bounds={}\n",
+                            word(0), word(4), word(8), word(12), unsafe { *data.add(16) },
+                            unsafe { *data.add(17) }, word(60)
+                        ));
+                    }
+                    14 => text.push_str(&format!("    topology={}\n", word(0))),
+                    15 => {
+                        let count = word(32);
+                        let mut formats = String::new();
+                        for i in 0..8 {
+                            formats.push_str(&format!("{} ", word(i * 4)));
+                        }
+                        text.push_str(&format!("    rt_formats count={count} [{formats}]\n"));
+                    }
+                    16 => text.push_str(&format!("    depth_format={}\n", word(0))),
+                    17 => text.push_str(&format!(
+                        "    samples count={} quality={}\n",
+                        word(0),
+                        word(4)
+                    )),
+                    _ => {}
+                }
+                if kind == 12 {
+                    // D3D12_INPUT_LAYOUT_DESC: pInputElementDescs, NumElements.
+                    // SAFETY: the subobject is 24 bytes with the desc at +8.
+                    let layout = unsafe { &*(desc.stream.add(at + 8) as *const InputLayoutDesc) };
+                    text.push_str(&format!(
+                        "    input elements={} at={:p}\n",
+                        layout.count, layout.elements
+                    ));
+                    if !layout.elements.is_null()
+                        && layout.count > 0
+                        && layout.count <= 32
+                        && desc_readable(
+                            layout.elements as usize,
+                            layout.count as usize * std::mem::size_of::<InputElement>(),
+                        )
+                    {
+                        // SAFETY: checked readable.
+                        let elements = unsafe {
+                            std::slice::from_raw_parts(layout.elements, layout.count as usize)
+                        };
+                        for (index, element) in elements.iter().enumerate() {
+                            let name = if element.name.is_null() {
+                                "?".to_owned()
+                            } else {
+                                let mut out = String::new();
+                                for i in 0..64 {
+                                    // SAFETY: bounded semantic name in the title's memory.
+                                    let byte = unsafe { *element.name.add(i) };
+                                    if byte == 0 {
+                                        break;
+                                    }
+                                    out.push(byte as char);
+                                }
+                                out
+                            };
+                            text.push_str(&format!(
+                                "    [{index}] {name} index={} format={} slot={} offset={} class={} step={}\n",
+                                element.semantic_index,
+                                element.format,
+                                element.input_slot,
+                                element.offset,
+                                element.class,
+                                element.step
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        at += size;
+    }
+    let _ = std::fs::write(folder.join(format!("{call:02}-stream.txt")), text);
+}
+
+#[repr(C)]
+struct InputLayoutDesc {
+    elements: *const InputElement,
+    count: u32,
+    _pad: u32,
+}
+
+#[repr(C)]
+struct InputElement {
+    name: *const u8,
+    semantic_index: u32,
+    format: u32,
+    input_slot: u32,
+    offset: u32,
+    class: u32,
+    step: u32,
+}
+
 extern "system" fn create_compute_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -10348,6 +10573,8 @@ fn device_vtable() -> &'static DeviceVTable {
         table[37] = get_device_removed_reason as *const () as usize;
         // Console slot 57 (0x1c8): CreateGraphicsPipelineStateX (the UI pipeline).
         table[57] = create_graphics_pipeline_state_x as *const () as usize;
+        // Console slot 86 (0x2b0): the written pipeline stream.
+        table[86] = create_stream as *const () as usize;
         // Console slot 62 (0x1f0): CreateComputePipelineStateX.
         table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;
