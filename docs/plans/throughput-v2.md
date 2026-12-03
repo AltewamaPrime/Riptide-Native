@@ -81,8 +81,14 @@ skill use is evidenced rather than asserted.
   `writing-plans`, `dispatching-parallel-agents`. Name them and one behaviour
   each changed.
 - **Native session:** at the start of every wall and after every compaction,
-  load `systematic-debugging` and `verification-before-completion`; state the
-  skill and one concrete behaviour it changed in the turn report. Re-read
+  load `systematic-debugging`, `verification-before-completion`, and the domain
+  skills the slice needs from the routing table in
+  `docs/plans/parallel-throughput.md`. A title or reference binary gets
+  `reverse-engineering` plus the disassembler in use (`ida-reverse`,
+  `radare2`, `ghidra-reverse`, or `binary-ninja-reverse`); GFX10 ISA/container
+  work adds `vm-and-bytecode-reverse`; behaviour changes add
+  `test-driven-development`; narrow fixes add `surgical-patch`. State every
+  skill and one concrete behaviour each changed in the turn report. Re-read
   `docs/agent-process.md` items 1-8.
 - **Subagents:** the prompt names the skills; the report must carry the skill
   line. A report without it is rejected and the task is not credited.

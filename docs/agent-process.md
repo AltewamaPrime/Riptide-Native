@@ -39,9 +39,14 @@ every slice; the conversation summary is not a substitute for it.
     refuse if it is the native working tree. The coordinator provides the path; no
     subagent branches from a checkout another session is using.
 12. **The native session reloads its wall skills every turn after a compaction.** Load
-    `systematic-debugging` and `verification-before-completion`, and state the skill and
-    one concrete behaviour it changed in the turn report. The live lane is not exempt;
-    the coordinator checks the line.
+    `systematic-debugging`, `verification-before-completion`, and the domain skills the
+    slice needs from the routing table in `docs/plans/parallel-throughput.md`: a title or
+    reference binary gets `reverse-engineering` plus the disassembler in use
+    (`ida-reverse`, `radare2`, `ghidra-reverse`, or `binary-ninja-reverse`); GFX10
+    ISA/container work adds `vm-and-bytecode-reverse`; a behaviour change adds
+    `test-driven-development`; a narrow fix adds `surgical-patch`. State every skill and
+    one concrete behaviour each changed in the turn report. The live lane is not
+    exempt; the coordinator checks the line.
 13. **Subagent reports carry the skill line and the worktree proof.** Every prompt names
     the skills; the report ends with `Loaded <skills>; behaviour changed: ...` and the
     absolute worktree path with `git rev-parse --show-toplevel`. A report without both is
