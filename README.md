@@ -32,35 +32,35 @@ starts from zero at N0.
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-25..2026-12-02)
+### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 38** · **Closed issues: 64**
+**Merged PRs: 118** · **Closed issues: 208**
 
 **Merged PRs**
-- [#108 feat(dxil): port the LLVM 3.7 bitcode writer](https://github.com/Nixitov/Riptide-Native/pull/108)
-- [#110 test(dxil): random bitcode never panics](https://github.com/Nixitov/Riptide-Native/pull/110)
-- [#107 feat(render): add strict indirect CPU-contents path](https://github.com/Nixitov/Riptide-Native/pull/107)
-- [#105 feat(mem): replay XMem traces through the address space](https://github.com/Nixitov/Riptide-Native/pull/105)
-- [#104 test(dxbc): random input never panics](https://github.com/Nixitov/Riptide-Native/pull/104)
-- [#100 feat(loader): record console draw, dispatch and copy calls](https://github.com/Nixitov/Riptide-Native/pull/100)
-- [#99 feat(dxbc): add a bounded shader-census command](https://github.com/Nixitov/Riptide-Native/pull/99)
-- [#97 feat(render): execute ExecuteIndirect through a host trait](https://github.com/Nixitov/Riptide-Native/pull/97)
-- [#92 feat(mem): build the shader-visible directory from a snapshot](https://github.com/Nixitov/Riptide-Native/pull/92)
-- [#86 feat(pack): add pack-build with per-stage coverage report](https://github.com/Nixitov/Riptide-Native/pull/86)
-- _... and 28 more._
+- [#340 test(render): GPU readback of a detiled texture upload](https://github.com/Nixitov/Riptide-Native/pull/340)
+- [#339 feat(tools): derive p10/p50 FPS from samples (#311)](https://github.com/Nixitov/Riptide-Native/pull/339)
+- [#336 fix(tools): emit LF from capture-report on Windows (#335)](https://github.com/Nixitov/Riptide-Native/pull/336)
+- [#334 fix(dxil): bound FUNC_DECLAREBLOCKS before allocation (#333)](https://github.com/Nixitov/Riptide-Native/pull/334)
+- [#332 feat(render): PNG capture inputs for frame_compare](https://github.com/Nixitov/Riptide-Native/pull/332)
+- [#331 docs(plans): record PresentX and back-buffer contract (#323)](https://github.com/Nixitov/Riptide-Native/pull/331)
+- [#329 ci: label \[claim\] issues from the title](https://github.com/Nixitov/Riptide-Native/pull/329)
+- [#328 feat(verify): aggregate console intrinsics across containers (#322)](https://github.com/Nixitov/Riptide-Native/pull/328)
+- [#326 fix(dxbc): parse console XDAT layout in the shader census](https://github.com/Nixitov/Riptide-Native/pull/326)
+- [#325 feat(tools): add one-page loader-log triage (#321)](https://github.com/Nixitov/Riptide-Native/pull/325)
+- _... and 108 more._
 
 **Closed issues**
-- [#117 \[claim\] riptide-dxil: decode InsertValue (27)](https://github.com/Nixitov/Riptide-Native/issues/117)
-- [#103 Offline: strict CPU-contents path for indirect execution (follow-up to #97)](https://github.com/Nixitov/Riptide-Native/issues/103)
-- [#89 Offline: execute ExecuteIndirect through the host list](https://github.com/Nixitov/Riptide-Native/issues/89)
-- [#91 \[claim\] Port the generic DXIL 3.7 bitcode writer (bitcode.rs)](https://github.com/Nixitov/Riptide-Native/issues/91)
-- [#109 \[claim\] riptide-dxil: random-input no-panic test](https://github.com/Nixitov/Riptide-Native/issues/109)
-- [#106 \[claim\] strict CPU-contents path for indirect execution (#103)](https://github.com/Nixitov/Riptide-Native/issues/106)
-- [#101 \[claim\] N2 prep: XMem trace replay harness (synthetic in CI, real trace local only)](https://github.com/Nixitov/Riptide-Native/issues/101)
-- [#102 \[claim\] riptide-dxbc: random-input no-panic test](https://github.com/Nixitov/Riptide-Native/issues/102)
-- [#88 Offline: record console draw/dispatch/copy calls into a host list](https://github.com/Nixitov/Riptide-Native/issues/88)
-- [#94 \[claim\] Record console draw/dispatch/copy calls into a host list (#88)](https://github.com/Nixitov/Riptide-Native/issues/94)
-- _... and 54 more._
+- [#338 \[claim\] measurement-log --fps derived p10/p50 view (#311)](https://github.com/Nixitov/Riptide-Native/issues/338)
+- [#317 \[claim\] Detile then GPU upload and exact readback (#312)](https://github.com/Nixitov/Riptide-Native/issues/317)
+- [#311 Feat: offline p10/p50 FPS view in measurement-log.py (N5)](https://github.com/Nixitov/Riptide-Native/issues/311)
+- [#335 \[claim\] capture-report: emit LF on Windows](https://github.com/Nixitov/Riptide-Native/issues/335)
+- [#314 \[claim\] PNG capture inputs for frame_compare (#309)](https://github.com/Nixitov/Riptide-Native/issues/314)
+- [#333 \[claim\] riptide-dxil: bound FUNC_DECLAREBLOCKS before allocating](https://github.com/Nixitov/Riptide-Native/issues/333)
+- [#316 \[claim\] Offline p10/p50 FPS view in measurement-log.py (#311)](https://github.com/Nixitov/Riptide-Native/issues/316)
+- [#315 \[claim\] Opt-in applied ring-map transcript in XMem replay (#310)](https://github.com/Nixitov/Riptide-Native/issues/315)
+- [#313 \[claim\] Shader census console XDAT parse (#308)](https://github.com/Nixitov/Riptide-Native/issues/313)
+- [#330 \[claim\] PresentX / back-buffer contract (N5)](https://github.com/Nixitov/Riptide-Native/issues/330)
+- _... and 198 more._
 <!-- dashboard:end -->
 
 ## The pipeline
