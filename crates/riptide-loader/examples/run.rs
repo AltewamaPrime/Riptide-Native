@@ -593,6 +593,72 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                                 }
                             }
                         }
+                        let image_base = r14.wrapping_sub(0xa9437a8);
+                        for (name, offset) in [
+                            ("size_bank0", 0xa943930usize),
+                            ("size_bank1", 0xa943934),
+                            ("free_mask", 0x6891a08),
+                            ("slot_table", 0x75d5a60),
+                        ] {
+                            let at = image_base.wrapping_add(offset);
+                            if readable_len(at, 4) == 4 {
+                                // SAFETY: readable_len checked four bytes.
+                                let value = *(at as *const u32);
+                                eprintln!(
+                                    "EXCEPTION global {name} at={at:#x} value={value:#x} ({value})"
+                                );
+                            }
+                        }
+                        let device_slot = image_base.wrapping_add(0x8759d00);
+                        if readable_len(device_slot, 8) == 8 {
+                            // SAFETY: readable_len checked eight bytes.
+                            let device = *(device_slot as *const u64) as usize;
+                            let vtable = if device != 0 && readable_len(device, 8) == 8 {
+                                // SAFETY: readable_len checked eight bytes.
+                                *(device as *const u64) as usize
+                            } else {
+                                0
+                            };
+                            let slot = if vtable != 0 && readable_len(vtable + 0x138, 8) == 8 {
+                                // SAFETY: readable_len checked eight bytes.
+                                *((vtable + 0x138) as *const u64) as usize
+                            } else {
+                                0
+                            };
+                            eprintln!(
+                                "EXCEPTION device ptr={device:#x} {} vtable={vtable:#x} {} slot138={slot:#x} {} owner={:?}",
+                                riptide_loader::boot::describe(device),
+                                riptide_loader::boot::describe(vtable),
+                                riptide_loader::boot::describe(slot),
+                                riptide_loader::hle::owner(device),
+                            );
+                        }
+                        for index in 0..8usize {
+                            let at = r14.wrapping_add(0x270).wrapping_add(index * 8);
+                            if readable_len(at, 8) != 8 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked eight bytes.
+                            let entry = *(at as *const u64) as usize;
+                            if entry == 0 || readable_len(entry, 0x58) != 0x58 {
+                                continue;
+                            }
+                            // SAFETY: readable_len checked the object.
+                            let field40 = *((entry + 0x40) as *const u64);
+                            let inner_kind =
+                                if field40 != 0 && readable_len(field40 as usize, 8) == 8 {
+                                    let vtable = *(field40 as *const u64);
+                                    format!(
+                                        "{vtable:#x} {}",
+                                        riptide_loader::boot::describe(vtable as usize)
+                                    )
+                                } else {
+                                    "null".to_string()
+                                };
+                            eprintln!(
+                                "EXCEPTION object[{index}] entry={entry:#x} field40={field40:#x} inner={inner_kind}"
+                            );
+                        }
                     }
                 }
             }

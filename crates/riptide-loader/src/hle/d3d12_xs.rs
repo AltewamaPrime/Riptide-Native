@@ -159,6 +159,12 @@ const IID_ID3D12_RESOURCE: Guid = Guid {
     data3: 0x4059,
     data4: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad],
 };
+const IID_ID3D12_QUERY_HEAP: Guid = Guid {
+    data1: 0x0d96_58ae,
+    data2: 0xed45,
+    data3: 0x469e,
+    data4: [0xa6, 0x1d, 0x97, 0x0e, 0xc5, 0x83, 0xca, 0xb4],
+};
 const IID_ID3D12_HEAP: Guid = Guid {
     data1: 0x6b3b_2502,
     data2: 0x6e51,
@@ -1370,9 +1376,131 @@ macro_rules! missing_device {
 
 missing_device!(create_command_list, "Device.CreateCommandList");
 missing_device!(check_feature_support, "Device.CheckFeatureSupport");
-missing_device!(create_committed_resource, "Device.CreateCommittedResource");
 missing_device!(create_heap, "Device.CreateHeap");
-missing_device!(create_query_heap, "Device.CreateQueryHeap");
+
+/// Console slot 27: `CreateCommittedResource`. The console description and the
+/// IID are the PC forms (`D3D12_RESOURCE_DESC` and `IID_ID3D12Resource`), so the
+/// host resource is created and wrapped in the console resource object. The
+/// title reaches this for its query readback buffer, not for the resources it
+/// places itself.
+#[allow(clippy::too_many_arguments)]
+extern "system" fn create_committed_resource(
+    this: *mut DeviceObject,
+    heap: *const HeapProperties,
+    heap_flags: u32,
+    desc: *const ResourceDesc,
+    initial_state: u32,
+    clear: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || heap.is_null() || desc.is_null() || iid.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateCommittedResource");
+        return E_NOTIMPL;
+    }
+    // SAFETY: checked non-null; the heap and description are copied out.
+    let properties = unsafe { *heap };
+    let requested = unsafe { *desc };
+    let host_desc = host_resource_desc(&requested);
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            device.host,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut host_resource: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live host device; the title's heap, description, state, clear
+    // value and IID.
+    let hr = unsafe {
+        create(
+            device.host,
+            heap,
+            heap_flags,
+            &host_desc,
+            initial_state,
+            clear,
+            iid,
+            &mut host_resource,
+        )
+    };
+    eprintln!(
+        "D3D12-RESOURCE CreateCommittedResource heap_type={} heap_flags={heap_flags:#x} state={initial_state:#x} dim={} width={} height={} format={} flags={:#x} host={host_resource:p} hr={hr:#x} from={}",
+        properties.heap_type,
+        requested.dimension,
+        requested.width,
+        requested.height,
+        requested.format,
+        requested.flags,
+        describe_caller()
+    );
+    oracle_after_call(device.host, "Device.CreateCommittedResource");
+    if hr < 0 || host_resource.is_null() {
+        eprintln!(
+            "D3D12-RESOURCE CreateCommittedResource host create failed hr={hr:#x} host={host_resource:p}"
+        );
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(host_resource, pc::resource::GET_GPU_VIRTUAL_ADDRESS)
+    };
+    // SAFETY: a host resource.
+    let gpu_address = unsafe { gpu(host_resource) };
+    finish_resource(this, 0, requested, host_resource, gpu_address, out)
+}
+
+/// Console slot 39: `CreateQueryHeap`. The console passes the PC
+/// `D3D12_QUERY_HEAP_DESC` and `IID_ID3D12QueryHeap`, and the title keeps the
+/// object opaque (it is named by the query commands), so the host object itself
+/// is handed back.
+extern "system" fn create_query_heap(
+    this: *mut DeviceObject,
+    desc: *const QueryHeapDesc,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if this.is_null() || desc.is_null() || iid.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing("Device.CreateQueryHeap");
+        return E_NOTIMPL;
+    }
+    // SAFETY: checked non-null; the description is copied out.
+    let requested = unsafe { *desc };
+    let create =
+        unsafe { host_method::<HostCreateQueryHeap>(device.host, pc::device::CREATE_QUERY_HEAP) };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // The title already passes the PC `IID_ID3D12QueryHeap`; asking the host for
+    // that exact interface keeps a console-only IID from ever reaching it.
+    // SAFETY: a live host device; the title's description and our PC IID.
+    let hr = unsafe { create(device.host, desc, &IID_ID3D12_QUERY_HEAP, &mut host) };
+    eprintln!(
+        "D3D12-QUERY-HEAP kind={} count={} node_mask={} host={host:p} hr={hr:#x} from={}",
+        requested.kind,
+        requested.count,
+        requested.node_mask,
+        describe_caller()
+    );
+    oracle_after_call(device.host, "Device.CreateQueryHeap");
+    if hr < 0 || host.is_null() {
+        eprintln!("D3D12-QUERY-HEAP host create failed hr={hr:#x} host={host:p}");
+        return if hr < 0 { hr } else { E_FAIL };
+    }
+    // SAFETY: checked non-null.
+    unsafe { out.write(host) };
+    S_OK
+}
 
 type HostCreateRootSignature = unsafe extern "system" fn(
     *mut c_void,
@@ -2903,16 +3031,32 @@ fn create_placed_view_impl(
             // CreatePlacedResourceX for it (the translator's `texture_at`
             // case). Create the real host resource on demand from the
             // console resource record, not from the view description.
-            let hr = create_placed_resource_impl(
-                this,
-                address,
-                &desc,
-                0xffff_ffff,
-                std::ptr::null(),
-                std::ptr::null(),
-                &mut created,
-                false,
-            );
+            //
+            // A texture view names its resource by the record and carries no
+            // placement address; there is no title page to place it on, so the
+            // record is created as a committed host resource.
+            let hr = if address == 0 {
+                create_gpu_local_resource(
+                    this,
+                    0,
+                    &desc,
+                    0xffff_ffff,
+                    std::ptr::null(),
+                    &mut created,
+                    "placed-view/record",
+                )
+            } else {
+                create_placed_resource_impl(
+                    this,
+                    address,
+                    &desc,
+                    0xffff_ffff,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &mut created,
+                    false,
+                )
+            };
             if hr < 0 || created.is_null() {
                 eprintln!(
                     "DESC-PLACED-RESOURCE create-failed address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} hr={hr:#x} reason=host refused the on-demand resource",
@@ -3225,6 +3369,23 @@ extern "system" fn get_resource_allocation_info(
         info.alignment,
         crate::boot::describe(caller)
     );
+    if info.size == 0 || info.size == u64::MAX {
+        for (index, desc) in host_descs.iter().enumerate() {
+            eprintln!(
+                "D3D12-ALLOC refused index={index} dimension={} width={} height={} depth={} mips={} format={} sample={} quality={} layout={:#x} flags={:#x}",
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.depth_or_array_size,
+                desc.mip_levels,
+                desc.format,
+                desc.sample_count,
+                desc.sample_quality,
+                desc.layout,
+                desc.flags
+            );
+        }
+    }
     record_call(
         "Device.GetResourceAllocationInfo",
         0,
@@ -6195,6 +6356,18 @@ const _: () = assert!(std::mem::size_of::<HeapProperties>() == 20);
 const D3D12_HEAP_TYPE_DEFAULT: u32 = 1;
 const D3D12_HEAP_FLAG_NONE: u32 = 0;
 
+/// `D3D12_QUERY_HEAP_DESC` (12 bytes): the query kind, the query count and the
+/// node mask. The title creates four of these as the second half of its ring.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct QueryHeapDesc {
+    kind: u32,
+    count: u32,
+    node_mask: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<QueryHeapDesc>() == 12);
+
 type HostCreateCommittedResource = unsafe extern "system" fn(
     *mut c_void,
     *const HeapProperties,
@@ -6202,6 +6375,15 @@ type HostCreateCommittedResource = unsafe extern "system" fn(
     *const ResourceDesc,
     u32,
     *const c_void,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+/// `ID3D12Device::CreateQueryHeap` (PC slot 39). The description and the IID are
+/// the PC forms; the console passes the same `IID_ID3D12QueryHeap`, so the host
+/// object is returned as-is and the title treats it as opaque.
+type HostCreateQueryHeap = unsafe extern "system" fn(
+    *mut c_void,
+    *const QueryHeapDesc,
     *const Guid,
     *mut *mut c_void,
 ) -> i32;
@@ -6311,7 +6493,10 @@ fn resource_at(title_address: u64) -> Option<*mut ResourceObject> {
             continue;
         }
         // SAFETY: the registry only holds live resource objects.
-        if unsafe { (*pointer).title_address } == title_address {
+        let placed = unsafe { (*pointer).title_address };
+        // A committed resource has no title address; it is not a key. Matching
+        // it for a zero address would hand a placed view the wrong resource.
+        if placed != 0 && placed == title_address {
             return Some(pointer);
         }
     }
@@ -9297,6 +9482,178 @@ mod tests {
             unregister_resource(wrapper);
             drop(Box::from_raw(wrapper));
         }
+    }
+
+    #[test]
+    fn create_committed_resource_forwards_and_wraps_the_host_resource() {
+        static CALL: Mutex<[usize; 8]> = Mutex::new([0; 8]);
+        static HOST_RESOURCE: AtomicU64 = AtomicU64::new(0);
+
+        #[repr(C)]
+        struct FakeResource {
+            vtable: *const usize,
+            storage: [usize; 16],
+        }
+        extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            0xbeef
+        }
+        extern "system" fn fake_create(
+            this: *mut c_void,
+            heap: *const HeapProperties,
+            heap_flags: u32,
+            desc: *const ResourceDesc,
+            state: u32,
+            clear: *const c_void,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32 {
+            *CALL.lock().unwrap_or_else(|error| error.into_inner()) = [
+                this as usize,
+                heap as usize,
+                heap_flags as usize,
+                desc as usize,
+                state as usize,
+                clear as usize,
+                iid as usize,
+                out as usize,
+            ];
+            // SAFETY: checked non-null in the caller.
+            unsafe { out.write(HOST_RESOURCE.load(Ordering::Relaxed) as usize as *mut c_void) };
+            S_OK
+        }
+
+        #[repr(C)]
+        struct FakeHost {
+            vtable: *const usize,
+            storage: [usize; 32],
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 32],
+        });
+        host.storage[pc::device::CREATE_COMMITTED_RESOURCE] = fake_create as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let heap = HeapProperties {
+            heap_type: 3,
+            ..HeapProperties::default()
+        };
+        let desc = ResourceDesc {
+            dimension: 1,
+            width: 2460,
+            height: 1,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            sample_count: 1,
+            layout: 1,
+            ..ResourceDesc::default()
+        };
+        let iid = IID_ID3D12_RESOURCE;
+        let mut resource = Box::new(FakeResource {
+            vtable: std::ptr::null(),
+            storage: [0; 16],
+        });
+        resource.storage[pc::resource::GET_GPU_VIRTUAL_ADDRESS] =
+            fake_gpu_address as *const () as usize;
+        resource.vtable = resource.storage.as_ptr();
+        HOST_RESOURCE.store(
+            &*resource as *const FakeResource as usize as u64,
+            Ordering::Relaxed,
+        );
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let hr = create_committed_resource(
+            &mut device,
+            &heap,
+            0,
+            &desc,
+            0x400,
+            std::ptr::null(),
+            &iid,
+            &mut out,
+        );
+        assert_eq!(hr, S_OK);
+        let call = *CALL.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(call[0], device.host as usize);
+        assert_eq!(call[1], &heap as *const HeapProperties as usize);
+        assert_eq!(call[2], 0);
+        assert_eq!(call[4], 0x400);
+        let wrapper = out as *mut ResourceObject;
+        assert!(!wrapper.is_null());
+        // SAFETY: the wrapper is the console object `finish_resource` made.
+        unsafe {
+            assert_eq!(
+                (*wrapper).host,
+                &*resource as *const FakeResource as *mut c_void
+            );
+            assert_eq!((*wrapper).gpu_address, 0xbeef);
+            assert_eq!((*wrapper).vtable, resource_vtable().0.as_ptr());
+            unregister_resource(wrapper);
+            drop(Box::from_raw(wrapper));
+        }
+    }
+
+    #[test]
+    fn create_query_heap_forwards_the_host_object() {
+        static CALL: Mutex<[usize; 4]> = Mutex::new([0; 4]);
+        static HOST_HEAP: AtomicU64 = AtomicU64::new(0);
+
+        extern "system" fn fake_create(
+            this: *mut c_void,
+            desc: *const QueryHeapDesc,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32 {
+            *CALL.lock().unwrap_or_else(|error| error.into_inner()) =
+                [this as usize, desc as usize, iid as usize, out as usize];
+            // SAFETY: checked non-null in the caller.
+            unsafe { out.write(HOST_HEAP.load(Ordering::Relaxed) as usize as *mut c_void) };
+            S_OK
+        }
+
+        #[repr(C)]
+        struct FakeHost {
+            vtable: *const usize,
+            storage: [usize; 40],
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 40],
+        });
+        host.storage[pc::device::CREATE_QUERY_HEAP] = fake_create as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let desc = QueryHeapDesc {
+            kind: 0,
+            count: 2460,
+            node_mask: 1,
+        };
+        let iid = IID_ID3D12_QUERY_HEAP;
+        HOST_HEAP.store(0x1234_5678, Ordering::Relaxed);
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let hr = create_query_heap(&mut device, &desc, &iid, &mut out);
+        assert_eq!(hr, S_OK);
+        assert_eq!(out as usize, 0x1234_5678);
+        let call = *CALL.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(call[0], device.host as usize);
+        assert_eq!(call[1], &desc as *const QueryHeapDesc as usize);
+        // SAFETY: the host receives our PC query-heap IID.
+        assert_eq!(unsafe { *(call[2] as *const Guid) }, IID_ID3D12_QUERY_HEAP);
     }
 
     #[test]

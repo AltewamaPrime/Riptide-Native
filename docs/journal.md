@@ -2419,3 +2419,25 @@ null. The table entries are title-side objects, not our resource pointer (0x298.
 Next: identify the title loop/class that fills r14+0x270 and why only four of the eight pair slots
 exist; do not fabricate table[4]. Placed contents still unfilled until first use; #344 pitch_texels
 queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the +0x24840c5 AV was a missing CreateQueryHeap
+
+The r14+0x270 writer is game_scarlett_master.exe+0x247af60: a fixed 4+4 allocation
+(two ring banks), not a loop, with sizes r14+0x188=0x800 and r14+0x18c=0x99c. The
+"four" is a title constant, not a count we returned. Bank 1 (mode 1) calls
+Device.CreateQueryHeap (slot 39) and then Device.CreateCommittedResource (slot 27);
+both were missing_device! stubs returning E_NOTIMPL, so the four bank-1 entries
+stayed null and the consumer faulted at +0x24840c5 on [rax+0x48].
+
+Implemented both slots by forwarding to the host (the console already passes the
+PC IID_ID3D12QueryHeap and IID_ID3D12Resource) and wrapping the readback buffer in
+ResourceObject; tests first. resource_at no longer matches committed resources
+(title address 0), and an address-0 placed texture view now creates a committed
+resource from the 14-dword record. Runs 87-90: the AV is gone; run 90 is
+pso=53 removed=0 break_ab=0 break_cc=0 with no AV. The next wall is
+GetResourceAllocationInfo refusing dimension=3 2560x1440 format=86
+(B5G5R5A1_UNORM) flags=0x5 (RT/UAV), followed by the title breakpoint +0x344196.
+The reference maps 86/115 -> 28 and 67 -> 10 for targets, and views must use the
+stand-in. Placed contents remain unfilled until first use; #344 pitch_texels
+queued. No dump retained, no upload.
