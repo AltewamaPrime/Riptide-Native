@@ -830,11 +830,23 @@ fn gpu_clear_rtv_windows_crate() {
     );
     let target_rtv = wrapper_vtable.ClearRenderTargetView as usize;
     let target_dsv = wrapper_vtable.ClearDepthStencilView as usize;
+    let target_draw = wrapper_vtable.DrawInstanced as usize;
+    let target_draw_indexed = wrapper_vtable.DrawIndexedInstanced as usize;
+    let target_dispatch = wrapper_vtable.Dispatch as usize;
     for slot in 0..80 {
         // SAFETY: the vtable has at least the base 59 entries; 80 is a guard.
         let pointer = unsafe { *raw_vtable.add(slot) };
         if pointer == target_rtv {
             println!("ClearRenderTargetView slot = {slot}");
+        }
+        if pointer == target_draw {
+            println!("DrawInstanced slot = {slot}");
+        }
+        if pointer == target_draw_indexed {
+            println!("DrawIndexedInstanced slot = {slot}");
+        }
+        if pointer == target_dispatch {
+            println!("Dispatch slot = {slot}");
         }
         if pointer == target_dsv {
             println!("ClearDepthStencilView slot = {slot}");

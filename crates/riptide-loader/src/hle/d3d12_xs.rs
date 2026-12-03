@@ -608,6 +608,10 @@ pub mod pc {
     pub mod list {
         pub const CLOSE: usize = 9;
         pub const RESET: usize = 10;
+        pub const DRAW_INSTANCED: usize = 12;
+        pub const DRAW_INDEXED_INSTANCED: usize = 13;
+        pub const DISPATCH: usize = 14;
+        pub const COPY_BUFFER_REGION: usize = 15;
         pub const COPY_TEXTURE_REGION: usize = 16;
         pub const COPY_RESOURCE: usize = 17;
         pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
@@ -7695,6 +7699,9 @@ extern "system" fn list_missing_unknown(
     _f: usize,
 ) -> u64 {
     list_call(this, "Unknown");
+    if list_trace_enabled() {
+        eprintln!("D3D12-LIST unknown from {}", describe_caller());
+    }
     note_missing("List.Unknown");
     E_NOTIMPL as u32 as u64
 }
@@ -7709,12 +7716,12 @@ fn list_vtable() -> &'static ListVTable {
         table[8] = list_get_type as *const () as usize;
         table[9] = list_close as *const () as usize;
         table[10] = list_reset as *const () as usize;
-        table[12] = list_draw as *const () as usize;
-        table[13] = list_draw_indexed as *const () as usize;
-        table[14] = list_dispatch as *const () as usize;
-        table[15] = list_copy as *const () as usize;
-        table[16] = list_copy as *const () as usize;
-        table[17] = list_copy as *const () as usize;
+        table[pc::list::DRAW_INSTANCED] = list_draw as *const () as usize;
+        table[pc::list::DRAW_INDEXED_INSTANCED] = list_draw_indexed as *const () as usize;
+        table[pc::list::DISPATCH] = list_dispatch as *const () as usize;
+        table[pc::list::COPY_BUFFER_REGION] = list_copy as *const () as usize;
+        table[pc::list::COPY_TEXTURE_REGION] = list_copy as *const () as usize;
+        table[pc::list::COPY_RESOURCE] = list_copy as *const () as usize;
         table[19] = list_resolve as *const () as usize;
         table[20] = list_topology as *const () as usize;
         table[21] = list_viewports as *const () as usize;
@@ -12069,6 +12076,12 @@ mod tests {
         // The live ID3D12GraphicsCommandList vtable (windows crate) has
         // ClearDepthStencilView 47, ClearRenderTargetView 48, DiscardResource
         // 51, BeginQuery 52. The clear must not drift onto BeginQuery.
+        assert_eq!(pc::list::DRAW_INSTANCED, 12);
+        assert_eq!(pc::list::DRAW_INDEXED_INSTANCED, 13);
+        assert_eq!(pc::list::DISPATCH, 14);
+        assert_eq!(pc::list::COPY_BUFFER_REGION, 15);
+        assert_eq!(pc::list::COPY_TEXTURE_REGION, 16);
+        assert_eq!(pc::list::COPY_RESOURCE, 17);
         assert_eq!(pc::list::CLEAR_DEPTH_STENCIL_VIEW, 47);
         assert_eq!(pc::list::CLEAR_RENDER_TARGET_VIEW, 48);
         assert_eq!(pc::list::DISCARD_RESOURCE, 51);

@@ -2962,3 +2962,23 @@ to `[0,0,0,0]` and it records 0 draws; the copy and readback are real, but a
 non-zero image needs a draw (#88). Pack unchanged (only #53; `bacbbd27...`);
 the flag-1 timestamp deviation, #52, colour twin, placed contents and #344 are
 unchanged.
+
+## 2026-12-03 - #88: draw slots are correct; the title submits no draw
+
+The live `ID3D12GraphicsCommandList` vtable has `DrawInstanced=12`,
+`DrawIndexedInstanced=13`, `Dispatch=14` (clear 47/48); the loader maps the same
+slots and the title has 3141/1305/1419 draw/dispatch call sites, including
+`[rax+0x68]`/`[rax+0x60]` at 0x31ddf/0x31e17. So the slots are not the clear's
+52-vs-48 problem.
+
+The title does not reach them: the submitted frame records the full draw state
+(index/vertex buffers 47/48, render targets 50, root signature/tables,
+viewport/scissor, clear) but no Draw/Dispatch/Copy and no `SetPipelineState`;
+`draws=0`. The draw helper at 0x31d50 gates slots 13/12 on `[rbx+0x30]==2` and a
+non-null list, and its caller skips it when `sil==3`. 612/613 shader
+preparations fail and only 1/54 PSOs translate, so the menu pipelines are not in
+the pack. The gate is the title's render phase / missing pipelines, not the list
+slot; no draw recording was written (it would be a fabricated frame). #88 stays
+open behind the pipeline/phase gate. Pack unchanged (only #53); the slot pin,
+shared-allocator fix, flag-1 deviation, #52, colour twin, placed contents and
+#344 are unchanged.
