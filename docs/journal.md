@@ -2872,3 +2872,28 @@ each earlier wall truncates the later branch. 643->581 is the slot-52 clear
 wall; 581->132..174 is the reset wall. Pack rule unchanged (only #53;
 `bacbbd27...`); the flag-1 timestamp deviation stays. #52, colour twin, placed
 contents and #344 unchanged.
+
+## 2026-12-03 - #77: the clear close is the ClearRenderTargetView command
+
+The clear path is real: slot 52 maps the RTV handle, records a fresh host RTV
+(reference `list.rs:1472`) from the stored resource/words, transitions
+COMMON(0)->RENDER_TARGET(4) once, and records the host clear. `create_committed3`
+forces COMMON (reference). Foreign/null/unsupported fail by name.
+
+The host Close of the clear list is E_INVALIDARG. Bisection: heaps skipped only
+still fails; heaps+clear or clear alone skipped closes and resets; clear
+skipped with the barrier kept closes; fresh RTV and legacy committed do not
+change it. The allocator, PSO/resource presence, barrier, submit wait and
+close/reset logic are exonerated; the rejected command is the
+`ClearRenderTargetView` itself. The exact D3D12 validation is not exposed (the
+debug layer is unavailable, 0x887A002D). The title's Close fails, the list
+stays open, ResetX fails (+0x2474ce1) or the error path (+0x5707b8c); the clear
+is recorded but never submitted, so it never reaches the GPU; the present-image
+readback is not done. The console allows reset-on-open; the host needs a valid
+Close; the removal condition is a host-accepted clear. No force-close, skip or
+fake submit.
+
+Native count: every run's unique SHADER-PREPARE set is a strict subset of run
+113's 642 (114 580; 115-120 132..174; 130 41), a path branch, not a counter
+change. Pack rule unchanged (only #53; bacbbd27). #52, colour twin, placed
+contents, #344 and the flag-1 timestamp deviation unchanged.

@@ -2774,6 +2774,10 @@ fn create_view_impl(
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .insert(handle, host_resource as usize);
+        rtv_words()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(handle, host_words);
     }
     0
 }
@@ -5792,7 +5796,7 @@ extern "system" fn list_close(this: *mut ListObject) -> i32 {
     // SAFETY: checked non-null.
     let kind = unsafe { (*this).kind };
     eprintln!(
-        "D3D12-LIST close kind={kind} ({}) hr={hr:#x}",
+        "D3D12-LIST close ptr={this:p} kind={kind} ({}) hr={hr:#x}",
         queue_kind_name(kind)
     );
     log_stream_totals("after close");
@@ -6803,14 +6807,30 @@ extern "system" fn list_clear_rtv(
             );
         }
     }
+    let words = rtv_words()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&handle)
+        .copied();
+    let list_device = unsafe { (*this).device };
+    let host_device = if list_device.is_null() {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: the list's device wrapper lives with the list.
+        unsafe { (*list_device).host }
+    };
+    let clear_handle = words
+        .as_ref()
+        .and_then(|words| scratch_rtv(host_device, resource, words))
+        .unwrap_or(host_handle);
     let call = unsafe {
         host_method::<HostClearRenderTargetView>(host, pc::list::CLEAR_RENDER_TARGET_VIEW)
     };
     // SAFETY: a live host list, a host RTV CPU handle, four floats and the
     // title's rectangles (or null for the whole resource).
-    unsafe { call(host, host_handle, color.as_ptr(), count, rects_ptr.cast()) };
+    unsafe { call(host, clear_handle, color.as_ptr(), count, rects_ptr.cast()) };
     eprintln!(
-        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
+        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} clear_handle={clear_handle:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
         color[0], color[1], color[2], color[3]
     );
     S_OK as u32 as u64
@@ -7376,6 +7396,91 @@ fn heap_for_handle(handle: u64) -> Option<HeapRecord> {
 static RTV_RESOURCES: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
 fn rtv_resources() -> &'static Mutex<HashMap<u64, usize>> {
     RTV_RESOURCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The host RTV words behind a title's RTV CPU handle. The reference's clear
+/// makes a fresh host RTV from this record instead of reusing the title's
+/// descriptor (`list.rs:1472`).
+static RTV_WORDS: OnceLock<Mutex<HashMap<u64, [u32; 6]>>> = OnceLock::new();
+fn rtv_words() -> &'static Mutex<HashMap<u64, [u32; 6]>> {
+    RTV_WORDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ScratchRtv {
+    _heap: *mut c_void,
+    start: u64,
+    stride: u64,
+    count: u64,
+    next: u64,
+}
+// SAFETY: the heap is a host COM object; the mutex serializes access.
+unsafe impl Send for ScratchRtv {}
+
+static SCRATCH_RTV: OnceLock<Mutex<Option<ScratchRtv>>> = OnceLock::new();
+
+/// A fresh host RTV in a host-only heap, from the title's stored resource and
+/// desc words. The title's own descriptor is not reused: the reference makes a
+/// fresh one for the clear.
+fn scratch_rtv(device: *mut c_void, resource: usize, words: &[u32; 6]) -> Option<u64> {
+    if device.is_null() || resource == 0 {
+        return None;
+    }
+    let mut slot = SCRATCH_RTV
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if slot.is_none() {
+        let desc = DescriptorHeapDesc {
+            kind: 2, // D3D12_DESCRIPTOR_HEAP_TYPE_RTV
+            count: 64,
+            flags: 0,
+            nodes: 0,
+        };
+        let create = unsafe {
+            host_method::<HostCreateDescriptorHeap>(device, pc::device::CREATE_DESCRIPTOR_HEAP)
+        };
+        let mut heap: *mut c_void = std::ptr::null_mut();
+        // SAFETY: the host device, a host heap description and its IID.
+        let hr = unsafe { create(device, &desc, &IID_ID3D12_DESCRIPTOR_HEAP, &mut heap) };
+        if hr < 0 || heap.is_null() {
+            eprintln!("D3D12-PRESENT scratch RTV heap failed hr={hr:#x}");
+            return None;
+        }
+        let get_cpu = unsafe {
+            host_method::<HostHeapHandle>(heap, pc::heap::GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START)
+        };
+        let mut start = 0u64;
+        // SAFETY: the live heap and our out value.
+        unsafe { get_cpu(heap, &mut start) };
+        let increment = unsafe {
+            host_method::<HostDescriptorIncrement>(
+                device,
+                pc::device::GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE,
+            )
+        };
+        // SAFETY: the host device and the RTV heap type.
+        let stride = u64::from(unsafe { increment(device, 2) });
+        eprintln!(
+            "D3D12-PRESENT scratch RTV heap={heap:p} start={start:#x} stride={stride} count=64"
+        );
+        *slot = Some(ScratchRtv {
+            _heap: heap,
+            start,
+            stride,
+            count: 64,
+            next: 0,
+        });
+    }
+    let pool = slot.as_mut().expect("scratch RTV pool created above");
+    let index = pool.next % pool.count;
+    pool.next += 1;
+    let cpu = pool.start + index * pool.stride;
+    let create_view =
+        unsafe { host_method::<HostCreateView>(device, pc::device::CREATE_RENDER_TARGET_VIEW) };
+    // SAFETY: the host device, the host resource, the stored desc and a live
+    // descriptor in our own heap.
+    unsafe { create_view(device, resource as *mut c_void, words.as_ptr().cast(), cpu) };
+    Some(cpu)
 }
 
 /// The last state a host resource was put in by our clear (for the
@@ -8110,11 +8215,11 @@ fn placed_resource_desc(words: &[u32; 14]) -> Option<ResourceDesc> {
 }
 
 fn legacy_state(layout: u32) -> u32 {
-    // 0xffffffff is UNDEFINED; COMMON is the safe legacy state. Other console
-    // barrier layouts are logged and also start COMMON for now.
+    // 0xffffffff is UNDEFINED; the reference forces COMMON for a committed
+    // resource, and the title's layouts are reached through tracked transitions.
     if layout != 0xffff_ffff {
         eprintln!(
-            "D3D12-RESOURCE initial layout 0x{layout:x} is not UNDEFINED; starting COMMON (legacy mapping not implemented)"
+            "D3D12-RESOURCE initial layout 0x{layout:x} -> host COMMON (reference create_committed3 forces COMMON)"
         );
     }
     0
@@ -8765,13 +8870,17 @@ extern "system" fn create_committed_resource3(
         };
         // SAFETY: the Device10 host interface, the console's heap, description
         // and arguments; the host writes the resource pointer.
+        // The reference's `create_committed3` forwards to the committed
+        // resource call with the initial layout forced to COMMON; the title's
+        // barrier layouts are then reached through the tracked transitions.
+        let host_layout = 0u32; // D3D12_BARRIER_LAYOUT_COMMON
         let hr = unsafe {
             create(
                 device10,
                 heap,
                 heap_flags,
                 &desc1,
-                layout,
+                host_layout,
                 clear,
                 protected,
                 castable_count,
@@ -8785,7 +8894,7 @@ extern "system" fn create_committed_resource3(
     } else {
         let fallbacks = COMMITTED3_FALLBACKS.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!(
-            "D3D12-RESOURCE CreateCommittedResource3 fallback=CreateCommittedResource count={fallbacks} qi={qi:#x} from={}",
+            "D3D12-RESOURCE CreateCommittedResource3 legacy=CreateCommittedResource count={fallbacks} qi={qi:#x} (reference create_committed3 forces COMMON) from={}",
             crate::boot::describe(caller)
         );
         let create = unsafe {
@@ -8822,6 +8931,11 @@ extern "system" fn create_committed_resource3(
     };
     // SAFETY: a host resource.
     let gpu_address = unsafe { gpu(host_resource) };
+    if layout != 0 {
+        eprintln!(
+            "D3D12-RESOURCE CreateCommittedResource3 layout={layout:#x} -> host COMMON (reference create_committed3 forces COMMON)"
+        );
+    }
     eprintln!(
         "D3D12-RESOURCE CreateCommittedResource3 device10={used_device10} heap_flags={heap_flags:#x} layout={layout:#x} castable={castable_count} dim={} width={} height={} format={} flags={:#x} host={host_resource:p} gpu={gpu_address:#x} hr={hr:#x} from={}",
         requested.dimension,
@@ -11474,7 +11588,7 @@ mod tests {
         assert_eq!(call[0], &*host as *const FakeHost as usize);
         assert_eq!(call[1], &heap as *const HeapProperties as usize);
         assert_eq!(call[2], 8);
-        assert_eq!(call[4], 2);
+        assert_eq!(call[4], 0); // the reference forces COMMON
         assert_eq!(call[7], 0);
         assert_eq!(call[9], &iid as *const Guid as usize);
         let wrapper = out as *mut ResourceObject;
