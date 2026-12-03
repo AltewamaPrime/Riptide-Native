@@ -159,3 +159,38 @@ layer/info queue, unavailable here).
   allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
   `#447` and the debug-layer gap unchanged.
 
+## Run 221: the host wrote no descriptor for the buffer SRV
+
+The view probe now reads the 8 dwords the host actually wrote at the CPU
+descriptor handle. The texture SRVs and the buffer SRV in the same heap:
+
+```text
+texture host_handle=0x1ea06260a40 dwords=[e9c00000, 00000002, 00070020, 302f2e02, 154209ff, 0000059f, 03000000, 00000000]
+buffer  host_handle=0x1ea06260a60 dwords=[00000000, 00000000, 00000000, 00000000, 00000000, 00000000, 00000000, 00000000]
+```
+
+The buffer slot is **all zeros**: the host call produced no descriptor and the
+device was removed on that call. The input description it received is at the PC
+offsets, not at 2-5:
+
+```text
+words=[00000000, 00000001, 00001688, 00000000, 00000000, 0001c200, 00000004, 00000000]
+       Format   Dim      Mapping  FirstLo  FirstHi  NumElements  Stride  Flags
+```
+
+So the host saw `NumElements=0x1c200` and `StructureByteStride=4`, not zero; the
+"two words late" input-shift is not the state of this build (and the texture
+views at the same heap, with the union at word 3, do write real descriptors).
+The zero output means the host rejected or no-op'd the call before writing, so
+the descriptor layout is not proven by these bytes; the host's own reason is
+still needed.
+
+## Wall state
+
+- The host descriptor at the buffer SRV is zero; the texture descriptors in the
+  same heap are real. The input desc is at the documented PC offsets.
+- `PHASE-GUARD` hits = 0; slot-25 pipeline calls = 0.
+- `#88` stays open. Zero-clear deviation, identity, pack/profile, slot pin,
+  allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
+  `#447` and the debug-layer gap unchanged.
+

@@ -3388,3 +3388,16 @@ invalid field is inside the host and needs its own removal oracle. PHASE-GUARD 0
 slot 25 0. #88 stays open; identity, pack/profile, slot pin, allocator fix,
 flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
 debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the host wrote no descriptor for the buffer SRV
+
+Run 221 reads the 8 dwords at the CPU descriptor handle. Texture SRVs in the
+same heap hold real encoded descriptors; the buffer SRV slot is all zeros. The
+input description is at the PC offsets (Format, Dimension, Mapping,
+FirstElement, NumElements=0x1c200, Stride=4, Flags=0), not at words 2-5, so the
+two-word-late copy is not this build's state and the host did not read
+NumElements=0. The zero output means the host rejected or no-op'd the call
+before writing; the host's own removal reason is still needed. PHASE-GUARD 0,
+slot 25 0. #88 stays open; identity, pack/profile, slot pin, allocator fix,
+flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
+debug-layer gap unchanged.

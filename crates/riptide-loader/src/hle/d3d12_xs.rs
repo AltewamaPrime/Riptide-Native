@@ -3790,6 +3790,17 @@ fn create_view_impl(
         // a host descriptor handle. The host method returns void.
         unsafe { create(device.host, host_resource, host_desc, host_handle) }
     });
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some()
+        && host_handle != 0
+        && desc_readable(host_handle as usize, 32)
+    {
+        // The bytes the host actually wrote at the CPU handle, read back from
+        // the descriptor heap (not through the desc helper).
+        let dwords = unsafe { std::ptr::read_unaligned(host_handle as *const [u32; 8]) };
+        eprintln!(
+            "D3D12-VIEW descriptor {label} host_handle={host_handle:#x} dwords={dwords:08x?}"
+        );
+    }
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
     if label == "Device.CreateShaderResourceView" {
