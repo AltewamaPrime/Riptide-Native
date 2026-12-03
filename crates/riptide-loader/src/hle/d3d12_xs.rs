@@ -11032,6 +11032,171 @@ fn trace_draw(
     }
 }
 
+/// Read a bounded title range behind a host/GPU address. The registry maps a
+/// host resource address back to its title VA and offset.
+fn read_title_range(address: u64, len: usize) -> Option<(u64, Vec<u8>)> {
+    let (_host, title, offset, desc) = resource_by_gpu(address)?;
+    let at = title.checked_add(offset)?;
+    let available = usize::try_from(desc.width.saturating_sub(offset)).ok()?;
+    let len = len.min(available);
+    if len == 0 || !desc_readable(at as usize, len) {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    // SAFETY: desc_readable checked the range.
+    unsafe { std::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), len) };
+    Some((at, bytes))
+}
+
+fn dwords(bytes: &[u8]) -> Vec<String> {
+    let (chunks, _rest) = bytes.as_chunks::<4>();
+    chunks
+        .iter()
+        .map(|chunk| format!("{:08x}", u32::from_le_bytes(*chunk)))
+        .collect()
+}
+
+/// Resolve the `2619/2873` pass's tint indirection:
+/// `b0[32] -> (b0[32] >> 5) -> descriptor heap cell -> CBV -> tint bytes`.
+fn resolve_tint_descriptor(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    let sample = LOGGED.fetch_add(1, Ordering::Relaxed);
+    if sample >= 8 {
+        return;
+    }
+    let roots = native.binding.roots();
+    let b0 = native.binding.dwords().unwrap_or_default();
+    eprintln!(
+        "TINT-RESOLVE sample={sample} roots={roots:?} b0={:?} descriptors={}",
+        b0.iter()
+            .map(|value| format!("{value:08x}"))
+            .collect::<Vec<_>>(),
+        native.binding.pipeline.translated_root_descriptors()
+    );
+    // SAFETY: the caller checked the list is non-null and live.
+    let (heap_start, record, root_views) =
+        unsafe { ((*this).heap_start, (*this).heap_record, (*this).root_views) };
+    eprintln!(
+        "TINT-RESOLVE heap_start={heap_start:#x} record_start={:#x} host_start={:#x} stride={} host_count={} shadow_count={} logical_count={} root_views={root_views:x?}",
+        record.start,
+        record.host_start,
+        record.stride,
+        record.host_count,
+        record.shadow_count,
+        record.logical_count
+    );
+    // `cbufferLoadLegacy(CB0, 2)` reads bytes 32..47 of the b0 root constants;
+    // its first dword is the tint descriptor's byte offset in the heap.
+    let word = b0.get(8).copied().unwrap_or(0);
+    let index = u64::from(word >> 5);
+    eprintln!(
+        "TINT-RESOLVE b0_dword8={word:#x} index={index} (offset={:#x})",
+        index.saturating_mul(32)
+    );
+    let stride = u64::from(record.stride.max(32));
+    for (label, base) in [("host", record.host_start), ("title", record.start)] {
+        if base == 0 {
+            eprintln!("TINT-RESOLVE cell {label} base is zero");
+            continue;
+        }
+        let at = base.wrapping_add(index.wrapping_mul(stride));
+        if !desc_readable(at as usize, 32) {
+            eprintln!("TINT-RESOLVE cell {label} at={at:#x} unreadable");
+            continue;
+        }
+        // SAFETY: desc_readable checked 32 bytes.
+        let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+        let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+        let size = words[2];
+        eprintln!(
+            "TINT-RESOLVE cell {label} at={at:#x} words={words:08x?} gpu={gpu:#x} size={size}"
+        );
+        let uploads = constant_uploads()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match uploads.iter().find(|upload| upload.gpu == gpu) {
+            Some(upload) => {
+                let len = usize::try_from(upload.host_bytes.min(64)).unwrap_or(0);
+                let mut bytes = vec![0u8; len];
+                // SAFETY: the persistent mapping covers host_bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(upload.cpu as *const u8, bytes.as_mut_ptr(), len)
+                };
+                eprintln!(
+                    "TINT-RESOLVE upload title={:#x} size={} host_bytes={} dwords={:?}",
+                    upload.title,
+                    upload.size,
+                    upload.host_bytes,
+                    dwords(&bytes)
+                );
+                if desc_readable(upload.title as usize, len) {
+                    let mut title_bytes = vec![0u8; len];
+                    // SAFETY: desc_readable checked the title range.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            upload.title as *const u8,
+                            title_bytes.as_mut_ptr(),
+                            len,
+                        )
+                    };
+                    eprintln!(
+                        "TINT-RESOLVE title_bytes title={:#x} dwords={:?}",
+                        upload.title,
+                        dwords(&title_bytes)
+                    );
+                }
+                if let Some((resource, resource_offset, resource_gpu, resource_size)) =
+                    resource_containing(upload.title)
+                {
+                    // SAFETY: the registry holds live resource wrappers.
+                    let object = unsafe { &*resource };
+                    let host = object.host as usize;
+                    let host_readable = desc_readable(host, 16);
+                    eprintln!(
+                        "TINT-RESOLVE host_resource title={:#x} offset={resource_offset:#x} gpu={resource_gpu:#x} size={resource_size} host={host:#x} dim={} width={} flags={:#x} host_readable={host_readable}",
+                        object.title_address,
+                        object.desc.dimension,
+                        object.desc.width,
+                        object.desc.flags
+                    );
+                    let host_at = (host as u64).saturating_add(resource_offset);
+                    let host_len = 96usize;
+                    if desc_readable(host_at as usize, host_len) {
+                        let mut host_bytes = vec![0u8; host_len];
+                        // SAFETY: desc_readable checked the host range.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                host_at as *const u8,
+                                host_bytes.as_mut_ptr(),
+                                host_len,
+                            )
+                        };
+                        eprintln!(
+                            "TINT-RESOLVE host_bytes at={host_at:#x} dwords={:?}",
+                            dwords(&host_bytes)
+                        );
+                    } else {
+                        eprintln!("TINT-RESOLVE host_bytes at={host_at:#x} unreadable");
+                    }
+                } else {
+                    eprintln!(
+                        "TINT-RESOLVE host_resource title={:#x} not in the registry",
+                        upload.title
+                    );
+                }
+            }
+            None => eprintln!("TINT-RESOLVE no constant upload for gpu={gpu:#x}"),
+        }
+        match read_title_range(gpu, 48) {
+            Some((tint_at, tint_bytes)) => eprintln!(
+                "TINT-RESOLVE tint title={tint_at:#x} dwords={:?}",
+                dwords(&tint_bytes)
+            ),
+            None => eprintln!("TINT-RESOLVE tint gpu={gpu:#x} unreadable/not registered"),
+        }
+    }
+}
+
 /// First `dsv=0` UI draw: compare the bound PSO (RTV/depth/blend/write mask/
 /// primitive), the RTV, viewport/scissor, topology, root signature and the
 /// draw parameters, and name the first mismatch.
@@ -11248,7 +11413,9 @@ fn maybe_draw_check(
             pipeline.host.dxil.len()
         );
     }
-    dump_ia_reality(vertices, first);
+    // Read past the drawn 3 vertices: if the buffer holds a second triangle,
+    // its vertices 3..5 name the companion half.
+    dump_ia_reality(6, first);
 }
 
 /// Decode the bound IA range at the draw's actual offsets and report the
@@ -11529,6 +11696,11 @@ extern "system" fn list_draw(
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_dump_offscreen_pso(this, native);
+    if std::env::var_os("RIPTIDE_TINT_RESOLVE").is_some()
+        && native.binding.pipeline.vs.as_ref().map(|vs| vs.dxil.len()) == Some(2619)
+    {
+        resolve_tint_descriptor(this, native);
+    }
     maybe_draw_check(
         this,
         native,
@@ -11775,6 +11947,11 @@ extern "system" fn list_draw_indexed(
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_dump_offscreen_pso(this, native);
+    if std::env::var_os("RIPTIDE_TINT_RESOLVE").is_some()
+        && native.binding.pipeline.vs.as_ref().map(|vs| vs.dxil.len()) == Some(2619)
+    {
+        resolve_tint_descriptor(this, native);
+    }
     maybe_draw_check(
         this,
         native,
