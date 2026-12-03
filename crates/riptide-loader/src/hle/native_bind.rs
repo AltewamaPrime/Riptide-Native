@@ -342,6 +342,8 @@ pub struct TranslatedPipeline {
     pub cull_mode: u32,
     pub front_ccw: bool,
     pub depth_clip: bool,
+    /// `(semantic, index, input slot, byte offset)` for each input element.
+    pub input_layout: Vec<(String, u32, u32, u32)>,
 }
 
 impl TranslatedPipeline {
@@ -402,6 +404,7 @@ pub fn register_pso(
     cull_mode: u32,
     front_ccw: bool,
     depth_clip: bool,
+    input_layout: Vec<(String, u32, u32, u32)>,
 ) {
     pipelines()
         .lock()
@@ -423,6 +426,7 @@ pub fn register_pso(
                 cull_mode,
                 front_ccw,
                 depth_clip,
+                input_layout,
             }),
         );
 }
@@ -594,6 +598,7 @@ mod tests {
             cull_mode: 0,
             front_ccw: false,
             depth_clip: false,
+            input_layout: Vec::new(),
         }))
     }
 
@@ -658,6 +663,7 @@ mod tests {
             cull_mode: 0,
             front_ccw: false,
             depth_clip: false,
+            input_layout: Vec::new(),
         }));
         state.set_heap_start(0x1000);
         state.record_table(0, 0x1060).unwrap();
@@ -712,6 +718,7 @@ mod tests {
             cull_mode: 0,
             front_ccw: false,
             depth_clip: false,
+            input_layout: Vec::new(),
         }));
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();

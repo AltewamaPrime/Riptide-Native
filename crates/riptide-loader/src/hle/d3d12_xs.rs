@@ -3099,6 +3099,17 @@ fn stream_pipeline(
                 rasterizer.cull_mode,
                 rasterizer.front_counter_clockwise,
                 rasterizer.depth_clip_enable,
+                inputs
+                    .iter()
+                    .map(|element| {
+                        (
+                            element.semantic_name.to_string_lossy().into_owned(),
+                            element.semantic_index,
+                            element.input_slot,
+                            element.aligned_byte_offset,
+                        )
+                    })
+                    .collect(),
             );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
@@ -3530,6 +3541,7 @@ extern "system" fn create_compute_pipeline_state_x(
                     0,
                     false,
                     false,
+                    Vec::new(),
                 );
                 eprintln!(
                     "NATIVE-PSO registered pso={object:p} root={translated_root:p} cs={:#x} blake3={}",
@@ -3902,14 +3914,18 @@ fn dump_nearest_table_resource(label: &'static str, offset: u64, gpu: u64) {
     );
 }
 
-fn resource_by_host(host: usize) -> Option<ResourceDesc> {
+fn resource_by_host(host: usize) -> Option<(u64, u64, ResourceDesc)> {
     let registry = resource_registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     registry.iter().find_map(|&pointer| {
         // SAFETY: the registry holds live resource wrappers.
         let resource = unsafe { &*(pointer as *const ResourceObject) };
-        (resource.host as usize == host).then_some(resource.desc)
+        (resource.host as usize == host).then_some((
+            resource.title_address,
+            resource.gpu_address,
+            resource.desc,
+        ))
     })
 }
 
@@ -7453,6 +7469,23 @@ fn present_copy_and_readback(
         if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
             let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
             if !resource.is_null() {
+                let first_ui = FIRST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                let last_ui = LAST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                let first_ui_gpu = FIRST_UI_TARGET_GPU.load(Ordering::Relaxed);
+                let first_ui_title = FIRST_UI_TARGET_TITLE.load(Ordering::Relaxed);
+                let plane_identity =
+                    resource_by_host(plane as usize).map(|(title, gpu, _)| (title, gpu));
+                let offscreen_identity = if offscreen.is_null() {
+                    None
+                } else {
+                    resource_by_host(offscreen as usize).map(|(title, gpu, _)| (title, gpu))
+                };
+                eprintln!(
+                    "D3D12-TARGET-IDENTITY first_ui={first_ui:p} first_title={first_ui_title:#x} first_gpu={first_ui_gpu:#x} last_ui={last_ui:p} plane={plane:p} plane_identity={plane_identity:?} offscreen={offscreen:p} offscreen_identity={offscreen_identity:?} same_plane={} same_last_plane={} same_offscreen={}",
+                    first_ui == plane,
+                    last_ui == plane,
+                    last_ui == offscreen
+                );
                 match read(resource) {
                     Ok(pixels) => {
                         let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
@@ -9232,6 +9265,11 @@ static LAST_SCISSOR: Mutex<[i32; 4]> = Mutex::new([0; 4]);
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
+static FIRST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
+static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
+static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
+static LAST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
+static IA_VIEWS: Mutex<Vec<(u64, u32, u32, u64)>> = Mutex::new(Vec::new());
 static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -9836,6 +9874,7 @@ extern "system" fn list_vertex_buffers(
         return E_INVALIDARG as u32 as u64;
     }
     let mut converted = Vec::with_capacity(count as usize);
+    let mut ia_views = Vec::with_capacity(count as usize);
     for index in 0..count as usize {
         // SAFETY: desc_readable checked the whole console view array.
         let view = unsafe {
@@ -9858,12 +9897,14 @@ extern "system" fn list_vertex_buffers(
             view.size,
             location,
         );
+        ia_views.push((view.address, view.size, view.stride, location));
         converted.push(HostVertexBufferView {
             buffer_location: location,
             size_in_bytes: view.size,
             stride_in_bytes: view.stride,
         });
     }
+    *IA_VIEWS.lock().unwrap_or_else(|error| error.into_inner()) = ia_views;
     // SAFETY: a live host list and the translated views.
     unsafe { call(host, start, count, converted.as_ptr()) };
     S_OK as u32 as u64
@@ -10254,8 +10295,20 @@ fn maybe_draw_check(
     } else {
         (0, 0)
     };
+    let (rtv_title, rtv_gpu) = if resource != 0 {
+        resource_by_host(resource)
+            .map(|(title, gpu, _)| (title, gpu))
+            .unwrap_or((0, 0))
+    } else {
+        (0, 0)
+    };
+    if resource != 0 {
+        FIRST_UI_TARGET.store(resource as u64, Ordering::Relaxed);
+        FIRST_UI_TARGET_GPU.store(rtv_gpu, Ordering::Relaxed);
+        FIRST_UI_TARGET_TITLE.store(rtv_title, Ordering::Relaxed);
+    }
     eprintln!(
-        "DRAW-STATE kind=UI indexed={indexed} vertices={vertices} instances={instances} first={first} pso_rtv={} pso_dsv={} blend={} write_mask={} depth={} primitive={} fill={} cull={} front_ccw={} depth_clip={} root={:#x} title_root={title_root:p} targets={target_count} handle={handle:#x} resource={resource:#x} view_format={view_format} viewport={viewport:?} scissor={scissor:?} topology={topology} first_mismatch={mismatch}",
+        "DRAW-STATE kind=UI indexed={indexed} vertices={vertices} instances={instances} first={first} pso_rtv={} pso_dsv={} blend={} write_mask={} depth={} primitive={} fill={} cull={} front_ccw={} depth_clip={} root={:#x} title_root={title_root:p} targets={target_count} handle={handle:#x} resource={resource:#x} rtv_title={rtv_title:#x} rtv_gpu={rtv_gpu:#x} view_format={view_format} viewport={viewport:?} scissor={scissor:?} topology={topology} input_layout={:?} first_mismatch={mismatch}",
         pipeline.rtv_format,
         pipeline.dsv_format,
         pipeline.blend_enable,
@@ -10266,8 +10319,101 @@ fn maybe_draw_check(
         pipeline.cull_mode,
         pipeline.front_ccw,
         pipeline.depth_clip,
-        pipeline.root
+        pipeline.root,
+        pipeline.input_layout
     );
+    dump_ia_reality(vertices, first);
+}
+
+/// Decode the bound IA range at the draw's actual offsets and report the
+/// float positions: NaN/Inf, the X/Y/Z range, and whether the triangle can
+/// cover a pixel at offset 0 or at the earlier NaN/padding site (12).
+fn dump_ia_reality(vertices: u32, first: u32) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    let views = IA_VIEWS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    for (index, (address, size, stride, location)) in views.iter().enumerate() {
+        if *stride == 0 {
+            continue;
+        }
+        let start = address.saturating_add(u64::from(first) * u64::from(*stride));
+        let want = u64::from(vertices) * u64::from(*stride);
+        let len = want.min(u64::from(*size)) as usize;
+        let readable = len != 0 && desc_readable(start as usize, len);
+        let mut bytes = vec![0u8; len];
+        if readable {
+            // SAFETY: checked above.
+            unsafe {
+                std::ptr::copy_nonoverlapping(start as *const u8, bytes.as_mut_ptr(), len);
+            }
+        }
+        let floats_per_vertex = (*stride as usize) / 4;
+        let mut vertices_text = String::new();
+        for vertex in 0..vertices as usize {
+            let base = vertex * *stride as usize;
+            if base + 4 * floats_per_vertex > bytes.len() {
+                break;
+            }
+            let mut floats = Vec::with_capacity(floats_per_vertex);
+            for word in 0..floats_per_vertex {
+                let at = base + 4 * word;
+                floats.push(f32::from_le_bytes(
+                    bytes[at..at + 4].try_into().expect("4 bytes"),
+                ));
+            }
+            vertices_text.push_str(&format!("v{vertex}={floats:?} "));
+        }
+        eprintln!(
+            "IA-REALITY view={index} address={address:#x} location={location:#x} size={size} stride={stride} first={first} start={start:#x} len={len} readable={readable} {vertices_text}"
+        );
+        for offset in [0usize, 12] {
+            if offset + 12 > *stride as usize {
+                continue;
+            }
+            let mut points: Vec<(f32, f32, f32)> = Vec::new();
+            let mut finite = true;
+            let mut nan = false;
+            for vertex in 0..vertices as usize {
+                let base = vertex * *stride as usize + offset;
+                if base + 12 > bytes.len() {
+                    finite = false;
+                    break;
+                }
+                let x = f32::from_le_bytes(bytes[base..base + 4].try_into().expect("4 bytes"));
+                let y = f32::from_le_bytes(bytes[base + 4..base + 8].try_into().expect("4 bytes"));
+                let z = f32::from_le_bytes(bytes[base + 8..base + 12].try_into().expect("4 bytes"));
+                finite &= x.is_finite() && y.is_finite() && z.is_finite();
+                nan |= x.is_nan() || y.is_nan() || z.is_nan();
+                points.push((x, y, z));
+            }
+            if points.len() >= 3 && finite {
+                let minx = points.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+                let maxx = points.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+                let miny = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+                let maxy = points.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+                let minz = points.iter().map(|p| p.2).fold(f32::INFINITY, f32::min);
+                let maxz = points.iter().map(|p| p.2).fold(f32::NEG_INFINITY, f32::max);
+                let area = ((points[1].0 - points[0].0) * (points[2].1 - points[0].1)
+                    - (points[2].0 - points[0].0) * (points[1].1 - points[0].1))
+                    .abs()
+                    * 0.5;
+                let covers =
+                    area > 1e-12 && maxx >= -1.0 && minx <= 1.0 && maxy >= -1.0 && miny <= 1.0;
+                eprintln!(
+                    "IA-REALITY offset={offset} points={points:?} finite={finite} nan={nan} x=[{minx},{maxx}] y=[{miny},{maxy}] z=[{minz},{maxz}] area={area} can_cover={covers}"
+                );
+            } else {
+                eprintln!(
+                    "IA-REALITY offset={offset} points={points:?} finite={finite} nan={nan} (degenerate or unreadable)"
+                );
+            }
+        }
+    }
 }
 
 /// Arm a one-shot readback of the first `dsv=0` UI draw's RTV, recorded on the
@@ -10287,7 +10433,7 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     if resource.is_null() {
         return;
     }
-    let Some(desc) = resource_by_host(resource as usize) else {
+    let Some((_title, _gpu, desc)) = resource_by_host(resource as usize) else {
         eprintln!(
             "D3D12-POST-DRAW skip resource={resource:p} (no resource description in the registry)"
         );
@@ -10457,6 +10603,9 @@ extern "system" fn list_draw(
             (*this).target_resources,
         )
     };
+    if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
+        LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+    }
     if target_count > 0 {
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
@@ -10558,6 +10707,9 @@ extern "system" fn list_draw_indexed(
             (*this).target_resources,
         )
     };
+    if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
+        LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+    }
     if target_count > 0 {
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
