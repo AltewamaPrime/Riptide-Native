@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 118** · **Closed issues: 208**
+**Merged PRs: 119** · **Closed issues: 208**
 
 **Merged PRs**
+- [#341 ci: refresh the README dashboard on every master push](https://github.com/Nixitov/Riptide-Native/pull/341)
 - [#340 test(render): GPU readback of a detiled texture upload](https://github.com/Nixitov/Riptide-Native/pull/340)
 - [#339 feat(tools): derive p10/p50 FPS from samples (#311)](https://github.com/Nixitov/Riptide-Native/pull/339)
 - [#336 fix(tools): emit LF from capture-report on Windows (#335)](https://github.com/Nixitov/Riptide-Native/pull/336)
@@ -46,8 +47,7 @@ starts from zero at N0.
 - [#329 ci: label \[claim\] issues from the title](https://github.com/Nixitov/Riptide-Native/pull/329)
 - [#328 feat(verify): aggregate console intrinsics across containers (#322)](https://github.com/Nixitov/Riptide-Native/pull/328)
 - [#326 fix(dxbc): parse console XDAT layout in the shader census](https://github.com/Nixitov/Riptide-Native/pull/326)
-- [#325 feat(tools): add one-page loader-log triage (#321)](https://github.com/Nixitov/Riptide-Native/pull/325)
-- _... and 108 more._
+- _... and 109 more._
 
 **Closed issues**
 - [#338 \[claim\] measurement-log --fps derived p10/p50 view (#311)](https://github.com/Nixitov/Riptide-Native/issues/338)
