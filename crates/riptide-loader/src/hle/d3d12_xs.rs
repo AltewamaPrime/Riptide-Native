@@ -9415,9 +9415,33 @@ fn dump_draw_binding(
                 } else {
                     None
                 };
+                // The same cell in the title's heap. Past the backed shadow it
+                // can be committed by an overlapping allocation; reading it
+                // tells a title write from a host-mirror gap.
+                let shadow_at = record.start.saturating_add(*offset);
+                let shadow_words = {
+                    let at = shadow_at as usize;
+                    if desc_readable(at, 32) {
+                        let mut words = [0u32; 8];
+                        for (index, word) in words.iter_mut().enumerate() {
+                            // SAFETY: desc_readable checked the 32 bytes.
+                            *word =
+                                unsafe { std::ptr::read_unaligned((at as *const u32).add(index)) };
+                        }
+                        Some(
+                            words
+                                .iter()
+                                .map(|value| format!("{value:08x}"))
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        None
+                    }
+                };
                 eprintln!(
-                    "DRAW-BIND {kind} table slot={slot} offset={offset:#x} heap_start={heap_start:#x} host_cpu={:#x} stride={stride} words={words:?}",
-                    record.host_start
+                    "DRAW-BIND {kind} table slot={slot} offset={offset:#x} heap_start={heap_start:#x} host_cpu={:#x} shadow_at={shadow_at:#x} stride={stride} words={words:?} shadow_words={shadow_words:?} shadow_mbi={:?}",
+                    record.host_start,
+                    query_mbi(shadow_at)
                 );
             }
             Some(riptide_render::roots::TitleRoot::Constants(values)) => {
@@ -12075,6 +12099,28 @@ extern "system" fn create_descriptor_heap(
         logical_count: requested.count,
         stride,
     });
+    // Name the exact cell the zero-output slice watches. The title writes
+    // descriptors at `start + offset` directly; past the backed shadow that
+    // address can be committed by another allocation overlapping the heap's
+    // logical tail, so the write neither faults (`DESC-SHADOW-AV`) nor reaches
+    // the shader-visible host heap. `RIPTIDE_WATCH_TABLE=1` also arms a
+    // read-only slot watch so the store's RIP and value are logged.
+    if let Some(offset) = watched_descriptor_offset() {
+        let span = u64::from(requested.count).saturating_mul(u64::from(stride));
+        if offset < span {
+            let cell = start.saturating_add(offset);
+            let host_cell = host_start.saturating_add(offset);
+            let backed_end = start.saturating_add(shadow.backed);
+            eprintln!(
+                "DESC-TABLE-CELL start={start:#x} host_start={host_start:#x} stride={stride} offset={offset:#x} cell={cell:#x} host_cell={host_cell:#x} shadow_backed_end={backed_end:#x} cell_mbi={:?}",
+                query_mbi(cell)
+            );
+            if std::env::var_os("RIPTIDE_WATCH_TABLE").is_some() {
+                let armed = crate::hle::resource_watch::watch_slot(cell);
+                eprintln!("DESC-TABLE-CELL watch cell={cell:#x} armed={armed}");
+            }
+        }
+    }
     let heap = Box::new(DescriptorHeapObject {
         vtable: heap_vtable().0.as_ptr(),
         bits: 0,
