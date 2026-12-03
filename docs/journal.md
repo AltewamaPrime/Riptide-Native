@@ -2441,3 +2441,22 @@ GetResourceAllocationInfo refusing dimension=3 2560x1440 format=86
 The reference maps 86/115 -> 28 and 67 -> 10 for targets, and views must use the
 stand-in. Placed contents remain unfilled until first use; #344 pitch_texels
 queued. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: console target stand-ins and the +0x344196 clear
+
+TARGET_STAND_INS is explicit: 86/115 -> 28, 67 -> 10, applied only to RT/UAV
+textures. host_resource_desc uses it and the allocation is computed from the
+stand-in; run 91 recorded console 7372800 bytes vs host 15728640 (delta 8355840)
+for the 2560x1440 format-86 target. Views map their first descriptor word through
+host_view_format only when the resource really is in that stand-in, so a sampled
+format-67 texture keeps 67. A refused target emits the named TARGET-FORMAT line.
+
+Run 91 cleared the format-86 refusal but the same +0x344196 breakpoint fired on
+the next target: depth format 19 with UAV. The host refuses depth + UAV; the
+reference drops the UAV bit for the host (colour twin later). host_resource_desc
+now does the same. Run 92 is pso=53 removed=0 break_344196=0 refused=0; the next
+wall is CreatePlacedResourceX at 0xfa2400000, exactly the registered pool end,
+then the title breakpoint +0x5707b8c. resource_at(0) still does not match
+committed resources; the regression test is added. Placed contents remain
+unfilled until first use; #344 pitch_texels queued. No dump retained, no upload.

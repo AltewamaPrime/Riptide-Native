@@ -244,11 +244,15 @@ removed=0`, `stage=CBV 0x1`. The AV at `game_scarlett_master.exe+0x24840c5` is *
 `missing_device!` stubs returning E_NOTIMPL. Both now forward to the host and the readback
 buffer is a real `ResourceObject`; `resource_at` skips committed resources (title address 0),
 and an address-0 placed texture view creates a committed resource from the 14-dword record.
-Runs 87-90: `pso=53 removed=0 break_ab=0 break_cc=0`, no AV. The next wall is
-`GetResourceAllocationInfo` refusing `dimension=3 2560x1440 format=86 (B5G5R5A1_UNORM)
-flags=0x5` (RT/UAV), then the title breakpoint `+0x344196`. The reference
-(`public-v082/crates/victory-gpu/src/resource.rs:268-269`) maps 86/115 -> 28 and 67 -> 10 for
-targets and requires the view to use the stand-in. `#344
+Runs 87-90: `pso=53 removed=0 break_ab=0 break_cc=0`, no AV. The target stand-ins are in:
+`TARGET_STAND_INS = [(86,28),(115,28),(67,10)]`, applied only to RT/UAV textures; the
+allocation is computed from the stand-in and records the difference (run 91: console 7372800
+vs host 15728640, delta 8355840), views map their first word only when the resource is in that
+stand-in, and a refused target is a named `TARGET-FORMAT` failure. A depth target with UAV
+drops the UAV bit for the host (`resource.rs:3020-3032`); the colour twin is not implemented.
+Run 92: `break_344196=0`, `refused=0`, `pso=53`, `removed=0`. The next wall is
+`CreatePlacedResourceX` at `0xfa2400000`, exactly the registered pool end, then the title
+breakpoint `+0x5707b8c`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

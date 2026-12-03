@@ -2627,6 +2627,12 @@ fn create_view_impl(
     let Some(host_resource) = host_view_resource(label, resource) else {
         return E_INVALIDARG as u32 as u64;
     };
+    // SAFETY: `host_view_resource` accepted the wrapper above.
+    let resource_host_format = if resource.is_null() {
+        0
+    } else {
+        host_resource_desc(unsafe { &(*resource).desc }).format
+    };
     let Some((host_handle, record)) = view_handle(label, handle) else {
         return E_INVALIDARG as u32 as u64;
     };
@@ -2650,11 +2656,29 @@ fn create_view_impl(
         return 0;
     }
     log_view_call(label, handle, host_handle, desc);
+    // The first word of every D3D12 view description is its format; the host
+    // sees the target stand-in when the resource is in one.
+    let mut host_words = if desc.is_null() {
+        [0u32; 6]
+    } else {
+        // SAFETY: the description starts with the format word and is at most
+        // the six words the reference reads (the largest is the DSV/UAV form).
+        unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) }
+    };
+    let title_format = host_words[0];
+    if !desc.is_null() {
+        host_words[0] = host_view_format(host_words[0], resource_host_format);
+    }
+    let host_desc = if !desc.is_null() && host_words[0] != title_format {
+        host_words.as_ptr().cast::<c_void>()
+    } else {
+        desc
+    };
     let create = unsafe { host_method::<HostCreateView>(device.host, host_slot) };
     log_view_function(create as usize, host_slot, device.host);
-    // SAFETY: a host device, a host resource, the title's description and a
+    // SAFETY: a host device, a host resource, the (stand-in) description and a
     // host descriptor handle. The host method returns void.
-    unsafe { create(device.host, host_resource, desc, host_handle) };
+    unsafe { create(device.host, host_resource, host_desc, host_handle) };
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
     if label == "Device.CreateShaderResourceView" {
@@ -2664,7 +2688,7 @@ fn create_view_impl(
             host: device.host,
             resource: host_resource,
             counter: std::ptr::null_mut(),
-            desc,
+            desc: host_desc,
             host_handle,
             shadow_handle: handle,
         });
@@ -2849,6 +2873,12 @@ extern "system" fn create_unordered_access_view(
     let Some(host_counter) = host_view_resource("Device.CreateUnorderedAccessView", counter) else {
         return E_INVALIDARG as u32 as u64;
     };
+    // SAFETY: `host_view_resource` accepted the wrapper above.
+    let resource_host_format = if resource.is_null() {
+        0
+    } else {
+        host_resource_desc(unsafe { &(*resource).desc }).format
+    };
     let Some((host_handle, record)) = view_handle("Device.CreateUnorderedAccessView", handle)
     else {
         return E_INVALIDARG as u32 as u64;
@@ -2892,13 +2922,37 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         desc,
     );
+    let mut host_words = if desc.is_null() {
+        [0u32; 6]
+    } else {
+        // SAFETY: the description starts with the format word and is at most
+        // the six words the reference reads.
+        unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) }
+    };
+    let title_format = host_words[0];
+    if !desc.is_null() {
+        host_words[0] = host_view_format(host_words[0], resource_host_format);
+    }
+    let host_desc = if !desc.is_null() && host_words[0] != title_format {
+        host_words.as_ptr().cast::<c_void>()
+    } else {
+        desc
+    };
     let create = unsafe {
         host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
     };
     log_view_function(create as usize, 19, device.host);
-    // SAFETY: a host device, a host resource and counter, the title's
+    // SAFETY: a host device, a host resource and counter, the (stand-in)
     // description and a host descriptor handle. The host method returns void.
-    unsafe { create(device.host, host_resource, host_counter, desc, host_handle) };
+    unsafe {
+        create(
+            device.host,
+            host_resource,
+            host_counter,
+            host_desc,
+            host_handle,
+        )
+    };
     oracle_after_call(device.host, "Device.CreateUnorderedAccessView");
     copy_view_to_shadow(record, host_handle, handle);
     verify_view_equality(&ViewEquality {
@@ -2907,7 +2961,7 @@ extern "system" fn create_unordered_access_view(
         host: device.host,
         resource: host_resource,
         counter: host_counter,
-        desc,
+        desc: host_desc,
         host_handle,
         shadow_handle: handle,
     });
@@ -3079,6 +3133,7 @@ fn create_placed_view_impl(
         );
         return E_INVALIDARG as u32 as u64;
     }
+    let resource_host_format = host_resource_desc(&object.desc).format;
     let Some((host_handle, record)) = view_handle(label, handle) else {
         return E_INVALIDARG as u32 as u64;
     };
@@ -3108,7 +3163,9 @@ fn create_placed_view_impl(
             resource as usize, object.host as usize
         ),
     );
-    let host_desc = view_words.as_ptr() as *const c_void;
+    let mut host_view_words = view_words;
+    host_view_words[0] = host_view_format(view_words[0], resource_host_format);
+    let host_desc = host_view_words.as_ptr() as *const c_void;
     if unordered {
         let create = unsafe {
             host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
@@ -3339,15 +3396,13 @@ extern "system" fn get_resource_allocation_info(
         return out;
     }
     let count = count as usize;
-    let host_descs: Vec<ResourceDesc> = if descs.is_null() || count == 0 {
+    let console_descs: Vec<ResourceDesc> = if descs.is_null() || count == 0 {
         Vec::new()
     } else {
         // SAFETY: the title passes `count` console descriptions.
-        unsafe { std::slice::from_raw_parts(descs, count) }
-            .iter()
-            .map(host_resource_desc)
-            .collect()
+        unsafe { std::slice::from_raw_parts(descs, count) }.to_vec()
     };
+    let host_descs: Vec<ResourceDesc> = console_descs.iter().map(host_resource_desc).collect();
     let (host_descs_ptr, host_count) = if host_descs.is_empty() {
         (std::ptr::null(), 0)
     } else {
@@ -3369,6 +3424,9 @@ extern "system" fn get_resource_allocation_info(
         info.alignment,
         crate::boot::describe(caller)
     );
+    for (console, host) in console_descs.iter().zip(host_descs.iter()) {
+        log_target_allocation(console, host, info.size);
+    }
     if info.size == 0 || info.size == u64::MAX {
         for (index, desc) in host_descs.iter().enumerate() {
             eprintln!(
@@ -3439,6 +3497,7 @@ extern "system" fn get_resource_allocation_info2(
         // SAFETY: the host device, one translated description and our out
         // struct.
         unsafe { allocation(device.host, &mut info, visible, 1, &host_desc) };
+        log_target_allocation(&desc.desc, &host_desc, info.size);
         if info.size == 0 || info.size == u64::MAX || info.alignment == 0 {
             if !each.is_null() {
                 // SAFETY: the title passes room for `count` entries.
@@ -6273,12 +6332,129 @@ fn resource_class(desc: &ResourceDesc) -> (ResourceClass, &'static str) {
     }
 }
 
+/// Console target formats that no PC GPU renders to or writes as unordered
+/// access, and the PC format that stands in. The stand-ins are wider (2 bytes a
+/// texel -> 4 for 86/115; 4 -> 8 for 67), so the allocation is computed from the
+/// stand-in and the size difference is recorded.
+const TARGET_STAND_INS: [(u32, u32); 3] = [(86, 28), (115, 28), (67, 10)];
+
+fn target_stand_in(format: u32) -> Option<u32> {
+    TARGET_STAND_INS
+        .iter()
+        .find(|&&(console, _)| console == format)
+        .map(|&(_, host)| host)
+}
+
+/// Whether `desc` names a texture the title renders to or writes as unordered
+/// access. A buffer has no target format.
+fn is_target(desc: &ResourceDesc) -> bool {
+    desc.dimension != 1 && desc.flags & 0x5 != 0
+}
+
+/// The format a view of a stand-in target must name. The stand-in applies only
+/// when the view names the console target format and the resource really is in
+/// that stand-in; a sampled format-67 texture keeps 67.
+fn host_view_format(view_format: u32, resource_host_format: u32) -> u32 {
+    match target_stand_in(view_format) {
+        Some(stand_in) if stand_in == resource_host_format => stand_in,
+        _ => view_format,
+    }
+}
+
+/// Uncompressed texture bytes at `bytes_per_texel`, used to record the
+/// console/stand-in size difference. Mips, slices and samples are counted.
+fn texture_bytes(desc: &ResourceDesc, bytes_per_texel: u64) -> Option<u64> {
+    if desc.dimension == 1 {
+        return Some(desc.width);
+    }
+    let (depth, slices) = if desc.dimension == 3 {
+        (u64::from(desc.depth_or_array_size), 1)
+    } else {
+        (1, u64::from(desc.depth_or_array_size))
+    };
+    let height = u64::from(desc.height);
+    let mips = u32::from(desc.mip_levels.max(1));
+    let mut total = 0u64;
+    for mip in 0..mips {
+        let width = (desc.width >> mip).max(1);
+        let height = (height >> mip).max(1);
+        let depth = (depth >> mip).max(1);
+        total = total.checked_add(
+            width
+                .checked_mul(height)?
+                .checked_mul(depth)?
+                .checked_mul(bytes_per_texel)?,
+        )?;
+    }
+    total
+        .checked_mul(slices)?
+        .checked_mul(u64::from(desc.sample_count.max(1)))
+}
+
+fn console_bytes_per_texel(format: u32) -> Option<u64> {
+    match format {
+        86 | 115 => Some(2),
+        67 => Some(4),
+        _ => None,
+    }
+}
+
+/// The named failure line for a target allocation the host refused. `None` when
+/// the descriptor is not a target.
+fn target_allocation_note(desc: &ResourceDesc, host_format: u32) -> Option<String> {
+    if !is_target(desc) {
+        return None;
+    }
+    Some(format!(
+        "TARGET-FORMAT refused target console_format={} host_format={} stand_in={:?} dimension={} width={} height={} flags={:#x}",
+        desc.format,
+        host_format,
+        target_stand_in(desc.format),
+        desc.dimension,
+        desc.width,
+        desc.height,
+        desc.flags
+    ))
+}
+
+/// Record a console target's stand-in allocation: the console size, the host
+/// size computed from the stand-in, and the difference; then the named failure
+/// when the host refused it.
+fn log_target_allocation(console: &ResourceDesc, host: &ResourceDesc, size: u64) {
+    if let Some(bytes_per_texel) = console_bytes_per_texel(console.format)
+        && let Some(console_bytes) = texture_bytes(console, bytes_per_texel)
+    {
+        let delta = size.saturating_sub(console_bytes);
+        eprintln!(
+            "D3D12-ALLOC stand-in console_format={} host_format={} console_bytes={console_bytes} host_size={size} delta={delta}",
+            console.format, host.format
+        );
+    }
+    if (size == 0 || size == u64::MAX)
+        && let Some(note) = target_allocation_note(console, host.format)
+    {
+        eprintln!("{note} -> E_NOTIMPL");
+    }
+}
+
 fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     let mut host = *desc;
     // A buffer is ROW_MAJOR; a texture is UNKNOWN. The console layout word is
     // kept in the console description for the title, not passed to the host.
     host.layout = if desc.dimension == 1 { 1 } else { 0 };
     host.flags = desc.flags & 0x1FF;
+    // The host gives a depth texture no unordered access. The reference drops
+    // the UAV bit and writes through a colour twin; until the twin exists, the
+    // depth target is created without UAV so it can be created at all.
+    if host.flags & 0x2 != 0 && host.flags & 0x4 != 0 {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-RESOURCE depth target drops unordered access for the host (colour twin not implemented)"
+            );
+        });
+        host.flags &= !0x4;
+    }
     host.sample_count = desc.sample_count.max(1);
     if host.sample_count == 1 {
         host.sample_quality = 0;
@@ -6289,6 +6465,9 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
         120 => 47,
         other => other,
     };
+    if is_target(desc) {
+        host.format = target_stand_in(host.format).unwrap_or(host.format);
+    }
     host
 }
 
@@ -9654,6 +9833,242 @@ mod tests {
         assert_eq!(call[1], &desc as *const QueryHeapDesc as usize);
         // SAFETY: the host receives our PC query-heap IID.
         assert_eq!(unsafe { *(call[2] as *const Guid) }, IID_ID3D12_QUERY_HEAP);
+    }
+
+    #[test]
+    fn console_target_formats_have_explicit_stand_ins() {
+        assert_eq!(target_stand_in(86), Some(28));
+        assert_eq!(target_stand_in(115), Some(28));
+        assert_eq!(target_stand_in(67), Some(10));
+        assert_eq!(target_stand_in(28), None);
+        assert_eq!(target_stand_in(10), None);
+
+        let target = ResourceDesc {
+            dimension: 3,
+            width: 2560,
+            height: 1440,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 86,
+            sample_count: 1,
+            flags: 0x5,
+            ..ResourceDesc::default()
+        };
+        let mut sampled = target;
+        sampled.flags = 0;
+        let mut buffer = target;
+        buffer.dimension = 1;
+        assert_eq!(host_resource_desc(&target).format, 28);
+        assert_eq!(host_resource_desc(&sampled).format, 86);
+        assert_eq!(host_resource_desc(&buffer).format, 86);
+    }
+
+    #[test]
+    fn a_committed_resource_is_not_found_by_a_zero_title_address() {
+        fn object(title_address: u64) -> ResourceObject {
+            ResourceObject {
+                vtable: resource_vtable().0.as_ptr(),
+                bits: 0,
+                refs: AtomicU32::new(1),
+                desc: ResourceDesc::default(),
+                host: std::ptr::null_mut(),
+                device: std::ptr::null_mut(),
+                title_address,
+                gpu_address: 0,
+            }
+        }
+
+        let mut committed = Box::new(object(0));
+        let mut placed = Box::new(object(0x1234_5000));
+        register_resource(&mut *committed);
+        register_resource(&mut *placed);
+        // A committed resource has no title address; a zero lookup must not
+        // bind a placed view to it.
+        assert!(resource_at(0).is_none());
+        assert_eq!(
+            resource_at(0x1234_5000).map(|pointer| pointer as usize),
+            Some(&mut *placed as *mut ResourceObject as usize)
+        );
+        unregister_resource(&mut *committed);
+        unregister_resource(&mut *placed);
+    }
+
+    #[test]
+    fn a_depth_target_drops_unordered_access_for_the_host() {
+        let depth = ResourceDesc {
+            dimension: 3,
+            format: 19,
+            flags: 0x6,
+            ..ResourceDesc::default()
+        };
+        let colour = ResourceDesc {
+            dimension: 3,
+            format: 86,
+            flags: 0x5,
+            ..ResourceDesc::default()
+        };
+        assert_eq!(host_resource_desc(&depth).flags & 0x6, 0x2);
+        assert_eq!(host_resource_desc(&colour).flags & 0x5, 0x5);
+    }
+
+    #[test]
+    fn allocation_for_a_format_86_target_is_computed_from_the_stand_in() {
+        static SEEN_FORMAT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+        extern "system" fn fake_allocation(
+            _this: *mut c_void,
+            out: *mut ResourceAllocationInfo,
+            _visible: u32,
+            count: u32,
+            descs: *const ResourceDesc,
+        ) {
+            assert_eq!(count, 1);
+            // SAFETY: the caller passes one description and room for the result.
+            let desc = unsafe { *descs };
+            SEEN_FORMAT.store(u64::from(desc.format), Ordering::Relaxed);
+            // The 2560x1440 stand-in (R8G8B8A8) is four bytes a texel.
+            unsafe {
+                out.write(ResourceAllocationInfo {
+                    size: 2560 * 1440 * 4,
+                    alignment: 0x10000,
+                })
+            };
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 32],
+        });
+        host.storage[pc::device::GET_RESOURCE_ALLOCATION_INFO] =
+            fake_allocation as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let desc = ResourceDesc {
+            dimension: 3,
+            width: 2560,
+            height: 1440,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 86,
+            sample_count: 1,
+            flags: 0x5,
+            ..ResourceDesc::default()
+        };
+        let mut out = ResourceAllocationInfo::default();
+        let result = get_resource_allocation_info(&mut out, &mut device, 1, 1, &desc);
+        assert_eq!(result, &mut out as *mut ResourceAllocationInfo);
+        assert_eq!(SEEN_FORMAT.load(Ordering::Relaxed), 28);
+        assert_eq!(out.size, 2560 * 1440 * 4);
+        // The console format is two bytes a texel; the difference is recorded.
+        assert_eq!(console_bytes_per_texel(86), Some(2));
+        assert_eq!(
+            texture_bytes(&desc, console_bytes_per_texel(86).unwrap()),
+            Some(2560 * 1440 * 2)
+        );
+    }
+
+    #[test]
+    fn a_format_86_target_view_carries_the_stand_in() {
+        static SEEN_FORMAT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+        extern "system" fn fake_rtv(
+            _this: *mut c_void,
+            _resource: *mut c_void,
+            desc: *const c_void,
+            handle: u64,
+        ) {
+            // SAFETY: the caller passes a view description (at least the format
+            // word) and a host descriptor slot.
+            let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) };
+            SEEN_FORMAT.store(u64::from(words[0]), Ordering::Relaxed);
+            unsafe { std::ptr::write_bytes(handle as *mut u8, 0x5A, 32) };
+        }
+
+        let mut host = Box::new(FakeHost {
+            vtable: std::ptr::null(),
+            storage: [0; 32],
+        });
+        host.storage[pc::device::CREATE_RENDER_TARGET_VIEW] = fake_rtv as *const () as usize;
+        host.vtable = host.storage.as_ptr();
+        let mut device = DeviceObject {
+            vtable: std::ptr::null(),
+            _reserved: 0,
+            _null_constant_buffer: 0,
+            out_of_line: [0; 16],
+            host: &*host as *const FakeHost as *mut c_void,
+            refs: AtomicUsize::new(1),
+        };
+        let mut resource = Box::new(ResourceObject {
+            vtable: resource_vtable().0.as_ptr(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            desc: ResourceDesc {
+                dimension: 3,
+                width: 2560,
+                height: 1440,
+                depth_or_array_size: 1,
+                mip_levels: 1,
+                format: 86,
+                sample_count: 1,
+                flags: 0x5,
+                ..ResourceDesc::default()
+            },
+            host: 0x1000 as *mut c_void,
+            device: &mut device,
+            title_address: 0,
+            gpu_address: 0,
+        });
+        let host_slots = [0u8; 64];
+        let shadow = [0u8; 64];
+        let record = HeapRecord {
+            start: shadow.as_ptr() as u64,
+            host_start: host_slots.as_ptr() as u64,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+        };
+        register_heap(record);
+        let mut view = [0u32; 6];
+        view[0] = 86;
+        view[1] = 4; // D3D12_RTV_DIMENSION_TEXTURE2D
+        let handle = shadow.as_ptr() as u64 + 32;
+        let result = create_render_target_view(
+            &mut device,
+            &mut *resource,
+            view.as_ptr() as *const c_void,
+            handle,
+        );
+        assert_eq!(result, 0);
+        assert_eq!(SEEN_FORMAT.load(Ordering::Relaxed), 28);
+        unregister_heap(shadow.as_ptr() as u64, host_slots.as_ptr() as u64);
+    }
+
+    #[test]
+    fn a_refused_target_names_the_format_and_its_stand_in() {
+        let target = ResourceDesc {
+            dimension: 3,
+            format: 86,
+            flags: 0x5,
+            ..ResourceDesc::default()
+        };
+        let note = target_allocation_note(&target, 28).expect("a target has a note");
+        assert!(note.contains("stand_in=Some(28)"), "{note}");
+        let unmapped = ResourceDesc {
+            format: 42,
+            ..target
+        };
+        let note = target_allocation_note(&unmapped, 42).expect("a target has a note");
+        assert!(note.contains("stand_in=None"), "{note}");
+        let sampled = ResourceDesc { flags: 0, ..target };
+        assert!(target_allocation_note(&sampled, 86).is_none());
     }
 
     #[test]
