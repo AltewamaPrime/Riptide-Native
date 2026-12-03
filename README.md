@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 146** · **Closed issues: 262**
+**Merged PRs: 147** · **Closed issues: 263**
 
 **Merged PRs**
+- [#428 feat(cmd): add native command IR replay seed](https://github.com/Nixitov/Riptide-Native/pull/428)
 - [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
 - [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
 - [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
-- [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
-- _... and 136 more._
+- _... and 137 more._
 
 **Closed issues**
+- [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
 - [#427 \[claim\] offline root-bind coverage audit (#423)](https://github.com/Nixitov/Riptide-Native/issues/427)
 - [#426 \[claim\] native command IR replay crate (#421)](https://github.com/Nixitov/Riptide-Native/issues/426)
 - [#418 \[claim\] evidence-index command precedence (#390)](https://github.com/Nixitov/Riptide-Native/issues/418)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
 - [#413 \[claim\] capture-reference finite thresholds (#404)](https://github.com/Nixitov/Riptide-Native/issues/413)
 - [#411 \[claim\] pack-build canonical output conflicts (#403)](https://github.com/Nixitov/Riptide-Native/issues/411)
-- [#409 \[claim\] triage MISSING-CALL and BREAKPOINT coverage (#401/#402)](https://github.com/Nixitov/Riptide-Native/issues/409)
-- _... and 252 more._
+- _... and 253 more._
 <!-- dashboard:end -->
 
 ## The pipeline
