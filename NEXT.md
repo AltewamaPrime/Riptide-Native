@@ -344,28 +344,30 @@ status. Run 113: `exec_missing=0 present_missing=0`, 4 submits (1+1+1+2 = 5 list
 (S_OK), `removed=0`, `pso=54 translated=1 registered=1`, 642 refusals + #53 = 643, #52 accepted;
 draws 0. The 625 are created/closed, not submitted. **List state/sync (run 114):** `IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup` and
 `SyncTop/BottomOfPipeX` call the host; the newer layout's writes (71/72) and waits (73/74) are real;
-16 writes and 4 met waits. **ClearRenderTargetView (runs 115-131):** the loader called PC slot 52,
+16 writes and 4 met waits. **ClearRenderTargetView and the device removal (runs 115-153):** the loader called PC slot 52,
 which is `BeginQuery`; the live vtable scan gives `ClearDepthStencilView = 47`,
 `ClearRenderTargetView = 48`. Fixed to 48. The minimal committed 3840x2160 RGBA8 experiment:
 `rt-only` and the title's `rt+uav` (flags 0x5) pass with readback `RGBA=[0,0,0,0]` exact; a typeless
 view removes the device at execution (must be concrete); an array2 resource removes the device (not
-the title's array 1). Run 131: `clear=3 bad_close=0 reset_failed=0 submits=4 presents=1`; the clear
-lists close/reset/submit and the clear executes. **New wall:** device removal `0x887A0005`, reason
-`0x887A0001` (`DXGI_ERROR_INVALID_CALL`), at `+0x2474606`; the present-image copy is not done. Native
-count remains strict subsets of run 113's 642 (114 580; 115-120 132..174; 130 41). `+0x3dda76b`
-recorded, not chased. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-clear-close-diagnosis.md`. `#344
+the title's array 1). The later `0x887A0001` removal was not a recorded command: a record limit showed
+an **empty** list still removed. The title shares one host allocator across several lists and the
+loader reset it per list, invalidating the earlier closed lists' commands; each host list now gets its
+own host allocator (as the reference's `HostList` does). Run 153: `clear=4 bad_close=0 reset_failed=0
+submits=4 presents=2 removed=0 draws=0`; the second present is accepted. The PC slot map is pinned by a
+test; `wait_for_submit` treats the MAX sentinel as a removal; a duplicate host list is refused. Native
+count remains strict subsets of run 113's 642. `+0x3dda76b` recorded, not chased. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-allocator-shared-device-removal.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** the next wall is the device removal `0x887A0001`
-(`DXGI_ERROR_INVALID_CALL`) after the clear (`+0x2474606`), then the present-image
-clear/copy/readback; #88 (record draw/dispatch/copy into the host list) follows once the title
-records a draw, then #89 (`ExecuteIndirect`). The submit recorder **#56** is
-**in** (run 113). Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked.
-Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
+**Downstream order (maintainer):** the present-image clear/copy/readback is next: the 0-draw
+presents are accepted but the swapchain is not filled from the title's plane. #88 (record
+draw/dispatch/copy into the host list) follows once the title records a draw, then #89
+(`ExecuteIndirect`). The submit recorder **#56** is **in** (run 113). Do not duplicate
+#88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked. Evidence:
+`docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
 
 

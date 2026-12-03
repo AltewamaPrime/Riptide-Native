@@ -611,7 +611,13 @@ pub mod pc {
         pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
         pub const OM_SET_STENCIL_REF: usize = 24;
         pub const RESOURCE_BARRIER: usize = 26;
+        pub const CLEAR_DEPTH_STENCIL_VIEW: usize = 47;
         pub const CLEAR_RENDER_TARGET_VIEW: usize = 48;
+        pub const DISCARD_RESOURCE: usize = 51;
+        pub const BEGIN_QUERY: usize = 52;
+        pub const END_QUERY: usize = 53;
+        pub const RESOLVE_QUERY_DATA: usize = 54;
+        pub const SET_PREDICATION: usize = 55;
         pub const SET_PIPELINE_STATE: usize = 25;
         pub const SET_DESCRIPTOR_HEAPS: usize = 28;
         pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
@@ -3873,6 +3879,12 @@ fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), Stri
         unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut completed = unsafe { get(fence) };
+    // `0xffffffffffffffff` is the removed sentinel, not a value past `value`.
+    // Check it before the loop: `MAX < value` is false, so the old loop skipped
+    // the check and reported a removed device as a completed submit.
+    if completed == u64::MAX {
+        return Err("submit wait: device removed".to_owned());
+    }
     while completed < value {
         if completed == u64::MAX {
             return Err("submit wait: device removed".to_owned());
@@ -3951,13 +3963,71 @@ fn execute_lists(
         host_lists.push(host_list);
         submitted.push(list);
     }
+    // D3D12 forbids the same command list twice in one ExecuteCommandLists; the
+    // runtime treats it as an invalid call and may remove the device.
+    for i in 0..host_lists.len() {
+        for j in (i + 1)..host_lists.len() {
+            if host_lists[i] == host_lists[j] {
+                eprintln!(
+                    "D3D12-QUEUE submit {label} duplicate host list {:p} at {i},{j} -> E_INVALIDARG",
+                    host_lists[i]
+                );
+                return E_INVALIDARG;
+            }
+        }
+    }
+    if list_trace_enabled() {
+        for &list in &submitted {
+            // SAFETY: the registry says `list` is a live ListObject.
+            let (pointer, calls, trace) = unsafe {
+                let calls = (*list).calls.load(Ordering::Relaxed);
+                let trace = list_trace()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(&(list as usize))
+                    .cloned()
+                    .unwrap_or_default();
+                ((*list).host, calls, trace)
+            };
+            eprintln!("D3D12-SUBMIT list={list:p} host={pointer:p} calls={calls} trace={trace:?}");
+        }
+    }
+    let device = queue_device_host(this);
+    let reason_now = |stage: &str| {
+        if device.is_null() {
+            return;
+        }
+        let removed = unsafe {
+            host_method::<HostDeviceRemovedReason>(device, pc::device::GET_DEVICE_REMOVED_REASON)
+        };
+        // SAFETY: the host device and its own removed-reason method.
+        let reason = unsafe { removed(device) };
+        if list_trace_enabled() || reason != S_OK {
+            eprintln!(
+                "D3D12-SUBMIT reason {label} {stage}={reason:#010x} ({})",
+                device_removed_reason_name(reason)
+            );
+        }
+    };
     let execute =
         unsafe { host_method::<HostExecuteCommandLists>(host, pc::queue::EXECUTE_COMMAND_LISTS) };
+    reason_now("before");
     // SAFETY: the host queue and the host lists are live; the lists are closed.
     unsafe { execute(host, count, host_lists.as_ptr()) };
+    reason_now("after_execute");
     if let Err(reason) = wait_for_submit(this, host) {
         eprintln!("D3D12-QUEUE submit {label} {reason} -> E_FAIL");
+        reason_now("after_wait");
         return E_FAIL;
+    }
+    reason_now("after_wait");
+    if list_trace_enabled() {
+        let mut traces = list_trace()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for &list in &submitted {
+            traces.remove(&(list as usize));
+        }
     }
     for &list in &submitted {
         apply_writes(list);
@@ -5579,6 +5649,11 @@ struct ListObject {
     /// The `calls` value after the last successful reset (or skip). A reset
     /// with no calls since then finds the host list open and empty.
     reset_calls: u64,
+    /// The host allocator this list was created with. The reference resets this
+    /// one (`host.rs:7927-7937`), not the allocator a later `Reset` passes: the
+    /// title rotates allocators, and resetting one another list still uses is
+    /// an invalid call that removes the device.
+    host_allocator: *mut c_void,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -5681,6 +5756,15 @@ fn log_list_flags_once(flags: u32) {
     }
 }
 
+static LIST_TRACE: OnceLock<Mutex<HashMap<usize, Vec<&'static str>>>> = OnceLock::new();
+fn list_trace() -> &'static Mutex<HashMap<usize, Vec<&'static str>>> {
+    LIST_TRACE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn list_trace_enabled() -> bool {
+    std::env::var_os("RIPTIDE_LIST_TRACE").is_some()
+}
+
 fn list_call(this: *mut ListObject, name: &'static str) {
     if this.is_null() {
         return;
@@ -5688,6 +5772,14 @@ fn list_call(this: *mut ListObject, name: &'static str) {
     // SAFETY: checked non-null; the object lives for the call.
     let calls = unsafe { (*this).calls.fetch_add(1, Ordering::Relaxed) } + 1;
     LIST_CALL_TOTAL.fetch_add(1, Ordering::Relaxed);
+    if list_trace_enabled() {
+        list_trace()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(this as usize)
+            .or_default()
+            .push(name);
+    }
     if FIRST_LIST.load(Ordering::Relaxed) == this as usize && calls <= 20 {
         let from = describe_caller();
         eprintln!("D3D12-LIST first-list call {calls} {name} from {from}");
@@ -5743,10 +5835,15 @@ extern "system" fn list_release(this: *mut ListObject) -> u32 {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&(this as usize));
-        // SAFETY: the last reference releases the host list and the wrapper.
+        // SAFETY: the last reference releases the host list, its allocator and
+        // the wrapper.
         let host = unsafe { (*this).host };
         if !host.is_null() {
             unsafe { host_release(host) };
+        }
+        let allocator = unsafe { (*this).host_allocator };
+        if !allocator.is_null() {
+            unsafe { host_release(allocator) };
         }
         unsafe { drop(Box::from_raw(this)) };
     }
@@ -5832,6 +5929,13 @@ extern "system" fn list_reset(
         eprintln!("D3D12-LIST reset allocator is not a real allocator from {from} -> E_INVALIDARG");
         return E_INVALIDARG;
     };
+    // SAFETY: checked non-null; the list lives for the call.
+    let stored_host = unsafe { (*this).host_allocator };
+    if list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST reset allocator arg={host_allocator:p} stored={stored_host:p} kind={allocator_kind}"
+        );
+    }
     // SAFETY: checked non-null.
     let list_kind = unsafe { (*this).kind };
     if list_kind != allocator_kind {
@@ -5859,31 +5963,45 @@ extern "system" fn list_reset(
         note_missing("List.Reset");
         return E_NOTIMPL;
     }
+    // The reference resets the allocator the host list was created with, not
+    // the title's argument (`host.rs:7927-7937`). The title rotates console
+    // allocators; resetting a different host allocator that another list is
+    // still using is an invalid call that removes the device. The list keeps a
+    // host reference to its allocator, so this pointer is always live.
+    let reset_host = if stored_host.is_null() {
+        host_allocator
+    } else {
+        stored_host
+    };
     // D3D12 resets the allocator first, then the list; the reference does the
     // same (`host.rs:7933-7937`). The title closes the list before this call;
     // closing it again here returns E_FAIL.
     eprintln!(
-        "D3D12-LIST reset state ptr={:#x} calls={calls} reset_calls={} closed={} kind={list_kind}",
+        "D3D12-LIST reset state ptr={:#x} calls={calls} reset_calls={} closed={} kind={list_kind} allocator={reset_host:p}",
         this as usize,
         unsafe { (*this).reset_calls },
         unsafe { (*this).closed }
     );
     let reset_allocator =
-        unsafe { host_method::<HostAllocatorReset>(host_allocator, pc::allocator::RESET) };
+        unsafe { host_method::<HostAllocatorReset>(reset_host, pc::allocator::RESET) };
     // SAFETY: the host allocator behind the title's allocator wrapper.
-    let allocator_hr = unsafe { reset_allocator(host_allocator) };
+    let allocator_hr = unsafe { reset_allocator(reset_host) };
     if allocator_hr < 0 {
         eprintln!("D3D12-LIST reset allocator failed kind={list_kind} hr={allocator_hr:#x}");
         return allocator_hr;
     }
     let reset = unsafe { host_method::<HostListReset>(host, pc::list::RESET) };
     // SAFETY: a host command list, the reset host allocator and a null pipeline.
-    let hr = unsafe { reset(host, host_allocator, std::ptr::null_mut()) };
+    let hr = unsafe { reset(host, reset_host, std::ptr::null_mut()) };
     oracle_after_call(host, "List.Reset");
     if hr < 0 {
         eprintln!("D3D12-LIST reset failed kind={list_kind} hr={hr:#x}");
     } else {
         clear_native(this);
+        list_trace()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(this as usize));
         unsafe {
             (*this).title_compute_root = std::ptr::null_mut();
             (*this).title_graphics_root = std::ptr::null_mut();
@@ -6123,6 +6241,13 @@ extern "system" fn list_heaps(
         for (index, &wrapper) in wrappers.iter().enumerate() {
             match descriptor_heap_parts(wrapper) {
                 Some((heap, start)) => {
+                    if list_trace_enabled() {
+                        // SAFETY: `descriptor_heap_parts` proved the wrapper is ours.
+                        let flags = unsafe { (*(wrapper as *mut DescriptorHeapObject)).desc.flags };
+                        eprintln!(
+                            "D3D12-LIST SetDescriptorHeaps heap[{index}] wrapper={wrapper:p} host={heap:p} flags={flags:#x} start={start:#x}"
+                        );
+                    }
                     if index == 0 {
                         gpu_start = Some(start);
                     }
@@ -6829,8 +6954,11 @@ extern "system" fn list_clear_rtv(
     // SAFETY: a live host list, a host RTV CPU handle, four floats and the
     // title's rectangles (or null for the whole resource).
     unsafe { call(host, clear_handle, color.as_ptr(), count, rects_ptr.cast()) };
+    let words_text = words
+        .map(|words| format!("{words:08x?}"))
+        .unwrap_or_else(|| "none".to_owned());
     eprintln!(
-        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} clear_handle={clear_handle:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
+        "D3D12-LIST ClearRenderTargetView handle={handle:#x} host_handle={host_handle:#x} clear_handle={clear_handle:#x} resource={resource:#x} words={words_text} color=[{:.3},{:.3},{:.3},{:.3}] rects={count}",
         color[0], color[1], color[2], color[3]
     );
     S_OK as u32 as u64
@@ -7171,7 +7299,7 @@ extern "system" fn create_command_list_x(
         );
         return E_INVALIDARG;
     };
-    let Some((allocator_kind, _, host_allocator)) = allocator_info(allocator) else {
+    let Some((allocator_kind, _, _title_allocator)) = allocator_info(allocator) else {
         let from = describe_caller();
         eprintln!(
             "D3D12-LIST allocator is not a real allocator (list kind={} ({})) from {from} -> E_INVALIDARG",
@@ -7223,6 +7351,35 @@ extern "system" fn create_command_list_x(
         note_missing("Device.CreateCommandListX");
         return E_NOTIMPL;
     }
+    // Each host list gets its own host allocator, as the reference's HostList
+    // does. The title shares one console allocator across several lists; using
+    // it for all of them means resetting one list's allocator invalidates the
+    // others' recorded commands and their execution removes the device.
+    let create_allocator = unsafe {
+        host_method::<HostCreateCommandAllocator>(device.host, pc::device::CREATE_COMMAND_ALLOCATOR)
+    };
+    let mut host_allocator: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device, the list's host type and its allocator interface.
+    let allocator_hr = unsafe {
+        create_allocator(
+            device.host,
+            host_type,
+            &IID_ID3D12_COMMAND_ALLOCATOR,
+            &mut host_allocator,
+        )
+    };
+    oracle_after_call(device.host, "Device.CreateCommandAllocator(list)");
+    if allocator_hr < 0 || host_allocator.is_null() {
+        eprintln!(
+            "D3D12-LIST dedicated allocator create failed kind={} hr={allocator_hr:#x}",
+            requested.kind
+        );
+        return if allocator_hr < 0 {
+            allocator_hr
+        } else {
+            E_FAIL
+        };
+    }
     let create = unsafe {
         host_method::<HostCreateCommandList>(device.host, pc::device::CREATE_COMMAND_LIST)
     };
@@ -7246,6 +7403,8 @@ extern "system" fn create_command_list_x(
             "D3D12-LIST host create failed kind={} hr={:#x}",
             requested.kind, hr as u32
         );
+        // SAFETY: the dedicated allocator is a COM object we created.
+        unsafe { host_release(host_allocator) };
         return if hr < 0 { hr } else { E_FAIL };
     }
     let list = Box::new(ListObject {
@@ -7274,6 +7433,7 @@ extern "system" fn create_command_list_x(
         writes: Vec::new(),
         waits: Vec::new(),
         reset_calls: 0,
+        host_allocator,
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -10486,6 +10646,7 @@ mod tests {
             writes: Vec::new(),
             waits: Vec::new(),
             reset_calls: 0,
+            host_allocator: std::ptr::null_mut(),
         }
     }
 
@@ -11429,6 +11590,21 @@ mod tests {
             .remove(&(allocator as usize));
         // SAFETY: the registry no longer holds it and nothing else does.
         unsafe { drop(Box::from_raw(allocator)) };
+    }
+
+    #[test]
+    fn the_pc_list_clear_and_query_slots_are_the_sdk_order() {
+        // The live ID3D12GraphicsCommandList vtable (windows crate) has
+        // ClearDepthStencilView 47, ClearRenderTargetView 48, DiscardResource
+        // 51, BeginQuery 52. The clear must not drift onto BeginQuery.
+        assert_eq!(pc::list::CLEAR_DEPTH_STENCIL_VIEW, 47);
+        assert_eq!(pc::list::CLEAR_RENDER_TARGET_VIEW, 48);
+        assert_eq!(pc::list::DISCARD_RESOURCE, 51);
+        assert_eq!(pc::list::BEGIN_QUERY, 52);
+        assert_eq!(pc::list::END_QUERY, 53);
+        assert_eq!(pc::list::RESOLVE_QUERY_DATA, 54);
+        assert_eq!(pc::list::SET_PREDICATION, 55);
+        assert_ne!(pc::list::CLEAR_RENDER_TARGET_VIEW, pc::list::BEGIN_QUERY);
     }
 
     #[test]

@@ -2921,3 +2921,26 @@ the present-image copy is not done. Native count remains strict subsets of run
 113's 642 (114 580; 115-120 132..174; 130 41). Pack unchanged (only #53;
 `bacbbd27...`); the flag-1 timestamp deviation stands; #52, colour twin, placed
 contents and #344 unchanged.
+
+## 2026-12-03 - #77: the 0x887A0001 removal was one shared host allocator
+
+The device removal after the clear was not a recorded command. A per-list trace
+and a diagnosis-only record limit showed that even an **empty** closed list
+removed the device at its execute. The reset trace then showed every console
+list created with the same host allocator: the title passes one console
+allocator to `CreateCommandListX` for several lists, and the loader reset that
+shared allocator for each list. Resetting it invalidated the earlier closed
+lists' recorded commands, and their execution was the invalid call.
+
+The reference's `HostList` owns a dedicated host allocator and always resets
+that one (`host.rs:7927-7937`). Each host list now creates its own host
+allocator, resets it, and releases it. The title's allocator is still checked
+for kind.
+
+Run 153: `clear=4 bad_close=0 reset_failed=0 submits=4 presents=2 removed=0
+draws=0`; both presents are accepted. The PC slot map is pinned in a test;
+`wait_for_submit` treats the `0xffffffffffffffff` sentinel as a removal before
+the value loop; a duplicate host list in one `ExecuteCommandLists` is refused.
+A 0-draw present is still not a frame; the present image is not yet cleared or
+filled from the title's plane. `+0x3dda76b` recorded, not chased. Pack unchanged
+(only #53; `bacbbd27...`); #52, colour twin, placed contents and #344 unchanged.
