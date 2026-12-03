@@ -8347,10 +8347,23 @@ extern "system" fn list_clear_rtv(
         // SAFETY: the list's device wrapper lives with the list.
         unsafe { (*list_device).host }
     };
-    let clear_handle = words
+    let clear_handle = if words
         .as_ref()
-        .and_then(|words| scratch_rtv(host_device, resource, words))
-        .unwrap_or(host_handle);
+        .is_some_and(|words| target_stand_in(words[0]).is_some())
+    {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-LIST ClearRenderTargetView uses the host RTV for the console target stand-in (no scratch; named deviation)"
+            );
+        });
+        host_handle
+    } else {
+        words
+            .as_ref()
+            .and_then(|words| scratch_rtv(host_device, resource, words))
+            .unwrap_or(host_handle)
+    };
     let call = unsafe {
         host_method::<HostClearRenderTargetView>(host, pc::list::CLEAR_RENDER_TARGET_VIEW)
     };
@@ -10346,7 +10359,24 @@ fn create_gpu_local_resource(
     // stand-in is the typed depth format, whose clear value would differ. The
     // resource starts COMMON (the reference forces it); omit the console clear
     // value for this stand-in only, rather than converting it.
-    let clear_value = if requested.flags & 0x2 != 0 && depth_stand_in(requested.format).is_some() {
+    //
+    // A format-86 colour target's console clear value is the direct test of the
+    // optimized-clear dependency: supply a valid host clear value (host format
+    // 28, colour zero) instead of omitting it. The console B5G5R5A1 channels
+    // are not a safe direct map to R8G8B8A8 (BGR vs RGBA), so zero stands as the
+    // named content deviation.
+    let format_86_target =
+        requested.format == 86 && requested.dimension != 1 && requested.flags & 0x1 != 0;
+    let host_clear = [host_desc.format, 0u32, 0u32, 0u32, 0u32];
+    let clear_value = if format_86_target {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-RESOURCE format 86 target: host clear value zero (format 28) as the named content deviation; the console clear colour is not mapped"
+            );
+        });
+        host_clear.as_ptr().cast::<c_void>()
+    } else if requested.flags & 0x2 != 0 && depth_stand_in(requested.format).is_some() {
         static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
             eprintln!(

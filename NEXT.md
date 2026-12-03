@@ -364,18 +364,20 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-192):** the identity path is real, the graphics adapter is proven, and the
-depth format-53 resource hosts as the named `D32_FLOAT` (40) / `R32_FLOAT` (41) stand-in with its
-dependent SRV/DSV skipped and counted (run 188: presents 63, `removed=0`, `skipped_views=6`,
-`skipped_draws=0`). The format-86 render target at `0xdaf7f0000` also hosts as the named `86 ? 28`
-stand-in when its console clear value is omitted, and its RTV/SRV host at 28; but the title reads it
-through an SRV/dispatch with **no explicit `ClearRenderTargetView`** and therefore depends on the
-optimized clear the stand-in omits; the dependent work removes the device (broad view skip: 80
-presents/removed at 81; UAV-only skip: removed at 62). The clear-value conversion and the
-`ALLOW_RENDER_TARGET` drop stay reverted. The clean state is `a1d3e20` (run 188). #88 stays open.
-Evidence: `docs/evidence/2026-12-03/2026-12-03-native-format-86-clear-dependency.md`. `#344
-pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
-checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+**#88 phase (runs 159-193):** the identity path is real, the graphics adapter is proven, the depth
+format-53 resource hosts as D32_FLOAT (40)/R32_FLOAT (41) with dependent views skipped/counted, and
+the format-86 target at `0xdaf7f0000` hosts as the named `86 ? 28` stand-in with a **valid zero host
+clear value** (host format 28; the console B5G5R5A1 colour is not safely mapped to R8G8B8A8, so zero
+is the named content deviation). The RTV/SRV/UAV views stay hosted. Run 193 still removes the device
+(67 presents, `0x887A0005`/`0x887A0001`), so the clear content is **not** the cause; the submitted
+list's trace is `SetComputeRootSignature ? SetComputeRootDescriptorTable ? Dispatch` with the title's
+`SetPipelineState=0` and its compute PSO bound through a console-only list slot the loader leaves
+`Unknown`/`E_NOTIMPL`: the host `Dispatch` runs without a bound host PSO. The next gate is the console
+compute-pipeline binding / `Dispatch` state. The clean depth-only state `a1d3e20` has no removal
+(63 presents, `skipped_views=6`). #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-format-86-zero-clear-and-dispatch.md`. `#344 pitch_texels`
+is queued; **do not change `xg.rs`** until the title's call site for the value is checked.
+`RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 

@@ -3207,3 +3207,22 @@ and the ALLOW_RENDER_TARGET drop stay reverted. The next gate is the format-86
 target's clear content on the host; #88 stays open. Identity, pack/profile,
 slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents,
 #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the format-86 zero clear; the removal is the Dispatch
+
+The format-86 target at 0xdaf7f0000 hosts as 28 with a valid zero host clear
+value (host format 28; the console B5G5R5A1 colour is not safely mapped to
+R8G8B8A8, so zero is the named content deviation); the RTV/SRV/UAV views stay
+hosted. Run 193 still removes the device (67 presents, 0x887A0005/0x887A0001),
+so the clear content is not the cause; the direct zero-clear test refutes the
+optimized-clear inference.
+
+The submitted list trace names the state/descriptor: SetComputeRootSignature,
+SetComputeRootDescriptorTable, Dispatch. The title's SetPipelineState=0 and
+its compute PSO is bound through a console-only list slot the loader leaves
+Unknown/E_NOTIMPL, so the host Dispatch runs without a bound host PSO and
+removes the device. The next gate is the console compute-pipeline binding /
+Dispatch state. The clean depth-only state a1d3e20 has no removal (63 presents,
+skipped_views 6). #88 stays open; identity, pack/profile, slot pin, allocator
+fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
+debug-layer gap unchanged.
