@@ -2863,6 +2863,12 @@ fn create_placed_view_impl(
     let resource_words = unsafe { resource_desc.read_unaligned() };
     let view_words = unsafe { view_desc.read_unaligned() };
     let address = u64::from(view_words[10]) | (u64::from(view_words[11]) << 32);
+    if std::env::var_os("RIPTIDE_PLACED_PROBE").is_some() {
+        eprintln!(
+            "PLACED-PROBE label={label} address={address:#x} caller={} resource_words={resource_words:?} view_words={view_words:?}",
+            crate::boot::describe(crate::thunks::caller())
+        );
+    }
     let seen = PLACED_LOGGED.fetch_add(1, Ordering::Relaxed);
     if seen < 4 {
         eprintln!(
@@ -2881,14 +2887,43 @@ fn create_placed_view_impl(
         note_missing(label);
         return E_INVALIDARG as u32 as u64;
     }
-    let Some(resource) = resource_at(address) else {
-        eprintln!(
-            "DESC-PLACED-RESOURCE unregistered address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} reason=CreatePlacedResourceX was never called for this title address (no host resource to translate against)",
-            resource_words[0],
-            u64::from(resource_words[4]) | (u64::from(resource_words[5]) << 32),
-            resource_words[12]
-        );
-        return E_INVALIDARG as u32 as u64;
+    let resource = match resource_at(address) {
+        Some(resource) => resource,
+        None => {
+            let Some(desc) = placed_resource_desc(&resource_words) else {
+                eprintln!(
+                    "DESC-PLACED-RESOURCE invalid-record address={address:#x} handle={handle:#x} reason=the 14-dword record is not a resource description"
+                );
+                return E_INVALIDARG as u32 as u64;
+            };
+            let mut created: *mut c_void = std::ptr::null_mut();
+            // The title placed the resource itself and never called
+            // CreatePlacedResourceX for it (the translator's `texture_at`
+            // case). Create the real host resource on demand from the
+            // console resource record, not from the view description.
+            let hr = create_placed_resource_impl(
+                this,
+                address,
+                &desc,
+                0xffff_ffff,
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut created,
+                false,
+            );
+            if hr < 0 || created.is_null() {
+                eprintln!(
+                    "DESC-PLACED-RESOURCE create-failed address={address:#x} dimension={} width={} flags={:#x} handle={handle:#x} hr={hr:#x} reason=host refused the on-demand resource",
+                    desc.dimension, desc.width, desc.flags
+                );
+                return E_INVALIDARG as u32 as u64;
+            }
+            eprintln!(
+                "DESC-PLACED-RESOURCE created address={address:#x} dimension={} width={} height={} format={} flags={:#x} host={created:p} (on demand from the resource record; named deviation until the title's creator call is implemented)",
+                desc.dimension, desc.width, desc.height, desc.format, desc.flags
+            );
+            created.cast::<ResourceObject>()
+        }
     };
     // SAFETY: the registry holds live resource objects.
     let object = unsafe { &*resource };
@@ -6001,6 +6036,27 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     host
 }
 
+/// The console **resource** record a placed view carries (14 dwords). The
+/// view description is 16 dwords and does not hold the full resource; this
+/// record does. Words 1 and 13 are layout filler, not part of the resource,
+/// and are cleared before the host sees the description. Used only when the
+/// title placed the resource itself but never called `CreatePlacedResourceX`
+/// for it (the translator's `texture_at` case).
+fn placed_resource_desc(words: &[u32; 14]) -> Option<ResourceDesc> {
+    // SAFETY: 56 bytes in the console resource record's layout.
+    let mut desc = unsafe {
+        std::ptr::from_ref(words)
+            .cast::<ResourceDesc>()
+            .read_unaligned()
+    };
+    if !matches!(desc.dimension, 1..=4) {
+        return None;
+    }
+    desc._pad0 = 0;
+    desc._pad1 = 0;
+    Some(desc)
+}
+
 fn legacy_state(layout: u32) -> u32 {
     // 0xffffffff is UNDEFINED; COMMON is the safe legacy state. Other console
     // barrier layouts are logged and also start COMMON for now.
@@ -6459,6 +6515,7 @@ fn create_gpu_local_resource(
     layout: u32,
     clear: *const c_void,
     out: *mut *mut c_void,
+    class_label: &'static str,
 ) -> i32 {
     // SAFETY: checked non-null; the device lives for the call.
     let device = unsafe { &*this };
@@ -6546,7 +6603,7 @@ fn create_gpu_local_resource(
     let created = RESOURCES_GPU_LOCAL.fetch_add(1, Ordering::Relaxed) + 1;
     RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
     eprintln!(
-        "D3D12-RESOURCE backing va={address:#x} class=WriteHeavy kind=gpu-local host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
+        "D3D12-RESOURCE backing va={address:#x} class={class_label} kind=gpu-local host={host_resource:p} gpu={gpu_address:#x} size={:#x} align={:#x} watch={watched} watch_bytes={watch_len} created_total={created} refused={} bytes={} debug_copies={}",
         info.size,
         info.alignment,
         RESOURCES_REFUSED.load(Ordering::Relaxed),
@@ -6705,7 +6762,8 @@ extern "system" fn create_committed_resource3(
 /// resource for the write-heavy class, a real resource placed over the title's
 /// pages for the read-occasionally class; a named failure when neither can be
 /// made. Never a silent copy.
-extern "system" fn create_placed_resource_x(
+#[allow(clippy::too_many_arguments)]
+fn create_placed_resource_impl(
     this: *mut DeviceObject,
     address: u64,
     desc: *const ResourceDesc,
@@ -6713,6 +6771,7 @@ extern "system" fn create_placed_resource_x(
     clear: *const c_void,
     _iid: *const [u8; 16],
     out: *mut *mut c_void,
+    require_pool: bool,
 ) -> i32 {
     if this.is_null() || desc.is_null() || out.is_null() {
         return E_INVALIDARG;
@@ -6749,16 +6808,43 @@ extern "system" fn create_placed_resource_x(
                 "D3D12-PAGE-POOL resource va={address:#x} pool={handle} base={:#x} bytes={}",
                 pool.base, pool.bytes
             ),
-            None => {
+            None if require_pool => {
                 eprintln!(
                     "D3D12-PAGE-POOL resource va={address:#x} outside every registered pool -> E_INVALIDARG"
                 );
                 return E_INVALIDARG;
             }
+            None => {
+                // The title placed a view at an address in its own committed
+                // pool and never registered that pool. This is the on-demand
+                // path from the placed-view resource record (the translator's
+                // `texture_at` case); it is a named deviation, not a pool.
+                eprintln!(
+                    "D3D12-PAGE-POOL on-demand va={address:#x} outside every registered pool; creating from the placed-view resource record (named deviation)"
+                );
+            }
         }
     }
-    if class == ResourceClass::WriteHeavy {
-        return create_gpu_local_resource(this, address, &requested, layout, clear, out);
+    if class == ResourceClass::WriteHeavy
+        || (!require_pool && class == ResourceClass::ReadOccasionally)
+    {
+        // A resource the title placed in its own memory and never registered:
+        // the reference's `create_at_address` hands out a committed resource
+        // (its host copy is filled on first use), not a host placement over the
+        // title pages. The description comes from the console resource record.
+        return create_gpu_local_resource(
+            this,
+            address,
+            &requested,
+            layout,
+            clear,
+            out,
+            if require_pool {
+                "WriteHeavy"
+            } else {
+                "ReadOccasionally/on-demand"
+            },
+        );
     }
     if class != ResourceClass::ReadOccasionally {
         return refuse_placement(address, &requested, reason);
@@ -6807,6 +6893,10 @@ extern "system" fn create_placed_resource_x(
     if info.size == 0 || info.size == u64::MAX {
         return refuse_placement(address, &requested, "host refused the resource description");
     }
+    eprintln!(
+        "D3D12-RESOURCE allocation va={address:#x} size={:#x} alignment={:#x}",
+        info.size, info.alignment
+    );
 
     // The committed range the title gave us.
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -6909,6 +6999,16 @@ extern "system" fn create_placed_resource_x(
     let create = unsafe {
         host_method::<HostCreatePlacedResource>(device.host, pc::device::CREATE_PLACED_RESOURCE)
     };
+    let mut placed_desc = host_desc;
+    if !require_pool && placed_desc.alignment == 0 {
+        // A placed resource needs an explicit placement alignment; the
+        // console record leaves it 0, which is for committed resources.
+        placed_desc.alignment = info.alignment.max(0x1_0000);
+        eprintln!(
+            "D3D12-RESOURCE placed alignment va={address:#x} 0 -> {:#x} (on-demand)",
+            placed_desc.alignment
+        );
+    }
     let mut host_resource: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host heap, one description and the title's clear value.
     let hr = unsafe {
@@ -6916,7 +7016,7 @@ extern "system" fn create_placed_resource_x(
             device.host,
             heap,
             0,
-            &host_desc,
+            &placed_desc,
             legacy_state(layout),
             clear,
             &IID_ID3D12_RESOURCE,
@@ -6967,6 +7067,20 @@ extern "system" fn create_placed_resource_x(
         format!("address={address:#x} host={host_resource:p} gpu={gpu_address:#x}"),
     );
     S_OK
+}
+
+/// The console `CreatePlacedResourceX` call: a 40-bit address must lie in a
+/// registered page pool.
+extern "system" fn create_placed_resource_x(
+    this: *mut DeviceObject,
+    address: u64,
+    desc: *const ResourceDesc,
+    layout: u32,
+    clear: *const c_void,
+    _iid: *const [u8; 16],
+    out: *mut *mut c_void,
+) -> i32 {
+    create_placed_resource_impl(this, address, desc, layout, clear, _iid, out, true)
 }
 
 // ---- console frame pacing -------------------------------------------------
@@ -8362,6 +8476,64 @@ mod tests {
         assert!(refresh_constant_upload(&upload));
         assert_eq!(&upload_bytes[..16], &[0x5Au8; 16]);
         assert_eq!(&upload_bytes[16..], &[0u8; 16]);
+    }
+
+    #[test]
+    fn a_placed_view_reads_the_resource_record_not_the_view() {
+        let texture = [
+            3,
+            13,
+            0,
+            0,
+            256,
+            0,
+            128,
+            65537,
+            61,
+            1,
+            0,
+            261,
+            0x0030_0000,
+            65537,
+        ];
+        let view: [u32; 16] = [
+            61,
+            4,
+            5768,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1_228_939_264,
+            13,
+            0,
+            0,
+            0,
+            3,
+        ];
+        let desc = placed_resource_desc(&texture).expect("a texture resource record");
+        assert_eq!(
+            (
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.format,
+                desc.flags
+            ),
+            (3, 256, 128, 61, 0x0030_0000)
+        );
+        assert_ne!(
+            desc.width,
+            u64::from(view[4]),
+            "the view's zero is not the resource width"
+        );
+
+        let buffer = [1, 0, 0, 0, 6144, 0, 1, 65537, 0, 1, 0, 1, 0, 212];
+        let desc = placed_resource_desc(&buffer).expect("a buffer resource record");
+        assert_eq!((desc.dimension, desc.width), (1, 6144));
     }
 
     #[test]

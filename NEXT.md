@@ -214,14 +214,19 @@ registered that address, so an SRV/UAV still needs the registry entry.
 `0x100`, depth `0x118`, render target `0x11b`, ordinary `0x105`) and a real ref-counted
 `XGCreateTextureComputer` object with layout/element-offset/copy/tiling backed by
 `riptide-texture`. `XG-TEXTURE create` ran; `xg_missing=0`, `av16f71=0`, `pso=53`,
-`removed=0`, `stage=CBV completed=0x1`. The new first failure is a title breakpoint at
-`game_scarlett_master.exe+0xf2cc4b`, immediately after `DESC-PLACED-RESOURCE unregistered
-address=0xd49402000` (3D texture). The title pool `0xd49400000`/`0xd49401800`/`0xd49401b00`
-has no `CreatePlacedResourceX` registration; the logs now name that, not `resource=none`
-alone. Next: create/register the host resource for the title pool, then re-check the
-`+0xf2cc4b` breakpoint. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not
-a fix. Rebuild is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91
-proceeds in parallel; the pre-pass/allow list stay unchanged.
+`removed=0`, `stage=CBV completed=0x1`. **Placed registry done (run 72):** the three views
+from caller `+0x4ecc821` carry complete 14-dword resource records (texture dim 3 256x128
+format 61; buffers 6144/768); XG only computed the texture layout. `placed_resource_desc` reads
+the resource record, and `create_placed_view_impl` creates real committed host resources on
+demand, bypassing the page-pool gate only for this path (named deviation; removal when the
+title's creator/pool registration is found). `created=3`, views `n=2/3/4` succeed, `pso=53`,
+`removed=0`, `stage=CBV 0x1`. The host-copy fill from title memory is the next data gap (the
+reference fills on first use; no draw reached). The `+0xf2cc4b` breakpoint **remains and is not
+the placed resource**: it is a title path-key assert (`data0.rpf` ... `D:\LocalDumps`) after the
+DStorage `CreateStatusArray`/`CreateQueue` calls. Next: the path/RPF/storage resolver, not
+D3D12. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild
+is content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel;
+the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through

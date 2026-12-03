@@ -2347,3 +2347,23 @@ address=0xd49402000 dimension=3 width=256. The title pool at 0xd49400000/0xd4940
 0xd49401b00 has no CreatePlacedResourceX registration; CBV-SOURCE-UNREGISTERED and
 DESC-PLACED-RESOURCE unregistered now name it. Next descriptor job: create/register the host
 resource for the title pool. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the placed-resource registry is real; +0xf2cc4b is a path assert
+
+The placed views at 0xd49400000/0xd49401800/0xd49402000 all come from the same title caller,
+game_scarlett_master.exe+0x4ecc821, and carry complete 14-dword resource records (texture dim 3,
+256x128, format 61, layout 0x105, flags 0x300000; buffers 6144/768). XG-TEXTURE create only
+computed the layout; the title never called CreatePlacedResourceX. The addresses are in the
+title's own committed pool at 0xd49400000, not the registered 0xe1c800000 pool, so the normal
+page-pool gate refused them. placed_resource_desc reads the resource record (not the view) and
+create_placed_view_impl creates real committed host resources on demand, bypassing the
+page-pool gate only for this path; this is a named deviation whose removal condition is the
+title's actual creator/pool registration. TDD: a_placed_view_reads_the_resource_record_not_the_view
+failed on missing placed_resource_desc, then passed. Run 72: three resources created, placed
+views n=2/3/4 succeed, created=3 pso=53 removed=0, fence stage=CBV 0x1. The data fill is still
+a gap: the host copies are created but not filled from title memory (the reference fills on
+first use; no draw reached). The +0xf2cc4b breakpoint remains and is not the resource: it is a
+title path-key assert dumping data0.rpf...D:\LocalDumps, after the DStorage
+CreateStatusArray/CreateQueue calls; next slice is the path/RPF/storage resolver. No dump
+retained, no upload.
