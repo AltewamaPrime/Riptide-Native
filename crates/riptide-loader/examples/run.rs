@@ -554,6 +554,46 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
                         (*context).R14,
                         (*context).R15,
                     );
+                    if std::env::var_os("RIPTIDE_BREAKPOINT_TABLE").is_some() {
+                        let r14 = (*context).R14 as usize;
+                        eprintln!("EXCEPTION table r14={r14:#x}");
+                        for base in [0x270usize, 0x290] {
+                            for index in 0..16usize {
+                                let at = r14.wrapping_add(base).wrapping_add(index * 8);
+                                if readable_len(at, 8) != 8 {
+                                    break;
+                                }
+                                // SAFETY: readable_len checked eight bytes.
+                                let value = *(at as *const u64);
+                                eprintln!(
+                                    "EXCEPTION table +{base:#x}[{index}] at={at:#x} value={value:#x} owner={}",
+                                    if value == 0 {
+                                        "null".to_string()
+                                    } else {
+                                        rsi_owner(value as usize)
+                                    }
+                                );
+                                if value != 0 && readable_len(value as usize, 8) == 8 {
+                                    let vtable = *(value as *const u64);
+                                    let field8 = if readable_len(value as usize + 8, 4) == 4 {
+                                        *(value as *const u32).add(2)
+                                    } else {
+                                        0
+                                    };
+                                    let field48 = if readable_len(value as usize + 0x48, 8) == 8 {
+                                        *((value as usize + 0x48) as *const u64)
+                                    } else {
+                                        0
+                                    };
+                                    eprintln!(
+                                        "EXCEPTION table +{base:#x}[{index}] vtable={vtable:#x} {} field8={field8:#x} field48={field48:#x} owner48={}",
+                                        riptide_loader::boot::describe(vtable as usize),
+                                        rsi_owner(field48 as usize)
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let mut frames = [std::ptr::null_mut(); 8];
@@ -613,6 +653,28 @@ unsafe extern "system" fn breakpoint_context(info: *mut EXCEPTION_POINTERS) -> i
         let rsi = unsafe { (*context).Rsi as usize };
         eprintln!("BREAKPOINT rsi={rsi:#x} owner={}", rsi_owner(rsi));
         dump_rsi(rsi);
+        if std::env::var_os("RIPTIDE_BREAKPOINT_TABLE").is_some() {
+            let r14 = unsafe { (*context).R14 as usize };
+            eprintln!("BREAKPOINT table r14={r14:#x}");
+            for base in [0x270usize, 0x290] {
+                for index in 0..16usize {
+                    let at = r14.wrapping_add(base).wrapping_add(index * 8);
+                    if readable_len(at, 8) != 8 {
+                        break;
+                    }
+                    // SAFETY: readable_len checked eight bytes.
+                    let value = unsafe { *(at as *const u64) };
+                    eprintln!(
+                        "BREAKPOINT table +{base:#x}[{index}] at={at:#x} value={value:#x} owner={}",
+                        if value == 0 {
+                            "null".to_string()
+                        } else {
+                            rsi_owner(value as usize)
+                        }
+                    );
+                }
+            }
+        }
         dump_context_paths(unsafe { &*context });
     }
     let mut frames = [std::ptr::null_mut(); 12];

@@ -2404,3 +2404,18 @@ AV at game_scarlett_master.exe+0x24840c5, rax=0 rsi=0 info1=0x48, after the 540-
 buffer at 0xd579c6c80 (view0=0, buffer format 0). Next: that null pointer/540-byte view, not the
 heap. Open: placed contents unfilled until first use; #344 pitch_texels queued. No dump
 retained, no upload.
+
+
+## 2026-12-03 - #77: the +0x24840c5 AV is a title-table null, not the 540-byte view
+
+The fault is mov rcx,[rax+0x48] with rax=0 from [r14+index*8+0x290]; +0x290 is +0x270+0x20,
+so the code reads title table index and index+4 as a pair and does not null-check the second.
+The table dump shows entries 0..3 are title heap objects (0x70 bytes, vtable
+game_scarlett_master.exe+0x61ece20, field8=0x800, field48 a destination); entries 4..7 are null.
+The code copies 0x800 bytes with memmove (IAT name) into each. The 540-byte record is
+[1,0,0,0,540,0,1,65537,0,1,0,1,0,0], view [0,1,5768,0,0,0,3,180,0,0,0x579c6c80,0xd,0,0,0,0]: a
+structured buffer SRV (3 elements x 180) whose resource and host view are created; it is not the
+null. The table entries are title-side objects, not our resource pointer (0x298... in run 80).
+Next: identify the title loop/class that fills r14+0x270 and why only four of the eight pair slots
+exist; do not fabricate table[4]. Placed contents still unfilled until first use; #344 pitch_texels
+queued. No dump retained, no upload.

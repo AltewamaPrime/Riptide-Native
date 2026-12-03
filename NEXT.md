@@ -235,14 +235,18 @@ implemented and tested. The next wall was explicit `CreatePlacedResourceX` at
 a named title-pool deviation now creates real committed host resources from the
 console record (normal placements stay pool-gated; removal when the 0x283 pool is
 registered or the real creator path is found). `break_ab=0 break_cc=0 pso=53
-removed=0`, `stage=CBV 0x1`. New first failure: AV at
-`game_scarlett_master.exe+0x24840c5`, `rax=0 rsi=0 info1=0x48`, after the 540-byte
-placed buffer at `0xd579c6c80` (view0=0, buffer format 0). Next: that null pointer/
-540-byte view, not the heap. `#344 pitch_texels` is queued; **do not change `xg.rs`**
-until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED` is a
-crawl aid (null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the
-debug probe is hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow
-list stay unchanged.
+removed=0`, `stage=CBV 0x1`. The AV at `game_scarlett_master.exe+0x24840c5`
+(`rax=0 rsi=0 info1=0x48`) is a **title-table null**, not the 540-byte view: `mov
+rcx,[rax+0x48]` with `rax` from `[r14+index*8+0x290]`; table entries 0..3 are title heap
+objects (vtable `+0x61ece20`, `field8=0x800`, `field48` destination), 4..7 are null, and the
+code reads index and index+4 as a pair without a null check. The 540-byte record
+(`[1,0,0,0,540,...]`, view `[0,1,5768,...,3,180,...]`) is a structured buffer SRV whose resource
+and host view are created; it is not the null. Next: identify the title loop/class filling
+`r14+0x270` and why only four of the eight pair slots exist; do not fabricate table[4]. `#344
+pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
+checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
+content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
+pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** when the lowered blob is host-valid (49 host PSOs), wire
 **#88** (record draw/dispatch/copy into the host list), then **#89** (`ExecuteIndirect` through
