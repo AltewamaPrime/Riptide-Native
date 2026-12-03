@@ -2540,3 +2540,25 @@ The title then reaches Bink and fails 191 new compute PSOs with hr=0x80070057
 (E_INVALIDARG), then hits the +0xf2cc4b breakpoint. That is a shader/PSO slice,
 not the DSP; named here and not widened. Colour twin, placed contents and #344
 stay open. No dump retained, no upload.
+
+
+## 2026-12-03 - #77: the 190-PSO family is one 7-part console container shape
+
+Run 102 dumped every submitted container (RIPTIDE_SHADER_DUMP). 53 created, 209
+failed: 190 E_INVALIDARG + 19 E_OUTOFMEMORY. The first failed call is #53,
+40f2f9ed6d702c11, 1264 bytes, node_mask=1, from the heap buffer; the nearest
+accepted #52 is 162216b9cfd91aaf, 5284 bytes, node_mask=0, from the lowered image.
+
+Parts: failed = SFI0 ISG1 OSG1 PSV0 HASH DXIL PRIV (7); accepted = SFI0 ISG1 OSG1
+PSV0 RTS0 STAT ILDN HASH DXIL (9). The accepted STAT part carries the PC DXIL
+bitcode 42 43 C0 DE 21 0C; the failed container has no STAT/RTS0/ILDN and keeps
+a console PRIV part. riptide-verify on the failed: SizeInUint32Mismatch (167 vs
+7 words) and BitcodeMagic. All 209 failed share the same 7-part signature (209
+unique hashes, 192 sizes); the 19 OOM are the same shape at 572..64128 bytes,
+not a different family. prepare rebuilt only the 49th-51st; the failed family is
+unchanged console, so the host rejects it.
+
+Next: the general PC-shaped rebuild (STAT/DXIL/RTS0/ILDN), like the 49th but not
+only when the typed-load replacement applies. +0xf2cc4b is after the failures and
+not chased. Colour twin, placed contents and #344 stay open. No crash dump, no
+upload.

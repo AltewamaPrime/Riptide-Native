@@ -271,8 +271,17 @@ arrays, and `AcpHalCreate` with a real Acp object (`connect`/`submit`/messages);
 objects, `XDspActivate`/`Deactivate`/`Disconnect`, and `XDspSubmitCommand` with the real
 status/ticket (output silence; convolution not computed, named). Run 101: `break43ad94e=0`,
 `apu_missing=0`, `dsp_missing=0`, `pso=53 removed=0 refused=0 deviation=1`. The breakpoint clears
-because the DSP calls are real, not a stub. New first failure is 191 compute PSOs `hr=0x80070057`
-(`E_INVALIDARG`) after Bink, then the `+0xf2cc4b` breakpoint: a shader/PSO slice, not audio. `#344
+because the DSP calls are real, not a stub. The next failure is a compute-PSO family: run 102
+(`RIPTIDE_SHADER_DUMP`) has 53 created and 209 failed (190 `E_INVALIDARG`, 19 `E_OUTOFMEMORY`). All
+209 share one **7-part console container** (`SFI0,ISG1,OSG1,PSV0,HASH,DXIL,PRIV`; 209 unique hashes,
+sizes 572..69384); the first failed call is #53 `40f2f9ed6d702c11` (1264 B, `node_mask=1`, heap). The
+nearest accepted #52 `162216b9cfd91aaf` (5284 B, `node_mask=0`, lowered image) is the **9-part PC
+shape** (`…RTS0,STAT,ILDN…`), and its `STAT` part carries the PC bitcode `42 43 C0 DE 21 0C`.
+`riptide-verify` on the failed container reports `SizeInUint32Mismatch` (167 vs 7 words) and
+`BitcodeMagic`. `prepare` rebuilt only the 49th–51st; these are unchanged console containers. The 19
+OOM are the same shape at 572..64128 B, a separate finding. Next: general PC-shaped rebuild
+(STAT/DXIL/RTS0/ILDN), like the 49th but not only when the typed-load replacement applies.
+`+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
