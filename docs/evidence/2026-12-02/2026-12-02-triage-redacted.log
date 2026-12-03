@@ -1,0 +1,9 @@
+D3D12-DEVICE mode=real feature=12_0
+D3D12-QUEUE created kind=0 (DIRECT)
+D3D12-PSO compute object=0x1000 root=0x2000 bytes=38248
+BEHAVIOR call #1 Device.CreateRootSignature hr=0x0
+BEHAVIOR call #2 Device.CreateConstantBufferView hr=0x0
+BEHAVIOR call #3 Device.CreateRootSignature hr=0xffffffff887a0005
+DEVICE-REMOVED first=true label=Device.CreateConstantBufferView reason=0x887a0001 (DXGI_ERROR_INVALID_CALL)
+BEHAVIOR call #4 Device.CreateRootSignature hr=0xffffffff887a0005
+BREAKPOINT rip=0x7ffe00001234 game.exe+0x1234
