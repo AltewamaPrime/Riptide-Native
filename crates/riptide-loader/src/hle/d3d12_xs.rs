@@ -6163,6 +6163,51 @@ fn create_hidden_window() -> HWND {
     }
 }
 
+/// Diagnostic: walk every present plane, not only the first one. A plane list
+/// with more than one plane is how a console title presents a 3D scene and a
+/// separate UI layer; the harness reads the first plane.
+fn dump_present_planes(planes: u32, plane_parameters: *const c_void) {
+    if std::env::var_os("RIPTIDE_PRESENT_PLANES").is_none()
+        || planes == 0
+        || plane_parameters.is_null()
+    {
+        return;
+    }
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
+        return;
+    }
+    eprintln!("D3D12-PRESENT planes={planes} from={}", describe_caller());
+    for index in 0..planes as usize {
+        // SAFETY: the title passes `planes` plane prefixes.
+        let plane = unsafe { &*((plane_parameters as *const PresentPlane).add(index)) };
+        eprintln!(
+            "D3D12-PRESENT plane[{index}] token={:#x} count={} resources={:p}",
+            plane.token, plane.count, plane.resources
+        );
+        for resource_index in 0..(plane.count as usize).min(8) {
+            if plane.resources.is_null() {
+                break;
+            }
+            // SAFETY: the plane lists `count` resources.
+            let wrapper = unsafe { *plane.resources.add(resource_index) };
+            let host = host_view_resource("PresentX", wrapper as *mut ResourceObject);
+            let desc = if !wrapper.is_null()
+                && desc_readable(wrapper as usize, std::mem::size_of::<ResourceObject>())
+            {
+                // SAFETY: desc_readable checked the resource wrapper.
+                let object = unsafe { &*(wrapper as *const ResourceObject) };
+                Some((object.desc.width, object.desc.height, object.desc.format))
+            } else {
+                None
+            };
+            eprintln!(
+                "D3D12-PRESENT plane[{index}].resource[{resource_index}]={wrapper:p} host={host:?} desc={desc:?}"
+            );
+        }
+    }
+}
+
 fn present_plane_prefix(planes: u32, plane_parameters: *const c_void) -> (u64, u32, *mut c_void) {
     if planes == 0 || plane_parameters.is_null() {
         return (0, 0, std::ptr::null_mut());
@@ -6209,6 +6254,7 @@ extern "system" fn queue_present_x(
     }
     probe_device_removed(device, "Queue.PresentX");
     fence_oracle("Queue");
+    dump_present_planes(count, planes);
     let (token, resources, resource) = present_plane_prefix(count, planes);
     let plane_wrapper = resource as *mut ResourceObject;
     let plane_host = host_view_resource("PresentX", plane_wrapper);
@@ -8253,7 +8299,7 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
         // SAFETY: the registry only holds live resource objects.
         let object = unsafe { &*pointer };
         let size = if object.desc.dimension == 1 {
-            u64::from(object.desc.width)
+            object.desc.width
         } else {
             0
         };
