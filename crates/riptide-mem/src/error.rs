@@ -23,6 +23,7 @@ pub enum MemError {
     CommittedPage(u64),
     MappedPage(u64),
     UnknownPhysicalPage(PageNumber),
+    DuplicatePhysicalPage(PageNumber),
     PhysicalPageBusy {
         page: PageNumber,
         refs: u32,
@@ -86,6 +87,9 @@ impl fmt::Display for MemError {
             }
             MemError::UnknownPhysicalPage(page) => {
                 write!(f, "physical page {} is not allocated", page.frame())
+            }
+            MemError::DuplicatePhysicalPage(page) => {
+                write!(f, "physical page {} appears more than once", page.frame())
             }
             MemError::PhysicalPageBusy { page, refs } => {
                 write!(
