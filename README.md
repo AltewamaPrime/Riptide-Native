@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 150** · **Closed issues: 265**
+**Merged PRs: 150** · **Closed issues: 266**
 
 **Merged PRs**
 - [#433 feat(tools): check scatter replay map parity](https://github.com/Nixitov/Riptide-Native/pull/433)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 140 more._
 
 **Closed issues**
+- [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
 - [#423 Feat: offline root-bind coverage audit for compute containers (N3)](https://github.com/Nixitov/Riptide-Native/issues/423)
 - [#422 Test: real ExecuteIndirect dispatch with readback on a real device (N4)](https://github.com/Nixitov/Riptide-Native/issues/422)
 - [#421 Test: replay a tiny native command IR seed through a fake sink (N4)](https://github.com/Nixitov/Riptide-Native/issues/421)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#390 Tooling: evidence index treats a leading text fence as the command, ignoring command:](https://github.com/Nixitov/Riptide-Native/issues/390)
 - [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
 - [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
-- [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
-- _... and 255 more._
+- _... and 256 more._
 <!-- dashboard:end -->
 
 ## The pipeline
