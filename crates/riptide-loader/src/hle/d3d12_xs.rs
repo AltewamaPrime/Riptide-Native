@@ -3091,6 +3091,14 @@ fn stream_pipeline(
                 root,
                 dsv_format.0,
                 rtv_formats[0].0,
+                blend.render_target[0].blend_enable,
+                blend.render_target[0].render_target_write_mask,
+                depth.depth_enable,
+                topology as u32,
+                rasterizer.fill_mode,
+                rasterizer.cull_mode,
+                rasterizer.front_counter_clockwise,
+                rasterizer.depth_clip_enable,
             );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
@@ -3514,6 +3522,14 @@ extern "system" fn create_compute_pipeline_state_x(
                     translated_root,
                     0,
                     0,
+                    false,
+                    0,
+                    false,
+                    0,
+                    0,
+                    0,
+                    false,
+                    false,
                 );
                 eprintln!(
                     "NATIVE-PSO registered pso={object:p} root={translated_root:p} cs={:#x} blake3={}",
@@ -3884,6 +3900,17 @@ fn dump_nearest_table_resource(label: &'static str, offset: u64, gpu: u64) {
         "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} nearest_base={base:#x} gap={gap:#x} title_va={title_va:#x} dimension={} width={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} all={hex}",
         desc.dimension, desc.width, desc.format, desc.flags
     );
+}
+
+fn resource_by_host(host: usize) -> Option<ResourceDesc> {
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.iter().find_map(|&pointer| {
+        // SAFETY: the registry holds live resource wrappers.
+        let resource = unsafe { &*(pointer as *const ResourceObject) };
+        (resource.host as usize == host).then_some(resource.desc)
+    })
 }
 
 fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
@@ -7423,6 +7450,23 @@ fn present_copy_and_readback(
         };
         let presented = read(pipeline.readback)?;
         let plane_pixels = read(pipeline.plane_readback)?;
+        if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
+            let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
+            if !resource.is_null() {
+                match read(resource) {
+                    Ok(pixels) => {
+                        let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                        eprintln!(
+                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} hash={:#x}",
+                            pixels.len(),
+                            fnv1a(&pixels)
+                        );
+                    }
+                    Err(error) => eprintln!("D3D12-POST-DRAW map failed: {error}"),
+                }
+                POST_DRAW_READBACK.store(0, Ordering::Relaxed);
+            }
+        }
         if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
             let pixels = read(pipeline.offscreen_readback)?;
             let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
@@ -9183,6 +9227,11 @@ static LAST_DRAW_TARGET: AtomicU64 = AtomicU64::new(0);
 /// The first render target of the last draw whose PSO names a depth format
 /// (the offscreen world pass, unlike the depth-less UI draw to a present plane).
 static LAST_OFFSCREEN_TARGET: AtomicU64 = AtomicU64::new(0);
+static LAST_VIEWPORT: Mutex<[f32; 6]> = Mutex::new([0.0; 6]);
+static LAST_SCISSOR: Mutex<[i32; 4]> = Mutex::new([0; 4]);
+static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
+static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -10136,6 +10185,232 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
     }
 }
 
+/// First `dsv=0` UI draw: compare the bound PSO (RTV/depth/blend/write mask/
+/// primitive), the RTV, viewport/scissor, topology, root signature and the
+/// draw parameters, and name the first mismatch.
+fn maybe_draw_check(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    vertices: u32,
+    instances: u32,
+    first: u32,
+    indexed: bool,
+) {
+    let pipeline = &native.binding.pipeline;
+    if pipeline.dsv_format != 0 {
+        return;
+    }
+    static CHECKED: AtomicU64 = AtomicU64::new(0);
+    if CHECKED.fetch_add(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let (target_count, target_handles, target_resources) = unsafe {
+        (
+            (*this).target_count,
+            (*this).target_handles,
+            (*this).target_resources,
+        )
+    };
+    let view_format = if target_count > 0 {
+        rtv_words()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&target_handles[0])
+            .map(|words| words[0])
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let topology = LAST_TOPOLOGY.load(Ordering::Relaxed);
+    let title_root = unsafe { (*this).title_graphics_root };
+    let mismatch = if target_count == 0 {
+        "no-rtv"
+    } else if pipeline.rtv_format != 0 && view_format != pipeline.rtv_format {
+        "rtv-format"
+    } else if pipeline.write_mask == 0 {
+        "write-mask-zero"
+    } else if viewport[2] <= 0.0 || viewport[3] <= 0.0 {
+        "viewport"
+    } else if scissor[2] <= scissor[0] || scissor[3] <= scissor[1] {
+        "scissor"
+    } else if topology == 0 {
+        "topology"
+    } else if vertices == 0 || instances == 0 {
+        "draw-params"
+    } else if pipeline.root == 0 || title_root.is_null() {
+        "root-signature"
+    } else {
+        "none"
+    };
+    let (handle, resource) = if target_count > 0 {
+        (target_handles[0], target_resources[0])
+    } else {
+        (0, 0)
+    };
+    eprintln!(
+        "DRAW-STATE kind=UI indexed={indexed} vertices={vertices} instances={instances} first={first} pso_rtv={} pso_dsv={} blend={} write_mask={} depth={} primitive={} fill={} cull={} front_ccw={} depth_clip={} root={:#x} title_root={title_root:p} targets={target_count} handle={handle:#x} resource={resource:#x} view_format={view_format} viewport={viewport:?} scissor={scissor:?} topology={topology} first_mismatch={mismatch}",
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.write_mask,
+        pipeline.depth_enable,
+        pipeline.primitive,
+        pipeline.fill_mode,
+        pipeline.cull_mode,
+        pipeline.front_ccw,
+        pipeline.depth_clip,
+        pipeline.root
+    );
+}
+
+/// Arm a one-shot readback of the first `dsv=0` UI draw's RTV, recorded on the
+/// same list immediately after the draw (before any later clear or the present
+/// copy). The map/log happens in the next present, after the queue completes.
+fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if native.binding.pipeline.dsv_format != 0 || ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let (count, resources) = unsafe { ((*this).target_count, (*this).target_resources) };
+    if count == 0 {
+        return;
+    }
+    let resource = resources[0] as *mut c_void;
+    if resource.is_null() {
+        return;
+    }
+    let Some(desc) = resource_by_host(resource as usize) else {
+        eprintln!(
+            "D3D12-POST-DRAW skip resource={resource:p} (no resource description in the registry)"
+        );
+        return;
+    };
+    let host_desc = host_resource_desc(&desc);
+    let Ok(width) = u32::try_from(host_desc.width) else {
+        return;
+    };
+    let height = host_desc.height;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let row_pitch = width.saturating_mul(4);
+    let bytes = u64::from(row_pitch).saturating_mul(u64::from(height));
+    // SAFETY: the caller checked the list is non-null and live.
+    let (device, list) = unsafe { ((*this).device, (*this).host) };
+    if device.is_null() || list.is_null() {
+        return;
+    }
+    // SAFETY: the device is live; the list belongs to it.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return;
+    }
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_READBACK,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let readback_desc = ResourceDesc {
+        dimension: 1,
+        width: bytes.max(1),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut readback: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, a READBACK heap and buffer description, the
+    // COPY_DEST initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &readback_desc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut readback,
+        )
+    };
+    if hr < 0 || readback.is_null() {
+        eprintln!("D3D12-POST-DRAW readback create failed hr={hr:#x}");
+        return;
+    }
+    let barrier = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
+    let transition = |before: u32, after: u32| Barrier {
+        kind: 0,
+        flags: 0,
+        first: resource,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(after),
+    };
+    // 4 = D3D12_RESOURCE_STATE_RENDER_TARGET (the target was just drawn to).
+    // SAFETY: a live list; the RTV is in RENDER_TARGET.
+    unsafe { barrier(list, 1, &transition(4, D3D12_RESOURCE_STATE_COPY_SOURCE)) };
+    let copy = unsafe { host_method::<HostCopyTextureRegion>(list, pc::list::COPY_TEXTURE_REGION) };
+    let destination = TextureCopyLocation {
+        resource: readback,
+        kind: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        _pad: 0,
+        placed: PlacedFootprint {
+            offset: 0,
+            footprint: SubresourceFootprint {
+                format: host_desc.format,
+                width,
+                height,
+                depth: 1,
+                row_pitch,
+            },
+        },
+    };
+    let source = TextureCopyLocation {
+        resource,
+        kind: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        _pad: 0,
+        placed: PlacedFootprint::default(),
+    };
+    let region = Box3 {
+        left: 0,
+        top: 0,
+        front: 0,
+        right: width,
+        bottom: height,
+        back: 1,
+    };
+    // SAFETY: a live list, the RTV as COPY_SOURCE and the readback buffer.
+    unsafe { copy(list, &destination, 0, 0, 0, &source, &region) };
+    // SAFETY: the same list and resource, back to RENDER_TARGET.
+    unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_SOURCE, 4)) };
+    POST_DRAW_READBACK.store(readback as u64, Ordering::Relaxed);
+    POST_DRAW_PENDING.store(true, Ordering::Relaxed);
+    eprintln!(
+        "D3D12-POST-DRAW-ARM resource={resource:p} width={width} height={height} format={} row_pitch={row_pitch} bytes={bytes} readback={readback:p}",
+        host_desc.format
+    );
+}
+
 extern "system" fn list_draw(
     this: *mut ListObject,
     vertices: usize,
@@ -10167,6 +10442,14 @@ extern "system" fn list_draw(
         return E_NOTIMPL as u32 as u64;
     }
     maybe_dump_draw_binding(this, native);
+    maybe_draw_check(
+        this,
+        native,
+        vertices as u32,
+        instances as u32,
+        first as u32,
+        false,
+    );
     let (target_count, target_handles, target_resources) = unsafe {
         (
             (*this).target_count,
@@ -10213,6 +10496,9 @@ extern "system" fn list_draw(
             first_instance as u32,
         )
     };
+    if native.binding.pipeline.dsv_format == 0 {
+        arm_post_draw_readback(this, native);
+    }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
     if logged < 8 {
@@ -10257,6 +10543,14 @@ extern "system" fn list_draw_indexed(
         return E_NOTIMPL as u32 as u64;
     }
     maybe_dump_draw_binding(this, native);
+    maybe_draw_check(
+        this,
+        native,
+        indices as u32,
+        instances as u32,
+        first as u32,
+        true,
+    );
     let (target_count, target_handles, target_resources) = unsafe {
         (
             (*this).target_count,
@@ -10305,6 +10599,9 @@ extern "system" fn list_draw_indexed(
             first_instance as u32,
         )
     };
+    if native.binding.pipeline.dsv_format == 0 {
+        arm_post_draw_readback(this, native);
+    }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
     if logged < 8 {
@@ -11053,6 +11350,13 @@ extern "system" fn list_viewports(
     let call = unsafe { host_method::<HostRSSetViewports>(host, pc::list::RS_SET_VIEWPORTS) };
     // SAFETY: the title passes `count` viewports.
     unsafe { call(host, count as u32, viewports as *const c_void) };
+    if count > 0 && desc_readable(viewports, std::mem::size_of::<[f32; 6]>()) {
+        // SAFETY: checked the first viewport (6 floats) is readable.
+        let viewport = unsafe { std::ptr::read_unaligned(viewports as *const [f32; 6]) };
+        *LAST_VIEWPORT
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = viewport;
+    }
     S_OK as u32 as u64
 }
 
@@ -11078,6 +11382,13 @@ extern "system" fn list_scissors(
         unsafe { host_method::<HostRSSetScissorRects>(host, pc::list::RS_SET_SCISSOR_RECTS) };
     // SAFETY: the title passes `count` rectangles.
     unsafe { call(host, count as u32, rects as *const c_void) };
+    if count > 0 && desc_readable(rects, std::mem::size_of::<[i32; 4]>()) {
+        // SAFETY: checked the first rectangle (4 ints) is readable.
+        let rect = unsafe { std::ptr::read_unaligned(rects as *const [i32; 4]) };
+        *LAST_SCISSOR
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = rect;
+    }
     S_OK as u32 as u64
 }
 
@@ -11201,6 +11512,7 @@ extern "system" fn list_topology(
     };
     // SAFETY: a live host list.
     unsafe { call(host, host_topology) };
+    LAST_TOPOLOGY.store(host_topology, Ordering::Relaxed);
     if topology != host_topology {
         eprintln!(
             "D3D12-LIST topology console={topology} -> host={host_topology} (console-only shape drawn as a triangle list)"

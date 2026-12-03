@@ -329,6 +329,19 @@ pub struct TranslatedPipeline {
     /// The graphics PSO's first RTV format (0: none). The live RTV probe
     /// compares it with the bound view's format and the resource's format.
     pub rtv_format: u32,
+    /// The graphics PSO's first render-target blend enable.
+    pub blend_enable: bool,
+    /// The graphics PSO's first render-target write mask (0: no writes).
+    pub write_mask: u8,
+    /// The graphics PSO's depth enable.
+    pub depth_enable: bool,
+    /// The graphics PSO's primitive topology type (0 undefined .. 4 patch).
+    pub primitive: u32,
+    /// The graphics PSO's rasterizer fill/cull/front-face and depth clip.
+    pub fill_mode: u32,
+    pub cull_mode: u32,
+    pub front_ccw: bool,
+    pub depth_clip: bool,
 }
 
 impl TranslatedPipeline {
@@ -372,6 +385,7 @@ fn pipelines() -> &'static Mutex<HashMap<usize, Arc<TranslatedPipeline>>> {
     PIPELINES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[allow(clippy::too_many_arguments)] // the pipeline's state is one record
 pub fn register_pso(
     pso: *mut c_void,
     host: HostShader,
@@ -380,6 +394,14 @@ pub fn register_pso(
     root: *mut c_void,
     dsv_format: u32,
     rtv_format: u32,
+    blend_enable: bool,
+    write_mask: u8,
+    depth_enable: bool,
+    primitive: u32,
+    fill_mode: u32,
+    cull_mode: u32,
+    front_ccw: bool,
+    depth_clip: bool,
 ) {
     pipelines()
         .lock()
@@ -393,6 +415,14 @@ pub fn register_pso(
                 root: root as usize,
                 dsv_format,
                 rtv_format,
+                blend_enable,
+                write_mask,
+                depth_enable,
+                primitive,
+                fill_mode,
+                cull_mode,
+                front_ccw,
+                depth_clip,
             }),
         );
 }
@@ -556,6 +586,14 @@ mod tests {
             root: 0,
             dsv_format: 0,
             rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            depth_enable: false,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
         }))
     }
 
@@ -612,6 +650,14 @@ mod tests {
             root: 0,
             dsv_format: 0,
             rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            depth_enable: false,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
         }));
         state.set_heap_start(0x1000);
         state.record_table(0, 0x1060).unwrap();
@@ -658,6 +704,14 @@ mod tests {
             root: 0,
             dsv_format: 0,
             rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            depth_enable: false,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
         }));
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();
