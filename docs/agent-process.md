@@ -30,3 +30,7 @@ every slice; the conversation summary is not a substitute for it.
    is dirty, commit your own work first and rebase after; never rebase over uncommitted
    changes. Plans and evidence are read from `origin/master` when the checkout is
    behind, and subagents are given the `origin/master` path or a clone of it.
+10. **Every pushed branch opens a draft PR at once.** A branch without a PR produces
+    GitHub's compare prompt and is invisible on the board. Open the draft with its live
+    checklist, mark it ready only after the checklist passes, and delete the branch
+    after merge or cherry-pick.
