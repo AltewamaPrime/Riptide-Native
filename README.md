@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 145** · **Closed issues: 257**
+**Merged PRs: 145** · **Closed issues: 258**
 
 **Merged PRs**
 - [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 135 more._
 
 **Closed issues**
+- [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
 - [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
 - [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
 - [#413 \[claim\] capture-reference finite thresholds (#404)](https://github.com/Nixitov/Riptide-Native/issues/413)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
 - [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
 - [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
-- [#401 bug(tools): triage ignores MISSING-CALL and reports clean-stop](https://github.com/Nixitov/Riptide-Native/issues/401)
-- _... and 247 more._
+- _... and 248 more._
 <!-- dashboard:end -->
 
 ## The pipeline
