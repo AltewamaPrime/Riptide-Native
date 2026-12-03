@@ -3300,3 +3300,14 @@ rewritten view description: a PC TEXTURE2D SRV is seven words, and the format
 rewrite passes the stack copy. Recorded, not fixed. #88 stays open; identity,
 pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
 contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: wall harness reproduces the format-86 SRV transition
+
+Run 214 under `tools/run-wall.py` (240 s wall) records presents=22, draws=0, and the
+first DEVICE-REMOVED transition at `Device.CreateShaderResourceView` (before S_OK,
+after 0x887A0001) on the format-86 stand-in. Its description is the 6-word rewritten
+copy (resource 0x1c, title 0x56), so the seventh PC TEXTURE2D word is outside it.
+PHASE-GUARD hits are 0 and slot-25 pipeline calls are 0. Triage reports an
+`E_NOTIMPL wall` from `CreatePlacedResourceX` after the removal, a consequence.
+#88 stays open; identity, pack/profile, slot pin, allocator fix, flag-1 deviation,
+#52, colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.

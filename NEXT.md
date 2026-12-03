@@ -376,7 +376,8 @@ hooks fired 1047 times), so the title never reaches the pipeline-bind phase. The
 per-call and tested by a fake host that flips the reason on call N; the first transition is
 `Device.CreateShaderResourceView` on the format-86 stand-in (before S_OK, after `0x887A0001`), and the
 state it invalidates is the **6-word rewritten view description** (a PC TEXTURE2D SRV is seven words).
-Recorded, not fixed. #88 stays open. Evidence:
+Recorded, not fixed. The wall harness (run 214) reproduces the same first transition at 22
+presents, with 0 phase-guard hits and 0 slot-25 calls. #88 stays open. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-slot-map-phase-guard-and-bracket.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
