@@ -364,15 +364,15 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-171):** the graphics adapter is proven ? the release pack matches the runtime
-profile, the root signature has `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, and the title creates 102
-graphics PSOs (RT-87, Triangle), 0 failures. **The title records no draw list:** with the list trace
-on, none of the 625 created/closed lists contains `SetPipelineState` or a `Draw*`
-(`draw-capable=0`, `setpipeline=0`, `draws=0`); the submitted lists are the clear/present ones. The
-run ends while the title is still creating compute pipelines (hundreds of `Cs` misses, then the
-breakpad dump). The gate is before list recording: the slot-57 preload PSO (still `E_NOTIMPL`) or
-the initialization the failing compute shaders hold up ? not the queue submission. #88 stays open.
-Evidence: `docs/evidence/2026-12-03/2026-12-03-native-draw-not-recorded.md`. `#344
+**#88 phase (runs 159-172):** the graphics adapter is proven (release pack matches the runtime
+profile, `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle, 0 failures), but
+the title records no draw list (`draw-capable=0`, `setpipeline=0`, `draws=0`). The slot-57 preload
+does **not** match a stream PSO: its 512-byte console shaders differ from the streams' DXBC, its
+input layout is POSITION/COLOR/TEXCOORD while the 24 distinct written layouts are empty, POSITION or
+COLOR+POSITION (no TEXCOORD), and its topology/RT are in the undecoded 388-byte PM4 block. No
+mapping was made (it would be a guess). The remaining candidate gate is the initialization held up by
+the compute misses (hundreds of `Cs` E_FAIL), not the queue. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-preload-no-match.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

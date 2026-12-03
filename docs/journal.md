@@ -3107,3 +3107,16 @@ shaders hold up, not the queue. The 102 graphics PSOs from run 170 are real but
 unused in these frames. No draw or readback was fabricated; #88 stays open.
 Pack rule, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
 contents and #344 unchanged.
+
+## 2026-12-03 - #88: the slot-57 preload matches no stream PSO
+
+Run 172 captured the written streams: the 102 graphics PSOs are 24 distinct
+layouts (empty, POSITION 1016/1088, COLOR+POSITION 1192/1452, POSITION
+1128/1244), all DXBC, none with TEXCOORD. The slot-57 preload is 512-byte
+console machine code with a POSITION/COLOR/TEXCOORD input layout and a 388-byte
+PM4 state block. The shader pair, input layout and (unknown) topology/RT differ,
+so mapping the preload to a stream PSO would be a guess; none was made. The
+title records no draw list; the remaining candidate gate is the init held up by
+the compute misses (hundreds of Cs E_FAIL), not the queue. #88 stays open. Pack
+rule, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
+contents and #344 unchanged.
