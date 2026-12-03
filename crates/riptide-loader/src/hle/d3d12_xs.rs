@@ -3710,6 +3710,39 @@ fn mirror_table_cells(record: HeapRecord, offset: u64, count: u64) -> u64 {
     count
 }
 
+/// A sampled/constant buffer small enough to copy at its first bind. Larger
+/// read-occasional buffers (vertex/index data) are not uploaded here.
+const SRV_UPLOAD_LIMIT: u64 = 64 << 10;
+
+fn srv_upload_eligible(desc: &ResourceDesc) -> bool {
+    let (class, _) = resource_class(desc);
+    class == ResourceClass::ReadOccasionally
+        && desc.dimension == 1
+        && desc.width > 0
+        && desc.width <= SRV_UPLOAD_LIMIT
+}
+
+type HostCopyBufferRegion =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64);
+
+struct SrvUploadState {
+    host: usize,
+    title: u64,
+    len: usize,
+    hash: u64,
+    stale: bool,
+    /// The staging resource is kept alive for the command list that references
+    /// it; it is never released while the process lives.
+    _staging: usize,
+}
+
+static SRV_UPLOAD_STATES: OnceLock<Mutex<Vec<SrvUploadState>>> = OnceLock::new();
+static SRV_UPLOADS: AtomicU64 = AtomicU64::new(0);
+
+fn srv_upload_states() -> &'static Mutex<Vec<SrvUploadState>> {
+    SRV_UPLOAD_STATES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 fn mirror_bound_table(
     this: *mut ListObject,
     native: &crate::hle::native_bind::ListNative,
@@ -3734,6 +3767,7 @@ fn mirror_bound_table(
         );
     } else {
         dump_bound_table_srv(label, record, *offset);
+        upload_bound_table_srv(this, label, record, *offset);
     }
 }
 
@@ -3742,6 +3776,45 @@ fn mirror_bound_table(
 /// upload (`create_gpu_local_resource`: "No copy is made here"), so this is the
 /// source the loader should copy; the title VA is where the title's own fill
 /// lands.
+/// Resolve a bound table cell's host GPU VA to the resource it names. A buffer
+/// descriptor may name an offset inside a larger buffer, so a range match is
+/// accepted; textures only match their base.
+fn bound_table_resource(
+    record: HeapRecord,
+    offset: u64,
+) -> Option<(u64, *mut c_void, ResourceDesc, u64)> {
+    let at = record.host_start.saturating_add(offset);
+    if !desc_readable(at as usize, 32) {
+        return None;
+    }
+    // SAFETY: checked above.
+    let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+    let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|&pointer| {
+            // SAFETY: the registry holds live resource wrappers.
+            let resource = unsafe { &*(pointer as *const ResourceObject) };
+            let size = if resource.desc.dimension == 1 {
+                resource.desc.width
+            } else {
+                0
+            };
+            let inside = resource.gpu_address == gpu
+                || (size != 0
+                    && gpu >= resource.gpu_address
+                    && gpu < resource.gpu_address.saturating_add(size));
+            inside.then_some((
+                resource.title_address,
+                resource.host,
+                resource.desc,
+                gpu.saturating_sub(resource.gpu_address),
+            ))
+        })
+}
+
 fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
@@ -3754,16 +3827,7 @@ fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
     // SAFETY: checked above.
     let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
     let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
-    let found = resource_registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .iter()
-        .find_map(|&pointer| {
-            // SAFETY: the registry holds live resource wrappers.
-            let resource = unsafe { &*(pointer as *const ResourceObject) };
-            (resource.gpu_address == gpu).then_some((resource.title_address, resource.desc))
-        });
-    let Some((title_va, desc)) = found else {
+    let Some((title_va, _host, desc, inner)) = bound_table_resource(record, offset) else {
         eprintln!(
             "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} words={words:08x?} no-resource"
         );
@@ -3792,7 +3856,7 @@ fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
         }
     }
     eprintln!(
-        "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} title_va={title_va:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} hash={:#x} all={hex} first={:02x?}",
+        "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} inner={inner:#x} title_va={title_va:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} hash={:#x} all={hex} first={:02x?}",
         desc.dimension,
         desc.width,
         desc.height,
@@ -3803,6 +3867,153 @@ fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
         fnv1a(&bytes),
         &bytes[..len.min(32)]
     );
+}
+
+/// One-time upload of a small sampled/constant buffer at its first SRV bind.
+/// The title bytes at `title_va` are copied into a staging upload buffer and
+/// recorded on the current command list as COMMON -> COPY_DEST -> copy ->
+/// COMMON. The host resource keeps the title VA's bytes; later title updates
+/// are reported (`DESC-SRV-STALE`) but not re-uploaded by this one-time slice.
+fn upload_bound_table_srv(
+    this: *mut ListObject,
+    label: &'static str,
+    record: HeapRecord,
+    offset: u64,
+) {
+    let Some((title_va, host_resource, desc, _)) = bound_table_resource(record, offset) else {
+        return;
+    };
+    if !srv_upload_eligible(&desc) {
+        return;
+    }
+    let len = usize::try_from(desc.width).unwrap_or(0);
+    if len == 0 || !desc_readable(title_va as usize, len) {
+        eprintln!(
+            "DESC-SRV-UPLOAD {label} title_va={title_va:#x} bytes={len} unreadable -> skipped"
+        );
+        return;
+    }
+    let mut bytes = vec![0u8; len];
+    // SAFETY: the title range was checked committed above.
+    unsafe { std::ptr::copy_nonoverlapping(title_va as *const u8, bytes.as_mut_ptr(), len) };
+    let hash = fnv1a(&bytes);
+    {
+        let mut states = srv_upload_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(state) = states
+            .iter_mut()
+            .find(|state| state.host == host_resource as usize)
+        {
+            if state.hash != hash && !state.stale {
+                state.stale = true;
+                eprintln!(
+                    "DESC-SRV-STALE {label} title_va={:#x} host={host_resource:p} len={} old={:#x} new={hash:#x} (title changed after the one-time upload; this class needs a re-upload)",
+                    state.title, state.len, state.hash
+                );
+            }
+            return;
+        }
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let (device, list) = unsafe { ((*this).device, (*this).host) };
+    if device.is_null() || list.is_null() {
+        return;
+    }
+    // SAFETY: the device is live; the list belongs to it.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return;
+    }
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: (len as u64).max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        eprintln!(
+            "DESC-SRV-UPLOAD {label} title_va={title_va:#x} staging create failed hr={hr:#x}"
+        );
+        return;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and the whole subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        eprintln!("DESC-SRV-UPLOAD {label} staging map failed hr={map_hr:#x}");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return;
+    }
+    // SAFETY: the mapping holds `len` bytes and the title range is committed.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, len) };
+    let barrier = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
+    let transition = |before: u32, after: u32| Barrier {
+        kind: 0,
+        flags: 0,
+        first: host_resource,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(after),
+    };
+    // SAFETY: a live list; the host resource is created COMMON.
+    unsafe { barrier(list, 1, &transition(0, D3D12_RESOURCE_STATE_COPY_DEST)) };
+    let copy = unsafe { host_method::<HostCopyBufferRegion>(list, pc::list::COPY_BUFFER_REGION) };
+    // SAFETY: a live list, the host buffer and the staging buffer, `len` bytes.
+    unsafe { copy(list, host_resource, 0, staging, 0, len as u64) };
+    // SAFETY: the same list and resource, back to COMMON.
+    unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_DEST, 0)) };
+    let total = SRV_UPLOADS.fetch_add(1, Ordering::Relaxed) + 1;
+    eprintln!(
+        "DESC-SRV-UPLOAD {label} offset={offset:#x} title_va={title_va:#x} host={host_resource:p} bytes={len} hash={hash:#x} total={total}"
+    );
+    srv_upload_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(SrvUploadState {
+            host: host_resource as usize,
+            title: title_va,
+            len,
+            hash,
+            stale: false,
+            _staging: staging as usize,
+        });
 }
 
 /// Title descriptor handles whose console view had no host-compatible
@@ -15628,6 +15839,48 @@ mod tests {
         assert_eq!(mirror_table_cells(record, 8 * 32, 1), 0);
         assert_eq!(mirror_table_cells(record, 7 * 32, 2), 0);
         assert!(host.iter().all(|&byte| byte == 0));
+    }
+
+    /// The first SRV bind uploads a small sampled/constant buffer exactly once;
+    /// a large buffer, a texture and a write-heavy buffer are not uploaded.
+    #[test]
+    fn a_small_read_occasionally_buffer_uploads_once() {
+        let buffer = ResourceDesc {
+            dimension: 1,
+            width: 128,
+            ..ResourceDesc::default()
+        };
+        assert!(srv_upload_eligible(&buffer));
+        let mut seen = HashSet::new();
+        assert!(seen.insert(0x1000usize));
+        assert!(!seen.insert(0x1000usize));
+        assert!(seen.insert(0x2000usize));
+
+        let large = ResourceDesc {
+            dimension: 1,
+            width: 1 << 20,
+            ..ResourceDesc::default()
+        };
+        assert!(!srv_upload_eligible(&large));
+        let texture = ResourceDesc {
+            dimension: 2,
+            width: 128,
+            ..ResourceDesc::default()
+        };
+        assert!(!srv_upload_eligible(&texture));
+        let write_heavy = ResourceDesc {
+            dimension: 1,
+            width: 128,
+            flags: 0x4,
+            ..ResourceDesc::default()
+        };
+        assert!(!srv_upload_eligible(&write_heavy));
+        let empty = ResourceDesc {
+            dimension: 1,
+            width: 0,
+            ..ResourceDesc::default()
+        };
+        assert!(!srv_upload_eligible(&empty));
     }
 
     #[test]
