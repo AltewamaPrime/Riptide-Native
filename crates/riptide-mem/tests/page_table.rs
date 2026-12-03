@@ -126,6 +126,21 @@ fn freeing_a_mapped_physical_page_fails() {
 }
 
 #[test]
+fn duplicate_physical_pages_are_rejected_atomically() {
+    let mut space = AddressSpace::new();
+    let pages = space.allocate_physical(2).unwrap();
+    let before = space.usage();
+    assert_eq!(
+        space.free_physical(&[pages[0], pages[0]]),
+        Err(MemError::DuplicatePhysicalPage(pages[0]))
+    );
+    assert_eq!(space.usage(), before);
+    assert_eq!(space.physical_refcount(pages[0]), Some(0));
+    assert_eq!(space.physical_refcount(pages[1]), Some(0));
+    space.free_physical(&pages).unwrap();
+}
+
+#[test]
 fn a_freed_page_number_is_reused() {
     let mut space = AddressSpace::new();
     let pages = space.allocate_physical(2).unwrap();

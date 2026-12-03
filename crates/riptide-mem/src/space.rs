@@ -1,6 +1,6 @@
 //! The address space: reservations, pages, physical pages and aliases.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use crate::address::{
@@ -270,7 +270,11 @@ impl AddressSpace {
     /// Frees physical pages. A page that is still mapped fails loudly.
     pub fn free_physical(&mut self, pages: &[PageNumber]) -> Result<(), MemError> {
         let mut release = Vec::with_capacity(pages.len());
+        let mut seen = HashSet::with_capacity(pages.len());
         for &page in pages {
+            if !seen.insert(page) {
+                return Err(MemError::DuplicatePhysicalPage(page));
+            }
             let physical = self
                 .physical
                 .get(&page)
