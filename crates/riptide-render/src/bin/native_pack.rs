@@ -6,7 +6,7 @@
 //! runtime looks the entry up by the same key (`native_pack_key`) and decodes
 //! the `HostShader`; it never translates.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use riptide_pack::{PackBuilder, PackError};
@@ -72,6 +72,62 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, &'static st
     })
 }
 
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(path)
+        .map_err(|error| format!("NATIVE-PACK resolve {}: {error}", path.display()))
+}
+
+fn canonical_output(path: &Path) -> Result<PathBuf, String> {
+    if path.exists() {
+        return canonical(path);
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent = canonical(parent)?;
+    path.file_name()
+        .map(|name| parent.join(name))
+        .ok_or_else(|| format!("NATIVE-PACK output has no file name: {}", path.display()))
+}
+
+fn reject_aliases(command: &Command) -> Result<(), String> {
+    match command {
+        Command::Single { input, output, .. } => {
+            let input = canonical(input)?;
+            if input == canonical_output(output)? {
+                return Err(format!(
+                    "NATIVE-PACK input {} resolves to the output",
+                    input.display()
+                ));
+            }
+        }
+        Command::Merge {
+            output,
+            existing,
+            containers,
+        } => {
+            let output_path = canonical_output(output)?;
+            let existing_path = canonical(existing)?;
+            if output_path == existing_path {
+                return Err(format!(
+                    "NATIVE-PACK output {} resolves to the existing pack",
+                    output_path.display()
+                ));
+            }
+            for container in containers {
+                if output_path == canonical(Path::new(container))? {
+                    return Err(format!(
+                        "NATIVE-PACK output {} resolves to input {container}",
+                        output_path.display()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn log_key(stage: riptide_pack::Stage, key: riptide_pack::PipelineKey, flags: &[u8]) {
     let fingerprint = riptide_shader::emit::translation_fingerprint();
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -98,22 +154,29 @@ fn main() -> ExitCode {
 }
 
 fn run(args: impl Iterator<Item = String>) -> ExitCode {
-    match parse_args(args) {
-        Ok(Command::Single {
-            input,
-            output,
-            node_mask,
-            pso_flags,
-        }) => single_pack(input, output, node_mask, pso_flags),
-        Ok(Command::Merge {
-            output,
-            existing,
-            containers,
-        }) => merge_packs(output, existing, containers),
+    let command = match parse_args(args) {
+        Ok(command) => command,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::from(2);
         }
+    };
+    if let Err(error) = reject_aliases(&command) {
+        eprintln!("{error}");
+        return ExitCode::from(2);
+    }
+    match command {
+        Command::Single {
+            input,
+            output,
+            node_mask,
+            pso_flags,
+        } => single_pack(input, output, node_mask, pso_flags),
+        Command::Merge {
+            output,
+            existing,
+            containers,
+        } => merge_packs(output, existing, containers),
     }
     ExitCode::SUCCESS
 }
