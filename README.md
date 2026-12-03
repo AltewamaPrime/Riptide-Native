@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 119** · **Closed issues: 208**
+**Merged PRs: 120** · **Closed issues: 212**
 
 **Merged PRs**
+- [#351 fix(mem): bound null-page scatter traces (#342)](https://github.com/Nixitov/Riptide-Native/pull/351)
 - [#341 ci: refresh the README dashboard on every master push](https://github.com/Nixitov/Riptide-Native/pull/341)
 - [#340 test(render): GPU readback of a detiled texture upload](https://github.com/Nixitov/Riptide-Native/pull/340)
 - [#339 feat(tools): derive p10/p50 FPS from samples (#311)](https://github.com/Nixitov/Riptide-Native/pull/339)
@@ -46,10 +47,12 @@ starts from zero at N0.
 - [#331 docs(plans): record PresentX and back-buffer contract (#323)](https://github.com/Nixitov/Riptide-Native/pull/331)
 - [#329 ci: label \[claim\] issues from the title](https://github.com/Nixitov/Riptide-Native/pull/329)
 - [#328 feat(verify): aggregate console intrinsics across containers (#322)](https://github.com/Nixitov/Riptide-Native/pull/328)
-- [#326 fix(dxbc): parse console XDAT layout in the shader census](https://github.com/Nixitov/Riptide-Native/pull/326)
-- _... and 109 more._
+- _... and 110 more._
 
 **Closed issues**
+- [#342 riptide-mem: avoid duplicate vec!\[0; n\] for null-page scatter traces](https://github.com/Nixitov/Riptide-Native/issues/342)
+- [#250 CI: native windows-latest job for the CPU-only crates](https://github.com/Nixitov/Riptide-Native/issues/250)
+- [#312 Test: detile then GPU upload and exact readback (N4)](https://github.com/Nixitov/Riptide-Native/issues/312)
 - [#338 \[claim\] measurement-log --fps derived p10/p50 view (#311)](https://github.com/Nixitov/Riptide-Native/issues/338)
 - [#317 \[claim\] Detile then GPU upload and exact readback (#312)](https://github.com/Nixitov/Riptide-Native/issues/317)
 - [#311 Feat: offline p10/p50 FPS view in measurement-log.py (N5)](https://github.com/Nixitov/Riptide-Native/issues/311)
@@ -57,10 +60,7 @@ starts from zero at N0.
 - [#314 \[claim\] PNG capture inputs for frame_compare (#309)](https://github.com/Nixitov/Riptide-Native/issues/314)
 - [#333 \[claim\] riptide-dxil: bound FUNC_DECLAREBLOCKS before allocating](https://github.com/Nixitov/Riptide-Native/issues/333)
 - [#316 \[claim\] Offline p10/p50 FPS view in measurement-log.py (#311)](https://github.com/Nixitov/Riptide-Native/issues/316)
-- [#315 \[claim\] Opt-in applied ring-map transcript in XMem replay (#310)](https://github.com/Nixitov/Riptide-Native/issues/315)
-- [#313 \[claim\] Shader census console XDAT parse (#308)](https://github.com/Nixitov/Riptide-Native/issues/313)
-- [#330 \[claim\] PresentX / back-buffer contract (N5)](https://github.com/Nixitov/Riptide-Native/issues/330)
-- _... and 198 more._
+- _... and 202 more._
 <!-- dashboard:end -->
 
 ## The pipeline
