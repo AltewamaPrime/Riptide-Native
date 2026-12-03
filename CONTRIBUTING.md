@@ -14,6 +14,12 @@
    description says how the change was verified: a command and its output, a test
    name, or a log path under `docs/evidence/`. "Should work" is not evidence.
 
+## Agent process
+
+Read [`docs/agent-process.md`](docs/agent-process.md) before a risky step and after any
+context summary. It names the skill to load and the evidence required before a
+completion claim.
+
 ## Build
 
 Prerequisites: Windows 10/11 x64, Rust 1.98.1 (see `rust-toolchain.toml`), a D3D12
