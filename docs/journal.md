@@ -2270,3 +2270,15 @@ first observation is Device.CreateConstantBufferView (call #14, void hr=0x0) wit
 HUNG/RESET/DRIVER_INTERNAL. The 6.09 GiB pool is CPU-only and no 40-bit placed resource exists
 before the CBV; the suspect is the CBV host descriptor/handle or GPU address (console VA vs
 host resource GPU VA). 53 PSOs, 0 draws; no dump retained, upload refused.
+
+
+## 2026-12-03 - #77: the reason probe is unverified; the fence oracle's slots are shifted
+
+The 0x887A0001 reason is not accepted. The device vtable was dumped at runtime (host
+0x1ee5c2b1d10, vtable 0x7ff8eff49078; 36 CreateFence, 37 GetDeviceRemovedReason, 38
+GetCopyableFootprints), but the independent fence oracle failed on its own slots: the queue
+Signal 13 returned 0xeff4bab8 (not an HRESULT) and the fence GetCompletedValue 7 crashed before
+any stage; 0 PSOs. pc::queue::SIGNAL is 14 vs the PC 13 and EXECUTE_COMMAND_LISTS is 10 vs the
+PC 9, so the pc table is shifted. No first stage/reason recorded; the 0x887A0001 is unproven.
+Next: dump the queue/fence vtables, compare with the MinGW-w64 header order, fix the oracle
+slots, then re-run the fence oracle and the reason. No dump retained, no upload.

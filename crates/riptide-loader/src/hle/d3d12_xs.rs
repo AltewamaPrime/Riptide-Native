@@ -1404,6 +1404,7 @@ extern "system" fn create_root_signature(
     let hr = unsafe { call(host, node_mask, blob, blob_size, iid, object) };
     eprintln!("D3D12-ROOT-SIG host_hr={hr:#010x} node_mask={node_mask} bytes={blob_size}");
     probe_device_removed(host, "Device.CreateRootSignature");
+    fence_oracle("RootSignature");
     record_call(
         "Device.CreateRootSignature",
         hr as i64,
@@ -1928,6 +1929,7 @@ extern "system" fn create_compute_pipeline_state_x(
     };
     let result = device.create_compute_pipeline(&pipeline);
     probe_device_removed(host, "Device.CreateComputePipelineState");
+    fence_oracle("PSOs");
     match result {
         Ok(object) => {
             // SAFETY: the caller's out pointer is non-null and writable.
@@ -2288,6 +2290,7 @@ extern "system" fn create_constant_buffer_view(
     // handle. The host method returns void.
     unsafe { create(device.host, desc, host_handle) };
     probe_device_removed(device.host, "Device.CreateConstantBufferView");
+    fence_oracle("CBV");
     copy_view_to_shadow(record, host_handle, handle);
     let detail = format!("handle={handle:#x} host={host_handle:#x}");
     record_call("Device.CreateConstantBufferView", 0, detail);
@@ -3015,6 +3018,7 @@ extern "system" fn queue_execute(this: *mut QueueObject, count: u32, lists: *con
         // SAFETY: checked non-null; the queue lives for the call.
         let host = unsafe { (*this).host };
         probe_device_removed(host, "Queue.ExecuteCommandLists");
+        fence_oracle("Queue");
     }
     if count == 0 || lists.is_null() {
         return;
@@ -3046,6 +3050,7 @@ extern "system" fn queue_signal(this: *mut QueueObject, fence: *mut c_void, valu
     // SAFETY: the host queue and a host fence of ours.
     let hr = unsafe { signal(host, host_fence, value) };
     probe_device_removed(host, "Queue.Signal");
+    fence_oracle("Queue");
     if hr == S_OK {
         // SAFETY: the registry says this is one of our fence objects.
         unsafe {
@@ -3161,6 +3166,7 @@ extern "system" fn queue_present_x(
         // SAFETY: checked non-null; the queue lives for the call.
         let host = unsafe { (*this).host };
         probe_device_removed(host, "Queue.PresentX");
+        fence_oracle("Queue");
     }
     note_missing_hr("Queue.PresentX", E_NOTIMPL);
     E_NOTIMPL
@@ -3180,6 +3186,7 @@ extern "system" fn queue_execute_x(
         unsafe { (*this).host }
     };
     probe_device_removed(host, "Queue.ExecuteCommandListsX");
+    fence_oracle("Queue");
     note_missing_hr("Queue.ExecuteCommandListsX", E_NOTIMPL);
 }
 
@@ -3593,6 +3600,85 @@ extern "system" fn get_device_removed_reason(this: *mut DeviceObject) -> i32 {
         device_removed_reason_name(reason)
     );
     reason
+}
+
+static FENCE_ORACLE: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+static FENCE_ORACLE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static FENCE_ORACLE_FIRST: AtomicBool = AtomicBool::new(false);
+static FENCE_ORACLE_DUMPED: AtomicBool = AtomicBool::new(false);
+
+fn fence_oracle_enabled() -> bool {
+    std::env::var_os("RIPTIDE_FENCE_ORACLE").is_some()
+}
+
+/// Print the host device and the entries around `GetDeviceRemovedReason`, so a
+/// shifted table is visible without trusting the reason call.
+fn device_vtable_dump(host: *mut c_void) {
+    if host.is_null() || FENCE_ORACLE_DUMPED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let vtable = unsafe { *(host as *const usize) };
+    let mut entries = String::new();
+    for slot in 32..=38usize {
+        let function = unsafe { host_vtable(host, slot) };
+        entries.push_str(&format!(
+            " slot{slot}={function:#x}@{}",
+            runner_at(function)
+        ));
+    }
+    eprintln!(
+        "DEVICE-VTABLE host={host:p} vtable={vtable:#x}{entries} [pc 33=OPEN_SHARED_HANDLE_BY_NAME 34=MAKE_RESIDENT 35=EVICT 36=CREATE_FENCE 37=GET_DEVICE_REMOVED_REASON 38=GET_COPYABLE_FOOTPRINTS]"
+    );
+}
+
+/// Independent removal oracle: one host fence, signalled once on the first host
+/// queue, then `ID3D12Fence::GetCompletedValue` (PC slot 7) after each stage.
+/// `0xFFFFFFFFFFFFFFFF` means removed, with no reason-slot argument.
+fn fence_oracle_init(host: *mut c_void, queue: *mut c_void) {
+    if !fence_oracle_enabled()
+        || host.is_null()
+        || queue.is_null()
+        || FENCE_ORACLE_ACTIVE.swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
+    let create = unsafe { host_method::<HostCreateFence>(host, pc::device::CREATE_FENCE) };
+    let mut fence: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe { create(host, 0, 0, &IID_ID3D12_FENCE, &mut fence) };
+    if hr < 0 || fence.is_null() {
+        eprintln!("FENCE-ORACLE create failed hr={hr:#x}");
+        return;
+    }
+    // PC ID3D12CommandQueue::Signal is 13; do not reuse pc::queue::SIGNAL (14).
+    let signal = unsafe { host_method::<HostQueueSignal>(queue, 13) };
+    let hr = unsafe { signal(queue, fence, 1) };
+    eprintln!(
+        "FENCE-ORACLE init host={host:p} queue={queue:p} fence={fence:p} signal_hr={hr:#x} requested=1"
+    );
+    *FENCE_ORACLE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((fence as usize, queue as usize));
+    device_vtable_dump(host);
+    fence_oracle("Device/Queue");
+}
+
+fn fence_oracle(stage: &'static str) {
+    if !fence_oracle_enabled() {
+        return;
+    }
+    let oracle = *FENCE_ORACLE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let Some((fence, _queue)) = oracle else {
+        return;
+    };
+    let get = unsafe { host_method::<HostGetCompletedValue>(fence as *mut c_void, 7) };
+    let completed = unsafe { get(fence as *mut c_void) };
+    let removed = completed == u64::MAX;
+    let first = removed && !FENCE_ORACLE_FIRST.swap(true, Ordering::Relaxed);
+    eprintln!(
+        "FENCE-ORACLE stage={stage} completed={completed:#x} removed={removed} first={first}"
+    );
 }
 
 fn log_allocator_mapping(kind: u32, host: u32) {
@@ -4070,6 +4156,7 @@ fn create_queue_object(
         host_desc.flags,
         host_desc.node_mask
     );
+    fence_oracle_init(device.host, host_queue);
     S_OK
 }
 
@@ -5923,6 +6010,7 @@ fn create_gpu_local_resource(
         )
     };
     probe_device_removed(device.host, "Device.CreateCommittedResource");
+    fence_oracle("ResourcesHeaps");
     if hr < 0 || host_resource.is_null() {
         eprintln!("D3D12-RESOURCE host committed create failed hr={hr:#x}");
         return refuse_backing(address, requested, "host CreateCommittedResource failed");
@@ -6328,6 +6416,7 @@ extern "system" fn create_placed_resource_x(
     // The resource holds its own reference to the heap.
     unsafe { host_release(heap) };
     probe_device_removed(device.host, "Device.CreatePlacedResource");
+    fence_oracle("ResourcesHeaps");
     if hr < 0 || host_resource.is_null() {
         eprintln!("D3D12-RESOURCE host create failed hr={hr:#x}");
         return refuse_placement(address, &requested, "host CreatePlacedResource failed");

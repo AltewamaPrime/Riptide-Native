@@ -1276,3 +1276,49 @@ view write. The next slice is the CBV translation (`create_constant_buffer_view`
 
 Counts: 53 PSOs, 0 draws; cache `temp` empty (no retained dump), upload refused
 (`NET-REFUSE`).
+
+
+## Probe verification: the reason slot is not trustworthy yet
+
+The `0x887A0001` from `GetDeviceRemovedReason` is not accepted as a reason; the probe
+was verified before use.
+
+### Device vtable at runtime
+
+The host device is `0x1ee5c2b1d10` (the pointer `D3D12CreateDevice` returned). Its
+vtable `0x7ff8eff49078` was enumerated, entries 32..38:
+
+```text
+slot32=0x7ff8efd48000  slot33=0x7ff8efde1300  slot34=0x7ff8efd75450
+slot35=0x7ff8efd78b70  slot36=0x7ff8efd7f1c0  slot37=0x7ff8efd528e0
+slot38=0x7ff8efd5c3e0
+```
+
+The order is the SDK order (33 `OpenSharedHandleByName`, 34 `MakeResident`, 35
+`Evict`, 36 `CreateFence`, 37 `GetDeviceRemovedReason`, 38
+`GetCopyableFootprints`). The 37 call is therefore the reason method by position, but
+its `0x887A0001` still does not prove the device reason: the `this`/call needs the
+fence oracle.
+
+### The fence oracle itself is not usable yet
+
+`RIPTIDE_FENCE_ORACLE=1` creates one host fence (`CreateFence` 36), signals it once
+on the first host queue, and queries `ID3D12Fence::GetCompletedValue` (PC 7):
+
+```text
+FENCE-ORACLE init host=0x1ee5c2b1d10 queue=0x1ee51f8ecd0 fence=0x1ee335580c0
+  signal_hr=0xeff4bab8 requested=1
+```
+
+`0xeff4bab8` is not an HRESULT, and the fence `GetCompletedValue` call did not reach
+the `Device/Queue` stage; the loader ended with **0 PSOs**. The queue/fence slots are
+shifted like the `pc` table (`pc::queue::SIGNAL` is 14 while the PC header's queue
+`Signal` is 13; `pc::queue::EXECUTE_COMMAND_LISTS` is 10 while the PC value is 9).
+The oracle must use the runtime-enumerated queue/fence slots, not the current `pc`
+constants. The reason call's `this` cannot be validated until then.
+
+The raw `CreateRootSignature host_hr=0x887a0005` remains a real host return. **No
+first stage and no reason are recorded from this run**; the `0x887A0001` stays
+unproven. The previous 53 PSOs / 0 draws run stands; this diagnostic run reached 0.
+
+No dump retained (cache `temp` empty), no upload.

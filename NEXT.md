@@ -188,12 +188,14 @@ Device.Unknown E_NOTIMPL (ignored); last success is Device.CreateRootSignature S
 confirmed (no Queue.ExecuteCommandLists call). `RegisterPagePool` (slot 0x250) is implemented
 per the translator (public-v082 70fb13b, GPL-3.0) plus the modeled-VA range check and a 40-bit
 placement link; run: handle=1 base=0xe1c800000 pages=99776 bytes=6538919936 bits=40, and the
-title passes it. **Next assert (diagnosed):** the device was already removed at call #14
-Device.CreateConstantBufferView: reason 0x887A0001 (DXGI_ERROR_INVALID_CALL), first observed
-there; Device.CreateRootSignature (call #15) only returns 0x887A0005. Not
-HUNG/RESET/DRIVER_INTERNAL. The 6.09 GiB pool is CPU-only; no 40-bit placed resource exists
-before the CBV. Next: the CBV host descriptor/handle or GPU address (console VA vs host
-resource GPU VA). Raw root-sig host HR and the env-gated reason probes are in. Rebuild is
+title passes it. **Probe unverified (2026-12-03):** the 0x887A0001 reason is not accepted. The device
+vtable was dumped at runtime (host 0x1ee5c2b1d10, vtable 0x7ff8eff49078; 36 CreateFence, 37
+GetDeviceRemovedReason, 38 GetCopyableFootprints), but the independent fence oracle failed on
+its own slots: queue Signal 13 returned 0xeff4bab8 (not an HRESULT) and fence
+GetCompletedValue 7 crashed before any stage; 0 PSOs. pc::queue::SIGNAL 14 vs the PC 13 and
+EXECUTE_COMMAND_LISTS 10 vs the PC 9 show the pc table shift. No first stage/reason recorded;
+0x887A0001 unproven. Next: dump the queue/fence vtables, compare with the MinGW-w64 header
+order, fix the oracle slots, then re-run the fence oracle and the reason. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Recompile not required. Writer port #91
 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
