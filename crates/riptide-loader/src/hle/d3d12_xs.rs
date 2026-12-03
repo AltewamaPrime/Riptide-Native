@@ -608,6 +608,8 @@ pub mod pc {
     pub mod list {
         pub const CLOSE: usize = 9;
         pub const RESET: usize = 10;
+        pub const COPY_TEXTURE_REGION: usize = 16;
+        pub const COPY_RESOURCE: usize = 17;
         pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
         pub const OM_SET_STENCIL_REF: usize = 24;
         pub const RESOURCE_BARRIER: usize = 26;
@@ -4219,17 +4221,442 @@ struct PresentPlane {
     resources: *const *mut c_void,
 }
 
+struct PresentPipeline {
+    allocator: *mut c_void,
+    list: *mut c_void,
+    fence: *mut c_void,
+    fence_value: u64,
+    readback: *mut c_void,
+    plane_readback: *mut c_void,
+}
+
 struct PresentState {
     window: HWND,
     swapchain: Option<riptide_render::Swapchain>,
+    width: u32,
+    height: u32,
+    format: u32,
+    pipeline: Option<PresentPipeline>,
 }
 
 impl Drop for PresentState {
     fn drop(&mut self) {
+        if let Some(pipeline) = self.pipeline.take() {
+            // SAFETY: our COM objects; each was created once and is released once.
+            unsafe {
+                for object in [
+                    pipeline.list,
+                    pipeline.allocator,
+                    pipeline.fence,
+                    pipeline.readback,
+                    pipeline.plane_readback,
+                ] {
+                    if !object.is_null() {
+                        host_release(object);
+                    }
+                }
+            }
+        }
         // The swapchain must go before its window.
         self.swapchain.take();
         // SAFETY: the window was created on this thread and is not visible.
         unsafe { DestroyWindow(self.window) };
+    }
+}
+
+#[repr(C)]
+struct ReadRange {
+    begin: usize,
+    end: usize,
+}
+
+const D3D12_RESOURCE_STATE_COPY_DEST: u32 = 0x400;
+const D3D12_RESOURCE_STATE_COPY_SOURCE: u32 = 0x800;
+const D3D12_HEAP_TYPE_READBACK: u32 = 3;
+
+type HostCopyResource = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SubresourceFootprint {
+    format: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    row_pitch: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PlacedFootprint {
+    offset: u64,
+    footprint: SubresourceFootprint,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TextureCopyLocation {
+    resource: *mut c_void,
+    kind: u32,
+    _pad: u32,
+    placed: PlacedFootprint,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Box3 {
+    left: u32,
+    top: u32,
+    front: u32,
+    right: u32,
+    bottom: u32,
+    back: u32,
+}
+
+type HostCopyTextureRegion = unsafe extern "system" fn(
+    *mut c_void,
+    *const TextureCopyLocation,
+    u32,
+    u32,
+    u32,
+    *const TextureCopyLocation,
+    *const Box3,
+);
+
+const D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX: u32 = 0;
+const D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT: u32 = 1;
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Copies the title's presented plane into the swapchain's current back buffer,
+/// reads both back and logs the byte equality and PSNR. Returns an error by
+/// name; the caller still presents so a copy failure does not fake a frame.
+fn present_copy_and_readback(
+    device: *mut c_void,
+    queue: *mut c_void,
+    state: &mut PresentState,
+    plane: *mut c_void,
+    plane_desc: &ResourceDesc,
+) -> Result<(), String> {
+    unsafe {
+        let width = u32::try_from(plane_desc.width).map_err(|_| "plane width too large")?;
+        let height = plane_desc.height;
+        let bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| "present readback size overflow".to_owned())?;
+        let row_pitch = width
+            .checked_mul(4)
+            .ok_or_else(|| "present row pitch overflow".to_owned())?;
+        if state.pipeline.is_none() {
+            let create_allocator = host_method::<HostCreateCommandAllocator>(
+                device,
+                pc::device::CREATE_COMMAND_ALLOCATOR,
+            );
+            let mut allocator: *mut c_void = std::ptr::null_mut();
+            let hr = create_allocator(device, 0, &IID_ID3D12_COMMAND_ALLOCATOR, &mut allocator);
+            if hr < 0 || allocator.is_null() {
+                return Err(format!("present allocator create failed hr={hr:#x}"));
+            }
+            let create_list =
+                host_method::<HostCreateCommandList>(device, pc::device::CREATE_COMMAND_LIST);
+            let mut list: *mut c_void = std::ptr::null_mut();
+            let hr = create_list(
+                device,
+                0,
+                0,
+                allocator,
+                std::ptr::null_mut(),
+                &IID_ID3D12_GRAPHICS_COMMAND_LIST,
+                &mut list,
+            );
+            if hr < 0 || list.is_null() {
+                host_release(allocator);
+                return Err(format!("present list create failed hr={hr:#x}"));
+            }
+            // A freshly created list is open and holds the allocator. Close the
+            // empty list so the allocator can be reset before the first copy.
+            let close = host_method::<HostListClose>(list, pc::list::CLOSE);
+            let close_hr = close(list);
+            if close_hr < 0 {
+                host_release(list);
+                host_release(allocator);
+                return Err(format!(
+                    "present list initial close failed hr={close_hr:#x}"
+                ));
+            }
+            let create_fence = host_method::<HostCreateFence>(device, pc::device::CREATE_FENCE);
+            let mut fence: *mut c_void = std::ptr::null_mut();
+            let hr = create_fence(device, 0, 0, &IID_ID3D12_FENCE, &mut fence);
+            if hr < 0 || fence.is_null() {
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("present fence create failed hr={hr:#x}"));
+            }
+            let heap = HeapProperties {
+                heap_type: D3D12_HEAP_TYPE_READBACK,
+                cpu_page_property: 0,
+                memory_pool_preference: 0,
+                creation_node_mask: 0,
+                visible_node_mask: 0,
+            };
+            let readback_desc = ResourceDesc {
+                dimension: 1, // D3D12_RESOURCE_DIMENSION_BUFFER
+                _pad0: 0,
+                alignment: 0,
+                width: bytes as u64,
+                height: 1,
+                depth_or_array_size: 1,
+                mip_levels: 1,
+                format: 0,
+                sample_count: 1,
+                sample_quality: 0,
+                layout: 1, // D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+                flags: 0,
+                _pad1: 0,
+            };
+            let create_resource = host_method::<HostCreateCommittedResource>(
+                device,
+                pc::device::CREATE_COMMITTED_RESOURCE,
+            );
+            let mut readback: *mut c_void = std::ptr::null_mut();
+            let hr = create_resource(
+                device,
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                std::ptr::null(),
+                &IID_ID3D12_RESOURCE,
+                &mut readback,
+            );
+            if hr < 0 || readback.is_null() {
+                host_release(fence);
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("present readback create failed hr={hr:#x}"));
+            }
+            let mut plane_readback: *mut c_void = std::ptr::null_mut();
+            let hr = create_resource(
+                device,
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                std::ptr::null(),
+                &IID_ID3D12_RESOURCE,
+                &mut plane_readback,
+            );
+            if hr < 0 || plane_readback.is_null() {
+                host_release(readback);
+                host_release(fence);
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("plane readback create failed hr={hr:#x}"));
+            }
+            eprintln!(
+                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p}"
+            );
+            state.pipeline = Some(PresentPipeline {
+                allocator,
+                list,
+                fence,
+                fence_value: 0,
+                readback,
+                plane_readback,
+            });
+        }
+        let pipeline = state.pipeline.as_mut().expect("created above");
+        let reset_allocator =
+            host_method::<HostAllocatorReset>(pipeline.allocator, pc::allocator::RESET);
+        let allocator_hr = reset_allocator(pipeline.allocator);
+        if allocator_hr < 0 {
+            return Err(format!(
+                "present allocator reset failed hr={allocator_hr:#x}"
+            ));
+        }
+        let reset_list = host_method::<HostListReset>(pipeline.list, pc::list::RESET);
+        let hr = reset_list(pipeline.list, pipeline.allocator, std::ptr::null_mut());
+        if hr < 0 {
+            return Err(format!("present list reset failed hr={hr:#x}"));
+        }
+        let swapchain = state
+            .swapchain
+            .as_ref()
+            .ok_or_else(|| "present swapchain missing".to_owned())?;
+        let index = swapchain.current_back_buffer_index();
+        let back = swapchain
+            .back_buffer(index)
+            .map_err(|hr| format!("present back buffer {index} failed hr={hr:#x}"))?
+            .as_raw();
+        let barrier = host_method::<HostResourceBarrier>(pipeline.list, pc::list::RESOURCE_BARRIER);
+        let transition = |resource: *mut c_void, before: u32, after: u32| {
+            let transition = Barrier {
+                kind: 0,
+                flags: 0,
+                first: resource,
+                second: 0xffff_ffff | (u64::from(before) << 32),
+                last: u64::from(after),
+            };
+            // SAFETY: a live list and one transition.
+            barrier(pipeline.list, 1, &transition);
+        };
+        transition(
+            back,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        );
+        transition(
+            plane,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
+        let copy = host_method::<HostCopyResource>(pipeline.list, pc::list::COPY_RESOURCE);
+        // SAFETY: both textures have the swapchain's size and format, and the
+        // barriers put them in COPY_DEST / COPY_SOURCE.
+        copy(pipeline.list, back, plane);
+        let copy_region =
+            host_method::<HostCopyTextureRegion>(pipeline.list, pc::list::COPY_TEXTURE_REGION);
+        let read_region = |destination: *mut c_void, source: *mut c_void| {
+            let destination = TextureCopyLocation {
+                resource: destination,
+                kind: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                _pad: 0,
+                placed: PlacedFootprint {
+                    offset: 0,
+                    footprint: SubresourceFootprint {
+                        format: plane_desc.format,
+                        width,
+                        height,
+                        depth: 1,
+                        row_pitch,
+                    },
+                },
+            };
+            let source = TextureCopyLocation {
+                resource: source,
+                kind: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                _pad: 0,
+                placed: PlacedFootprint::default(),
+            };
+            let region = Box3 {
+                left: 0,
+                top: 0,
+                front: 0,
+                right: width,
+                bottom: height,
+                back: 1,
+            };
+            // SAFETY: a live list, a READBACK buffer and a COPY_SOURCE texture.
+            copy_region(pipeline.list, &destination, 0, 0, 0, &source, &region);
+        };
+        read_region(pipeline.plane_readback, plane);
+        transition(
+            plane,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COMMON,
+        );
+        transition(
+            back,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
+        read_region(pipeline.readback, back);
+        transition(
+            back,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COMMON,
+        );
+        // The copy moved the title's plane out of RENDER_TARGET. Forget the
+        // clear's tracked state so the next clear emits its own barrier.
+        rtv_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(plane as usize));
+        let close = host_method::<HostListClose>(pipeline.list, pc::list::CLOSE);
+        let hr = close(pipeline.list);
+        if hr < 0 {
+            return Err(format!("present list close failed hr={hr:#x}"));
+        }
+        let execute =
+            host_method::<HostExecuteCommandLists>(queue, pc::queue::EXECUTE_COMMAND_LISTS);
+        let lists = [pipeline.list];
+        // SAFETY: a live queue and one closed list.
+        execute(queue, 1, lists.as_ptr());
+        pipeline.fence_value += 1;
+        let signal = host_method::<HostQueueSignal>(queue, pc::queue::SIGNAL);
+        if signal(queue, pipeline.fence, pipeline.fence_value) < 0 {
+            return Err("present copy fence signal failed".to_owned());
+        }
+        let get =
+            host_method::<HostGetCompletedValue>(pipeline.fence, pc::fence::GET_COMPLETED_VALUE);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = get(pipeline.fence);
+        while completed < pipeline.fence_value {
+            if completed == u64::MAX {
+                return Err("present copy: device removed".to_owned());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "present copy wait timed out at {completed} < {}",
+                    pipeline.fence_value
+                ));
+            }
+            std::thread::sleep(Duration::from_micros(200));
+            completed = get(pipeline.fence);
+        }
+        let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
+            let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
+            let range = ReadRange {
+                begin: 0,
+                end: bytes,
+            };
+            let mut pointer: *mut c_void = std::ptr::null_mut();
+            // SAFETY: a readback resource, subresource 0 and a read range in bounds.
+            let hr = map(
+                resource,
+                0,
+                &range as *const _ as *const c_void,
+                &mut pointer,
+            );
+            if hr < 0 || pointer.is_null() {
+                return Err(format!("present readback map failed hr={hr:#x}"));
+            }
+            // SAFETY: the map returned `bytes` readable bytes; `bytes` matches the
+            // readback texture, whose row pitch is width*4 here (3840*4 is 256-aligned).
+            let pixels = std::slice::from_raw_parts(pointer as *const u8, bytes).to_vec();
+            let unmap = host_method::<HostResourceUnmap>(resource, pc::resource::UNMAP);
+            unmap(resource, 0, std::ptr::null());
+            Ok(pixels)
+        };
+        let presented = read(pipeline.readback)?;
+        let plane_pixels = read(pipeline.plane_readback)?;
+        let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
+        let equal = presented == plane_pixels;
+        let mut squared = 0.0f64;
+        for (&a, &b) in presented.iter().zip(plane_pixels.iter()) {
+            let delta = f64::from(a) - f64::from(b);
+            squared += delta * delta;
+        }
+        let mse = squared / presented.len().max(1) as f64;
+        let psnr = if mse <= f64::EPSILON {
+            f64::INFINITY
+        } else {
+            10.0 * (255.0 * 255.0 / mse).log10()
+        };
+        eprintln!(
+            "D3D12-PRESENT image width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
+            fnv1a(&presented),
+            fnv1a(&plane_pixels)
+        );
+        Ok(())
     }
 }
 
@@ -4308,6 +4735,24 @@ extern "system" fn queue_present_x(
     probe_device_removed(device, "Queue.PresentX");
     fence_oracle("Queue");
     let (token, resources, resource) = present_plane_prefix(count, planes);
+    let plane_wrapper = resource as *mut ResourceObject;
+    let plane_host = host_view_resource("PresentX", plane_wrapper);
+    let plane_desc = if plane_host.is_some() && !plane_wrapper.is_null() {
+        // SAFETY: the registry says `plane_wrapper` is one of our resources.
+        Some(unsafe { (*plane_wrapper).desc })
+    } else {
+        None
+    };
+    if let (Some(plane_host), Some(desc)) = (plane_host, plane_desc) {
+        eprintln!(
+            "D3D12-PRESENT plane wrapper={resource:p} host={plane_host:p} dim={} width={} height={} format={} flags={:#x}",
+            desc.dimension, desc.width, desc.height, desc.format, desc.flags
+        );
+    } else {
+        eprintln!(
+            "D3D12-PRESENT plane wrapper={resource:p} has no host backing (named deviation; not copied)"
+        );
+    }
     let frame = frame_count();
     let status = PRESENT_STATE.with(|cell| {
         let mut slot = cell.borrow_mut();
@@ -4320,10 +4765,13 @@ extern "system" fn queue_present_x(
                 );
                 return E_FAIL;
             }
+            let swap_width = plane_desc.map_or(256, |desc| desc.width as u32);
+            let swap_height = plane_desc.map_or(256, |desc| desc.height);
+            let swap_format = plane_desc.map_or(28, |desc| desc.format);
             let desc = riptide_render::SwapchainDesc {
-                width: 256,
-                height: 256,
-                format: 28, // DXGI_FORMAT_R8G8B8A8_UNORM
+                width: swap_width,
+                height: swap_height,
+                format: swap_format,
                 buffer_count: 2,
             };
             // SAFETY: the hidden window, the host device and the title's host
@@ -4331,11 +4779,15 @@ extern "system" fn queue_present_x(
             match unsafe { riptide_render::Swapchain::new(hwnd, device, host, desc) } {
                 Ok(swapchain) => {
                     eprintln!(
-                        "D3D12-PRESENT swapchain created width=256 height=256 format=28 buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
+                        "D3D12-PRESENT swapchain created width={swap_width} height={swap_height} format={swap_format} buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
                     );
                     *slot = Some(PresentState {
                         window: hwnd,
                         swapchain: Some(swapchain),
+                        width: swap_width,
+                        height: swap_height,
+                        format: swap_format,
+                        pipeline: None,
                     });
                 }
                 Err(hr) => {
@@ -4347,6 +4799,26 @@ extern "system" fn queue_present_x(
             }
         }
         let state = slot.as_mut().expect("present state created above");
+        if let (Some(plane), Some(desc)) = (plane_host, plane_desc) {
+            if state.width == desc.width as u32
+                && state.height == desc.height
+                && state.format == desc.format
+            {
+                // SAFETY: the host device/queue and the title's plane outlive the call.
+                if let Err(error) =
+                    present_copy_and_readback(device, host, state, plane, &desc)
+                {
+                    eprintln!(
+                        "D3D12-PRESENT image copy failed: {error} (named; present continues)"
+                    );
+                }
+            } else {
+                eprintln!(
+                    "D3D12-PRESENT image plane {}x{} format {} != swapchain {}x{} format {} (named deviation; not copied)",
+                    desc.width, desc.height, desc.format, state.width, state.height, state.format
+                );
+            }
+        }
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
         match swapchain.present(1, 0) {
@@ -4368,7 +4840,7 @@ extern "system" fn queue_present_x(
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
     if status >= 0 {
         eprintln!(
-            "D3D12-PRESENT accepted presents={presents} (back buffer not cleared yet; 0 draws is the milestone, not a rendered frame)"
+            "D3D12-PRESENT accepted presents={presents} (see the image line above; 0 draws is still not a frame)"
         );
     } else {
         eprintln!("D3D12-PRESENT presents={presents} failed hr={status:#010x}");

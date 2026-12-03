@@ -356,15 +356,22 @@ own host allocator (as the reference's `HostList` does). Run 153: `clear=4 bad_c
 submits=4 presents=2 removed=0 draws=0`; the second present is accepted. The PC slot map is pinned by a
 test; `wait_for_submit` treats the MAX sentinel as a removal; a duplicate host list is refused. Native
 count remains strict subsets of run 113's 642. `+0x3dda76b` recorded, not chased. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-allocator-shared-device-removal.md`. `#344
+`docs/evidence/2026-12-03/2026-12-03-native-allocator-shared-device-removal.md`.
+**Present image (run 157):** the plane wrapper has a host resource (3840x2160 format 28) and the
+swapchain is now the plane's size. A dedicated copy pipeline records `COMMON/PRESENT -> COPY_DEST`,
+the plane `COMMON -> COPY_SOURCE`, copies the plane into the back buffer, copies both sides to 33 MB
+READBACK buffers and restores the states. The readback is byte-equal to the title's plane
+(`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
+cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** the present-image clear/copy/readback is next: the 0-draw
-presents are accepted but the swapchain is not filled from the title's plane. #88 (record
-draw/dispatch/copy into the host list) follows once the title records a draw, then #89
+**Downstream order (maintainer):** the present image is copied and byte-equal to the title's
+plane, but the plane is black (0 draws, clear `[0,0,0,0]`); a non-zero presented image needs a
+recorded draw. #88 (record draw/dispatch/copy into the host list) is next, then #89
 (`ExecuteIndirect`). The submit recorder **#56** is **in** (run 113). Do not duplicate
 #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).

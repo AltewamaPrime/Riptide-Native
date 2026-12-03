@@ -2944,3 +2944,21 @@ the value loop; a duplicate host list in one `ExecuteCommandLists` is refused.
 A 0-draw present is still not a frame; the present image is not yet cleared or
 filled from the title's plane. `+0x3dda76b` recorded, not chased. Pack unchanged
 (only #53; `bacbbd27...`); #52, colour twin, placed contents and #344 unchanged.
+
+## 2026-12-03 - #77: present image copied and read back equal to the title's plane
+
+The `Queue.PresentX` plane pointer is one of our `ResourceObject` wrappers; its
+`host` field is the real 3840x2160 format-28 texture, so there is no "no host
+backing" wall. The hidden swapchain now matches the plane's size. A dedicated
+copy allocator/list records `COMMON/PRESENT -> COPY_DEST` on the back buffer,
+`COMMON -> COPY_SOURCE` on the plane, `CopyResource(back, plane)`, copies both
+sides to READBACK buffers with `CopyTextureRegion` (row pitch 15360), and
+restores the states. The fresh list is closed once after creation because D3D12
+will not reset an allocator a list holds.
+
+Run 157: `bytes=33177600 equal=true psnr_db=inf hash=0x7f2c...`, `presents=2`,
+`removed=0`. `nonzero=0` because the plane is the render target the title clears
+to `[0,0,0,0]` and it records 0 draws; the copy and readback are real, but a
+non-zero image needs a draw (#88). Pack unchanged (only #53; `bacbbd27...`);
+the flag-1 timestamp deviation, #52, colour twin, placed contents and #344 are
+unchanged.
