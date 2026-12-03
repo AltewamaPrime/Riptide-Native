@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 183** · **Closed issues: 306**
+**Merged PRs: 184** · **Closed issues: 307**
 
 **Merged PRs**
+- [#530 feat(tools): refresh STATUS counters from the latest wall report (#451)](https://github.com/Nixitov/Riptide-Native/pull/530)
 - [#525 fix(render): tell the translator the host's wave limit (390 E_INVALIDARG PSOs)](https://github.com/Nixitov/Riptide-Native/pull/525)
 - [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
 - [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#513 ci: run the strict evidence contract over docs/evidence (#464)](https://github.com/Nixitov/Riptide-Native/pull/513)
 - [#510 fix(cmd): reject empty shaders in offline replay](https://github.com/Nixitov/Riptide-Native/pull/510)
 - [#509 docs(render): clarify opaque comparison masks](https://github.com/Nixitov/Riptide-Native/pull/509)
-- [#508 fix(tools): reject incomplete one-page parity records](https://github.com/Nixitov/Riptide-Native/pull/508)
-- _... and 173 more._
+- _... and 174 more._
 
 **Closed issues**
+- [#451 docs(tools): generate status and README counters from the latest wall report](https://github.com/Nixitov/Riptide-Native/issues/451)
 - [#515 N3: root-cause E_INVALIDARG for the 390 translated compute PSOs (run 61)](https://github.com/Nixitov/Riptide-Native/issues/515)
 - [#523 fix(pack): reject incompatible pipeline kinds and stages in census input](https://github.com/Nixitov/Riptide-Native/issues/523)
 - [#517 fix(render): validate the forwarded argument span in strict indirect execution](https://github.com/Nixitov/Riptide-Native/issues/517)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#461 bug(loader): free physical pages removes backing before validation](https://github.com/Nixitov/Riptide-Native/issues/461)
 - [#464 ci: run the evidence contract over docs/evidence](https://github.com/Nixitov/Riptide-Native/issues/464)
 - [#505 fix(cmd): reject empty shaders before offline IR replay](https://github.com/Nixitov/Riptide-Native/issues/505)
-- [#507 \[claim\] Document opaque alpha in comparison masks (#467)](https://github.com/Nixitov/Riptide-Native/issues/507)
-- _... and 296 more._
+- _... and 297 more._
 <!-- dashboard:end -->
 
 ## The pipeline
