@@ -1,83 +1,82 @@
-# `ClearRenderTargetView` close diagnosis: the clear is the rejected command
+# `ClearRenderTargetView`: the vtable slot, the readback, and the device removal
 
-**Runs 123–130, 2026-12-03.** Pack `%TEMP%\opencode\riptide-native-53-release.hsh`
+**Runs 123-131, 2026-12-03.** Pack `%TEMP%\opencode\riptide-native-53-release.hsh`
 (release key `bacbbd27…`). No game data in the repository; the minidumps were
 removed and not uploaded.
 
-## The clear path
+## Root cause: the clear was called at the wrong PC vtable slot
 
-- Slot 52 maps the title's RTV CPU handle through `view_handle`; the host
-  resource is recorded at `CreateRenderTargetView` (`RTV_RESOURCES`) along with
-  the host RTV words (`RTV_WORDS`).
-- The reference makes a **fresh** host RTV for the clear (`list.rs:1472`); the
-  port does too: a host-only 64-slot RTV heap (`D3D12-PRESENT scratch RTV
-  heap`) and a fresh `CreateRenderTargetView` from the stored resource/words.
-- The resource is transitioned `COMMON(0) → RENDER_TARGET(4)` once, then the
-  host `ClearRenderTargetView(clear_handle, color, count, rects)` is recorded.
-- `create_committed3` forces the host initial layout to COMMON, as the
-  reference does (`layout=0x3 -> host COMMON`).
-- Foreign handle, null RTV/color and null/invalid rects fail by name.
-
-## Bisection of the close
-
-The title records a list with `SetDescriptorHeaps` ×2, writes, a wait,
-`BarrierGroup` ×2, the clear, then `Close`. The host `Close` returns
-**`E_INVALIDARG` (0x80070057)**. Environment-gated diagnostics isolated it
-(the diagnostics were removed afterwards; the real path is unchanged):
-
-| Diagnostic | Close | Reset | Verdict |
-| --- | --- | --- | --- |
-| heaps skipped only | `E_INVALIDARG` | fails | heaps exonerated |
-| heaps + clear skipped | `S_OK` | succeeds; 3 submits | clear is the rejected command |
-| clear skipped, barrier kept | `S_OK` | succeeds | barrier exonerated |
-| fresh RTV + legacy committed | `E_INVALIDARG` | fails | RTV reuse and enhanced resource exonerated |
-
-The allocator (reset first), the PSO/resource presence, the submit wait
-(`value=1 completed=1`) and the close/reset logic are all exonerated by the
-same trace. **Named reason: a command the host rejects — the
-`ClearRenderTargetView` itself** (its RTV/resource/argument validation), not a
-barrier state, a missing resource or PSO, an allocator state, or the list
-close/reset.
-
-The exact D3D12 validation message is not exposed: the debug layer is
-unavailable here (`0x887A002D`), and the fresh-RTV and legacy-committed
-reference paths did not change the result. We do not bypass it.
-
-## The wall
-
-Run 130 (real path):
+The loader's `pc::list::CLEAR_RENDER_TARGET_VIEW` was **52**. The live
+`ID3D12GraphicsCommandList` vtable (read through the `windows` crate's
+`Interface::vtable` on the real device) has:
 
 ```text
-D3D12-PRESENT scratch RTV heap=0x… start=0x… stride=32 count=64
-D3D12-LIST ClearRenderTargetView handle=0x… host_handle=0x… clear_handle=0x… resource=0x… color=[0.000,0.000,0.000,0.000] rects=0
-D3D12-LIST close ptr=0x… kind=0 (DIRECT) hr=0x80070057
-BREAKPOINT rip=… game_scarlett_master.exe+0x5707b8c
+ClearDepthStencilView = slot 47
+ClearRenderTargetView = slot 48
+raw slot 51 = 0x…6650   raw slot 52 = 0x…9960   wrapper clear = 0x…9130
 ```
 
-The title's own `Close` of the clear list fails, so the list stays open
-(`closed=0`); `ResetX` then fails (`+0x2474ce1` in runs 115–129) or the title
-takes its error path (`+0x5707b8c` in run 130). The clear is recorded but never
-submitted, so it does not reach the GPU. The first present remains the blank
-swapchain; the present-image readback is not done.
+Slot 52 is `BeginQuery`, not `ClearRenderTargetView`. The loader was recording
+a `BeginQuery` with clear arguments; the host rejected the command, so the
+list `Close` returned `E_INVALIDARG` and the reset/error path followed. This is
+the named validation: **the vtable slot**, not the barrier, heaps, allocator,
+PSO/resource presence, resource flags, view format, array or rects.
 
-The console allows resetting an open list; the host requires a valid `Close`.
-That is the deviation, with removal condition: **the clear command must be
-accepted by the host** (the D3D12 validation named, or a valid RTV/resource);
-then the real `Close`/`Reset` path works. No force-close, skip, or fake submit
-is used.
+Fix: `pc::list::CLEAR_RENDER_TARGET_VIEW = 48`; the loader unit test's fake
+host slot is 48.
 
-## Native count 643 -> 581 -> smaller
+## Minimal host experiment
+
+The experiment builds a **committed 3840x2160 `R8G8B8A8_UNORM`** resource, an
+RTV in a host RTV heap, transitions `COMMON -> RENDER_TARGET`, clears
+`[0,0,0,0]`, closes, executes, copies to a readback buffer and checks the
+pixels. The known-good `windows`-crate clear passes; the raw slot-52 call
+fails. With slot 48:
+
+```text
+rt-only (flags 0x1):        close=0x0  readback RGBA=[0,0,0,0] exact
+rt+uav  (flags 0x5, title): close=0x0  readback RGBA=[0,0,0,0] exact
+typeless view:              close=0x0  readback [0,0,0,0]; device removes at execution
+array2-2darray:             device removes before the next queue (not the title's array 1)
+```
+
+The title's exact configuration is the `rt+uav` row: **it passes and reads back
+the clear colour exactly**. The typeless view is invalid only at execution, so
+the view must be concrete (the title's is 28, concrete); the array variation is
+not the title's shape (array 1).
+
+## Run 131
+
+```text
+clear=3  bad_close=0  reset_failed=0  submits=4  presents=1
+```
+
+The clear lists now close, reset and submit; the clears at the title's render
+targets execute. The first present is accepted. The new wall is a **device
+removal**:
+
+```text
+FENCE-ORACLE … removed=true
+D3D12-PRESENT frame=2 … failed: Present failed (0x887a0005); device removal reason: 0x887a0001
+BREAKPOINT … game_scarlett_master.exe+0x2474606
+```
+
+`0x887A0001` is `DXGI_ERROR_INVALID_CALL`, not a hang or driver crash. The title
+hits its error helper at `+0x2474606`. The present-image copy is therefore not
+done; the next slice is the invalid host call that removes the device after the
+clear.
+
+## Native count
 
 Every run's unique `SHADER-PREPARE native` set remains a strict subset of run
-113's 642: run 114 580 (only-in-113 62, only-in-114 0); runs 115–120 132..174;
-run 130 41. It is a path branch: each earlier wall truncates the later
-shader-prep branch. Not a counter change.
+113's 642 (114 580; 115-120 132..174; 130 41). It is a path branch, not a
+counter change.
 
 ## Rules kept
 
 - Only #53 is translated; every refused set is a subset of the run-113 set.
-- `+0x3dda76b` recorded, not chased; the new `+0x5707b8c` is the title's error
-  path after the failed close, named, not chased.
+- `+0x3dda76b` recorded, not chased; `+0x2474606` is the device-removal error
+  path, named, not chased.
 - The flag-1 write timestamp deviation is unchanged.
 - Pack key unchanged; #52, the colour twin, placed contents and `#344`
   unchanged.

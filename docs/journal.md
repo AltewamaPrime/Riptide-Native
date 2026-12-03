@@ -2897,3 +2897,27 @@ Native count: every run's unique SHADER-PREPARE set is a strict subset of run
 113's 642 (114 580; 115-120 132..174; 130 41), a path branch, not a counter
 change. Pack rule unchanged (only #53; bacbbd27). #52, colour twin, placed
 contents, #344 and the flag-1 timestamp deviation unchanged.
+
+## 2026-12-03 - #77: ClearRenderTargetView was slot 52; the real slot is 48
+
+The loader called `CLEAR_RENDER_TARGET_VIEW = 52`. The live
+`ID3D12GraphicsCommandList` vtable (read through the windows crate) gives
+`ClearDepthStencilView = 47`, `ClearRenderTargetView = 48`; slot 52 is
+`BeginQuery`. The host rejected the wrong-slot command and the list Close was
+`E_INVALIDARG`. Fixed to 48 (unit fake slot too).
+
+The minimal host experiment on a committed 3840x2160 R8G8B8A8_UNORM RT, with a
+host RTV heap, `COMMON -> RENDER_TARGET`, clear `[0,0,0,0]`, close, execute and
+readback: `rt-only` and the title's `rt+uav` (flags 0x5) both pass with
+`RGBA=[0,0,0,0]` exact. A typeless view removes the device at execution (the
+view must be concrete); an array2 resource removes it (not the title's array 1).
+The `windows`-crate clear passes on the same resource; the raw slot-52 call
+fails.
+
+Run 131: `clear=3 bad_close=0 reset_failed=0 submits=4 presents=1`; the clear
+lists close, reset and submit, and the clear executes. New wall: device removal
+`0x887A0005`, reason `0x887A0001` (`DXGI_ERROR_INVALID_CALL`), at `+0x2474606`;
+the present-image copy is not done. Native count remains strict subsets of run
+113's 642 (114 580; 115-120 132..174; 130 41). Pack unchanged (only #53;
+`bacbbd27...`); the flag-1 timestamp deviation stands; #52, colour twin, placed
+contents and #344 unchanged.

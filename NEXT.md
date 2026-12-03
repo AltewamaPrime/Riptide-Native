@@ -344,28 +344,26 @@ status. Run 113: `exec_missing=0 present_missing=0`, 4 submits (1+1+1+2 = 5 list
 (S_OK), `removed=0`, `pso=54 translated=1 registered=1`, 642 refusals + #53 = 643, #52 accepted;
 draws 0. The 625 are created/closed, not submitted. **List state/sync (run 114):** `IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup` and
 `SyncTop/BottomOfPipeX` call the host; the newer layout's writes (71/72) and waits (73/74) are real;
-16 writes and 4 met waits. **ClearRenderTargetView (runs 115-130):** slot 52 maps the RTV handle and
-records a fresh host RTV (reference), the resource transitions 0->4, and the host clear is recorded;
-foreign/null/unsupported fail by name. **Diagnosed wall:** the host rejects the `ClearRenderTargetView`
-command itself (bisection: heaps skipped still fails; heaps+clear or clear alone skipped closes and
-resets; fresh RTV and legacy committed do not change it). The title's Close of that list is
-`E_INVALIDARG`, the list stays open, `ResetX` fails (`+0x2474ce1`) or the error path `+0x5707b8c`;
-the clear is recorded but never submitted, so it never reaches the GPU, and the present image
-(readback) is not done. The console allows reset-on-open; the host needs a valid Close; removal
-condition is a host-accepted clear. No force-close, skip, or fake submit. **Native count:** every
-run's unique set is a strict subset of run 113's 642 (run 114 580, only-in-113 62, only-in-114 0;
-runs 115-120 132..174; run 130 41) - a path branch, not a counter change. `+0x3dda76b` recorded, not
-chased. Evidence:
+16 writes and 4 met waits. **ClearRenderTargetView (runs 115-131):** the loader called PC slot 52,
+which is `BeginQuery`; the live vtable scan gives `ClearDepthStencilView = 47`,
+`ClearRenderTargetView = 48`. Fixed to 48. The minimal committed 3840x2160 RGBA8 experiment:
+`rt-only` and the title's `rt+uav` (flags 0x5) pass with readback `RGBA=[0,0,0,0]` exact; a typeless
+view removes the device at execution (must be concrete); an array2 resource removes the device (not
+the title's array 1). Run 131: `clear=3 bad_close=0 reset_failed=0 submits=4 presents=1`; the clear
+lists close/reset/submit and the clear executes. **New wall:** device removal `0x887A0005`, reason
+`0x887A0001` (`DXGI_ERROR_INVALID_CALL`), at `+0x2474606`; the present-image copy is not done. Native
+count remains strict subsets of run 113's 642 (114 580; 115-120 132..174; 130 41). `+0x3dda76b`
+recorded, not chased. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-clear-close-diagnosis.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** the next wall is the clear command's host validation (the
-`ClearRenderTargetView` the host rejects), then the present-image clear/copy/readback; #88 (record
-draw/dispatch/copy into the host list) follows once the title records a draw, then #89
-(`ExecuteIndirect`). The submit recorder **#56** is
+**Downstream order (maintainer):** the next wall is the device removal `0x887A0001`
+(`DXGI_ERROR_INVALID_CALL`) after the clear (`+0x2474606`), then the present-image
+clear/copy/readback; #88 (record draw/dispatch/copy into the host list) follows once the title
+records a draw, then #89 (`ExecuteIndirect`). The submit recorder **#56** is
 **in** (run 113). Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked.
 Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 

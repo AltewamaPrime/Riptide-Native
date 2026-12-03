@@ -601,3 +601,333 @@ fn gpu_clear_present_and_read_back() {
         Err(err) => println!("present_stats intervals=0: {err}"),
     }
 }
+
+#[repr(C)]
+struct RtvDesc {
+    format: u32,
+    view_dimension: u32,
+    mip_slice: u32,
+    plane_slice: u32,
+    first_array_slice: u32,
+    array_size: u32,
+    pad: [u32; 2],
+}
+
+fn create_committed_rt(
+    device: &Com,
+    width: u32,
+    height: u32,
+    format: u32,
+    flags: u32,
+    array_size: u16,
+) -> Com {
+    type CreateResource = unsafe extern "system" fn(
+        Ptr,
+        *const HeapProperties,
+        u32,
+        *const ResourceDesc,
+        u32,
+        Ptr,
+        *const GUID,
+        Out,
+    ) -> HRESULT;
+    let heap = HeapProperties {
+        kind: 1, // D3D12_HEAP_TYPE_DEFAULT
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 1,
+        visible_node_mask: 1,
+    };
+    let desc = ResourceDesc {
+        dimension: 3, // D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        alignment: 0,
+        width: u64::from(width),
+        height,
+        depth_or_array_size: array_size,
+        mip_levels: 1,
+        format,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 0,
+        flags,
+    };
+    // SAFETY: the device is ID3D12Device; the resource starts in COMMON.
+    Com::create("CreateCommittedResource(rt)", |out| unsafe {
+        device.method::<CreateResource>(27)(
+            device.0,
+            &heap,
+            0,
+            &desc,
+            State::COMMON.bits(),
+            null_mut(),
+            &IID_RESOURCE,
+            out,
+        )
+    })
+}
+
+/// Console clear slot 48 (ClearRenderTargetView; the wrapper's real slot).
+fn clear_rtv(list: &Com, rtv: CpuDescriptor, color: [f32; 4], rects: *const RECT, count: u32) {
+    type ClearRtv = unsafe extern "system" fn(Ptr, CpuDescriptor, *const f32, u32, *const RECT);
+    // SAFETY: the list is open, the RTV is live and the resource is RENDER_TARGET.
+    unsafe { list.method::<ClearRtv>(48)(list.0, rtv, color.as_ptr(), count, rects) };
+}
+
+fn close_list(list: &Com) -> HRESULT {
+    type Close = unsafe extern "system" fn(Ptr) -> HRESULT;
+    // SAFETY: the list is open.
+    unsafe { list.method::<Close>(9)(list.0) }
+}
+
+fn execute_list(commands: &Commands) {
+    type Execute = unsafe extern "system" fn(Ptr, u32, *const Ptr);
+    // SAFETY: the list is closed and the queue/resource live through the fence.
+    unsafe { commands.queue.method::<Execute>(10)(commands.queue.0, 1, &commands.list.0) };
+}
+
+#[test]
+#[ignore = "requires a real D3D12 GPU"]
+fn gpu_clear_rtv_variations() {
+    // SAFETY: null selects the default adapter; the IID and output match ID3D12Device.
+    let device = match Com::receive(|out| unsafe {
+        D3D12CreateDevice(null_mut(), D3D_FEATURE_LEVEL_12_0, &IID_DEVICE, out)
+    }) {
+        Ok(device) => device,
+        Err(hr) => {
+            println!("skip gpu_clear_rtv_variations: no D3D12 device (HRESULT {hr:#010x})");
+            return;
+        }
+    };
+    let readback = readback_buffer(&device);
+    // label, resource flags, view format, RTV dimension, array size, RTV array size, rect
+    let variations: [(&str, u32, u32, u32, u16, u32, bool); 6] = [
+        ("rt-only", 0x1, RGBA8, 4, 1, 1, false),
+        ("rt+uav", 0x5, RGBA8, 4, 1, 1, false),
+        ("typeless-view", 0x1, 0, 4, 1, 1, false),
+        ("array2-2darray", 0x1, RGBA8, 5, 2, 1, false),
+        ("subrect", 0x1, RGBA8, 4, 1, 1, true),
+        ("rt+uav-array2", 0x5, RGBA8, 5, 2, 1, false),
+    ];
+    let mut fence = 0u64;
+    for (label, flags, view_format, dimension, array_size, rtv_array, rect) in variations {
+        type GetReason = unsafe extern "system" fn(Ptr) -> HRESULT;
+        let reason = unsafe { device.method::<GetReason>(37)(device.0) };
+        if reason < 0 {
+            println!("device removed ({reason:#x}); stopping before {label}");
+            break;
+        }
+        let resource = create_committed_rt(&device, WIDTH, HEIGHT, RGBA8, flags, array_size);
+        let (heap, rtv) = render_target_heap(&device);
+        let desc = RtvDesc {
+            format: view_format,
+            view_dimension: dimension,
+            mip_slice: 0,
+            plane_slice: 0,
+            first_array_slice: 0,
+            array_size: rtv_array,
+            pad: [0; 2],
+        };
+        type CreateRtv = unsafe extern "system" fn(Ptr, Ptr, *const c_void, CpuDescriptor);
+        let desc_ptr = if label == "rt-only" {
+            null()
+        } else {
+            &desc as *const RtvDesc as *const c_void
+        };
+        // SAFETY: the device, the live resource, the description and the RTV handle.
+        unsafe { device.method::<CreateRtv>(20)(device.0, resource.0, desc_ptr, rtv) };
+        let commands = Commands::new(&device);
+        transition(
+            &commands.list,
+            resource.0,
+            State::COMMON,
+            State::RENDER_TARGET,
+        );
+        let mut rect_value = RECT {
+            left: 0,
+            top: 0,
+            right: 64,
+            bottom: 64,
+        };
+        let (rects, count) = if rect {
+            (&mut rect_value as *mut RECT as *const RECT, 1u32)
+        } else {
+            (null(), 0u32)
+        };
+        clear_rtv(&commands.list, rtv, [0.0, 0.0, 0.0, 0.0], rects, count);
+        let close = close_list(&commands.list);
+        println!(
+            "{label}: close={close:#010x} {}",
+            if close >= 0 { "PASS" } else { "FAIL" }
+        );
+        if close < 0 {
+            drop((resource, heap));
+            continue;
+        }
+        execute_list(&commands);
+        fence += 1;
+        commands.wait(fence);
+        commands.reset();
+        transition(
+            &commands.list,
+            resource.0,
+            State::RENDER_TARGET,
+            State::COPY_SOURCE,
+        );
+        copy_back_buffer(&commands.list, resource.0, &readback);
+        transition(
+            &commands.list,
+            resource.0,
+            State::COPY_SOURCE,
+            State::COMMON,
+        );
+        commands.submit();
+        fence += 1;
+        commands.wait(fence);
+        check_readback(&readback, [0, 0, 0, 0]);
+        println!("{label}: readback RGBA=[0,0,0,0] exact");
+        drop((resource, heap));
+    }
+}
+
+#[test]
+#[ignore = "requires a real D3D12 GPU"]
+fn gpu_clear_rtv_windows_crate() {
+    let device = match Com::receive(|out| unsafe {
+        D3D12CreateDevice(null_mut(), D3D_FEATURE_LEVEL_12_0, &IID_DEVICE, out)
+    }) {
+        Ok(device) => device,
+        Err(hr) => {
+            println!("skip gpu_clear_rtv_windows_crate: no D3D12 device (HRESULT {hr:#010x})");
+            return;
+        }
+    };
+    let resource = create_committed_rt(&device, WIDTH, HEIGHT, RGBA8, 0x1, 1);
+    let (heap, rtv) = render_target_heap(&device);
+    type CreateRtv = unsafe extern "system" fn(Ptr, Ptr, *const c_void, CpuDescriptor);
+    // SAFETY: the device, the live resource and the RTV heap handle.
+    unsafe { device.method::<CreateRtv>(20)(device.0, resource.0, null(), rtv) };
+    let commands = Commands::new(&device);
+    transition(
+        &commands.list,
+        resource.0,
+        State::COMMON,
+        State::RENDER_TARGET,
+    );
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_CPU_DESCRIPTOR_HANDLE, ID3D12GraphicsCommandList,
+    };
+    use windows::core::Interface;
+    // SAFETY: the list is live; the wrapper takes one reference and we forget it
+    // so the Com below is the single owner.
+    let list = unsafe { ID3D12GraphicsCommandList::from_raw(commands.list.0) };
+    let raw_vtable = unsafe { *(commands.list.0 as *const *const usize) };
+    let wrapper_vtable = windows::core::Interface::vtable(&list);
+    println!(
+        "vtable raw51={:p} raw52={:p} wrapper_clear={:p}",
+        unsafe { *raw_vtable.add(51) } as *const c_void,
+        unsafe { *raw_vtable.add(52) } as *const c_void,
+        wrapper_vtable.ClearRenderTargetView as *const c_void
+    );
+    let target_rtv = wrapper_vtable.ClearRenderTargetView as usize;
+    let target_dsv = wrapper_vtable.ClearDepthStencilView as usize;
+    for slot in 0..80 {
+        // SAFETY: the vtable has at least the base 59 entries; 80 is a guard.
+        let pointer = unsafe { *raw_vtable.add(slot) };
+        if pointer == target_rtv {
+            println!("ClearRenderTargetView slot = {slot}");
+        }
+        if pointer == target_dsv {
+            println!("ClearDepthStencilView slot = {slot}");
+        }
+    }
+    let color = [0.0f32, 0.0, 0.0, 0.0];
+    // SAFETY: the list is open, the RTV is live, the resource is RENDER_TARGET.
+    unsafe { list.ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE { ptr: rtv.0 }, &color, None) };
+    let close = unsafe { list.Close() };
+    println!(
+        "windows-crate clear: close={close:?} heap_count={} resource={:?}",
+        heap.0.is_null(),
+        resource.0
+    );
+    std::mem::forget(list);
+    drop((resource, heap));
+}
+
+#[test]
+#[ignore = "requires a real D3D12 GPU"]
+fn gpu_clear_rtv_windows_variations() {
+    let device = match Com::receive(|out| unsafe {
+        D3D12CreateDevice(null_mut(), D3D_FEATURE_LEVEL_12_0, &IID_DEVICE, out)
+    }) {
+        Ok(device) => device,
+        Err(hr) => {
+            println!("skip gpu_clear_rtv_windows_variations: no D3D12 device (HRESULT {hr:#010x})");
+            return;
+        }
+    };
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_CPU_DESCRIPTOR_HANDLE, ID3D12GraphicsCommandList,
+    };
+    use windows::core::Interface;
+    let variations: [(&str, u32, u32, u32, u16, u32); 5] = [
+        ("rt-only", 0x1, RGBA8, 4, 1, 1),
+        ("rt+uav", 0x5, RGBA8, 4, 1, 1),
+        ("typeless-view", 0x1, 0, 4, 1, 1),
+        ("array2-2darray", 0x1, RGBA8, 5, 2, 1),
+        ("uav-array2", 0x5, RGBA8, 5, 2, 1),
+    ];
+    let mut fence = 0u64;
+    for (label, flags, view_format, dimension, array_size, rtv_array) in variations {
+        type GetReason = unsafe extern "system" fn(Ptr) -> HRESULT;
+        let reason = unsafe { device.method::<GetReason>(37)(device.0) };
+        if reason < 0 {
+            println!("device removed ({reason:#x}); stopping before {label}");
+            break;
+        }
+        let resource = create_committed_rt(&device, WIDTH, HEIGHT, RGBA8, flags, array_size);
+        let (heap, rtv) = render_target_heap(&device);
+        let desc = RtvDesc {
+            format: view_format,
+            view_dimension: dimension,
+            mip_slice: 0,
+            plane_slice: 0,
+            first_array_slice: 0,
+            array_size: rtv_array,
+            pad: [0; 2],
+        };
+        let desc_ptr = if label == "rt-only" {
+            null()
+        } else {
+            &desc as *const RtvDesc as *const c_void
+        };
+        type CreateRtv = unsafe extern "system" fn(Ptr, Ptr, *const c_void, CpuDescriptor);
+        // SAFETY: the device, the live resource, the description and the RTV handle.
+        unsafe { device.method::<CreateRtv>(20)(device.0, resource.0, desc_ptr, rtv) };
+        let commands = Commands::new(&device);
+        transition(
+            &commands.list,
+            resource.0,
+            State::COMMON,
+            State::RENDER_TARGET,
+        );
+        // SAFETY: the list is live; forget the wrapper so the Com owns the reference.
+        let list = unsafe { ID3D12GraphicsCommandList::from_raw(commands.list.0) };
+        let color = [0.0f32, 0.0, 0.0, 0.0];
+        // SAFETY: the list is open, the RTV is live, the resource is RENDER_TARGET.
+        unsafe {
+            list.ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE { ptr: rtv.0 }, &color, None)
+        };
+        let close = unsafe { list.Close() };
+        std::mem::forget(list);
+        println!("{label}: close={close:?}");
+        if close.is_err() {
+            println!("FIRST FAILURE: {label}");
+            drop((resource, heap));
+            break;
+        }
+        execute_list(&commands);
+        fence += 1;
+        commands.wait(fence);
+        drop((resource, heap));
+    }
+}

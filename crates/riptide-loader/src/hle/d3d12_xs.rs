@@ -611,7 +611,7 @@ pub mod pc {
         pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
         pub const OM_SET_STENCIL_REF: usize = 24;
         pub const RESOURCE_BARRIER: usize = 26;
-        pub const CLEAR_RENDER_TARGET_VIEW: usize = 52;
+        pub const CLEAR_RENDER_TARGET_VIEW: usize = 48;
         pub const SET_PIPELINE_STATE: usize = 25;
         pub const SET_DESCRIPTOR_HEAPS: usize = 28;
         pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
@@ -10677,7 +10677,7 @@ mod tests {
     fn a_clear_maps_the_rtv_and_transitions_once() {
         let mut host_table = [0usize; 53];
         host_table[26] = fake_transition as *const () as usize;
-        host_table[52] = fake_clear as *const () as usize;
+        host_table[48] = fake_clear as *const () as usize;
         let mut host_list = host_table.as_ptr();
         let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
         let host_slots = [0u8; 64];
