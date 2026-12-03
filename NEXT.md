@@ -364,26 +364,27 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 draw gate (run 159):** the live vtable gives `DrawInstanced=12`, `DrawIndexedInstanced=13`,
-`Dispatch=14` (clear 47/48); the title has 3141/1305/1419 call sites and the loader maps the same
-slots. But the frame submits state-only lists (`IASetIndexBuffer` 47, `IASetVertexBuffers` 48,
-`OMSetRenderTargets` 50, root sig/tables, viewport/scissor) with **no Draw/Dispatch/Copy and no
-`SetPipelineState`**; `draws=0`. 612/613 shader preps fail and 1/54 PSOs translate. The draw helper
-at `0x31d50` gates slots 13/12 on `[rbx+0x30]==2` and a non-null list; its caller skips it when
-`sil==3`. The gate is the title's render phase / missing menu pipelines, not the slot. #88 stays
+**#88 phase (runs 159-160):** the frame is the **menu**, not a loading clear: it records graphics
+state (`IASetIndexBuffer` 47, `IASetVertexBuffers` 48, `OMSetRenderTargets` 50, root sig/tables,
+viewport/scissor) and calls the UI graphics pipeline at **device slot 57 (`0x1c8`)** 10,241 times.
+The 613 `E_FAIL` preparations are all **compute (`Cs`)**, background work, not the load. Slot 57 is
+unimplemented (`device_missing_unknown` ? `E_NOTIMPL`; the reference also calls it
+`unknown_pipeline` and documents 0x1c8 as root sig + 388-byte register state +
+POSITION/COLOR/TEXCOORD input layout + two shaders). No graphics PSO, no `SetPipelineState`, no
+draw. Next: decode 0x1c8 into a host graphics PSO, translate one UI shader pair, re-check. #88 stays
 open; no draw recording was written. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-draw-gate.md`. `#344
+`docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** #88 is gated: the draw slots are correct (12/13/14), but the
-title submits state-only clear/present lists with no Draw/Dispatch/Copy and no `SetPipelineState`;
-612/613 shader preps fail and only 1/54 PSOs translate. Translate the menu pipelines (or prove the
-loading phase) before recording a draw. #89 (`ExecuteIndirect`) follows once a draw is submitted.
-The submit recorder **#56** is **in** (run 113). Do not duplicate #88/#89/#90 or
-#60/#69/#70/#71/#74. #52 stays blocked. Evidence:
+**Downstream order (maintainer):** #88 is behind the console graphics pipeline at device slot 57
+(`0x1c8`), not the list slots. The frame is the menu and records graphics state, but slot 57 returns
+`E_NOTIMPL`, so no graphics PSO/draw reaches the list. Decode 0x1c8 (register state + UI input layout
++ two shaders) into a host graphics PSO, translate one shader pair, then record the draw. #89
+(`ExecuteIndirect`) follows once a draw is submitted. The submit recorder **#56** is **in** (run 113).
+Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
 

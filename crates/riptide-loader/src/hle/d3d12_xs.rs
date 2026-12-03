@@ -3344,6 +3344,9 @@ extern "system" fn device_missing_unknown(
     _e: usize,
     _f: usize,
 ) -> u64 {
+    if std::env::var_os("RIPTIDE_LIST_TRACE").is_some() {
+        eprintln!("D3D12-DEVICE unknown from {}", describe_caller());
+    }
     note_missing("Device.Unknown");
     E_NOTIMPL as u32 as u64
 }

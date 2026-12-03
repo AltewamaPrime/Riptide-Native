@@ -2982,3 +2982,23 @@ slot; no draw recording was written (it would be a fabricated frame). #88 stays
 open behind the pipeline/phase gate. Pack unchanged (only #53); the slot pin,
 shared-allocator fix, flag-1 deviation, #52, colour twin, placed contents and
 #344 are unchanged.
+
+## 2026-12-03 - #88: the phase is the menu; the wall is device slot 57
+
+The frame is the menu, not a loading clear: it records graphics state (index and
+vertex buffers 47/48, render targets 50, root signature/tables) and calls the UI
+graphics pipeline at device slot 57 (`0x1c8`) 10,241 times. The 613
+`SHADER-PREPARE ... E_FAIL` lines are all compute (`Cs`) background work, not
+the load.
+
+Device slot 57 is unset in the loader, so it falls to `device_missing_unknown`
+and returns `E_NOTIMPL`; the title never gets a graphics PSO, never calls
+`SetPipelineState`, and never draws. The reference calls 57 `unknown_pipeline`
+and documents 0x1c8 as the root signature plus 388 bytes of console register
+state, a POSITION/COLOR/TEXCOORD input layout and two shaders. The pipeline
+creation is refused before the shader pack is consulted, so translating a
+shader alone would not help. No PSO or draw was fabricated. The next step is to
+decode 0x1c8 into a host graphics PSO, translate one UI shader pair, and
+re-check for `SetPipelineState` plus a draw. Pack unchanged (only #53); #88
+open; the slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
+contents and #344 are unchanged.
