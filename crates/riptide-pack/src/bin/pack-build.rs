@@ -4,7 +4,7 @@ use std::{
     fmt::Write as FmtWrite,
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -75,16 +75,83 @@ impl Args {
     }
 }
 
+fn canonical(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
+    fs::canonicalize(path)
+        .map_err(|error| format!("cannot resolve {label} {path:?}: {error}").into())
+}
+
+fn canonical_output(path: &Path, label: &str) -> Result<PathBuf, Box<dyn Error>> {
+    if path.exists() {
+        return canonical(path, label);
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent = canonical(parent, &format!("{label} parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{label} path has no file name: {path:?}"))?;
+    Ok(parent.join(name))
+}
+
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
-    let text = fs::read_to_string(&args.census)
-        .map_err(|error| format!("cannot read census {:?}: {error}", args.census))?;
+    let census_path = canonical(&args.census, "census")?;
+    let blobs = canonical(&args.blobs, "blobs")?;
+    let out = canonical_output(&args.out, "output")?;
+    let report_path = args
+        .report
+        .as_deref()
+        .map(|path| canonical_output(path, "report"))
+        .transpose()?;
+    let manifest_path = args
+        .manifest
+        .as_deref()
+        .map(|path| canonical_output(path, "manifest"))
+        .transpose()?;
+    let outputs = [
+        ("pack", Some(&out)),
+        ("report", report_path.as_ref()),
+        ("manifest", manifest_path.as_ref()),
+    ];
+    for (label, path) in outputs {
+        let Some(path) = path else { continue };
+        if path == &census_path {
+            return Err(format!(
+                "{label} {} resolves to the census {}",
+                path.display(),
+                census_path.display()
+            )
+            .into());
+        }
+        if path.starts_with(&blobs) {
+            return Err(format!(
+                "{label} {} resolves inside the blobs directory {}",
+                path.display(),
+                blobs.display()
+            )
+            .into());
+        }
+    }
+    if (report_path.as_ref().is_some_and(|path| path == &out))
+        || (manifest_path.as_ref().is_some_and(|path| path == &out))
+        || (report_path
+            .as_ref()
+            .zip(manifest_path.as_ref())
+            .is_some_and(|(a, b)| a == b))
+    {
+        return Err("the pack, report, and manifest paths must be distinct".into());
+    }
+
+    let text = fs::read_to_string(&census_path)
+        .map_err(|error| format!("cannot read census {:?}: {error}", census_path))?;
     let census = Census::parse(&text)?;
-    let built = build_pack(&census, &args.blobs, &args.out)?;
-    if let Some(path) = args.manifest {
+    let built = build_pack(&census, &blobs, &out)?;
+    if let Some(path) = manifest_path {
         write_manifest(&path, &built.manifest)?;
     }
     let report = built.render();
-    if let Some(path) = args.report {
+    if let Some(path) = report_path {
         fs::write(&path, report)
             .map_err(|error| format!("cannot write report {path:?}: {error}"))?;
     } else {

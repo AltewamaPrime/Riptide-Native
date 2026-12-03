@@ -35,33 +35,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 139** · **Closed issues: 242**
+**Merged PRs: 144** · **Closed issues: 252**
 
 **Merged PRs**
+- [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
+- [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
+- [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
+- [#410 fix(tools): make triage surface MISSING-CALL and bare-hex BREAKPOINT (#401/#402)](https://github.com/Nixitov/Riptide-Native/pull/410)
+- [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
 - [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
 - [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
 - [#391 feat(render): record stats for accepted swapchain presents](https://github.com/Nixitov/Riptide-Native/pull/391)
-- [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
-- [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
-- [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
-- [#380 docs: add compaction-surviving agent process checklist (#372)](https://github.com/Nixitov/Riptide-Native/pull/380)
-- [#378 docs: add N4/N5 ahead-of-time plan (submit, draw, present)](https://github.com/Nixitov/Riptide-Native/pull/378)
-- _... and 129 more._
+- _... and 134 more._
 
 **Closed issues**
-- [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
-- [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
-- [#395 Feat: XMem replay transcript vs source-trace order checker (N2)](https://github.com/Nixitov/Riptide-Native/issues/395)
-- [#387 \[claim\] Wire present_stats into the swapchain present path (#367)](https://github.com/Nixitov/Riptide-Native/issues/387)
-- [#368 Feat: reference capture manifest and comparison rule (N4/N6)](https://github.com/Nixitov/Riptide-Native/issues/368)
-- [#367 Feat: wire present_stats into the swapchain present path (N5)](https://github.com/Nixitov/Riptide-Native/issues/367)
-- [#373 \[claim\] Research: ahead-of-time submit -> draw -> present plan (#362)](https://github.com/Nixitov/Riptide-Native/issues/373)
-- [#371 \[claim\] Standalone triangle draw with readback, no title (#366)](https://github.com/Nixitov/Riptide-Native/issues/371)
-- [#370 \[claim\] PresentX packet parse + plane-to-back-buffer mapping (#364)](https://github.com/Nixitov/Riptide-Native/issues/370)
-- [#369 \[claim\] Real swapchain + present harness with back-buffer readback (#363)](https://github.com/Nixitov/Riptide-Native/issues/369)
-- _... and 232 more._
+- [#405 bug(pack): lookup example panics on a non-ASCII 64-byte key](https://github.com/Nixitov/Riptide-Native/issues/405)
+- [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
+- [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
+- [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
+- [#401 bug(tools): triage ignores MISSING-CALL and reports clean-stop](https://github.com/Nixitov/Riptide-Native/issues/401)
+- [#400 bug(pe): export RVAs outside SizeOfImage are accepted as valid](https://github.com/Nixitov/Riptide-Native/issues/400)
+- [#399 bug(pe): .pdata reads the wrong file bytes when SizeOfHeaders covers a section RVA](https://github.com/Nixitov/Riptide-Native/issues/399)
+- [#407 \[claim\] PE malformed metadata: FirstThunk, pdata precedence, export bounds (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/issues/407)
+- [#398 bug(pe): FirstThunk=0 becomes an IAT slot at RVA 0 and the loader writes the DOS header](https://github.com/Nixitov/Riptide-Native/issues/398)
+- [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
+- _... and 242 more._
 <!-- dashboard:end -->
 
 ## The pipeline

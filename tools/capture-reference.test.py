@@ -5,6 +5,8 @@ import importlib.util
 import json
 import os
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -121,6 +123,22 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("escapes the root", errors[0])
 
+    def test_non_finite_psnr_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            _images(root)
+            _compare(root, exact=False, psnr=float("nan"))
+            _, errors = _mod.build_manifest(root, [_entry(mode="psnr", threshold_db=35.0)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("psnr_db must be a finite number", errors[0])
+
+    def test_manifest_is_strict_json(self):
+        with tempfile.TemporaryDirectory() as root:
+            _images(root)
+            _compare(root)
+            manifest, errors = _mod.build_manifest(root, [_entry()])
+        self.assertEqual(errors, [])
+        json.dumps(manifest, allow_nan=False)
+
     def test_malformed_compare_is_named(self):
         with tempfile.TemporaryDirectory() as root:
             _images(root)
@@ -133,6 +151,33 @@ class ManifestTest(unittest.TestCase):
 
 
 class ListTest(unittest.TestCase):
+    def test_cli_writes_nothing_for_non_finite_threshold(self):
+        with tempfile.TemporaryDirectory() as root:
+            _images(root)
+            _compare(root, exact=False, psnr=40.0)
+            list_path = os.path.join(root, "captures.toml")
+            out = os.path.join(root, "reference.json")
+            with open(list_path, "w", encoding="utf-8") as handle:
+                handle.write('[[capture]]\nroute = "menu"\nframe = "idle"\nresolution = "1440p"\nreference = "ref/menu-idle-1440p.png"\nactual = "run/menu-idle-1440p.png"\ncompare = "run/menu-idle-1440p.compare.json"\ncapture = "x"\nmode = "psnr"\nthreshold_db = inf\n')
+            result = subprocess.run(
+                [sys.executable, _MODULE_PATH, "--captures", root, "--list", list_path, "--out", out],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("threshold_db must be finite", result.stderr)
+        self.assertFalse(os.path.exists(out))
+
+    def test_load_list_rejects_non_finite_threshold(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "captures.toml")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('[[capture]]\nroute = "menu"\nframe = "idle"\nresolution = "1440p"\nreference = "ref/a.png"\nactual = "run/a.png"\ncompare = "run/a.compare.json"\ncapture = "x"\nmode = "psnr"\nthreshold_db = nan\n')
+            with self.assertRaises(ValueError) as caught:
+                _mod.load_list(path)
+        self.assertIn("threshold_db must be finite", str(caught.exception))
+
     def test_load_list_requires_capture_command(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "captures.toml")

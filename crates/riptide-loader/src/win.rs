@@ -311,6 +311,16 @@ impl LoadedImage {
     /// sections with different protections (delay-load tables in `.didat`).
     fn write_slots(&self, slots: &[(u32, usize)]) -> Result<()> {
         for &(rva, address) in slots {
+            if rva == 0
+                || rva
+                    .checked_add(8)
+                    .is_none_or(|end| end > self.info.size_of_image)
+            {
+                bail!(
+                    "IAT slot {rva:#x} is outside the image (SizeOfImage {:#x})",
+                    self.info.size_of_image
+                );
+            }
             let slot = (self.base() + rva as usize) as *mut u64;
             let mut old = 0;
             // SAFETY: the parser only yields slots inside the image.

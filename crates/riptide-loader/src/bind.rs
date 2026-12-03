@@ -557,6 +557,90 @@ pub const CLAIMS: &[SignatureClaim] = &[
         convention: Convention::System,
         checked_by: "CreateDXGIFactory1(REFIID, void**) -> HRESULT; dxgi.dll; hand-checked 2026-12-02",
     },
+    SignatureClaim {
+        function: "ApuCreateHeap",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT ApuCreateHeap(u32 cached, u32 non_cached); victory-hle/src/modules/audio.rs:142-154; title call game_scarlett_master.exe+0x43ad938 passes ecx=count<<20, edx=0x226e00; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "ApuAlloc",
+        arity: 5,
+        convention: Convention::System,
+        checked_by: "HRESULT ApuAlloc(void** out, u32* apu, u32 size, u32 align, u32 flags); victory-hle/src/modules/audio.rs:193-214; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "ApuFree",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "void ApuFree(void*); victory-hle/src/modules/audio.rs:216-218; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "ApuMapApuAddress",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "void* ApuMapApuAddress(u32); victory-hle/src/modules/audio.rs:157-159; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "ApuMapVirtualAddress",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "u32 ApuMapVirtualAddress(const void*); victory-hle/src/modules/audio.rs:220-222; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "ApuIsVirtualAddressValid",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "bool ApuIsVirtualAddressValid(const void*, u32); victory-hle/src/modules/audio.rs:224-227; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "AcpHalAllocateShapeContexts",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT AcpHalAllocateShapeContexts(ShapeContexts*); victory-hle/src/modules/audio.rs:246-278; title +0x43aec78; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "AcpHalReleaseShapeContexts",
+        arity: 0,
+        convention: Convention::System,
+        checked_by: "HRESULT AcpHalReleaseShapeContexts(); victory-hle/src/modules/audio.rs:280-289; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "AcpHalCreate",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT AcpHalCreate(Acp** out); victory-hle/src/modules/audio.rs:914-931; the title calls the object's first vtable slot with (0x1000,0x1000) at +0x43aedba; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XApuConnect",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT XApuConnect(const ConnectInput*, ConnectOutput*, Connection**); victory-hle/src/modules/apu.rs:146-225; title +0x43aee69; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XApuDisconnect",
+        arity: 1,
+        convention: Convention::System,
+        checked_by: "HRESULT XApuDisconnect(Connection*); victory-hle/src/modules/apu.rs:226-236; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XApuEnqueueCommand",
+        arity: 3,
+        convention: Convention::System,
+        checked_by: "HRESULT XApuEnqueueCommand(Connection*, const CommandId*, u32* total); victory-hle/src/modules/apu.rs:241-321; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XApuDequeueResult",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "HRESULT XApuDequeueResult(Connection*, ApuResult*); victory-hle/src/modules/apu.rs:374-389; hand-checked 2026-12-03",
+    },
+    SignatureClaim {
+        function: "XApuGetResultCount",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "u32 XApuGetResultCount(Connection*, u32* total); victory-hle/src/modules/apu.rs:391-402; hand-checked 2026-12-03",
+    },
 ];
 
 /// The claim for `name`, case-insensitively. `None` means the import must not
