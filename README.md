@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 141** · **Closed issues: 248**
+**Merged PRs: 142** · **Closed issues: 250**
 
 **Merged PRs**
+- [#412 fix(pack-build): reject canonical output conflicts before writing (#403)](https://github.com/Nixitov/Riptide-Native/pull/412)
 - [#410 fix(tools): make triage surface MISSING-CALL and bare-hex BREAKPOINT (#401/#402)](https://github.com/Nixitov/Riptide-Native/pull/410)
 - [#408 fix(pe): reject zero FirstThunk and out-of-image export/data ranges (#398/#399/#400)](https://github.com/Nixitov/Riptide-Native/pull/408)
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#391 feat(render): record stats for accepted swapchain presents](https://github.com/Nixitov/Riptide-Native/pull/391)
 - [#382 feat(progress): render descriptive sub-signals under milestones (#360)](https://github.com/Nixitov/Riptide-Native/pull/382)
 - [#385 feat(render): build pipelines from shader packs](https://github.com/Nixitov/Riptide-Native/pull/385)
-- [#377 test(render): real swapchain present harness with back-buffer readback](https://github.com/Nixitov/Riptide-Native/pull/377)
-- _... and 131 more._
+- _... and 132 more._
 
 **Closed issues**
+- [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
+- [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
 - [#401 bug(tools): triage ignores MISSING-CALL and reports clean-stop](https://github.com/Nixitov/Riptide-Native/issues/401)
 - [#400 bug(pe): export RVAs outside SizeOfImage are accepted as valid](https://github.com/Nixitov/Riptide-Native/issues/400)
 - [#399 bug(pe): .pdata reads the wrong file bytes when SizeOfHeaders covers a section RVA](https://github.com/Nixitov/Riptide-Native/issues/399)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
 - [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
 - [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
-- [#395 Feat: XMem replay transcript vs source-trace order checker (N2)](https://github.com/Nixitov/Riptide-Native/issues/395)
-- [#387 \[claim\] Wire present_stats into the swapchain present path (#367)](https://github.com/Nixitov/Riptide-Native/issues/387)
-- _... and 238 more._
+- _... and 240 more._
 <!-- dashboard:end -->
 
 ## The pipeline
