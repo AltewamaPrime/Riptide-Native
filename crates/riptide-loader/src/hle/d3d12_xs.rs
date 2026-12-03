@@ -3717,16 +3717,50 @@ fn create_view_impl(
             // SAFETY: `desc_readable` checked the 12 words at a user-space address.
             unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 12]>()) }
         };
-        let (title_resource, host_resource_shape, title_va) = if resource.is_null() {
-            (ResourceDesc::default(), ResourceDesc::default(), 0)
-        } else {
-            // SAFETY: `host_view_resource` accepted the wrapper above.
-            let desc = unsafe { (*resource).desc };
-            let host = host_resource_desc(&desc);
-            (desc, host, unsafe { (*resource).title_address })
+        let (title_resource, host_resource_shape, title_va, resource_host_matches) =
+            if resource.is_null() {
+                (ResourceDesc::default(), ResourceDesc::default(), 0, false)
+            } else {
+                // SAFETY: `host_view_resource` accepted the wrapper above.
+                let desc = unsafe { (*resource).desc };
+                let host = host_resource_desc(&desc);
+                let wrapper_host = unsafe { (*resource).host };
+                (
+                    desc,
+                    host,
+                    unsafe { (*resource).title_address },
+                    wrapper_host == host_resource,
+                )
+            };
+        let expected_heap_kind = match label {
+            "Device.CreateShaderResourceView"
+            | "Device.CreateUnorderedAccessView"
+            | "Device.CreateConstantBufferView" => 0u32, // CBV_SRV_UAV
+            "Device.CreateRenderTargetView" => 2, // RTV
+            "Device.CreateDepthStencilView" => 3, // DSV
+            _ => record.kind,
         };
+        let stride = u64::from(record.stride.max(1));
+        let handle_index = host_handle.saturating_sub(record.host_start) / stride;
+        let shader_visible = record.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0;
+        let heap_ok = record.kind == expected_heap_kind
+            && (expected_heap_kind != 0 || shader_visible)
+            && handle_index < u64::from(record.host_count);
+        let resource_registered =
+            !resource.is_null() && resource_at(title_va).is_some_and(|pointer| pointer == resource);
+        if !heap_ok {
+            eprintln!(
+                "D3D12-VIEW {label} HEAP-VIEW-MISMATCH heap={:#x} kind={} expected_kind={expected_heap_kind} flags={:#x} shader_visible={shader_visible} handle={host_handle:#x} heap_start={:#x} index={handle_index} slots={} stride={}",
+                record.host_heap,
+                record.kind,
+                record.flags,
+                record.host_start,
+                record.host_count,
+                record.stride
+            );
+        }
         eprintln!(
-            "D3D12-VIEW desc {label} resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_fmt={:#x} host_res_flags={:#x} title_va={title_va:#x} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            "D3D12-VIEW desc {label} resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_fmt={:#x} host_res_flags={:#x} title_va={title_va:#x} resource_registered={resource_registered} resource_host_matches={resource_host_matches} heap={:#x} heap_kind={} heap_flags={:#x} heap_slots={} heap_stride={} handle_index={handle_index} heap_ok={heap_ok} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
             title_resource.dimension,
             title_resource.width,
             title_resource.height,
@@ -3736,6 +3770,11 @@ fn create_view_impl(
             host_resource_shape.dimension,
             host_resource_shape.format,
             host_resource_shape.flags,
+            record.host_heap,
+            record.kind,
+            record.flags,
+            record.host_count,
+            record.stride,
             host_words[0],
             &host_words[..host_count]
         );
@@ -9451,10 +9490,14 @@ struct DescriptorHeapObject {
 /// shadow start and a distinct host start; an unplaced heap has the same value
 /// for both. The registry lets a view call translate the title's handle to the
 /// host heap and copy the real descriptor back to the shadow.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default)]
 struct HeapRecord {
     start: u64,
     host_start: u64,
+    /// The host descriptor heap COM pointer, and its host-side type/flags/size.
+    host_heap: usize,
+    kind: u32,
+    flags: u32,
     host_count: u32,
     /// Slots the title's CPU shadow actually owns. A placed heap is usually
     /// smaller than the logical console heap; a handle past this is
@@ -9994,6 +10037,9 @@ extern "system" fn create_descriptor_heap(
     register_heap(HeapRecord {
         start,
         host_start,
+        host_heap: host as usize,
+        kind: requested.kind,
+        flags: host_flags,
         host_count,
         shadow_count,
         logical_count: requested.count,
@@ -12992,6 +13038,7 @@ mod tests {
             shadow_count: 2,
             logical_count: 2,
             stride: 32,
+            ..HeapRecord::default()
         };
         register_heap(record);
         let handle = shadow.as_ptr() as u64 + 32;
@@ -13199,6 +13246,7 @@ mod tests {
             shadow_count: 4,
             logical_count: 16,
             stride: 32,
+            ..HeapRecord::default()
         };
         register_heap(record);
         let (host, found) = view_handle("test", 0x1000_0000 + 3 * 32).expect("owned handle");
@@ -13224,6 +13272,7 @@ mod tests {
             shadow_count: 2,
             logical_count: 2,
             stride: 32,
+            ..HeapRecord::default()
         };
         copy_view_to_shadow(record, host.as_ptr() as u64, shadow.as_ptr() as u64);
         assert_eq!(&shadow[..32], &[0x5a; 32]);
@@ -13327,6 +13376,7 @@ mod tests {
             shadow_count: 2,
             logical_count: 2,
             stride: 32,
+            ..HeapRecord::default()
         };
         register_heap(record);
         let desc_words = [0u32, 0, 0x11, 0];
@@ -13485,6 +13535,7 @@ mod tests {
             shadow_count: 2,
             logical_count: 2,
             stride: 32,
+            ..HeapRecord::default()
         };
         register_heap(record);
         let desc_words = [0x22u32, 5, 0, 0, 0, 0];
@@ -14477,6 +14528,7 @@ mod tests {
             shadow_count: 2,
             logical_count: 2,
             stride: 32,
+            ..HeapRecord::default()
         };
         register_heap(record);
         let mut view = [0u32; 6];
@@ -14755,5 +14807,36 @@ mod allocator_callback_tests {
         assert_eq!(words[5], 0x1c200);
         assert_eq!(words[6], 4);
         assert_eq!(words[7], 0);
+    }
+
+    /// A handle in the last slot of a shader-visible CBV/SRV/UAV heap maps;
+    /// one past the end is refused by name. This is the bound the view calls
+    /// rely on before the host call.
+    #[test]
+    fn a_view_handle_is_valid_at_the_last_heap_slot_and_not_one_past() {
+        let start = 0x7fff_0000u64;
+        let host_start = 0x7ffe_0000u64;
+        register_heap(HeapRecord {
+            start,
+            host_start,
+            host_heap: 0x1111,
+            kind: 0,
+            flags: DESCRIPTOR_HEAP_SHADER_VISIBLE,
+            host_count: 4,
+            shadow_count: 4,
+            logical_count: 4,
+            stride: 32,
+            ..HeapRecord::default()
+        });
+        let last = start + 3 * 32;
+        let (host_handle, record) =
+            view_handle("Device.CreateShaderResourceView", last).expect("last slot");
+        assert_eq!(host_handle, host_start + 3 * 32);
+        assert_eq!(record.host_count, 4);
+        assert_eq!(record.kind, 0);
+        assert!(record.flags & DESCRIPTOR_HEAP_SHADER_VISIBLE != 0);
+        let past = start + 4 * 32;
+        assert!(view_handle("Device.CreateShaderResourceView", past).is_none());
+        unregister_heap(start, host_start);
     }
 }

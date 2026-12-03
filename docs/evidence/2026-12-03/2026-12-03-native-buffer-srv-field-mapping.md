@@ -85,3 +85,40 @@ Run 217 still brackets `Device.CreateShaderResourceView` to `S_OK ->
 0x887A0001`; the removal is not the resource/view type pair either. The next
 differentiator is outside this pair (the device-removal oracle / debug layer).
 
+## Run 218: the handle, heap and resource pointer are valid
+
+The view log now carries the host heap COM pointer, its host type/flags/slots,
+the handle index, and whether the resource wrapper is registered and its host
+pointer matches. In run 218 the two texture SRVs that succeed and the buffer SRV
+that fails share the same heap:
+
+```text
+texture  fmt=0x3e dim=3  heap=0x1495ce2cd70 kind=0 flags=0x1 slots=1000000 stride=32
+          handle_index=79 heap_ok=true resource_registered=true resource_host_matches=true  (succeeds)
+texture  fmt=0x13 dim=3  heap=0x1495ce2cd70 kind=0 flags=0x1 slots=1000000 stride=32
+          handle_index=82 heap_ok=true resource_registered=true resource_host_matches=true  (succeeds)
+buffer   fmt=0x0  dim=1  heap=0x1495ce2cd70 kind=0 flags=0x1 slots=1000000 stride=32
+          handle_index=83 heap_ok=true resource_registered=true resource_host_matches=true  (flips)
+```
+
+No `HEAP-VIEW-MISMATCH` is emitted. The handle is 32-byte aligned inside a
+shader-visible CBV/SRV/UAV heap (kind 0, flags 0x1, 1,000,000 slots), the
+resource pointer is the registered host COM resource (not the wrapper), and the
+only difference from the succeeding views is the buffer view itself. The
+requested handle/offset/pointer checks do not expose an out-of-range or stale
+argument, so there is no offset or unwrap to fix from this evidence.
+
+`a_view_handle_is_valid_at_the_last_heap_slot_and_not_one_past` covers the bound
+(the last slot maps, one past is refused); 231 tests pass. The same-call bracket
+still reads `S_OK -> 0x887A0001` on the buffer SRV.
+
+## Wall state
+
+- Handle range, alignment, heap type/shader visibility, and resource
+  registration are all valid; the remaining variable is the host's acceptance
+  of this buffer SRV, not the handle plumbing.
+- `PHASE-GUARD` hits = 0; slot-25 pipeline calls = 0.
+- `#88` stays open. Zero-clear deviation, identity, pack/profile, slot pin,
+  allocator fix, flag-1 deviation, `#52`, colour twin, placed contents, `#344`,
+  `#447` and the debug-layer gap unchanged.
+

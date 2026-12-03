@@ -3359,3 +3359,17 @@ same-call bracket still reads `S_OK -> 0x887A0001`; the remaining cause is not
 the descriptor or the resource/view type pair. #88 stays open; identity,
 pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin,
 placed contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: the buffer SRV's handle, heap and resource pointer are valid
+
+Run 218 logs the host heap COM pointer, kind/flags/slots, handle index and the
+resource registration. The failing buffer SRV and two succeeding texture SRVs
+share heap 0x1495ce2cd70 (kind 0 = CBV/SRV/UAV, flags 0x1 = shader-visible,
+1,000,000 slots, stride 32); the buffer handle is index 83, aligned, heap_ok,
+the resource is registered and its host COM pointer matches. No
+HEAP-VIEW-MISMATCH. The only difference from the succeeding views is the buffer
+view itself. The last-slot/past-end bound is covered by
+`a_view_handle_is_valid_at_the_last_heap_slot_and_not_one_past` (231 tests).
+The same-call bracket still reads S_OK -> 0x887A0001. #88 stays open; identity,
+pack/profile, slot pin, allocator fix, flag-1 deviation, #52, colour twin,
+placed contents, #344, #447 and the debug-layer gap unchanged.

@@ -381,9 +381,11 @@ real-record test asserts the host fields and the TYPELESS/RAW rule (229 tests). 
 flips at `Device.CreateShaderResourceView`, but on a **valid structured buffer**
 `[0x0, 1, 0x1688, 0, 0, 0x1c200, 4, 0]` (UNKNOWN, FirstElement 0, NumElements 0x1c200, stride 4) covering the
 460,800-byte resource, so the field-order wall is cleared at the descriptor level and the remaining removal is
-not the buffer mapping. Run 217 logs the resource at the same call: both the console and host
-resource are buffers (`dim=1`, 460,800 bytes, format UNKNOWN, flags 0x4), so there is no
-texture/buffer mismatch to remap; the SRV still flips to `0x887A0001`. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
+not the buffer mapping. Runs 217-218 log the resource and the call arguments: both the console and host resource are buffers
+(`dim=1`, 460,800 bytes, format UNKNOWN, flags 0x4), the handle is 32-byte aligned at index 83 of a
+shader-visible CBV/SRV/UAV heap (kind 0, flags 0x1, 1,000,000 slots), and the resource is registered with a
+matching host COM pointer. The two succeeding texture SRVs use the same heap; the only difference is the
+buffer view. No heap-offset or unwrap fix follows from the evidence; the SRV still flips to `0x887A0001`. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-buffer-srv-field-mapping.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
