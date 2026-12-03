@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 200** · **Closed issues: 329**
+**Merged PRs: 201** · **Closed issues: 331**
 
 **Merged PRs**
+- [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
 - [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
 - [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
 - [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
 - [#549 fix(texture): reject unsupported block factors](https://github.com/Nixitov/Riptide-Native/pull/549)
 - [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
-- [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
-- _... and 190 more._
+- _... and 191 more._
 
 **Closed issues**
+- [#601 \[claim\] Synthetic PE metadata-tool tests (#572)](https://github.com/Nixitov/Riptide-Native/issues/601)
+- [#572 test(tools): add synthetic PE fixtures for pe_census, pe_exports, and hle-module-diff](https://github.com/Nixitov/Riptide-Native/issues/572)
 - [#600 \[claim\] Offline dashboard renderer tests (#571)](https://github.com/Nixitov/Riptide-Native/issues/600)
 - [#571 test(tools): test the dashboard renderer offline with injected search results](https://github.com/Nixitov/Riptide-Native/issues/571)
 - [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
 - [#548 fix(verify): distinguish root descriptors from texture tables](https://github.com/Nixitov/Riptide-Native/issues/548)
 - [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
-- [#536 fix(texture): reject unsupported texture block factors](https://github.com/Nixitov/Riptide-Native/issues/536)
-- [#466 research: prove the TLS pattern rewriter only rewrites instruction starts](https://github.com/Nixitov/Riptide-Native/issues/466)
-- _... and 319 more._
+- _... and 321 more._
 <!-- dashboard:end -->
 
 ## The pipeline
