@@ -175,13 +175,16 @@ fn method<F: Copy>(object: *mut c_void, slot: usize) -> F {
     }
 }
 
-/// Serialize and create the translated root signature on the host device.
-pub fn create_root_signature(host_device: *mut c_void, host: &HostShader) -> Option<*mut c_void> {
+/// Serialize and create a root signature from an already-merged description.
+fn create_from(
+    host_device: *mut c_void,
+    parameters: Vec<RootParameter1>,
+    samplers: Vec<StaticSamplerDesc>,
+) -> Option<*mut c_void> {
     if host_device.is_null() {
         eprintln!("NATIVE-ROOT no host device");
         return None;
     }
-    let (parameters, samplers) = description(host);
     let desc = VersionedDesc {
         version: 2,
         desc: RootSignatureDesc1 {
@@ -234,6 +237,75 @@ pub fn create_root_signature(host_device: *mut c_void, host: &HostShader) -> Opt
         desc.desc.flags
     );
     Some(root)
+}
+
+/// Serialize and create the translated root signature on the host device.
+pub fn create_root_signature(host_device: *mut c_void, host: &HostShader) -> Option<*mut c_void> {
+    let (parameters, samplers) = description(host);
+    create_from(host_device, parameters, samplers)
+}
+
+/// Serialize and create one root signature from the union of several shaders
+/// (the graphics VS and PS). The `b0` user-data block takes the largest count;
+/// root descriptors and samplers are deduplicated by register.
+pub fn create_root_signature_many(
+    host_device: *mut c_void,
+    hosts: &[&HostShader],
+) -> Option<*mut c_void> {
+    let mut parameters: Vec<RootParameter1> = Vec::new();
+    let mut samplers: Vec<StaticSamplerDesc> = Vec::new();
+    let mut user_data = 0u32;
+    for host in hosts {
+        let (host_parameters, host_samplers) = description(host);
+        for parameter in host_parameters {
+            if parameter.kind == ROOT_PARAMETER_TYPE_32BIT_CONSTANTS {
+                // SAFETY: the kind selects the constants member.
+                let dwords = unsafe { parameter.parameter.constants.num_32bit_values };
+                user_data = user_data.max(dwords);
+                continue;
+            }
+            // SAFETY: every other parameter here is a root descriptor.
+            let descriptor = unsafe { parameter.parameter.descriptor };
+            let duplicate = parameters.iter().any(|existing| {
+                // SAFETY: the kind selects the descriptor member.
+                existing.kind == parameter.kind
+                    && unsafe {
+                        existing.parameter.descriptor.shader_register == descriptor.shader_register
+                            && existing.parameter.descriptor.register_space
+                                == descriptor.register_space
+                    }
+            });
+            if !duplicate {
+                parameters.push(parameter);
+            }
+        }
+        for sampler in host_samplers {
+            let duplicate = samplers.iter().any(|existing| {
+                existing.shader_register == sampler.shader_register
+                    && existing.register_space == sampler.register_space
+            });
+            if !duplicate {
+                samplers.push(sampler);
+            }
+        }
+    }
+    if user_data > 0 {
+        parameters.insert(
+            0,
+            RootParameter1 {
+                kind: ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                parameter: RootParameterData {
+                    constants: RootConstants {
+                        shader_register: 0,
+                        register_space: 0,
+                        num_32bit_values: user_data,
+                    },
+                },
+                visibility: SHADER_VISIBILITY_ALL,
+            },
+        );
+    }
+    create_from(host_device, parameters, samplers)
 }
 
 /// A translated PSO: the metadata and the root signature it was created with.

@@ -1866,6 +1866,210 @@ type HostCreateComputePipelineState = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> i32;
 
+#[repr(C)]
+struct HostStreamOutputDesc {
+    so_declaration: *const c_void,
+    num_entries: u32,
+    _pad: u32,
+    buffer_strides: *const u32,
+    num_strides: u32,
+    rasterized_stream: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HostRenderTargetBlendDesc {
+    blend_enable: i32,
+    logic_op_enable: i32,
+    src_blend: u32,
+    dest_blend: u32,
+    blend_op: u32,
+    src_blend_alpha: u32,
+    dest_blend_alpha: u32,
+    blend_op_alpha: u32,
+    logic_op: u32,
+    write_mask: u8,
+    _pad: [u8; 3],
+}
+
+#[repr(C)]
+struct HostBlendDesc {
+    alpha_to_coverage_enable: i32,
+    independent_blend_enable: i32,
+    render_target: [HostRenderTargetBlendDesc; 8],
+}
+
+#[repr(C)]
+struct HostRasterizerDesc {
+    fill_mode: u32,
+    cull_mode: u32,
+    front_counter_clockwise: i32,
+    depth_bias: i32,
+    depth_bias_clamp: f32,
+    slope_scaled_depth_bias: f32,
+    depth_clip_enable: i32,
+    multisample_enable: i32,
+    antialiased_line_enable: i32,
+    forced_sample_count: u32,
+    conservative_raster: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HostStencilOpDesc {
+    stencil_fail_op: u32,
+    stencil_depth_fail_op: u32,
+    stencil_pass_op: u32,
+    stencil_func: u32,
+}
+
+#[repr(C)]
+struct HostDepthStencilDesc {
+    depth_enable: i32,
+    depth_write_mask: u32,
+    depth_func: u32,
+    stencil_enable: i32,
+    stencil_read_mask: u8,
+    stencil_write_mask: u8,
+    _pad: [u8; 2],
+    front_face: HostStencilOpDesc,
+    back_face: HostStencilOpDesc,
+}
+
+#[repr(C)]
+struct HostInputElementDesc {
+    semantic_name: *const u8,
+    semantic_index: u32,
+    format: u32,
+    input_slot: u32,
+    aligned_byte_offset: u32,
+    input_slot_class: u32,
+    instance_data_step_rate: u32,
+}
+
+#[repr(C)]
+struct HostInputLayoutDesc {
+    elements: *const HostInputElementDesc,
+    count: u32,
+    _pad: u32,
+}
+
+#[repr(C)]
+struct HostSampleDesc {
+    count: u32,
+    quality: u32,
+}
+
+/// `D3D12_GRAPHICS_PIPELINE_STATE_DESC`: the root signature, the five shader
+/// stages, stream output, the fixed-function state, the input layout, the
+/// topology and the render-target formats.
+#[repr(C)]
+struct HostGraphicsPipelineDesc {
+    root_signature: *mut c_void,
+    vs: ComputeShaderBytecode,
+    ps: ComputeShaderBytecode,
+    ds: ComputeShaderBytecode,
+    hs: ComputeShaderBytecode,
+    gs: ComputeShaderBytecode,
+    stream_output: HostStreamOutputDesc,
+    blend: HostBlendDesc,
+    sample_mask: u32,
+    rasterizer: HostRasterizerDesc,
+    depth_stencil: HostDepthStencilDesc,
+    input_layout: HostInputLayoutDesc,
+    strip_cut: u32,
+    topology: u32,
+    num_render_targets: u32,
+    rtv_formats: [u32; 8],
+    dsv_format: u32,
+    sample_desc: HostSampleDesc,
+    node_mask: u32,
+    cached_pso: ComputeCachedState,
+    flags: u32,
+}
+
+type HostCreateGraphicsPipelineState = unsafe extern "system" fn(
+    *mut c_void,
+    *const HostGraphicsPipelineDesc,
+    *const Guid,
+    *mut *mut c_void,
+) -> i32;
+
+fn host_blend(desc: &riptide_render::pso::BlendDesc) -> HostBlendDesc {
+    let mut targets = [HostRenderTargetBlendDesc {
+        blend_enable: 0,
+        logic_op_enable: 0,
+        src_blend: 0,
+        dest_blend: 0,
+        blend_op: 0,
+        src_blend_alpha: 0,
+        dest_blend_alpha: 0,
+        blend_op_alpha: 0,
+        logic_op: 0,
+        write_mask: 0,
+        _pad: [0; 3],
+    }; 8];
+    for (target, source) in targets.iter_mut().zip(desc.render_target.iter()) {
+        *target = HostRenderTargetBlendDesc {
+            blend_enable: i32::from(source.blend_enable),
+            logic_op_enable: i32::from(source.logic_op_enable),
+            src_blend: source.src_blend,
+            dest_blend: source.dest_blend,
+            blend_op: source.blend_op,
+            src_blend_alpha: source.src_blend_alpha,
+            dest_blend_alpha: source.dest_blend_alpha,
+            blend_op_alpha: source.blend_op_alpha,
+            logic_op: source.logic_op,
+            write_mask: source.render_target_write_mask,
+            _pad: [0; 3],
+        };
+    }
+    HostBlendDesc {
+        alpha_to_coverage_enable: i32::from(desc.alpha_to_coverage_enable),
+        independent_blend_enable: i32::from(desc.independent_blend_enable),
+        render_target: targets,
+    }
+}
+
+fn host_rasterizer(desc: &riptide_render::pso::RasterizerDesc) -> HostRasterizerDesc {
+    HostRasterizerDesc {
+        fill_mode: desc.fill_mode,
+        cull_mode: desc.cull_mode,
+        front_counter_clockwise: i32::from(desc.front_counter_clockwise),
+        depth_bias: desc.depth_bias,
+        depth_bias_clamp: desc.depth_bias_clamp,
+        slope_scaled_depth_bias: desc.slope_scaled_depth_bias,
+        depth_clip_enable: i32::from(desc.depth_clip_enable),
+        multisample_enable: i32::from(desc.multisample_enable),
+        antialiased_line_enable: i32::from(desc.antialiased_line_enable),
+        forced_sample_count: desc.forced_sample_count,
+        conservative_raster: desc.conservative_raster,
+    }
+}
+
+fn host_stencil(desc: &riptide_render::pso::StencilOpDesc) -> HostStencilOpDesc {
+    HostStencilOpDesc {
+        stencil_fail_op: desc.stencil_fail_op,
+        stencil_depth_fail_op: desc.stencil_depth_fail_op,
+        stencil_pass_op: desc.stencil_pass_op,
+        stencil_func: desc.stencil_func,
+    }
+}
+
+fn host_depth_stencil(desc: &riptide_render::pso::DepthStencilDesc) -> HostDepthStencilDesc {
+    HostDepthStencilDesc {
+        depth_enable: i32::from(desc.depth_enable),
+        depth_write_mask: desc.depth_write_mask,
+        depth_func: desc.depth_func,
+        stencil_enable: i32::from(desc.stencil_enable),
+        stencil_read_mask: desc.stencil_read_mask,
+        stencil_write_mask: desc.stencil_write_mask,
+        _pad: [0; 2],
+        front_face: host_stencil(&desc.front_face),
+        back_face: host_stencil(&desc.back_face),
+    }
+}
+
 #[derive(Debug)]
 struct PipelineCreateError(i32);
 
@@ -1903,9 +2107,89 @@ impl PipelineDevice for HostPipelineDevice {
 
     fn create_graphics_pipeline(
         &mut self,
-        _desc: &GraphicsPipelineDesc<'_, Self::RootSignature>,
+        desc: &GraphicsPipelineDesc<'_, Self::RootSignature>,
     ) -> Result<Self::Pipeline, Self::Error> {
-        Err(PipelineCreateError(E_NOTIMPL))
+        let bytecode = |bytes: Option<&[u8]>| ComputeShaderBytecode {
+            code: bytes.map_or(std::ptr::null(), |bytes| bytes.as_ptr().cast()),
+            size: bytes.map_or(0, <[u8]>::len),
+        };
+        let inputs: Vec<HostInputElementDesc> = desc
+            .input_layout
+            .iter()
+            .map(|element| HostInputElementDesc {
+                semantic_name: element.semantic_name.as_ptr().cast(),
+                semantic_index: element.semantic_index,
+                format: element.format.0,
+                input_slot: element.input_slot,
+                aligned_byte_offset: element.aligned_byte_offset,
+                input_slot_class: element.input_slot_class,
+                instance_data_step_rate: element.instance_data_step_rate,
+            })
+            .collect();
+        let host_desc = HostGraphicsPipelineDesc {
+            root_signature: *desc.root_signature,
+            vs: bytecode(desc.vs),
+            ps: bytecode(desc.ps),
+            ds: bytecode(None),
+            hs: bytecode(None),
+            gs: bytecode(None),
+            stream_output: HostStreamOutputDesc {
+                so_declaration: std::ptr::null(),
+                num_entries: 0,
+                _pad: 0,
+                buffer_strides: std::ptr::null(),
+                num_strides: 0,
+                rasterized_stream: 0,
+            },
+            blend: host_blend(&desc.blend_state),
+            sample_mask: desc.sample_mask,
+            rasterizer: host_rasterizer(&desc.rasterizer_state),
+            depth_stencil: host_depth_stencil(&desc.depth_stencil_state),
+            input_layout: HostInputLayoutDesc {
+                elements: inputs.as_ptr(),
+                count: inputs.len() as u32,
+                _pad: 0,
+            },
+            strip_cut: 0,
+            topology: desc.primitive_topology_type as u32,
+            num_render_targets: desc.num_render_targets,
+            rtv_formats: desc.rtv_formats.map(|format| format.0),
+            dsv_format: desc.dsv_format.0,
+            sample_desc: HostSampleDesc {
+                count: desc.sample_desc.count,
+                quality: desc.sample_desc.quality,
+            },
+            node_mask: desc.node_mask,
+            cached_pso: ComputeCachedState {
+                blob: std::ptr::null(),
+                size: 0,
+            },
+            flags: desc.flags,
+        };
+        let call = unsafe {
+            host_method::<HostCreateGraphicsPipelineState>(
+                self.host,
+                pc::device::CREATE_GRAPHICS_PIPELINE_STATE,
+            )
+        };
+        let mut object = std::ptr::null_mut();
+        let debug = debug_layer_enabled();
+        let first_message = if debug {
+            info_queue_count(self.host)
+        } else {
+            0
+        };
+        // SAFETY: the host device is live, the description points at live
+        // arrays and the shader bytes live through the call.
+        let hr = unsafe { call(self.host, &host_desc, self.iid, &mut object) };
+        if hr < 0 {
+            if debug {
+                dump_info_queue(self.host, first_message);
+            }
+            Err(PipelineCreateError(hr))
+        } else {
+            Ok(object)
+        }
     }
 
     fn create_compute_pipeline(
@@ -2018,9 +2302,9 @@ fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
 /// subobject format (kinds 8/10/11/12/15 ...). Dump it under
 /// `RIPTIDE_PSO86_DUMP`; refuse for now so the title's path is unchanged.
 extern "system" fn create_stream(
-    _this: *mut DeviceObject,
+    this: *mut DeviceObject,
     desc: *const c_void,
-    _iid: *const Guid,
+    iid: *const Guid,
     out: *mut *mut c_void,
 ) -> i32 {
     if !out.is_null() {
@@ -2039,10 +2323,15 @@ extern "system" fn create_stream(
         dump_pso86(std::path::Path::new(&folder), call, stream_desc);
     }
     if std::env::var_os("RIPTIDE_PSO86_TRANSLATE").is_some() {
-        probe_pso86_translation(stream_desc);
+        probe_pso86_translation(call, stream_desc);
     }
-    note_missing_hr("Device.CreateStream", E_NOTIMPL);
-    E_NOTIMPL
+    // SAFETY: checked non-null; the device lives for the call.
+    let host = unsafe { (*this).host };
+    let status = stream_pipeline(host, iid, stream_desc, out);
+    if status != S_OK {
+        note_missing_hr("Device.CreateStream", status);
+    }
+    status
 }
 
 #[repr(C)]
@@ -2082,7 +2371,7 @@ fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
     }
 }
 
-fn probe_pso86_translation(desc: &StreamDesc) {
+fn probe_pso86_translation(call: u64, desc: &StreamDesc) {
     if desc.stream.is_null() || desc.size == 0 || !desc_readable(desc.stream as usize, desc.size) {
         return;
     }
@@ -2105,27 +2394,283 @@ fn probe_pso86_translation(desc: &StreamDesc) {
                 let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
                 match crate::hle::shader::prepare_with_state(bytes, 0, 0) {
                     Ok(crate::hle::shader::Prepared::Translated(host)) => eprintln!(
-                        "PSO86-TRANSLATE stage={stage} ok host_stage={:?} dxil={} bytes={}",
+                        "PSO86-TRANSLATE call={call} stage={stage} ok host_stage={:?} dxil={} bytes={}",
                         host.stage,
                         host.dxil.len(),
                         code.size
                     ),
                     Ok(crate::hle::shader::Prepared::Rebuilt(rebuilt)) => eprintln!(
-                        "PSO86-TRANSLATE stage={stage} rebuilt={} bytes={}",
+                        "PSO86-TRANSLATE call={call} stage={stage} rebuilt={} bytes={}",
                         rebuilt.len(),
                         code.size
                     ),
                     Ok(crate::hle::shader::Prepared::Unchanged) => eprintln!(
-                        "PSO86-TRANSLATE stage={stage} unchanged bytes={}",
+                        "PSO86-TRANSLATE call={call} stage={stage} unchanged bytes={}",
                         code.size
                     ),
                     Err(error) => {
-                        eprintln!("PSO86-TRANSLATE stage={stage} {error} bytes={}", code.size)
+                        eprintln!(
+                            "PSO86-TRANSLATE call={call} stage={stage} {error} bytes={}",
+                            code.size
+                        )
                     }
                 }
             }
         }
         at += size;
+    }
+}
+
+/// Build one host graphics PSO from the written stream: the state is the
+/// title's host-shaped subobjects, the VS/PS are translated through the pack.
+fn stream_pipeline(
+    host: *mut c_void,
+    iid: *const Guid,
+    desc: &StreamDesc,
+    out: *mut *mut c_void,
+) -> i32 {
+    if host.is_null()
+        || desc.stream.is_null()
+        || desc.size == 0
+        || !desc_readable(desc.stream as usize, desc.size)
+    {
+        return E_INVALIDARG;
+    }
+    let mut vs_container: Option<&[u8]> = None;
+    let mut ps_container: Option<&[u8]> = None;
+    let defaults = riptide_render::pso::GraphicsState::default();
+    let mut blend = defaults.blend_state;
+    let mut rasterizer = defaults.rasterizer_state;
+    let mut depth = defaults.depth_stencil_state;
+    let mut sample_mask = u32::MAX;
+    let mut topology = riptide_render::pso::PrimitiveTopologyType::Undefined;
+    let mut rtv_formats = [riptide_render::pso::Format::UNKNOWN; 8];
+    let mut num_render_targets = 0u32;
+    let mut dsv_format = riptide_render::pso::Format::UNKNOWN;
+    let mut sample_desc = riptide_render::pso::SampleDesc {
+        count: 1,
+        quality: 0,
+    };
+    let mut inputs: Vec<riptide_render::pso::InputElementDesc> = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= desc.size {
+        // SAFETY: inside the readable stream.
+        let kind = unsafe { *(desc.stream.add(at) as *const u32) };
+        let Some((size, stage)) = subobject(kind) else {
+            break;
+        };
+        if at + size > desc.size {
+            break;
+        }
+        let data = unsafe { desc.stream.add(at + 4) };
+        match kind {
+            1 | 2 => {
+                // SAFETY: a shader subobject has its Bytecode at +8.
+                let code = unsafe { &*(desc.stream.add(at + 8) as *const Bytecode) };
+                if !code.code.is_null()
+                    && code.size > 0
+                    && desc_readable(code.code as usize, code.size)
+                {
+                    // SAFETY: checked readable.
+                    let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
+                    if stage == Some("vertex") {
+                        vs_container = Some(bytes);
+                    } else if stage == Some("pixel") {
+                        ps_container = Some(bytes);
+                    }
+                }
+            }
+            8 => {
+                // SAFETY: the subobject is the host D3D12_BLEND_DESC.
+                let value = unsafe { std::ptr::read_unaligned(data as *const HostBlendDesc) };
+                blend.alpha_to_coverage_enable = value.alpha_to_coverage_enable != 0;
+                blend.independent_blend_enable = value.independent_blend_enable != 0;
+                for (target, source) in blend
+                    .render_target
+                    .iter_mut()
+                    .zip(value.render_target.iter())
+                {
+                    *target = riptide_render::pso::RenderTargetBlendDesc {
+                        blend_enable: source.blend_enable != 0,
+                        logic_op_enable: source.logic_op_enable != 0,
+                        src_blend: source.src_blend,
+                        dest_blend: source.dest_blend,
+                        blend_op: source.blend_op,
+                        src_blend_alpha: source.src_blend_alpha,
+                        dest_blend_alpha: source.dest_blend_alpha,
+                        blend_op_alpha: source.blend_op_alpha,
+                        logic_op: source.logic_op,
+                        render_target_write_mask: source.write_mask,
+                    };
+                }
+            }
+            9 => sample_mask = unsafe { *(data as *const u32) },
+            10 => {
+                // SAFETY: the subobject is the host D3D12_RASTERIZER_DESC.
+                let value = unsafe { std::ptr::read_unaligned(data as *const HostRasterizerDesc) };
+                rasterizer = riptide_render::pso::RasterizerDesc {
+                    fill_mode: value.fill_mode,
+                    cull_mode: value.cull_mode,
+                    front_counter_clockwise: value.front_counter_clockwise != 0,
+                    depth_bias: value.depth_bias,
+                    depth_bias_clamp: value.depth_bias_clamp,
+                    slope_scaled_depth_bias: value.slope_scaled_depth_bias,
+                    depth_clip_enable: value.depth_clip_enable != 0,
+                    multisample_enable: value.multisample_enable != 0,
+                    antialiased_line_enable: value.antialiased_line_enable != 0,
+                    forced_sample_count: value.forced_sample_count,
+                    conservative_raster: value.conservative_raster,
+                };
+            }
+            21 => {
+                // SAFETY: the subobject is the host D3D12_DEPTH_STENCIL_DESC1.
+                let value =
+                    unsafe { std::ptr::read_unaligned(data as *const HostDepthStencilDesc) };
+                depth = riptide_render::pso::DepthStencilDesc {
+                    depth_enable: value.depth_enable != 0,
+                    depth_write_mask: value.depth_write_mask,
+                    depth_func: value.depth_func,
+                    stencil_enable: value.stencil_enable != 0,
+                    stencil_read_mask: value.stencil_read_mask,
+                    stencil_write_mask: value.stencil_write_mask,
+                    front_face: riptide_render::pso::StencilOpDesc {
+                        stencil_fail_op: value.front_face.stencil_fail_op,
+                        stencil_depth_fail_op: value.front_face.stencil_depth_fail_op,
+                        stencil_pass_op: value.front_face.stencil_pass_op,
+                        stencil_func: value.front_face.stencil_func,
+                    },
+                    back_face: riptide_render::pso::StencilOpDesc {
+                        stencil_fail_op: value.back_face.stencil_fail_op,
+                        stencil_depth_fail_op: value.back_face.stencil_depth_fail_op,
+                        stencil_pass_op: value.back_face.stencil_pass_op,
+                        stencil_func: value.back_face.stencil_func,
+                    },
+                };
+            }
+            14 => topology = pso_topology(unsafe { *(data as *const u32) }),
+            15 => {
+                num_render_targets = unsafe { *(data.add(32) as *const u32) };
+                for (index, format) in rtv_formats.iter_mut().enumerate() {
+                    *format = riptide_render::pso::Format(unsafe {
+                        *(data.add(index * 4) as *const u32)
+                    });
+                }
+            }
+            16 => dsv_format = riptide_render::pso::Format(unsafe { *(data as *const u32) }),
+            17 => {
+                sample_desc = riptide_render::pso::SampleDesc {
+                    count: unsafe { *(data as *const u32) },
+                    quality: unsafe { *(data.add(4) as *const u32) },
+                }
+            }
+            12 => {
+                // SAFETY: the subobject's input layout desc is at +8.
+                let layout = unsafe { &*(desc.stream.add(at + 8) as *const InputLayoutDesc) };
+                if !layout.elements.is_null()
+                    && layout.count > 0
+                    && layout.count <= 32
+                    && desc_readable(
+                        layout.elements as usize,
+                        layout.count as usize * std::mem::size_of::<InputElement>(),
+                    )
+                {
+                    // SAFETY: checked readable.
+                    let elements = unsafe {
+                        std::slice::from_raw_parts(layout.elements, layout.count as usize)
+                    };
+                    for element in elements {
+                        let name = if element.name.is_null() {
+                            c"?"
+                        } else {
+                            // SAFETY: a bounded semantic name in the title's memory.
+                            unsafe { std::ffi::CStr::from_ptr(element.name.cast()) }
+                        };
+                        inputs.push(riptide_render::pso::InputElementDesc {
+                            semantic_name: name,
+                            semantic_index: element.semantic_index,
+                            format: riptide_render::pso::Format(element.format),
+                            input_slot: element.input_slot,
+                            aligned_byte_offset: element.offset,
+                            input_slot_class: element.class,
+                            instance_data_step_rate: element.step,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += size;
+    }
+    let (Some(vs), Some(ps)) = (vs_container, ps_container) else {
+        eprintln!("D3D12-PSO graphics stream has no VS/PS");
+        return E_INVALIDARG;
+    };
+    let vs = match crate::hle::shader::prepare_with_state(vs, 0, 0) {
+        Ok(crate::hle::shader::Prepared::Translated(host)) => host,
+        Ok(_) => return E_NOTIMPL,
+        Err(error) => {
+            eprintln!("D3D12-PSO graphics VS {error}");
+            return E_NOTIMPL;
+        }
+    };
+    let ps = match crate::hle::shader::prepare_with_state(ps, 0, 0) {
+        Ok(crate::hle::shader::Prepared::Translated(host)) => host,
+        Ok(_) => return E_NOTIMPL,
+        Err(error) => {
+            eprintln!("D3D12-PSO graphics PS {error}");
+            return E_NOTIMPL;
+        }
+    };
+    let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &[&vs, &ps]) else {
+        return E_FAIL;
+    };
+    let root_pointer = root;
+    let pipeline = riptide_render::pso::GraphicsPipelineDesc {
+        root_signature: &root_pointer,
+        vs: Some(&vs.dxil),
+        ps: Some(&ps.dxil),
+        ms: None,
+        input_layout: &inputs,
+        blend_state: blend,
+        sample_mask,
+        rasterizer_state: rasterizer,
+        depth_stencil_state: depth,
+        primitive_topology_type: topology,
+        num_render_targets,
+        rtv_formats,
+        dsv_format,
+        sample_desc,
+        node_mask: 0,
+        flags: 0,
+    };
+    let mut device = HostPipelineDevice { host, iid };
+    match device.create_graphics_pipeline(&pipeline) {
+        Ok(object) => {
+            let vs_len = vs.dxil.len();
+            let ps_len = ps.dxil.len();
+            // SAFETY: the caller's out pointer is non-null and writable.
+            unsafe { *out = object };
+            crate::hle::native_bind::register_pso(object, ps, root);
+            eprintln!(
+                "D3D12-PSO graphics object={object:p} root={root:p} vs={vs_len} ps={ps_len} rtv={} targets={num_render_targets} topology={:?}",
+                rtv_formats[0].0, topology
+            );
+            S_OK
+        }
+        Err(error) => {
+            eprintln!("D3D12-PSO graphics failed hr={:#x}", error.0 as u32);
+            error.0
+        }
+    }
+}
+
+fn pso_topology(value: u32) -> riptide_render::pso::PrimitiveTopologyType {
+    match value {
+        1 => riptide_render::pso::PrimitiveTopologyType::Point,
+        2 => riptide_render::pso::PrimitiveTopologyType::Line,
+        3 => riptide_render::pso::PrimitiveTopologyType::Triangle,
+        4 => riptide_render::pso::PrimitiveTopologyType::Patch,
+        _ => riptide_render::pso::PrimitiveTopologyType::Undefined,
     }
 }
 

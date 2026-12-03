@@ -364,19 +364,19 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-165):** the frame is the **menu**, not a loading clear: it records graphics
-state and calls the UI graphics pipeline at device slot 57 (`0x1c8`) 10,241 times and the written
-stream at slot 86 (`0x2b0`). The 613 `E_FAIL` preparations are all compute (`Cs`), background work.
-The 388-byte slot-57 register block is a PM4 stream and is not decoded; **Route 1** bypasses it:
-slot 86's `StreamDesc` carries the host-shaped blend/raster/depth/topology/RT/sample state (kinds
-8/9/10/21/12/14/15/16) plus the shader bytecodes. The 1192-byte VS and 1452-byte PS translate through
-the #53 AOT front end and pass PSV0 (`14f079?`/`397807?`, DXIL 3532/3829); `native_pack --merge`
-built a 3-entry pack. Two walls remain: (1) the runtime's 1192/1452 pair is a **different UI
-permutation** (`33bfc6ec?`/`bc7911f9?`), so the single packed pair misses (the #53 Cs entry hits);
-(2) the loader's `HostPipelineDevice` is compute-only (`create_graphics_pipeline` `E_NOTIMPL`), and a
-graphics PSO needs the combined VS/PS root signature and bindings. No PSO/draw was fabricated. #88
-stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-ui-pair-translated.md`. `#344
+**#88 phase (runs 159-168):** the menu records graphics state and calls device slot 57 (`0x1c8`,
+10,241 times) and the written stream at slot 86 (`0x2b0`). The 388-byte PM4 block is bypassed by slot
+86's host-shaped state (blend/raster/depth/topology/RT/sample). The UI VS/PS translate through the
+#53 AOT front end with PSV0; the graphics PSO adapter is now written:
+`HostPipelineDevice::create_graphics_pipeline` builds the host
+`D3D12_GRAPHICS_PIPELINE_STATE_DESC`, `native_bind::create_root_signature_many` merges the VS/PS
+bindings, and `register_pso` registers it. Format 87 is `DXGI_FORMAT_B8G8R8A8_UNORM` (no stand-in).
+The run's exact 1192/1452 pair is call 13 (`33bfc6ec?`/`bc7911f9?`); `native_pack --merge` reports
+the containers as duplicate keys (the pack already carries them), yet the runtime
+`prepare_with_state` still returns `PackMiss` for that key ? a pack key/flags/fingerprint mismatch.
+No `D3D12-PSO graphics object=` followed; `SetPipelineState=0`, `Draw=0`, `presents=2`,
+`removed=0`. No PSO/draw fabricated. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-and-exact-pair.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

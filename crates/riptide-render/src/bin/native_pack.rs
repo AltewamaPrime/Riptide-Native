@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use riptide_pack::PackBuilder;
+use riptide_pack::{PackBuilder, PackError};
 use riptide_render::roots::{native_pack_flags, native_pack_stage};
 use riptide_shader::emit::{encode_host_shader, translate};
 
@@ -101,6 +101,13 @@ fn main() {
             let blob = encode_host_shader(&host);
             let key = match builder.add(stage, &container, &flags, blob) {
                 Ok(key) => key,
+                Err(PackError::DuplicateKey) => {
+                    println!(
+                        "NATIVE-PACK merged stage={:?} duplicate skipped",
+                        host.stage
+                    );
+                    continue;
+                }
                 Err(error) => {
                     eprintln!("NATIVE-PACK add {}: {error}", input.display());
                     std::process::exit(1);

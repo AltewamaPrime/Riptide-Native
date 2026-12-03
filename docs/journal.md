@@ -3057,3 +3057,20 @@ signature and list bindings are not wired. No PSO/draw was fabricated; #88
 stays open. The next step is to capture/translate the exact runtime pair (or
 the set) and implement the one graphics PSO. Pack rule, slot pin, allocator
 fix, flag-1 deviation, #52, colour twin, placed contents and #344 unchanged.
+
+## 2026-12-03 - #88: graphics PSO adapter written; pack key still misses
+
+`HostPipelineDevice::create_graphics_pipeline` now builds the host
+`D3D12_GRAPHICS_PIPELINE_STATE_DESC` from the decoded state (blend, raster,
+depth, topology, RT formats, input layout) and the VS/PS bytecodes;
+`native_bind::create_root_signature_many` merges the VS/PS root bindings, and
+`register_pso` registers the PSO. Format 87 is B8G8R8A8_UNORM, so no stand-in.
+
+The run's exact pair (call 13, 33bfc6ec.../bc7911f9...) is captured.
+`native_pack --merge` reports the containers as duplicate keys, but the runtime
+`prepare_with_state` still returns PackMiss for that key: a pack
+key/flags/translation-fingerprint mismatch, not a missing shader. Run 168 made
+a root signature but no PSO object; SetPipelineState and Draw stayed 0,
+presents=2, removed=0. No PSO/draw was fabricated; #88 stays open. Pack rule,
+slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed contents and
+#344 unchanged.
