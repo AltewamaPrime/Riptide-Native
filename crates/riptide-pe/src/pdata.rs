@@ -128,6 +128,15 @@ impl<'data> ImageBytes<'data> {
         if !fits_image(rva, size_u32, self.image_size) {
             return None;
         }
+        // A section mapping wins over an overlapping SizeOfHeaders value.
+        let in_section = self.sections.iter().any(|section| {
+            let start = section.virtual_address.get(LE);
+            let virtual_size = section.virtual_size.get(LE);
+            rva >= start && rva - start < virtual_size
+        });
+        if in_section {
+            return self.sections.pe_data_at(self.data, rva)?.get(..size);
+        }
         if fits_image(rva, size_u32, self.headers_size) {
             let start = rva as usize;
             return self.data.get(start..start + size);

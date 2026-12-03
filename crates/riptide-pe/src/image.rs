@@ -191,7 +191,7 @@ impl ImageInfo {
             None => Vec::new(),
         };
         let delay_imports = parse_delay_imports(&file, opt.size_of_image())?;
-        let exports = parse_exports(&file, opt.image_base())?;
+        let exports = parse_exports(&file, opt.image_base(), opt.size_of_image())?;
         let tls = parse_tls(&file, data, opt.image_base(), opt.size_of_image())?;
         let function_ranges = pdata::parse(&file, opt.size_of_image(), opt.size_of_headers())?;
         let codeview = file.pdb_info()?.map(|cv| CodeViewInfo {
@@ -349,6 +349,11 @@ fn entries<'data>(
     size_of_image: u32,
     import: impl Fn(pe::ImageThunkData64) -> object::read::Result<Import<'data>>,
 ) -> Result<Vec<ImportEntry>, PeError> {
+    if iat_rva == 0 {
+        return Err(PeError::Malformed(
+            "import address table is at RVA 0".into(),
+        ));
+    }
     let mut entries = Vec::new();
     while let Some(thunk) = thunks.next::<ImageNtHeaders64>()? {
         let iat_slot_rva = u32::try_from(entries.len() * 8)
@@ -366,7 +371,11 @@ fn entries<'data>(
     Ok(entries)
 }
 
-fn parse_exports(file: &PeFile64<'_>, image_base: u64) -> Result<Vec<ExportInfo>, PeError> {
+fn parse_exports(
+    file: &PeFile64<'_>,
+    image_base: u64,
+    image_size: u32,
+) -> Result<Vec<ExportInfo>, PeError> {
     use object::read::{ExportFlags, ExportTarget as ReadTarget, NameOrOrdinal};
 
     // The PE-specific table keeps one name per address-table slot, so two
@@ -387,7 +396,15 @@ fn parse_exports(file: &PeFile64<'_>, image_base: u64) -> Result<Vec<ExportInfo>
             let (rva, forward) = match e.target() {
                 // The generic iterator adds the image base to an address.
                 ReadTarget::Address { address } => {
-                    (Some(address.wrapping_sub(image_base) as u32), None)
+                    let rva = u32::try_from(address.wrapping_sub(image_base))
+                        .ok()
+                        .filter(|&rva| rva < image_size)
+                        .ok_or_else(|| {
+                            PeError::Malformed(format!(
+                                "export address 0x{address:x} is outside SizeOfImage 0x{image_size:x}"
+                            ))
+                        })?;
+                    (Some(rva), None)
                 }
                 ReadTarget::Reexport { library, name } => {
                     let symbol = match name {
@@ -673,6 +690,54 @@ mod tests {
             info.is_ok(),
             "section with zero raw size should be accepted"
         );
+    }
+
+    #[test]
+    fn rejects_an_import_descriptor_with_zero_first_thunk() {
+        let mut body = vec![0u8; 0x100];
+        let put32 =
+            |b: &mut Vec<u8>, at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put32(&mut body, 0, 0x1040); // OriginalFirstThunk
+        put32(&mut body, 12, 0x1060); // DLL name
+        put32(&mut body, 16, 0); // FirstThunk: malformed
+        put32(&mut body, 0x40, 0x1080); // INT entry
+        body[0x48..0x4C].fill(0);
+        body[0x60..0x66].copy_from_slice(b"t.dll\0");
+        body[0x80..0x82].fill(0); // hint
+        body[0x82..0x84].copy_from_slice(b"f\0");
+        let mut data = synthetic_image(&body);
+        let opt = 0x58;
+        data[opt + 112..opt + 120].fill(0); // disable export directory
+        let import = opt + 112 + 8; // data directory 1 (IMPORT)
+        data[import..import + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        data[import + 4..import + 8].copy_from_slice(&40u32.to_le_bytes());
+        assert!(matches!(
+            ImageInfo::parse(&data),
+            Err(PeError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_an_export_outside_size_of_image() {
+        let mut body = vec![0u8; 0x100];
+        let put32 =
+            |b: &mut Vec<u8>, at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put32(&mut body, 12, 0x1040);
+        put32(&mut body, 16, 1);
+        put32(&mut body, 20, 1);
+        put32(&mut body, 24, 1);
+        put32(&mut body, 28, 0x1028);
+        put32(&mut body, 32, 0x102C);
+        put32(&mut body, 36, 0x1030);
+        put32(&mut body, 0x28, 0x2000); // RVA == SizeOfImage
+        put32(&mut body, 0x2C, 0x1044);
+        body[0x30..0x32].fill(0);
+        body[0x40..0x46].copy_from_slice(b"t.dll\0");
+        body[0x44..0x46].copy_from_slice(b"f\0");
+        assert!(matches!(
+            ImageInfo::parse(&synthetic_image(&body)),
+            Err(PeError::Malformed(_))
+        ));
     }
 
     #[test]
