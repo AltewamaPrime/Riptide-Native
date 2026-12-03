@@ -121,10 +121,10 @@ def analyse(lines):
     else:
         earlier = []
     nonzero = [call for call in behaviors if call["hr"] != "0x00000000"]
-    ignored = {}
+    nonzero_counts = {}
     for call in nonzero:
         key = (call["method"], call["hr"])
-        ignored[key] = ignored.get(key, 0) + 1
+        nonzero_counts[key] = nonzero_counts.get(key, 0) + 1
 
     exception = breakpoints[0] if breakpoints else None
     if first is not None and exception is not None and exception["line"] > first["line"]:
@@ -158,10 +158,10 @@ def analyse(lines):
             else None
         ),
         "last_calls": behaviors[-10:],
-        "ignored_hresults": [
+        "nonzero_hresults": [
             {"method": method, "hr": hr, "count": count}
             for (method, hr), count in sorted(
-                ignored.items(), key=lambda item: (-item[1], item[0][0], item[0][1])
+                nonzero_counts.items(), key=lambda item: (-item[1], item[0][0], item[0][1])
             )
         ],
         "exception": exception,
@@ -214,11 +214,11 @@ def render_text(report):
         for call in report["last_calls"]:
             lines.append(f"  #{call['call']} {call['method']} {call['hr']}")
 
-    if not report["ignored_hresults"]:
-        lines.append("ignored HRESULTs: not present")
+    if not report["nonzero_hresults"]:
+        lines.append("non-zero HRESULTs: not present")
     else:
-        lines.append("ignored HRESULTs:")
-        for item in report["ignored_hresults"]:
+        lines.append("non-zero HRESULTs:")
+        for item in report["nonzero_hresults"]:
             lines.append(f"  {item['method']} {item['hr']} x{item['count']}")
 
     exception = report["exception"]
