@@ -1717,6 +1717,7 @@ extern "system" fn create_root_signature(
         // SAFETY: a successful call wrote the out pointer.
         let handle = unsafe { *object } as usize;
         eprintln!("D3D12-ROOT-SIG object={handle:#x} node_mask={node_mask} bytes={blob_size}");
+        record_root_table_ranges(blob, blob_size, handle);
         if std::env::var_os("RIPTIDE_ROOT_SIG_DUMP").is_some()
             && blob_size > 0
             && blob_size <= (1 << 20)
@@ -1769,6 +1770,140 @@ struct HostRootParameter {
     union: [u64; 2],
     visibility: u32,
     _pad2: u32,
+}
+
+static ROOT_TABLE_RANGES: OnceLock<Mutex<HashMap<usize, Vec<u32>>>> = OnceLock::new();
+
+fn root_table_ranges() -> &'static Mutex<HashMap<usize, Vec<u32>>> {
+    ROOT_TABLE_RANGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Sum the descriptor counts of each table parameter in a root signature, so
+/// the bind-time mirror knows the bound range. Indexed by root parameter.
+fn table_range_counts(desc: &HostRootSignatureDesc) -> Vec<u32> {
+    let mut counts = Vec::with_capacity(desc.num_parameters as usize);
+    for index in 0..desc.num_parameters as usize {
+        // SAFETY: the deserializer's parameter array has num_parameters entries.
+        let parameter = unsafe { &*desc.parameters.add(index) };
+        let mut total = 0u32;
+        if parameter.kind == 0 {
+            // SAFETY: DescriptorTable is { NumDescriptorRanges, pRanges }.
+            let ranges = unsafe { *(parameter.union.as_ptr() as *const u32) };
+            let pointer =
+                unsafe { *((parameter.union.as_ptr() as *const u8).add(8) as *const *const u32) };
+            for range in 0..ranges as usize {
+                // SAFETY: the table points at `ranges` 20-byte ranges.
+                let entry = unsafe { std::slice::from_raw_parts(pointer.add(range * 5), 5) };
+                let count = entry[1];
+                total = if count == u32::MAX {
+                    u32::MAX
+                } else {
+                    total.saturating_add(count)
+                };
+            }
+        }
+        counts.push(total);
+    }
+    counts
+}
+
+/// Deserialize the title's root signature blob and record each table
+/// parameter's descriptor count under the host root object.
+fn record_root_table_ranges(blob: *const c_void, blob_size: usize, object: usize) {
+    if blob.is_null() || blob_size == 0 {
+        return;
+    }
+    // SAFETY: the title's blob is live for the call and blob_size bytes long.
+    let bytes = unsafe { std::slice::from_raw_parts(blob.cast::<u8>(), blob_size) };
+    let name: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated wide module name.
+    let module = unsafe { LoadLibraryW(name.as_ptr()) };
+    if module.is_null() {
+        return;
+    }
+    // SAFETY: NUL-terminated export names.
+    let classic = unsafe {
+        GetProcAddress(
+            module,
+            c"D3D12CreateRootSignatureDeserializer".as_ptr().cast(),
+        )
+    };
+    let versioned = unsafe {
+        GetProcAddress(
+            module,
+            c"D3D12CreateVersionedRootSignatureDeserializer"
+                .as_ptr()
+                .cast(),
+        )
+    };
+    type CreateDeserializer =
+        unsafe extern "system" fn(*const c_void, usize, *const Guid, *mut *mut c_void) -> i32;
+    let mut counts = None;
+    if let Some(classic) = classic {
+        // SAFETY: the export has the documented deserializer signature.
+        let create: CreateDeserializer = unsafe { std::mem::transmute(classic) };
+        let mut deserializer: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            create(
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                &IID_ID3D12_ROOT_SIGNATURE_DESERIALIZER,
+                &mut deserializer,
+            )
+        };
+        if hr >= 0 && !deserializer.is_null() {
+            // SAFETY: slot 3 is GetRootSignatureDesc.
+            let get = unsafe {
+                host_method::<unsafe extern "system" fn(*mut c_void) -> *const HostRootSignatureDesc>(
+                    deserializer,
+                    3,
+                )
+            };
+            let desc = unsafe { get(deserializer) };
+            if !desc.is_null() {
+                // SAFETY: the deserializer owns a live description.
+                counts = Some(table_range_counts(unsafe { &*desc }));
+            }
+            // SAFETY: the deserializer we created.
+            unsafe { host_release(deserializer) };
+        }
+    }
+    if counts.is_none()
+        && let Some(versioned) = versioned
+    {
+        // SAFETY: the export has the documented deserializer signature.
+        let create: CreateDeserializer = unsafe { std::mem::transmute(versioned) };
+        let mut deserializer: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            create(
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                &IID_ID3D12_VERSIONED_ROOT_SIGNATURE_DESERIALIZER,
+                &mut deserializer,
+            )
+        };
+        if hr >= 0 && !deserializer.is_null() {
+            // SAFETY: slot 4 is GetUnconvertedRootSignatureDesc.
+            let get = unsafe {
+                host_method::<unsafe extern "system" fn(*mut c_void) -> *const u8>(deserializer, 4)
+            };
+            let desc = unsafe { get(deserializer) };
+            if !desc.is_null() {
+                // SAFETY: Version (u32) + padding, then the 1.0/1.1 description.
+                counts = Some(table_range_counts(unsafe {
+                    &*(desc.add(8) as *const HostRootSignatureDesc)
+                }));
+            }
+            // SAFETY: the deserializer we created.
+            unsafe { host_release(deserializer) };
+        }
+    }
+    if let Some(counts) = counts {
+        root_table_ranges()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(object, counts);
+    }
 }
 
 fn dump_root_signature(handle: usize) {
@@ -3733,39 +3868,51 @@ static DESC_TABLE_MIRROR: AtomicU64 = AtomicU64::new(0);
 /// holds host-form words (run 75/76: its first qword is the host resource's
 /// GPU VA), so the cell is copied verbatim; the title cell is kept. This is
 /// not a per-draw copy and does not back the logical shadow.
-fn mirror_table_cells(record: HeapRecord, offset: u64, count: u64) -> u64 {
+fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<u64>) {
+    let mut mirrored = 0;
+    let mut skipped = Vec::new();
     if record.start == 0 || record.host_start == 0 || record.stride == 0 || count == 0 {
-        return 0;
+        return (0, skipped);
     }
     let stride = u64::from(record.stride);
-    let bytes = count.saturating_mul(stride);
     let span = u64::from(record.logical_count).saturating_mul(stride);
-    if !offset.is_multiple_of(stride) || offset.saturating_add(bytes) > span {
-        return 0;
+    for cell in 0..count {
+        let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
+        let from = record.start.saturating_add(cell_offset);
+        let to = record.host_start.saturating_add(cell_offset);
+        if cell_offset.saturating_add(stride) > span
+            || !desc_readable(from as usize, stride as usize)
+            || !desc_readable(to as usize, stride as usize)
+        {
+            skipped.push(cell);
+            continue;
+        }
+        // SAFETY: both ranges were checked committed and distinct; the title
+        // cell is kept.
+        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, stride as usize) };
+        mirrored += 1;
     }
-    let from = record.start.saturating_add(offset);
-    let to = record.host_start.saturating_add(offset);
-    let len = bytes as usize;
-    if from == to || !desc_readable(from as usize, len) || !desc_readable(to as usize, len) {
-        return 0;
-    }
-    // SAFETY: both ranges were checked committed and distinct; the title cell
-    // is kept.
-    unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, len) };
-    let total = DESC_TABLE_MIRROR.fetch_add(count, Ordering::Relaxed) + count;
+    let total = DESC_TABLE_MIRROR.fetch_add(mirrored, Ordering::Relaxed) + mirrored;
     static LOGGED: AtomicU64 = AtomicU64::new(0);
-    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
-        let words = if desc_readable(to as usize, 32) {
+    if mirrored > 0 && LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        let words = if desc_readable(record.host_start.saturating_add(offset) as usize, 32) {
             // SAFETY: checked above.
-            unsafe { std::ptr::read_unaligned(to as *const [u32; 8]) }
+            unsafe {
+                std::ptr::read_unaligned(record.host_start.saturating_add(offset) as *const [u32; 8])
+            }
         } else {
             [0u32; 8]
         };
         eprintln!(
-            "DESC-TABLE-MIRROR offset={offset:#x} cells={count} total={total} title={from:#x} host={to:#x} words={words:08x?}"
+            "DESC-TABLE-MIRROR offset={offset:#x} cells={count} mirrored={mirrored} total={total} skipped={skipped:?} words={words:08x?}"
         );
     }
-    count
+    (mirrored, skipped)
+}
+
+#[cfg(test)]
+fn mirror_table_cells(record: HeapRecord, offset: u64, count: u64) -> u64 {
+    mirror_table_range(record, offset, count).0
 }
 
 /// A sampled/constant buffer small enough to copy at its first bind. Larger
@@ -3825,6 +3972,39 @@ fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
     IA_UPLOAD_STATES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+fn root_range_count(this: *mut ListObject, slot: usize, label: &'static str) -> u64 {
+    // SAFETY: the caller checked the list is non-null and live.
+    let root = unsafe {
+        if label == "compute table" {
+            (*this).title_compute_root
+        } else {
+            (*this).title_graphics_root
+        }
+    };
+    let counts = root_table_ranges()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(root as usize))
+        .cloned();
+    match counts.and_then(|counts| counts.get(slot).copied()) {
+        Some(0) | None => {
+            eprintln!("DESC-TABLE-RANGE {label} slot={slot} no root range -> 1");
+            1
+        }
+        Some(u32::MAX) => {
+            eprintln!("DESC-TABLE-RANGE {label} slot={slot} unbounded range -> 8");
+            8
+        }
+        Some(count) => {
+            let capped = u64::from(count).min(32);
+            if capped != u64::from(count) {
+                eprintln!("DESC-TABLE-RANGE {label} slot={slot} count={count} capped={capped}");
+            }
+            capped
+        }
+    }
+}
+
 fn mirror_bound_table(
     this: *mut ListObject,
     native: &crate::hle::native_bind::ListNative,
@@ -3841,24 +4021,33 @@ fn mirror_bound_table(
     };
     // SAFETY: the caller checked the list is non-null and live.
     let record = unsafe { (*this).heap_record };
-    // The shader's user data names the table offset; it reads the first cell
-    // plus a second descriptor at +64 (the CBV transform). Mirror the small
-    // bound range, not just the first cell.
-    const TABLE_MIRROR_CELLS: u64 = 4;
-    let mirrored = mirror_table_cells(record, *offset, TABLE_MIRROR_CELLS);
+    // The title's root signature declares one descriptor at this slot, but the
+    // bound shaders read adjacent heap cells (+32 the PS texture, +64 the VS
+    // CBV); mirror the shader window and name the declared count.
+    let declared = root_range_count(this, slot, label);
+    let range = declared.clamp(4, 32);
+    let cached = mirrored_this_frame(record, *offset, range);
+    let (mirrored, skipped) = if cached {
+        (0, Vec::new())
+    } else {
+        mirror_table_range(record, *offset, range)
+    };
+    eprintln!(
+        "DESC-TABLE-RANGE {label} slot={slot} declared={declared} cells={range} mirrored={mirrored} cached={cached} skipped={skipped:?}"
+    );
     if mirrored == 0 {
         eprintln!(
             "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
             record.start, record.host_start, record.stride, record.logical_count
         );
     } else {
-        for cell in 0..TABLE_MIRROR_CELLS {
+        for cell in 0..range {
             let cell_offset = offset.saturating_add(cell * 32);
             dump_bound_table_srv(label, record, cell_offset);
             upload_bound_table_srv(this, label, record, cell_offset);
         }
         if watched_descriptor_offset() == Some(*offset) {
-            for cell in 0..TABLE_MIRROR_CELLS {
+            for cell in 0..range {
                 let title_at = record
                     .start
                     .saturating_add(*offset)
@@ -3880,6 +4069,38 @@ fn mirror_bound_table(
                 eprintln!(
                     "DESC-TABLE-CELLS cell={cell} title={title_at:#x} title_words={title_words:08x?} host={host_at:#x} host_words={host_words:08x?}"
                 );
+                let record = srv_descriptors()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(&host_words)
+                    .copied();
+                if let Some(record) = record {
+                    let len = usize::try_from(record.desc.width.min(64)).unwrap_or(0);
+                    let readable = record.title != 0 && desc_readable(record.title as usize, len);
+                    let mut bytes = vec![0u8; len];
+                    if readable {
+                        // SAFETY: checked above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                record.title as *const u8,
+                                bytes.as_mut_ptr(),
+                                len,
+                            )
+                        };
+                    }
+                    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+                    eprintln!(
+                        "DESC-SRV-TEXTURE cell={cell} host_cell={host_at:#x} host_resource={:#x} title={:#x} dimension={} width={} height={} format={} readable={readable} len={len} nonzero={nonzero} hash={:#x} first={:02x?}",
+                        record.host,
+                        record.title,
+                        record.desc.dimension,
+                        record.desc.width,
+                        record.desc.height,
+                        record.desc.format,
+                        fnv1a(&bytes),
+                        &bytes[..len.min(32)]
+                    );
+                }
                 if cell == 2 {
                     let gpu = u64::from(host_words[0]) | (u64::from(host_words[1]) << 32);
                     let uploads = constant_uploads()
@@ -3996,6 +4217,48 @@ fn dump_nearest_table_resource(label: &'static str, offset: u64, gpu: u64) {
         "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} nearest_base={base:#x} gap={gap:#x} title_va={title_va:#x} dimension={} width={} format={} flags={:#x} readable={readable} bytes={len} nonzero={nonzero} all={hex}",
         desc.dimension, desc.width, desc.format, desc.flags
     );
+}
+
+/// One host descriptor's source resource, keyed by its 8 descriptor dwords.
+/// A title table cell copied from a view can be mapped back to the resource
+/// the shader samples.
+#[derive(Clone, Copy)]
+struct SrvRecord {
+    host: usize,
+    title: u64,
+    desc: ResourceDesc,
+}
+
+static SRV_DESCRIPTORS: OnceLock<Mutex<HashMap<[u32; 8], SrvRecord>>> = OnceLock::new();
+
+fn srv_descriptors() -> &'static Mutex<HashMap<[u32; 8], SrvRecord>> {
+    SRV_DESCRIPTORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_srv_descriptor(resource: *mut ResourceObject, host: *mut c_void, host_handle: u64) {
+    if host_handle == 0 || !desc_readable(host_handle as usize, 32) {
+        return;
+    }
+    // SAFETY: the host descriptor slot is committed and 32 bytes long.
+    let words = unsafe { std::ptr::read_unaligned(host_handle as *const [u32; 8]) };
+    let (title, desc) = if resource.is_null() {
+        (0, ResourceDesc::default())
+    } else {
+        // SAFETY: the caller's resource wrapper is live.
+        let resource = unsafe { &*resource };
+        (resource.title_address, resource.desc)
+    };
+    srv_descriptors()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            words,
+            SrvRecord {
+                host: host as usize,
+                title,
+                desc,
+            },
+        );
 }
 
 fn resource_by_host(host: usize) -> Option<(u64, u64, ResourceDesc)> {
@@ -5063,6 +5326,9 @@ fn create_view_impl(
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
     if label == "Device.CreateShaderResourceView" {
+        register_srv_descriptor(resource, host_resource, host_handle);
+    }
+    if label == "Device.CreateShaderResourceView" {
         verify_view_equality(&ViewEquality {
             label,
             is_uav: false,
@@ -6094,6 +6360,7 @@ fn create_placed_view_impl(
     }
     oracle_after_call(device.host, label);
     copy_view_to_shadow(record, host_handle, handle);
+    register_srv_descriptor(resource, object.host, host_handle);
     verify_view_equality(&ViewEquality {
         label,
         is_uav: unordered,
@@ -9393,6 +9660,20 @@ static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
 static LAST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
 static IA_VIEWS: Mutex<Vec<(u64, u32, u32, u64)>> = Mutex::new(Vec::new());
+type MirrorCache = HashMap<(u64, u64, u64), u64>;
+static MIRROR_CACHE: Mutex<Option<MirrorCache>> = Mutex::new(None);
+
+fn mirrored_this_frame(record: HeapRecord, offset: u64, range: u64) -> bool {
+    let frame = frame_count();
+    let mut cache = MIRROR_CACHE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let cache = cache.get_or_insert_with(HashMap::new);
+    let key = (record.start, offset, range);
+    let cached = cache.get(&key) == Some(&frame);
+    cache.insert(key, frame);
+    cached
+}
 static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -16765,8 +17046,11 @@ mod tests {
             ..HeapRecord::default()
         };
         assert_eq!(mirror_table_cells(record, 8 * 32, 1), 0);
-        assert_eq!(mirror_table_cells(record, 7 * 32, 2), 0);
-        assert!(host.iter().all(|&byte| byte == 0));
+        let (mirrored, skipped) = mirror_table_range(record, 7 * 32, 2);
+        assert_eq!(mirrored, 1, "the in-range cell is mirrored");
+        assert_eq!(skipped, vec![1], "the cell past the logical heap is named");
+        assert!(host[7 * 32..8 * 32].iter().all(|&byte| byte == 0x11));
+        assert!(host[8 * 32..].iter().all(|&byte| byte == 0));
     }
 
     /// The first SRV bind uploads a small sampled/constant buffer exactly once;
