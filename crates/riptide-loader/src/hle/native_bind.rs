@@ -313,10 +313,49 @@ pub fn create_root_signature_many(
 /// A translated PSO: the metadata and the root signature it was created with.
 #[derive(Debug)]
 pub struct TranslatedPipeline {
+    /// The pipeline's primary shader: the PS for a graphics PSO, the CS for a
+    /// compute PSO. `vs` is the graphics vertex shader.
     pub host: HostShader,
+    pub vs: Option<HostShader>,
     /// The translated root signature, as a host pointer (kept as an address so
     /// the registry is `Send`).
     pub root: usize,
+    /// The graphics PSO's DSV format (0: no depth). A depth view may be bound
+    /// only when the PSO names one; binding it for a depth-less PSO is an
+    /// invalid call (the host removes the device).
+    pub dsv_format: u32,
+}
+
+impl TranslatedPipeline {
+    fn stages(&self) -> impl Iterator<Item = &HostShader> {
+        // The combined root signature is built from `[&vs, &ps]`, so the VS's
+        // descriptors come first.
+        self.vs.iter().chain(std::iter::once(&self.host))
+    }
+
+    /// The translated root signature has one b0 parameter (when any stage
+    /// declares user data), then the unique CBV/SRV/UAV root descriptors.
+    pub fn translated_root_descriptors(&self) -> usize {
+        let mut seen: Vec<(u8, u8, u8)> = Vec::new();
+        for stage in self.stages() {
+            for (kind, slots) in [
+                (0u8, &stage.root_cbvs),
+                (1, &stage.root_srvs),
+                (2, &stage.root_uavs),
+            ] {
+                for &slot in slots.iter() {
+                    if !seen.contains(&(kind, slot, 1)) {
+                        seen.push((kind, slot, 1));
+                    }
+                }
+            }
+        }
+        seen.len()
+    }
+
+    pub fn has_user_data(&self) -> bool {
+        self.stages().any(|stage| stage.user_data_dwords() > 0)
+    }
 }
 
 static PIPELINES: OnceLock<Mutex<HashMap<usize, Arc<TranslatedPipeline>>>> = OnceLock::new();
@@ -325,7 +364,13 @@ fn pipelines() -> &'static Mutex<HashMap<usize, Arc<TranslatedPipeline>>> {
     PIPELINES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn register_pso(pso: *mut c_void, host: HostShader, root: *mut c_void) {
+pub fn register_pso(
+    pso: *mut c_void,
+    host: HostShader,
+    vs: Option<HostShader>,
+    root: *mut c_void,
+    dsv_format: u32,
+) {
     pipelines()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -333,7 +378,9 @@ pub fn register_pso(pso: *mut c_void, host: HostShader, root: *mut c_void) {
             pso as usize,
             Arc::new(TranslatedPipeline {
                 host,
+                vs,
                 root: root as usize,
+                dsv_format,
             }),
         );
 }
@@ -426,9 +473,18 @@ impl BindingState {
         constants[dest as usize..end].copy_from_slice(values);
     }
 
-    /// The `b0` dwords for the current bindings.
+    /// The `b0` dwords for the current bindings: the union of the VS and PS
+    /// declarations (the combined root signature has one b0 block).
     pub fn dwords(&self) -> Result<Vec<u32>, RootMapError> {
-        map_user_data(&self.pipeline.host, &self.roots)
+        let mut merged: Vec<u32> = Vec::new();
+        for stage in self.pipeline.stages() {
+            let values = map_user_data(stage, &self.roots)?;
+            if merged.len() < values.len() {
+                merged.resize(values.len(), 0);
+            }
+            merged[..values.len()].copy_from_slice(&values);
+        }
+        Ok(merged)
     }
 }
 
@@ -478,7 +534,9 @@ mod tests {
     fn binding_state() -> BindingState {
         BindingState::new(Arc::new(TranslatedPipeline {
             host: host(),
+            vs: None,
             root: 0,
+            dsv_format: 0,
         }))
     }
 
@@ -528,7 +586,12 @@ mod tests {
             root: RootType::Table,
             dword: 0,
         }];
-        let mut state = BindingState::new(Arc::new(TranslatedPipeline { host, root: 0 }));
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline {
+            host,
+            vs: None,
+            root: 0,
+            dsv_format: 0,
+        }));
         state.set_heap_start(0x1000);
         state.record_table(0, 0x1060).unwrap();
         let dwords = state.dwords().unwrap();
@@ -567,7 +630,12 @@ mod tests {
             root: RootType::Descriptor,
             dword: 0,
         }];
-        let mut state = BindingState::new(Arc::new(TranslatedPipeline { host, root: 0 }));
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline {
+            host,
+            vs: None,
+            root: 0,
+            dsv_format: 0,
+        }));
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();
         assert!(error.to_string().contains("cannot be expressed"));

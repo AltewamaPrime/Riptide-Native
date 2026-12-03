@@ -635,6 +635,15 @@ pub mod pc {
         pub const SET_GRAPHICS_ROOT_32BIT_CONSTANT: usize = 34;
         pub const SET_COMPUTE_ROOT_32BIT_CONSTANTS: usize = 35;
         pub const SET_GRAPHICS_ROOT_32BIT_CONSTANTS: usize = 36;
+        pub const SET_GRAPHICS_ROOT_CBV: usize = 38;
+        pub const SET_GRAPHICS_ROOT_SRV: usize = 40;
+        pub const SET_GRAPHICS_ROOT_UAV: usize = 42;
+        /// `ID3D12GraphicsCommandList` slots 43/44/46; the console list keeps
+        /// them at 47/48/50 (the reference's `list.rs` table), so the handler
+        /// names the host slot explicitly.
+        pub const IA_SET_INDEX_BUFFER: usize = 43;
+        pub const IA_SET_VERTEX_BUFFERS: usize = 44;
+        pub const OM_SET_RENDER_TARGETS: usize = 46;
         pub const RS_SET_VIEWPORTS: usize = 21;
         pub const RS_SET_SCISSOR_RECTS: usize = 22;
         pub const OM_SET_BLEND_FACTOR: usize = 23;
@@ -2321,8 +2330,22 @@ impl PipelineDevice for HostPipelineDevice {
 /// (address, length) pairs (the reference's `unknown_pipeline` layout). Dump
 /// it under `RIPTIDE_PSO57_DUMP`; refuse the creation until the fields are
 /// decoded, so nothing fabricates a PSO.
+/// The last graphics PSO built from the title's written stream (slot 86). The
+/// slot-57 preload describes the same UI pipeline with the console register
+/// block; when its shader code is present in that stream's containers, the
+/// host PSO is reused instead of decoding the undecoded 388-byte block.
+struct CachedGraphics {
+    host: usize,
+    object: usize,
+    root: usize,
+    vs: Vec<u8>,
+    ps: Vec<u8>,
+}
+
+static LAST_GRAPHICS: OnceLock<Mutex<Option<CachedGraphics>>> = OnceLock::new();
+
 extern "system" fn create_graphics_pipeline_state_x(
-    _this: *mut DeviceObject,
+    this: *mut DeviceObject,
     desc: *const c_void,
     _iid: *const Guid,
     out: *mut *mut c_void,
@@ -2339,6 +2362,66 @@ extern "system" fn create_graphics_pipeline_state_x(
     let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO57_DUMP") {
         dump_pso57(std::path::Path::new(&folder), call, desc);
+    }
+    let host = if this.is_null() {
+        0
+    } else {
+        // SAFETY: checked non-null; the device lives for the call.
+        unsafe { (*this).host as usize }
+    };
+    if desc_readable(desc as usize, 14 * 8) {
+        // SAFETY: checked readable; the description is the root signature word
+        // plus six (address, length) pairs.
+        let words = unsafe { std::slice::from_raw_parts(desc as *const u64, 14) };
+        let pair = |index: usize| -> Option<&[u8]> {
+            let at = words[1 + 2 * index] as usize;
+            let len = words[2 + 2 * index] as usize;
+            if at > 0x10000 && len > 0 && len <= 1 << 20 && desc_readable(at, len) {
+                // SAFETY: checked readable inside the title's memory.
+                Some(unsafe { std::slice::from_raw_parts(at as *const u8, len) })
+            } else {
+                None
+            }
+        };
+        if let (Some(vs_code), Some(ps_code)) = (pair(2), pair(4)) {
+            let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
+            let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(cached) = guard.as_ref()
+                && cached.host == host
+            {
+                let vs_match = vs_code.len() <= cached.vs.len()
+                    && cached
+                        .vs
+                        .windows(vs_code.len())
+                        .any(|window| window == vs_code);
+                let ps_match = ps_code.len() <= cached.ps.len()
+                    && cached
+                        .ps
+                        .windows(ps_code.len())
+                        .any(|window| window == ps_code);
+                if vs_match && ps_match {
+                    // SAFETY: the caller's out pointer is non-null and writable.
+                    unsafe { *out = cached.object as *mut c_void };
+                    eprintln!(
+                        "D3D12-PSO graphics slot57 reuse object={:#x} root={:#x} vs={} ps={}",
+                        cached.object,
+                        cached.root,
+                        vs_code.len(),
+                        ps_code.len()
+                    );
+                    return S_OK;
+                }
+                if call <= 8 {
+                    eprintln!(
+                        "D3D12-PSO graphics slot57 no match vs={vs_match} ps={ps_match} vs_code={} ps_code={}",
+                        vs_code.len(),
+                        ps_code.len()
+                    );
+                }
+            } else if call <= 8 {
+                eprintln!("D3D12-PSO graphics slot57 has no written-stream cache for this device");
+            }
+        }
     }
     note_missing_hr("Device.CreateGraphicsPipelineStateX", E_NOTIMPL);
     E_NOTIMPL
@@ -2683,6 +2766,8 @@ fn stream_pipeline(
         eprintln!("D3D12-PSO graphics stream has no VS/PS");
         return E_INVALIDARG;
     };
+    note_graphics_shader("Vs", vs);
+    note_graphics_shader("Ps", ps);
     let vs = match crate::hle::shader::prepare_with_state(vs, 0, 0) {
         Ok(crate::hle::shader::Prepared::Translated(host)) => host,
         Ok(_) => return E_NOTIMPL,
@@ -2699,6 +2784,20 @@ fn stream_pipeline(
             return E_NOTIMPL;
         }
     };
+    static SHADER_LOGGED: AtomicU64 = AtomicU64::new(0);
+    if SHADER_LOGGED.fetch_add(1, Ordering::Relaxed) < 2 {
+        for (name, shader) in [("VS", &vs), ("PS", &ps)] {
+            eprintln!(
+                "D3D12-PSO graphics shader {name} user_data={:?} dwords={} cbvs={:?} srvs={:?} uavs={:?} indexed={:?}",
+                shader.user_data,
+                shader.user_data_dwords(),
+                shader.root_cbvs,
+                shader.root_srvs,
+                shader.root_uavs,
+                shader.root_indexed_views
+            );
+        }
+    }
     let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &[&vs, &ps]) else {
         return E_FAIL;
     };
@@ -2728,10 +2827,21 @@ fn stream_pipeline(
             let ps_len = ps.dxil.len();
             // SAFETY: the caller's out pointer is non-null and writable.
             unsafe { *out = object };
-            crate::hle::native_bind::register_pso(object, ps, root);
+            crate::hle::native_bind::register_pso(object, ps, Some(vs), root, dsv_format.0);
+            {
+                let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
+                let mut slot = cache.lock().unwrap_or_else(|error| error.into_inner());
+                *slot = Some(CachedGraphics {
+                    host: host as usize,
+                    object: object as usize,
+                    root: root as usize,
+                    vs: vs_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+                    ps: ps_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+                });
+            }
             eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} vs={vs_len} ps={ps_len} rtv={} targets={num_render_targets} topology={:?}",
-                rtv_formats[0].0, topology
+                "D3D12-PSO graphics object={object:p} root={root:p} vs={vs_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?}",
+                rtv_formats[0].0, dsv_format.0, topology
             );
             S_OK
         }
@@ -2739,6 +2849,38 @@ fn stream_pipeline(
             eprintln!("D3D12-PSO graphics failed hr={:#x}", error.0 as u32);
             error.0
         }
+    }
+}
+
+fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
+    let hash = blake3::hash(bytes);
+    let short = &hash.to_hex()[..16];
+    let hw = if stage == "Vs" {
+        riptide_shader::native::HwStage::Vs
+    } else {
+        riptide_shader::native::HwStage::Ps
+    };
+    let key = riptide_render::roots::native_pack_key(hw, bytes, 0, 0);
+    let key_hex = key
+        .map(|key| {
+            key.hash
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            std::path::Path::new(&dir).join(format!("{short}.bin")),
+            bytes,
+        );
+        // The graphics manifest tool reads this line; it is emitted only when
+        // the dump directory is requested, not on every PSO creation.
+        eprintln!(
+            "SHADER-GRAPHICS stage={stage} bytes={} blake3={short} key={key_hex}",
+            bytes.len()
+        );
     }
 }
 
@@ -3091,7 +3233,13 @@ extern "system" fn create_compute_pipeline_state_x(
             // SAFETY: the caller's out pointer is non-null and writable.
             unsafe { *out = object };
             if let Some(host_shader) = translated.take() {
-                crate::hle::native_bind::register_pso(object, host_shader, translated_root);
+                crate::hle::native_bind::register_pso(
+                    object,
+                    host_shader,
+                    None,
+                    translated_root,
+                    0,
+                );
                 eprintln!(
                     "NATIVE-PSO registered pso={object:p} root={translated_root:p} cs={:#x} blake3={}",
                     head.cs,
@@ -3209,6 +3357,23 @@ fn view_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
         record.host_start + offset
     };
     Some((host_handle, record))
+}
+
+/// Title descriptor handles whose console view had no host-compatible
+/// description and were written as a null descriptor (the named depth-53
+/// deviation). `OMSetRenderTargets` must pass a null *pointer* for those, not
+/// the null descriptor slot: the host treats a null DSV descriptor as an
+/// invalid call and removes the device.
+fn skipped_views() -> &'static Mutex<HashSet<u64>> {
+    static SKIPPED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    SKIPPED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn note_skipped_view(handle: u64) {
+    skipped_views()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(handle);
 }
 
 fn cbv_probe_enabled() -> bool {
@@ -3696,6 +3861,7 @@ fn create_view_impl(
             );
         });
         VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        note_skipped_view(handle);
         std::ptr::null_mut()
     } else {
         host_resource
@@ -7610,6 +7776,10 @@ struct ListObject {
     /// title rotates allocators, and resetting one another list still uses is
     /// an invalid call that removes the device.
     host_allocator: *mut c_void,
+    /// The GPU descriptor handle of the last shader-visible heap this list set.
+    /// The title may set it before `SetPipelineState`; the translated binding
+    /// is created later and needs the start to map the title's table handles.
+    heap_start: u64,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -8008,34 +8178,480 @@ extern "system" fn list_reset(
     hr
 }
 
-extern "system" fn list_draw(
+/// The console index/vertex view layout is the host layout: a 64-bit GPU
+/// address, a 32-bit size and a 32-bit stride (or format).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ConsoleVertexBufferView {
+    address: u64,
+    size: u32,
+    stride: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ConsoleIndexBufferView {
+    address: u64,
+    size: u32,
+    format: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostCpuDescriptorHandle {
+    ptr: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostVertexBufferView {
+    buffer_location: u64,
+    size_in_bytes: u32,
+    stride_in_bytes: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostIndexBufferView {
+    buffer_location: u64,
+    size_in_bytes: u32,
+    format: u32,
+}
+
+type HostIASetIndexBuffer = unsafe extern "system" fn(*mut c_void, *const HostIndexBufferView);
+type HostIASetVertexBuffers =
+    unsafe extern "system" fn(*mut c_void, u32, u32, *const HostVertexBufferView);
+type HostOMSetRenderTargets = unsafe extern "system" fn(
+    *mut c_void,
+    u32,
+    *const HostCpuDescriptorHandle,
+    i32,
+    *const HostCpuDescriptorHandle,
+);
+type HostDrawInstanced = unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32);
+type HostDrawIndexedInstanced = unsafe extern "system" fn(*mut c_void, u32, u32, u32, i32, u32);
+
+/// A console GPU address is either the title address of a placed resource
+/// (map the containing resource's host GPU base) or a host address the title
+/// got from `GetGPUVirtualAddress` (use it as it is). Anything else fails by
+/// name; the draw is never issued against a guessed address.
+fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
+    if address == 0 {
+        return None;
+    }
+    if let Some((_resource, offset, gpu, _size)) = resource_containing(address) {
+        return Some(gpu + offset);
+    }
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for &entry in registry.iter() {
+        let pointer = entry as *mut ResourceObject;
+        if pointer.is_null() {
+            continue;
+        }
+        // SAFETY: the registry only holds live resource objects.
+        let object = unsafe { &*pointer };
+        let size = if object.desc.dimension == 1 {
+            u64::from(object.desc.width)
+        } else {
+            0
+        };
+        if object.gpu_address != 0
+            && size != 0
+            && address >= object.gpu_address
+            && address < object.gpu_address + size
+        {
+            return Some(address);
+        }
+    }
+    eprintln!(
+        "D3D12-LIST {label} address={address:#x} is not a registered title range or a host buffer -> E_INVALIDARG"
+    );
+    None
+}
+
+/// Console list slot 47 (`0x178`): `IASetIndexBuffer(view)`.
+extern "system" fn list_index_buffer(
     this: *mut ListObject,
-    _a: usize,
+    view: usize,
     _b: usize,
     _c: usize,
     _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "IASetIndexBuffer");
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe { host_method::<HostIASetIndexBuffer>(host, pc::list::IA_SET_INDEX_BUFFER) };
+    if view == 0 {
+        // SAFETY: a live host list and the host's null view pointer.
+        unsafe { call(host, std::ptr::null()) };
+        return S_OK as u32 as u64;
+    }
+    if !desc_readable(view, std::mem::size_of::<ConsoleIndexBufferView>()) {
+        eprintln!("D3D12-LIST IASetIndexBuffer view={view:#x} is unreadable -> E_INVALIDARG");
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: desc_readable checked the console view.
+    let console = unsafe { std::ptr::read_unaligned(view as *const ConsoleIndexBufferView) };
+    if console.address == 0 {
+        // SAFETY: a live host list and the host's null view pointer.
+        unsafe { call(host, std::ptr::null()) };
+        return S_OK as u32 as u64;
+    }
+    let Some(location) = host_buffer_address("IASetIndexBuffer", console.address) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let converted = HostIndexBufferView {
+        buffer_location: location,
+        size_in_bytes: console.size,
+        format: console.format,
+    };
+    // SAFETY: a live host list and the translated view.
+    unsafe { call(host, &converted) };
+    S_OK as u32 as u64
+}
+
+/// Console list slot 48 (`0x180`): `IASetVertexBuffers(start, count, views)`.
+extern "system" fn list_vertex_buffers(
+    this: *mut ListObject,
+    start: usize,
+    count: usize,
+    views: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "IASetVertexBuffers");
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let start = start as u32;
+    let count = if views == 0 { 0 } else { count as u32 };
+    let call =
+        unsafe { host_method::<HostIASetVertexBuffers>(host, pc::list::IA_SET_VERTEX_BUFFERS) };
+    if count == 0 {
+        // SAFETY: a live host list; a null view list clears the slots.
+        unsafe { call(host, start, 0, std::ptr::null()) };
+        return S_OK as u32 as u64;
+    }
+    let bytes = (count as usize).saturating_mul(std::mem::size_of::<ConsoleVertexBufferView>());
+    if !desc_readable(views, bytes) {
+        eprintln!(
+            "D3D12-LIST IASetVertexBuffers views={views:#x} count={count} is unreadable -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    let mut converted = Vec::with_capacity(count as usize);
+    for index in 0..count as usize {
+        // SAFETY: desc_readable checked the whole console view array.
+        let view = unsafe {
+            std::ptr::read_unaligned((views as *const ConsoleVertexBufferView).add(index))
+        };
+        let Some(location) = host_buffer_address("IASetVertexBuffers", view.address) else {
+            return E_INVALIDARG as u32 as u64;
+        };
+        converted.push(HostVertexBufferView {
+            buffer_location: location,
+            size_in_bytes: view.size,
+            stride_in_bytes: view.stride,
+        });
+    }
+    // SAFETY: a live host list and the translated views.
+    unsafe { call(host, start, count, converted.as_ptr()) };
+    S_OK as u32 as u64
+}
+
+/// The title's barriers are not forwarded yet, so a render target bound for a
+/// draw is transitioned here, once per resource (the clear path does the same).
+/// Without it the draw writes to a resource still in COMMON/COPY state.
+fn transition_target_to_render_target(host: *mut c_void, resource: usize) {
+    if resource == 0 || host.is_null() {
+        return;
+    }
+    let mut states = rtv_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let before = *states
+        .get(&resource)
+        .unwrap_or(&D3D12_RESOURCE_STATE_COMMON);
+    if before == D3D12_RESOURCE_STATE_RENDER_TARGET {
+        return;
+    }
+    let barrier = Barrier {
+        kind: 0,
+        flags: 0,
+        first: resource as *mut c_void,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(D3D12_RESOURCE_STATE_RENDER_TARGET),
+    };
+    let call = unsafe { host_method::<HostResourceBarrier>(host, pc::list::RESOURCE_BARRIER) };
+    // SAFETY: a live host list and the resource's one barrier.
+    unsafe { call(host, 1, &barrier) };
+    states.insert(resource, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    eprintln!(
+        "D3D12-LIST OMSetRenderTargets barrier resource={resource:#x} {before:#x} -> {D3D12_RESOURCE_STATE_RENDER_TARGET:#x}"
+    );
+}
+
+/// Console list slot 50 (`0x190`): `OMSetRenderTargets(count, handles,
+/// one_range, depth)`. The handles are the title CPU descriptor handles the
+/// loader wrote; `view_handle` maps them to the host heap.
+extern "system" fn list_targets(
+    this: *mut ListObject,
+    count: usize,
+    handles: usize,
+    one_range: usize,
+    depth: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "OMSetRenderTargets");
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let count = count as u32;
+    if count > 8 {
+        eprintln!("D3D12-LIST OMSetRenderTargets count={count} > 8 -> E_INVALIDARG");
+        return E_INVALIDARG as u32 as u64;
+    }
+    let mut converted = [HostCpuDescriptorHandle::default(); 8];
+    if count > 0 {
+        let mut titles = Vec::with_capacity(count as usize);
+        if one_range != 0 {
+            if !desc_readable(handles, std::mem::size_of::<u64>()) {
+                eprintln!(
+                    "D3D12-LIST OMSetRenderTargets handles={handles:#x} is unreadable -> E_INVALIDARG"
+                );
+                return E_INVALIDARG as u32 as u64;
+            }
+            // SAFETY: desc_readable checked the first handle.
+            let first = unsafe { std::ptr::read_unaligned(handles as *const u64) };
+            for index in 0..u64::from(count) {
+                titles.push(first.wrapping_add(128 * index));
+            }
+        } else {
+            let bytes = (count as usize).saturating_mul(std::mem::size_of::<u64>());
+            if !desc_readable(handles, bytes) {
+                eprintln!(
+                    "D3D12-LIST OMSetRenderTargets handles={handles:#x} count={count} is unreadable -> E_INVALIDARG"
+                );
+                return E_INVALIDARG as u32 as u64;
+            }
+            for index in 0..count as usize {
+                // SAFETY: desc_readable checked the handle array.
+                titles
+                    .push(unsafe { std::ptr::read_unaligned((handles as *const u64).add(index)) });
+            }
+        }
+        for (index, title) in titles.into_iter().enumerate() {
+            if title == 0 {
+                eprintln!("D3D12-LIST OMSetRenderTargets handle {index} is null -> E_INVALIDARG");
+                return E_INVALIDARG as u32 as u64;
+            }
+            let Some((host_handle, _record)) = view_handle("OMSetRenderTargets", title) else {
+                return E_INVALIDARG as u32 as u64;
+            };
+            converted[index] = HostCpuDescriptorHandle { ptr: host_handle };
+            let resource = rtv_resources()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(&title)
+                .copied()
+                .unwrap_or(0);
+            transition_target_to_render_target(host, resource);
+        }
+    }
+    // D3D12 requires the bound depth view to match the PSO's DSV format. The
+    // console title binds a depth view before some depth-less passes; binding
+    // it on the host is an invalid call that removes the device, so the depth
+    // is dropped when the bound graphics PSO names no depth.
+    let allow_depth = match list_native(this) {
+        Some(native) => {
+            native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs
+                || native.binding.pipeline.dsv_format != 0
+        }
+        None => true,
+    };
+    if !allow_depth && depth != 0 {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            eprintln!(
+                "D3D12-LIST OMSetRenderTargets the bound graphics PSO has no DSV format; the title depth view is not bound (named deviation)"
+            );
+        });
+    }
+    let mut depth_handle = HostCpuDescriptorHandle::default();
+    let depth_pointer = if allow_depth
+        && depth != 0
+        && desc_readable(depth, std::mem::size_of::<u64>())
+    {
+        // SAFETY: desc_readable checked the title's depth handle.
+        let title = unsafe { std::ptr::read_unaligned(depth as *const u64) };
+        if title != 0
+            && !skipped_views()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&title)
+        {
+            let Some((host_handle, _record)) = view_handle("OMSetRenderTargets depth", title)
+            else {
+                return E_INVALIDARG as u32 as u64;
+            };
+            depth_handle.ptr = host_handle;
+            std::ptr::from_ref(&depth_handle)
+        } else {
+            if title != 0 {
+                eprintln!(
+                    "D3D12-LIST OMSetRenderTargets depth handle={title:#x} has a null host view; passing no depth (named deviation)"
+                );
+            }
+            std::ptr::null()
+        }
+    } else {
+        std::ptr::null()
+    };
+    let call =
+        unsafe { host_method::<HostOMSetRenderTargets>(host, pc::list::OM_SET_RENDER_TARGETS) };
+    // SAFETY: a live host list and the mapped handles.
+    unsafe {
+        call(
+            host,
+            count,
+            if count == 0 {
+                std::ptr::null()
+            } else {
+                converted.as_ptr()
+            },
+            one_range as i32,
+            depth_pointer,
+        )
+    };
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_draw(
+    this: *mut ListObject,
+    vertices: usize,
+    instances: usize,
+    first: usize,
+    first_instance: usize,
     _e: usize,
     _f: usize,
 ) -> u64 {
     list_call(this, "DrawInstanced");
     DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
-    note_missing("List.DrawInstanced");
-    E_NOTIMPL as u32 as u64
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(native) = list_native(this) else {
+        eprintln!(
+            "D3D12-LIST DrawInstanced without a bound host pipeline (SetPipelineState missing) from={} -> E_NOTIMPL",
+            describe_caller()
+        );
+        return E_NOTIMPL as u32 as u64;
+    };
+    if native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs {
+        eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
+    // SAFETY: a live host list with the bound graphics PSO.
+    unsafe {
+        call(
+            host,
+            vertices as u32,
+            instances as u32,
+            first as u32,
+            first_instance as u32,
+        )
+    };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
+    if logged < 8 {
+        eprintln!(
+            "D3D12-LIST DrawInstanced vertices={vertices} instances={instances} first={first} first_instance={first_instance} host={host:p} root={:#x} stage={:?}",
+            native.binding.pipeline.root, native.binding.pipeline.host.stage
+        );
+    }
+    S_OK as u32 as u64
 }
 
 extern "system" fn list_draw_indexed(
     this: *mut ListObject,
-    _a: usize,
-    _b: usize,
-    _c: usize,
-    _d: usize,
-    _e: usize,
+    indices: usize,
+    instances: usize,
+    first: usize,
+    base: usize,
+    first_instance: usize,
     _f: usize,
 ) -> u64 {
     list_call(this, "DrawIndexedInstanced");
     DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
-    note_missing("List.DrawIndexedInstanced");
-    E_NOTIMPL as u32 as u64
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(native) = list_native(this) else {
+        eprintln!(
+            "D3D12-LIST DrawIndexedInstanced without a bound host pipeline (SetPipelineState missing) from={} -> E_NOTIMPL",
+            describe_caller()
+        );
+        return E_NOTIMPL as u32 as u64;
+    };
+    if native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs {
+        eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call =
+        unsafe { host_method::<HostDrawIndexedInstanced>(host, pc::list::DRAW_INDEXED_INSTANCED) };
+    // SAFETY: a live host list with the bound graphics PSO.
+    unsafe {
+        call(
+            host,
+            indices as u32,
+            instances as u32,
+            first as u32,
+            base as i32,
+            first_instance as u32,
+        )
+    };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
+    if logged < 8 {
+        eprintln!(
+            "D3D12-LIST DrawIndexedInstanced indices={indices} instances={instances} first={first} base={} first_instance={first_instance} host={host:p}",
+            base as i32
+        );
+    }
+    S_OK as u32 as u64
 }
 
 extern "system" fn list_dispatch(
@@ -8235,7 +8851,14 @@ extern "system" fn list_pipeline(
     clear_native(this);
     let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
     let translated_root = pipeline.root as *mut c_void;
-    let pointer = Box::into_raw(Box::new(crate::hle::native_bind::ListNative::new(pipeline)));
+    let mut native = crate::hle::native_bind::ListNative::new(pipeline);
+    // The title may have set the shader-visible heap before this pipeline.
+    // SAFETY: checked non-null; the list lives for the call.
+    let heap_start = unsafe { (*this).heap_start };
+    if heap_start != 0 {
+        native.binding.set_heap_start(heap_start);
+    }
+    let pointer = Box::into_raw(Box::new(native));
     // SAFETY: checked non-null; the box is owned by the list now.
     unsafe { (*this).native = pointer };
     let set_root = unsafe {
@@ -8343,8 +8966,15 @@ extern "system" fn list_heaps(
             unsafe { host_method::<HostSetDescriptorHeaps>(host, pc::list::SET_DESCRIPTOR_HEAPS) };
         // SAFETY: the host heaps are live and the array lives through the call.
         unsafe { call(host, count as u32, host_heaps.as_ptr()) };
-        if let (Some(start), Some(native)) = (gpu_start, list_native(this)) {
-            native.binding.set_heap_start(start);
+        if let Some(start) = gpu_start {
+            // The title may set the heap before it sets the pipeline (and so
+            // before the translated binding exists); keep the start on the
+            // list and seed the binding when it is created.
+            // SAFETY: checked non-null; the list lives for the call.
+            unsafe { (*this).heap_start = start };
+            if let Some(native) = list_native(this) {
+                native.binding.set_heap_start(start);
+            }
             eprintln!("NATIVE-BIND heap host_gpu_start={start:#x} host_heaps={count}");
         }
         return S_OK as u32 as u64;
@@ -8534,6 +9164,107 @@ extern "system" fn list_compute_constants(
         .binding
         .record_constants(slot as u8, dest as u32, values);
     set_translated_b0(this, native, "constants", false)
+}
+
+type HostSetGraphicsRootView = unsafe extern "system" fn(*mut c_void, u32, u64);
+
+/// A title root CBV/SRV/UAV (console slots 42/44/46). The translated root
+/// signature names these as root descriptors; the title passes a GPU address.
+/// Map it to the host resource and call the matching host root-view method.
+fn set_graphics_root_view(
+    this: *mut ListObject,
+    slot: usize,
+    address: usize,
+    host_slot: usize,
+    label: &'static str,
+) -> u64 {
+    list_call(this, label);
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(native) = list_native(this) else {
+        eprintln!("NATIVE-BIND {label} before any pipeline was bound -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    };
+    let pipeline = &native.binding.pipeline;
+    if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        eprintln!("NATIVE-BIND {label} with a compute pipeline -> E_NOTIMPL");
+        return E_NOTIMPL as u32 as u64;
+    }
+    let descriptors = pipeline.translated_root_descriptors();
+    if slot >= descriptors {
+        eprintln!(
+            "NATIVE-BIND {label} title root {slot} is past the {descriptors} translated root descriptors -> E_NOTIMPL"
+        );
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(address) = host_buffer_address(label, address as u64) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let b0 = usize::from(pipeline.has_user_data());
+    let call = unsafe { host_method::<HostSetGraphicsRootView>(host, host_slot) };
+    // SAFETY: a live host list and the translated address.
+    unsafe { call(host, (b0 + slot) as u32, address) };
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_graphics_cbv(
+    this: *mut ListObject,
+    slot: usize,
+    address: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    set_graphics_root_view(
+        this,
+        slot,
+        address,
+        pc::list::SET_GRAPHICS_ROOT_CBV,
+        "SetGraphicsRootConstantBufferView",
+    )
+}
+
+extern "system" fn list_graphics_srv(
+    this: *mut ListObject,
+    slot: usize,
+    address: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    set_graphics_root_view(
+        this,
+        slot,
+        address,
+        pc::list::SET_GRAPHICS_ROOT_SRV,
+        "SetGraphicsRootShaderResourceView",
+    )
+}
+
+extern "system" fn list_graphics_uav(
+    this: *mut ListObject,
+    slot: usize,
+    address: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    set_graphics_root_view(
+        this,
+        slot,
+        address,
+        pc::list::SET_GRAPHICS_ROOT_UAV,
+        "SetGraphicsRootUnorderedAccessView",
+    )
 }
 
 extern "system" fn list_graphics_root(
@@ -9404,17 +10135,6 @@ fn list_probe_slot(
     E_NOTIMPL as u32 as u64
 }
 
-extern "system" fn list_probe_44(
-    this: *mut ListObject,
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    f: usize,
-) -> u64 {
-    list_probe_slot(this, 44, a, b, c, d, e, f)
-}
 extern "system" fn list_probe_126(
     this: *mut ListObject,
     a: usize,
@@ -9425,39 +10145,6 @@ extern "system" fn list_probe_126(
     f: usize,
 ) -> u64 {
     list_probe_slot(this, 126, a, b, c, d, e, f)
-}
-extern "system" fn list_probe_47(
-    this: *mut ListObject,
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    f: usize,
-) -> u64 {
-    list_probe_slot(this, 47, a, b, c, d, e, f)
-}
-extern "system" fn list_probe_48(
-    this: *mut ListObject,
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    f: usize,
-) -> u64 {
-    list_probe_slot(this, 48, a, b, c, d, e, f)
-}
-extern "system" fn list_probe_50(
-    this: *mut ListObject,
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    f: usize,
-) -> u64 {
-    list_probe_slot(this, 50, a, b, c, d, e, f)
 }
 extern "system" fn list_probe_70(
     this: *mut ListObject,
@@ -9525,20 +10212,22 @@ fn list_vtable() -> &'static ListVTable {
         table[23] = list_blend as *const () as usize;
         table[24] = list_stencil as *const () as usize;
         table[25] = list_pipeline as *const () as usize;
-        // The console-only pipeline candidate (`[rax+0x470]`, called with the
-        // title's current pipeline pointer) and the neighbouring unknown slots:
-        // probe the arguments and match any pointer field against the loader's
-        // live host PSO table. No slot is guessed.
-        table[44] = list_probe_44 as *const () as usize;
+        // The console root views (reference list.rs: 42 CBV, 44 SRV, 46 UAV).
+        // The translated root signature names them as root descriptors; each
+        // call carries `(root parameter, GPU address)`.
+        table[42] = list_graphics_cbv as *const () as usize;
+        table[44] = list_graphics_srv as *const () as usize;
+        table[46] = list_graphics_uav as *const () as usize;
         table[126] = list_probe_126 as *const () as usize;
         // Slot 142 is `OMSetSampleMaskX` on newer console lists; the reference
         // treats it as ignored state, not a pipeline setter (list.rs:2144-2159).
         table[142] = list_ignored_state as *const () as usize;
-        // Console-only slots seen in the title's list wrappers: log their
-        // arguments before mapping (the PSO bank/index must not be guessed).
-        table[47] = list_probe_47 as *const () as usize;
-        table[48] = list_probe_48 as *const () as usize;
-        table[50] = list_probe_50 as *const () as usize;
+        // The console state setters: index buffer (47), vertex buffers (48)
+        // and render targets (50). Their layouts are the host layouts; the
+        // handlers map the title's addresses and CPU handles.
+        table[47] = list_index_buffer as *const () as usize;
+        table[48] = list_vertex_buffers as *const () as usize;
+        table[50] = list_targets as *const () as usize;
         table[70] = list_probe_70 as *const () as usize;
         table[75] = list_probe_75 as *const () as usize;
         table[26] = list_barrier as *const () as usize;
@@ -9725,6 +10414,7 @@ extern "system" fn create_command_list_x(
         waits: Vec::new(),
         reset_calls: 0,
         host_allocator,
+        heap_start: 0,
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -13174,6 +13864,7 @@ mod tests {
             waits: Vec::new(),
             reset_calls: 0,
             host_allocator: std::ptr::null_mut(),
+            heap_start: 0,
         }
     }
 

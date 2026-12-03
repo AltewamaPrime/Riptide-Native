@@ -38,6 +38,15 @@ COMPUTE_RE = re.compile(
     r"blake3=(?P<blake3>[0-9a-f]+) "
     r"node_mask=(?P<node_mask>\d+) flags=(?P<flags>0x[0-9a-fA-F]+|\d+)"
 )
+GRAPHICS_PREPARE_RE = re.compile(
+    r"D3D12-PSO graphics (?P<stage>VS|PS) native console shader: "
+    r"native container (?P<key>[0-9a-f]{64}) is not in the translation pack: "
+    r"pipeline (?P=key) \((?P<shader>Vs|Ps)\) is not in the pack"
+)
+GRAPHICS_DUMP_RE = re.compile(
+    r"SHADER-GRAPHICS stage=(?P<stage>Vs|Ps) bytes=(?P<bytes>\d+) "
+    r"blake3=(?P<blake3>[0-9a-f]+) key=(?P<key>[0-9a-f]{64})"
+)
 
 
 def parse_prepare(lines) -> list[dict]:
@@ -70,6 +79,87 @@ def parse_compute_calls(lines) -> dict[str, dict]:
             "flags": int(match.group("flags"), 0),
         }
     return calls
+
+
+def parse_graphics(lines) -> tuple[dict[str, dict], dict[str, dict]]:
+    missing: dict[str, dict] = {}
+    dumps: dict[str, dict] = {}
+    for number, line in enumerate(lines, 1):
+        match = GRAPHICS_PREPARE_RE.search(line)
+        if match:
+            missing.setdefault(
+                match.group("key"),
+                {
+                    "stage": match.group("shader"),
+                    "key": match.group("key"),
+                    "line": number,
+                },
+            )
+            continue
+        match = GRAPHICS_DUMP_RE.search(line)
+        if match:
+            dumps[match.group("key")] = {
+                "stage": match.group("stage"),
+                "blake3": match.group("blake3"),
+                "bytes": int(match.group("bytes")),
+                "line": number,
+            }
+    return missing, dumps
+
+
+def build_graphics_manifest(
+    log_path: Path, dump_dir: Path | None
+) -> tuple[list[dict], dict]:
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    missing, dumps = parse_graphics(lines)
+    # Include every dumped graphics shader, not only the ones an error named:
+    # the stream stops at the first missing stage, so the pixel shader is
+    # dumped but never reached by the error line. The pack can hold extra
+    # entries; duplicates are skipped.
+    source = dumps.items() if dumps else missing.items()
+    rows = []
+    for key, row in source:
+        fallback = missing.get(key, {})
+        stage = row.get("stage") or fallback.get("stage", "")
+        blake3 = row.get("blake3", "")
+        byte_count = row.get("bytes", 0)
+        line = row.get("line", fallback.get("line", 0))
+        container = ""
+        exists = False
+        if dump_dir is not None and blake3:
+            path = dump_dir / f"{blake3}.bin"
+            container = str(path)
+            exists = path.is_file()
+        rows.append(
+            {
+                "key": key,
+                "stage": stage,
+                "blake3": blake3,
+                "bytes": byte_count,
+                "line": line,
+                "occurrences": 1,
+                "node_mask": 0,
+                "flags": 0,
+                "inferred": key not in dumps,
+                "container": container,
+                "dump_present": exists,
+            }
+        )
+    rows.sort(key=lambda item: (item["stage"], item["key"]))
+    summary = {
+        "log": str(log_path),
+        "dump": str(dump_dir) if dump_dir is not None else "",
+        "missing_lines": len(missing),
+        "unique_keys": len(rows),
+        "stages": {},
+        "node_masks": {"0/0x0": len(rows)},
+        "dumps_present": sum(1 for row in rows if row["dump_present"]),
+        "dumps_missing": sum(1 for row in rows if not row["dump_present"]),
+        "inferred_keys": sum(1 for row in rows if row["inferred"]),
+    }
+    for row in rows:
+        summary["stages"][row["stage"]] = summary["stages"].get(row["stage"], 0) + 1
+    return rows, summary
 
 
 def build_manifest(log_path: Path, dump_dir: Path | None) -> tuple[list[dict], dict]:
@@ -140,13 +230,21 @@ def main(argv) -> int:
     parser.add_argument("--dump", help="RIPTIDE_SHADER_DUMP directory")
     parser.add_argument("--manifest", help="write the offline pack manifest TSV")
     parser.add_argument("--json", help="write the report JSON")
+    parser.add_argument(
+        "--graphics",
+        action="store_true",
+        help="parse the graphics VS/PS misses instead of the compute misses",
+    )
     args = parser.parse_args(argv)
     log_path = Path(args.log)
     dump_dir = Path(args.dump) if args.dump else None
     if not log_path.is_file():
         print(f"missing-cs: log not found: {log_path}", file=sys.stderr)
         return 2
-    rows, summary = build_manifest(log_path, dump_dir)
+    if args.graphics:
+        rows, summary = build_graphics_manifest(log_path, dump_dir)
+    else:
+        rows, summary = build_manifest(log_path, dump_dir)
     print(
         "missing-cs: lines={missing_lines} unique={unique_keys} "
         "dumps={dumps_present}/{dumps_missing} inferred={inferred_keys} "

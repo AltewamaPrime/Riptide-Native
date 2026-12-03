@@ -50,6 +50,27 @@ class ManifestTest(unittest.TestCase):
             self.assertEqual(lines[0], "container\tnode_mask\tflags\tkey\tblake3\tbytes\tline")
             self.assertEqual(len(lines), 3)
 
+    def test_graphics_manifest_joins_the_dump_key(self):
+        log_text = (
+            f"SHADER-GRAPHICS stage=Vs bytes=100 blake3=cccc3333 key={KEY_A}\n"
+            f"D3D12-PSO graphics VS native console shader: native container {KEY_A} "
+            f"is not in the translation pack: pipeline {KEY_A} (Vs) is not in the pack\n"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            log = root / "stderr.log"
+            log.write_text(log_text, encoding="utf-8")
+            dump = root / "dump"
+            dump.mkdir()
+            (dump / "cccc3333.bin").write_bytes(b"vs")
+            rows, summary = _mod.build_graphics_manifest(log, dump)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["stage"], "Vs")
+            self.assertEqual(rows[0]["blake3"], "cccc3333")
+            self.assertEqual(rows[0]["node_mask"], 0)
+            self.assertTrue(rows[0]["dump_present"])
+            self.assertEqual(summary["stages"], {"Vs": 1})
+
     def test_missing_compute_call_is_inferred(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
