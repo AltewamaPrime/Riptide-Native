@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 163** · **Closed issues: 286**
+**Merged PRs: 164** · **Closed issues: 286**
 
 **Merged PRs**
+- [#482 fix(loader): watch a title slot and name the 0x40 as memset alignment](https://github.com/Nixitov/Riptide-Native/pull/482)
 - [#481 fix(render): preserve native pack input argument](https://github.com/Nixitov/Riptide-Native/pull/481)
 - [#480 ci: run run-wall harness self-test in CI](https://github.com/Nixitov/Riptide-Native/pull/480)
 - [#478 feat(tools): repeat a wall run N times and report the distribution](https://github.com/Nixitov/Riptide-Native/pull/478)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#474 fix(loader): decide unmap failure from the host view state (#459)](https://github.com/Nixitov/Riptide-Native/pull/474)
 - [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
 - [#445 fix(render): reject malformed native_pack key arguments](https://github.com/Nixitov/Riptide-Native/pull/445)
-- [#444 ci: run Python self-test suites](https://github.com/Nixitov/Riptide-Native/pull/444)
-- _... and 153 more._
+- _... and 154 more._
 
 **Closed issues**
 - [#472 fix(render): single-entry native_pack loses first path to merge probe](https://github.com/Nixitov/Riptide-Native/issues/472)
