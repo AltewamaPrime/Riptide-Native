@@ -4288,7 +4288,7 @@ fn resource_by_host(host: usize) -> Option<(u64, u64, ResourceDesc)> {
     })
 }
 
-fn resource_by_gpu(gpu: u64) -> Option<(u64, u64, ResourceDesc)> {
+fn resource_by_gpu(gpu: u64) -> Option<(usize, u64, u64, ResourceDesc)> {
     let registry = resource_registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -4305,11 +4305,167 @@ fn resource_by_gpu(gpu: u64) -> Option<(u64, u64, ResourceDesc)> {
             && gpu >= resource.gpu_address
             && gpu < resource.gpu_address.saturating_add(size))
         .then_some((
+            resource.host as usize,
             resource.title_address,
             gpu.saturating_sub(resource.gpu_address),
             resource.desc,
         ))
     })
+}
+
+/// The range a root-SRV vertex buffer shader reads: the 16-byte layout header
+/// (position at 0, second stream at 12) names each stream's byte base and
+/// stride; the draw's vertex count gives the last accessed element.
+fn root_srv_range(header: [u8; 16], vertices: u32) -> u64 {
+    let h0 = u32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
+    let h1 = u32::from_le_bytes(header[12..16].try_into().expect("4 bytes"));
+    let mut max = 16u64;
+    for (bits, nibble, size) in [(h0, 3u32, 12u64), (h1, 4u32, 16u64)] {
+        if bits & 15 == nibble {
+            let stride = u64::from((bits >> 3) & 60);
+            let base = u64::from((bits >> 7) & 0x01FF_FFFC);
+            let last =
+                base.saturating_add(stride.saturating_mul(u64::from(vertices.saturating_sub(1))));
+            max = max.max(last.saturating_add(size));
+        }
+    }
+    max.min(64 << 10)
+}
+
+/// Upload the range a root-SRV vertex buffer reads, derived from its 16-byte
+/// layout header and the draw's vertex count. One upload per (resource,
+/// offset); the staging buffer is kept alive for the recorded copy.
+fn try_upload_root_srv(this: *mut ListObject) {
+    // SAFETY: the caller checked the list is non-null and live.
+    let address = unsafe { (*this).root_views[0] };
+    if address == 0 {
+        return;
+    }
+    let Some((host, title, offset, desc)) = resource_by_gpu(address) else {
+        return;
+    };
+    let vertices = LAST_DRAW_VERTICES.load(Ordering::Relaxed);
+    if host == 0 || title == 0 || desc.dimension != 1 || vertices == 0 {
+        return;
+    }
+    let header_at = title.saturating_add(offset);
+    if !desc_readable(header_at as usize, 16) {
+        return;
+    }
+    let mut header = [0u8; 16];
+    // SAFETY: checked above.
+    unsafe { std::ptr::copy_nonoverlapping(header_at as *const u8, header.as_mut_ptr(), 16) };
+    let mut len = root_srv_range(header, vertices)
+        .min(desc.width.saturating_sub(offset))
+        .min(64 << 10);
+    if len < 16 || !desc_readable(header_at as usize, len as usize) {
+        len = 16;
+    }
+    if len == 0 {
+        return;
+    }
+    {
+        let mut seen = ROOT_SRV_UPLOADED
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !seen.get_or_insert_with(HashSet::new).insert((host, offset)) {
+            return;
+        }
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let (device, list) = unsafe { ((*this).device, (*this).host) };
+    if device.is_null() || list.is_null() {
+        return;
+    }
+    // SAFETY: the device is live; the list belongs to it.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return;
+    }
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: len.max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        eprintln!("ROOT-SRV-UPLOAD staging create failed hr={hr:#x}");
+        return;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        eprintln!("ROOT-SRV-UPLOAD staging map failed hr={map_hr:#x}");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return;
+    }
+    // SAFETY: the title range is committed for `len` and the mapping covers it.
+    unsafe { std::ptr::copy_nonoverlapping(header_at as *const u8, cpu as *mut u8, len as usize) };
+    let barrier = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
+    let transition = |before: u32, after: u32| Barrier {
+        kind: 0,
+        flags: 0,
+        first: host as *mut c_void,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(after),
+    };
+    // SAFETY: a live list; the host resource is created COMMON.
+    unsafe { barrier(list, 1, &transition(0, D3D12_RESOURCE_STATE_COPY_DEST)) };
+    let copy = unsafe { host_method::<HostCopyBufferRegion>(list, pc::list::COPY_BUFFER_REGION) };
+    // SAFETY: a live list, the host buffer at `offset` and the staging buffer.
+    unsafe { copy(list, host as *mut c_void, offset, staging, 0, len) };
+    // SAFETY: the same list and resource, back to COMMON before the draw.
+    unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_DEST, 0)) };
+    ROOT_SRV_STAGING
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(staging as usize);
+    let mut bytes = vec![0u8; len as usize];
+    // SAFETY: the mapping holds `len` bytes.
+    unsafe { std::ptr::copy_nonoverlapping(cpu as *const u8, bytes.as_mut_ptr(), len as usize) };
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    eprintln!(
+        "ROOT-SRV-UPLOAD resource={host:#x} title={title:#x} offset={offset:#x} bytes={len} vertices={vertices} header={header:02x?} nonzero={nonzero} hash={:#x}",
+        fnv1a(&bytes)
+    );
 }
 
 /// Print the registry identity of one host resource: title VA, GPU VA,
@@ -9706,6 +9862,9 @@ static OFFSCREEN_TITLE: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_RTV_DRAWS: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_CLEARS: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_FIRST_LOGGED: AtomicBool = AtomicBool::new(false);
+static LAST_DRAW_VERTICES: AtomicU32 = AtomicU32::new(0);
+static ROOT_SRV_UPLOADED: Mutex<Option<HashSet<(usize, u64)>>> = Mutex::new(None);
+static ROOT_SRV_STAGING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 type MirrorCache = HashMap<(u64, u64, u64), u64>;
 static MIRROR_CACHE: Mutex<Option<MirrorCache>> = Mutex::new(None);
 
@@ -11065,6 +11224,7 @@ extern "system" fn list_draw(
         eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    LAST_DRAW_VERTICES.store(vertices as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_draw_check(
         this,
@@ -11088,6 +11248,7 @@ extern "system" fn list_draw(
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
             LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+            try_upload_root_srv(this);
             let title = resource_by_host(target_resources[0])
                 .map(|(title, _, _)| title)
                 .unwrap_or(0);
@@ -11114,7 +11275,7 @@ extern "system" fn list_draw(
                         if address == 0 {
                             continue;
                         }
-                        if let Some((title, offset, desc)) = resource_by_gpu(address) {
+                        if let Some((host, title, offset, desc)) = resource_by_gpu(address) {
                             let at = title.saturating_add(offset);
                             let len = usize::try_from(desc.width.min(64)).unwrap_or(0);
                             let readable = title != 0 && desc_readable(at as usize, len);
@@ -11131,17 +11292,45 @@ extern "system" fn list_draw(
                             }
                             let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
                             eprintln!(
-                                "ROOT-SRV root={index} address={address:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x}",
+                                "ROOT-SRV root={index} address={address:#x} host={host:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x} first={:02x?}",
                                 desc.dimension,
                                 desc.width,
                                 desc.format,
-                                fnv1a(&bytes)
+                                fnv1a(&bytes),
+                                &bytes[..len.min(32)]
                             );
                         } else {
                             eprintln!(
                                 "ROOT-SRV root={index} address={address:#x} no resource in the registry"
                             );
                         }
+                    }
+                    if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP") {
+                        let _ = std::fs::create_dir_all(&dir);
+                        if let Some(vs) = native.binding.pipeline.vs.as_ref() {
+                            let _ = std::fs::write(
+                                std::path::Path::new(&dir).join("world-vs.dxil"),
+                                &vs.dxil,
+                            );
+                            eprintln!(
+                                "WORLD-VS-DUMP dxil={} root_srvs={:?} user_data={:?}",
+                                vs.dxil.len(),
+                                vs.root_srvs,
+                                vs.user_data
+                            );
+                        }
+                        let _ = std::fs::write(
+                            std::path::Path::new(&dir).join("world-ps.dxil"),
+                            &native.binding.pipeline.host.dxil,
+                        );
+                        eprintln!(
+                            "WORLD-PS-DUMP dxil={} cbvs={:?} srvs={:?} uavs={:?} user_data={:?}",
+                            native.binding.pipeline.host.dxil.len(),
+                            native.binding.pipeline.host.root_cbvs,
+                            native.binding.pipeline.host.root_srvs,
+                            native.binding.pipeline.host.root_uavs,
+                            native.binding.pipeline.host.user_data
+                        );
                     }
                 }
             }
@@ -11226,6 +11415,7 @@ extern "system" fn list_draw_indexed(
         eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    LAST_DRAW_VERTICES.store(indices as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_draw_check(
         this,
@@ -11249,6 +11439,7 @@ extern "system" fn list_draw_indexed(
         LAST_DRAW_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if native.binding.pipeline.dsv_format != 0 {
             LAST_OFFSCREEN_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+            try_upload_root_srv(this);
             let title = resource_by_host(target_resources[0])
                 .map(|(title, _, _)| title)
                 .unwrap_or(0);
@@ -11275,7 +11466,7 @@ extern "system" fn list_draw_indexed(
                         if address == 0 {
                             continue;
                         }
-                        if let Some((title, offset, desc)) = resource_by_gpu(address) {
+                        if let Some((host, title, offset, desc)) = resource_by_gpu(address) {
                             let at = title.saturating_add(offset);
                             let len = usize::try_from(desc.width.min(64)).unwrap_or(0);
                             let readable = title != 0 && desc_readable(at as usize, len);
@@ -11292,17 +11483,45 @@ extern "system" fn list_draw_indexed(
                             }
                             let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
                             eprintln!(
-                                "ROOT-SRV root={index} address={address:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x}",
+                                "ROOT-SRV root={index} address={address:#x} host={host:#x} title={title:#x} offset={offset:#x} dimension={} width={} format={} readable={readable} nonzero={nonzero} hash={:#x} first={:02x?}",
                                 desc.dimension,
                                 desc.width,
                                 desc.format,
-                                fnv1a(&bytes)
+                                fnv1a(&bytes),
+                                &bytes[..len.min(32)]
                             );
                         } else {
                             eprintln!(
                                 "ROOT-SRV root={index} address={address:#x} no resource in the registry"
                             );
                         }
+                    }
+                    if let Ok(dir) = std::env::var("RIPTIDE_UI_VS_DUMP") {
+                        let _ = std::fs::create_dir_all(&dir);
+                        if let Some(vs) = native.binding.pipeline.vs.as_ref() {
+                            let _ = std::fs::write(
+                                std::path::Path::new(&dir).join("world-vs.dxil"),
+                                &vs.dxil,
+                            );
+                            eprintln!(
+                                "WORLD-VS-DUMP dxil={} root_srvs={:?} user_data={:?}",
+                                vs.dxil.len(),
+                                vs.root_srvs,
+                                vs.user_data
+                            );
+                        }
+                        let _ = std::fs::write(
+                            std::path::Path::new(&dir).join("world-ps.dxil"),
+                            &native.binding.pipeline.host.dxil,
+                        );
+                        eprintln!(
+                            "WORLD-PS-DUMP dxil={} cbvs={:?} srvs={:?} uavs={:?} user_data={:?}",
+                            native.binding.pipeline.host.dxil.len(),
+                            native.binding.pipeline.host.root_cbvs,
+                            native.binding.pipeline.host.root_srvs,
+                            native.binding.pipeline.host.root_uavs,
+                            native.binding.pipeline.host.user_data
+                        );
                     }
                 }
             }
