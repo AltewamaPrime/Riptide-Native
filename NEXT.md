@@ -391,13 +391,13 @@ host desc dim=1/460800/format 0/ROW_MAJOR, all valid. The offset test fixes the 
 12, because the 8-byte-aligned union follows the mapping word; word 3 is padding. The console record matches
 that, so the loader copies the words in place and the widths include the padding word (BUFFER 9, TEXTURE2D 8,
 TEXTURE2DARRAY 10). The device-gated named-field test passes and the buffer SRV now writes a real descriptor.
-Run 224: the UAV union is at word 2 (no `Shader4ComponentMapping`); the loader copies the console words
-in place and the named-field device test passes (235 tests). UAV descriptors write real bytes and the run
-advances from 25 to **59 presents**. The first removal moves to `Device.CreateUnorderedAccessView` on a
-depth-53 resource (console format 53 hosted as D32_FLOAT, flags ALLOW_DEPTH_STENCIL) with view format 0x38,
-dimension 5 (TEXTURE2DARRAY), array size 6; the host slot is all zeros. That depth UAV is the new named wall.
-PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-uav-descriptor-and-depth-wall.md`. `#344 pitch_texels` is queued;
+Run 224: the UAV union is at word 2 (no `Shader4ComponentMapping`); the named-field device test passes
+(236 tests). The depth-53 UAV (console format 53 hosted as D32_FLOAT, view format 0x38, dimension 5, array
+size 6) is now skipped as a named deviation: a null descriptor is written and `VIEWS_SKIPPED` counts it.
+Run 225: 312 depth-UAV skips, `skipped_views=4282`, **no device removal**, 57 presents. A new wall follows:
+an access violation (write to 0x40) in `VCRUNTIME140.dll+0x1e250` after the skipped UAV, title-side, not a
+host removal. No draw was recorded, so no dependent draw was skipped. PHASE-GUARD 0, slot 25 0. #88 stays
+open. Evidence: `docs/evidence/2026-12-03/2026-12-03-native-depth-uav-skip-and-av-wall.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

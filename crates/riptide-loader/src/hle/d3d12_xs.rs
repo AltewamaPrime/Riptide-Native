@@ -4022,6 +4022,39 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         record,
     );
+    if !resource.is_null() && is_depth_resource(unsafe { &(*resource).desc }, resource_host_format)
+    {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-VIEW Device.CreateUnorderedAccessView skip: console depth format 53 has no host-compatible UAV; null descriptor (named deviation)"
+            );
+        });
+        let title_format = unsafe { (*resource).desc.format };
+        eprintln!(
+            "D3D12-VIEW Device.CreateUnorderedAccessView skip: depth resource format={title_format:#x} host={resource_host_format:#x} handle={handle:#x} title_va={:#x}",
+            unsafe { (*resource).title_address }
+        );
+        write_null_view(
+            "Device.CreateUnorderedAccessView",
+            record,
+            host_handle,
+            handle,
+        );
+        VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        record_call(
+            "Device.CreateUnorderedAccessView",
+            0,
+            format!("null depth handle={handle:#x} host={host_handle:#x}"),
+        );
+        note_view(
+            "Device.CreateUnorderedAccessView",
+            handle,
+            host_handle,
+            record,
+        );
+        return 0;
+    }
     if host_resource.is_null() {
         write_null_view(
             "Device.CreateUnorderedAccessView",
@@ -10404,6 +10437,13 @@ fn is_target(desc: &ResourceDesc) -> bool {
     desc.dimension != 1 && desc.flags & 0x5 != 0
 }
 
+/// A depth resource cannot carry a UAV on the host. Console format 53 hosts as
+/// `D32_FLOAT` (40); a UAV that names it (or the stand-in) is a dependent view
+/// the host cannot express, so it is skipped and counted rather than created.
+fn is_depth_resource(desc: &ResourceDesc, host_format: u32) -> bool {
+    desc.flags & 0x2 != 0 && (desc.format == 53 || host_format == 40)
+}
+
 /// The format a view of a stand-in target must name. The stand-in applies only
 /// when the view names the console target format and the resource really is in
 /// that stand-in; a sampled format-67 texture keeps 67.
@@ -15265,5 +15305,29 @@ mod allocator_callback_tests {
             reason.is_ok(),
             "device removed after the named-field buffer UAV: {reason:?}"
         );
+    }
+
+    /// A UAV over the depth-53 stand-in (console 53 or host 40, depth flag) is
+    /// skipped; a colour UAV is not.
+    #[test]
+    fn the_depth_stand_in_uav_is_skipped() {
+        let depth = ResourceDesc {
+            dimension: 3,
+            format: 53,
+            flags: 0x2,
+            ..ResourceDesc::default()
+        };
+        assert!(is_depth_resource(&depth, 40));
+        assert!(is_depth_resource(&depth, 0));
+        let mut host_only = depth;
+        host_only.format = 0;
+        assert!(is_depth_resource(&host_only, 40));
+        let colour = ResourceDesc {
+            dimension: 3,
+            format: 28,
+            flags: 0x4,
+            ..ResourceDesc::default()
+        };
+        assert!(!is_depth_resource(&colour, 28));
     }
 }

@@ -3429,3 +3429,16 @@ dimension 5 (TEXTURE2DARRAY), array size 6; the host descriptor slot is all
 zeros. That depth UAV is the new named wall. PHASE-GUARD 0, slot 25 0. #88 stays
 open; identity, pack/profile, slot pin, allocator fix, flag-1 deviation, #52,
 colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: depth UAV skipped; no removal, new VCRUNTIME access violation
+
+`is_depth_resource` (depth flag and console 53 or host D32_FLOAT) makes
+`create_unordered_access_view` write a null descriptor, count `VIEWS_SKIPPED` and
+return success; `the_depth_stand_in_uav_is_skipped` covers it (236 tests). Run
+225: 312 depth-UAV skips, skipped_views=4282, no device removal, 57 presents.
+A new wall follows: an access violation writing address 0x40 in
+VCRUNTIME140.dll+0x1e250 after the skipped UAV, title-side, not a host removal.
+No draw was recorded, so no dependent draw was skipped. PHASE-GUARD 0, slot 25 0.
+#88 stays open; identity, pack/profile, slot pin, allocator fix, flag-1
+deviation, #52, colour twin, placed contents, #344, #447 and the debug-layer gap
+unchanged.
