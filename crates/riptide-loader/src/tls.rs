@@ -82,9 +82,12 @@ fn patch(code: &mut [u8], at: usize, thunks: usize) -> usize {
         let c = &code[i..i + LOAD_LEN];
         let rex = c[1];
         let reg = usize::from((c[3] >> 3) & 7) | if rex & 4 != 0 { 8 } else { 0 };
-        // shortcut: a byte match, not a decode. In the title all
-        // 53,246 hits are instruction starts and none is missed (checked
-        // against a full disassembly); decode .text if a title shows one.
+        // Shortcut: a byte match, not a decode. 2026-12-03 disassembly proof:
+        // all 53,246 hits in the user-supplied title are instruction starts,
+        // and the 9-byte pattern is never skipped (see
+        // docs/evidence/2026-12-03/2026-12-03-tls-boundary-proof.md). If a
+        // future image shows a non-start hit, decode the boundary instead of
+        // widening this matcher.
         if c[0] == 0x65
             && (rex == 0x48 || rex == 0x4C)
             && c[2] == 0x8B
