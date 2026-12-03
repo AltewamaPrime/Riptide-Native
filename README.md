@@ -34,9 +34,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 128** · **Closed issues: 218**
+**Merged PRs: 129** · **Closed issues: 218**
 
 **Merged PRs**
+- [#376 test(render): standalone triangle draw with readback on a real device](https://github.com/Nixitov/Riptide-Native/pull/376)
 - [#375 feat(render): validate PresentX packets with a fake backend](https://github.com/Nixitov/Riptide-Native/pull/375)
 - [#361 test(render): dispatch a synthetic compute PSO and read back its UAV](https://github.com/Nixitov/Riptide-Native/pull/361)
 - [#359 test(texture): independent Mesa 3D oracle for volume SW_4KB_S](https://github.com/Nixitov/Riptide-Native/pull/359)
@@ -46,8 +47,7 @@ starts from zero at N0.
 - [#355 fix(tools): call triage HRESULTs non-zero, not ignored (#345)](https://github.com/Nixitov/Riptide-Native/pull/355)
 - [#353 fix(loader): reject overlapping page-pool registrations (#343)](https://github.com/Nixitov/Riptide-Native/pull/353)
 - [#351 fix(mem): bound null-page scatter traces (#342)](https://github.com/Nixitov/Riptide-Native/pull/351)
-- [#341 ci: refresh the README dashboard on every master push](https://github.com/Nixitov/Riptide-Native/pull/341)
-- _... and 118 more._
+- _... and 119 more._
 
 **Closed issues**
 - [#364 Feat: PresentX packet parse + plane-to-back-buffer mapping (fake backend) (N5)](https://github.com/Nixitov/Riptide-Native/issues/364)
