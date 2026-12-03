@@ -156,6 +156,7 @@ extern "system" fn query_api_impl(
     };
     if let Some((_, _, object)) = super::xasync::INTERFACES
         .iter()
+        .chain(XSYSTEM_INTERFACES.iter())
         .find(|(p, i, _)| *p == provider && *i == iid)
     {
         if out.is_null() {
@@ -196,6 +197,67 @@ extern "system" fn x_error_report(hr: i32, message: *const c_char) {
     eprintln!("XErrorReport hr={hr:#010x} message={message}");
     tracing::warn!(hr = format_args!("{hr:#010x}"), %message, "XErrorReport");
 }
+
+/// The `XSystem` provider and the `IXSystemImpl5` interface id the title asks
+/// for (the same class the title's sandbox check reads).
+pub const XSYSTEM_PROVIDER: Guid = Guid::new(
+    0xe349_bd1a,
+    0xfc20,
+    0x4e40,
+    [0xb9, 0x9c, 0x41, 0x78, 0xcc, 0x6b, 0x40, 0x9f],
+);
+pub const XSYSTEM_SANDBOX_IID: Guid = Guid::new(
+    0x1861_cf2e,
+    0xe18b,
+    0x4834,
+    [0xa9, 0xf5, 0xb4, 0xa4, 0xe6, 0xef, 0xb4, 0xcf],
+);
+
+/// The retail sandbox id. The GDK documents that a missing or inaccessible
+/// sandbox id defaults to `RETAIL`, which is also what a retail console
+/// reports. The title's tag check accepts it.
+const RETAIL_SANDBOX_ID: &[u8] = b"RETAIL\0";
+
+extern "system" fn xsystem_get_xbox_live_sandbox_id(
+    _: *const Object,
+    size: usize,
+    buffer: *mut c_char,
+    used: *mut usize,
+) -> HRESULT {
+    if buffer.is_null() || size < RETAIL_SANDBOX_ID.len() {
+        return super::xasync::E_NOT_SUFFICIENT_BUFFER;
+    }
+    // SAFETY: the caller passes a buffer of `size` bytes and an optional
+    // `used` pointer, as `XSystemGetXboxLiveSandboxId` documents.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            RETAIL_SANDBOX_ID.as_ptr().cast::<c_char>(),
+            buffer,
+            RETAIL_SANDBOX_ID.len(),
+        );
+        if !used.is_null() {
+            used.write(RETAIL_SANDBOX_ID.len());
+        }
+    }
+    S_OK
+}
+
+pub static XSYSTEM_OBJECT: Object = Object::new("system", &XSYSTEM_VTABLE);
+
+/// `IXSystemImpl5`'s base layout: `XSystemGetConsoleId`,
+/// `XSystemGetXboxLiveSandboxId` and `XSystemGetAppSpecificDeviceId` at slots
+/// 3, 4 and 5. Only the sandbox id is implemented; the others log their slot.
+static XSYSTEM_VTABLE: Methods<6> = Methods([
+    missing::<0> as *const (),                     // QueryInterface
+    add_ref as *const (),                          // AddRef
+    add_ref as *const (),                          // Release: the object is static
+    missing::<3> as *const (),                     // XSystemGetConsoleId
+    xsystem_get_xbox_live_sandbox_id as *const (), // XSystemGetXboxLiveSandboxId
+    missing::<5> as *const (),                     // XSystemGetAppSpecificDeviceId
+]);
+
+pub const XSYSTEM_INTERFACES: &[Interface] =
+    &[(XSYSTEM_PROVIDER, XSYSTEM_SANDBOX_IID, &XSYSTEM_OBJECT)];
 
 pub fn module() -> HleModule {
     HleModule {
@@ -270,6 +332,52 @@ mod tests {
         let mut out: *mut c_void = std::ptr::null_mut();
         assert_eq!(query_api_impl(&provider, &provider, &mut out), S_OK);
         assert!(!out.is_null());
+    }
+
+    #[test]
+    fn the_system_provider_returns_the_sandbox_object() {
+        let mut out: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            query_api_impl(&XSYSTEM_PROVIDER, &XSYSTEM_SANDBOX_IID, &mut out),
+            S_OK
+        );
+        assert!(!out.is_null());
+    }
+
+    #[test]
+    fn the_sandbox_id_is_the_retail_default() {
+        let get: extern "system" fn(*const Object, usize, *mut c_char, *mut usize) -> HRESULT =
+            method(&XSYSTEM_OBJECT, 0x20);
+        let mut buffer = [0i8; 32];
+        let mut used = 0usize;
+        assert_eq!(
+            get(
+                &XSYSTEM_OBJECT,
+                buffer.len(),
+                buffer.as_mut_ptr(),
+                &mut used
+            ),
+            S_OK
+        );
+        let written: Vec<u8> = buffer[..7].iter().map(|&byte| byte as u8).collect();
+        assert_eq!(written, b"RETAIL\0");
+        assert_eq!(used, 7);
+    }
+
+    #[test]
+    fn a_short_sandbox_buffer_is_refused() {
+        let get: extern "system" fn(*const Object, usize, *mut c_char, *mut usize) -> HRESULT =
+            method(&XSYSTEM_OBJECT, 0x20);
+        let mut buffer = [0i8; 4];
+        assert_eq!(
+            get(
+                &XSYSTEM_OBJECT,
+                buffer.len(),
+                buffer.as_mut_ptr(),
+                std::ptr::null_mut()
+            ),
+            crate::hle::xasync::E_NOT_SUFFICIENT_BUFFER
+        );
     }
 
     #[test]

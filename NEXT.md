@@ -364,19 +364,22 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-172):** the graphics adapter is proven (release pack matches the runtime
-profile, `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle, 0 failures), but
-the title records no draw list (`draw-capable=0`, `setpipeline=0`, `draws=0`). The slot-57 preload
-does **not** match a stream PSO: its 512-byte console shaders differ from the streams' DXBC, its
-input layout is POSITION/COLOR/TEXCOORD while the 24 distinct written layouts are empty, POSITION or
-COLOR+POSITION (no TEXCOORD), and its topology/RT are in the undecoded 388-byte PM4 block. No
-mapping was made (it would be a guess). The remaining candidate gate is the initialization held up by
-the compute misses (hundreds of `Cs` E_FAIL), not the queue. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-preload-no-match.md`. `#344
-pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
-checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
-content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
-pre-pass/allow list stay unchanged.
+**#88 phase (runs 159-174):** the graphics adapter is proven (release pack matches the runtime
+profile, `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle, 0 failures). The
+title records no draw list, and the slot-57 preload matches no stream PSO (console shaders, TEXCOORD,
+undecoded 388-byte state). **The init gate was not compute:** the title trapped at its own `int3`
+(title RVA `0x3dda76b`, `STATUS_BREAKPOINT`) because the `XSystemGetXboxLiveSandboxId` tag was empty
+? `QueryApiImpl(XSystemImpl e349bd1a?, IXSystemImpl5 1861cf2e?)` returned `NOT_SUPPORTED`. The check
+accepts `RETAIL`/`CERT`/`RKTR.99`/`CERT.DEBUG`; the GDK documents `RETAIL` as the default when no
+sandbox is configured. The loader now returns `RETAIL` (slot 4; slots 3/5 stay `E_NOTIMPL`). Run 174:
+presents **2 ? 64**, `Game Environment: prod`, `removed=0`, but `draws=0`, `SetPipelineState=0`,
+`draw-capable=0`; the next terminal is a null resource lookup (`call 0x145204e60 ? je int3` at title
+RVA `0x5707b8c`, `Game Init`/`Frame 0`). The 586 compute `Cs` misses are background ? the title
+advanced 62 more presents with them still failing and did not wait on them. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-sandbox-id-gate.md`. `#344 pitch_texels` is queued; **do
+not change `xg.rs`** until the title's call site for the value is checked. `RIPTIDE_CBV_UNTRANSLATED`
+is a crawl aid (null descriptor, loud), not a fix. Rebuild is content-scoped (3/2); the debug probe is
+hash-scoped. Writer port #91 proceeds in parallel; the pre-pass/allow list stay unchanged.
 
 **Downstream order (maintainer):** #88's register wall is solved (slot 86's written state) and a UI
 VS/PS pair translates through the #53 AOT path with PSV0. Two walls: the runtime uses a different UI

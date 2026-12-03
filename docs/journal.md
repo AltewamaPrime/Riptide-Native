@@ -3120,3 +3120,27 @@ title records no draw list; the remaining candidate gate is the init held up by
 the compute misses (hundreds of Cs E_FAIL), not the queue. #88 stays open. Pack
 rule, slot pin, allocator fix, flag-1 deviation, #52, colour twin, placed
 contents and #344 unchanged.
+
+## 2026-12-03 - #88: the init gate was the sandbox id; 64 presents now
+
+Run 173 (300 s bound, list trace, dump kept) ended at 22.2 s with 2 presents.
+The minidump named STATUS_BREAKPOINT at title RVA 0x3dda76b, Game Init/Frame 0.
+Disassembly showed a strncmp gate whose decrypted keys are RETAIL, CERT,
+RKTR.99 and CERT.DEBUG (final 4-byte RKTR). The buffer comes from the stub at
+0x55deaf4, which queries QueryApiImpl(XSystemImpl e349bd1a..., IXSystemImpl5
+1861cf2e...) and calls vtable +0x20, XSystemGetXboxLiveSandboxId. The loader
+returned NOT_SUPPORTED, leaving the tag empty.
+
+The GDK documents RETAIL as the default when no sandbox is configured, and the
+title's check accepts it. The loader now returns RETAIL at slot 4 (slots 3/5
+stay E_NOTIMPL). Run 174: presents 2 -> 64, Game Environment prod, removed=0,
+still draws=0/SetPipelineState=0/draw-capable=0; the next terminal is a null
+resource lookup (call 0x145204e60 ... je int3) at title RVA 0x5707b8c, Game
+Init/Frame 0.
+
+The 586 compute Cs misses are background: the title advanced 62 more presents
+with them still failing and did not wait on them. No compute shader was added
+to the pack and the 612 were not batched. #88 stays open (no draw, no RT-87
+pixels, no PSNR). Pack rule, profile, slot pin, allocator fix, flag-1
+deviation, #52, colour twin, placed contents, #344, #447 and the debug-layer
+gap unchanged.
