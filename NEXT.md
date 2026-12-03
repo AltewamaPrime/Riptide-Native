@@ -364,35 +364,32 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-164):** the frame is the **menu**, not a loading clear: it records graphics
-state (`IASetIndexBuffer` 47, `IASetVertexBuffers` 48, `OMSetRenderTargets` 50, root sig/tables,
-viewport/scissor) and calls the UI graphics pipeline at device slot 57 (`0x1c8`) 10,241 times. The
-613 `E_FAIL` preparations are all compute (`Cs`), background work, not the load. Slot 57's 0x1c8
-description is decoded: `w[0]` root signature (console VA), pair0 388-byte console register state,
-pair1 188-byte input layout (`POSITION/COLOR/TEXCOORD`), pair2/3 and pair4/5 the two shaders'
-code+metadata. The 388-byte block is a PM4-style register stream, not the reference's subobjects, so
-it is not decoded. **Route 1 succeeds:** device slot 86 (`0x2b0`) is the reference's `create_stream`;
-the title calls it and its `StreamDesc` carries the host-shaped state (kind 8 blend, 9 sample mask,
-10 rasterizer, 21 depth, 12 input layout, 14 topology, 15 RT formats, 16 depth format, 17 samples)
-plus the shader bytecodes. Run 164 decoded e.g. blend `rt0 enable=1 src=5 dst=6`, raster `fill=3
-cull=1`, depth `enable=0 func=8`, `topology=3`, RT `count=1 format=87`. This bypasses the 388-byte
-block, and the written path makes its own root signature, so the console root-signature VA in `w[0]`
-is not needed for it. The loader still returns `E_NOTIMPL` for slots 57 and 86; the remaining gate
-is translating one UI shader pair (#53 AOT path) + the host graphics PSO. #88 stays open; no draw
-recording was written. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-pso86-written-stream.md`. `#344
+**#88 phase (runs 159-165):** the frame is the **menu**, not a loading clear: it records graphics
+state and calls the UI graphics pipeline at device slot 57 (`0x1c8`) 10,241 times and the written
+stream at slot 86 (`0x2b0`). The 613 `E_FAIL` preparations are all compute (`Cs`), background work.
+The 388-byte slot-57 register block is a PM4 stream and is not decoded; **Route 1** bypasses it:
+slot 86's `StreamDesc` carries the host-shaped blend/raster/depth/topology/RT/sample state (kinds
+8/9/10/21/12/14/15/16) plus the shader bytecodes. The 1192-byte VS and 1452-byte PS translate through
+the #53 AOT front end and pass PSV0 (`14f079?`/`397807?`, DXIL 3532/3829); `native_pack --merge`
+built a 3-entry pack. Two walls remain: (1) the runtime's 1192/1452 pair is a **different UI
+permutation** (`33bfc6ec?`/`bc7911f9?`), so the single packed pair misses (the #53 Cs entry hits);
+(2) the loader's `HostPipelineDevice` is compute-only (`create_graphics_pipeline` `E_NOTIMPL`), and a
+graphics PSO needs the combined VS/PS root signature and bindings. No PSO/draw was fabricated. #88
+stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-ui-pair-translated.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** #88's register wall is solved: device slot 86 (`0x2b0`) is the
-written stream and carries the host-shaped blend/raster/depth/topology/RT/sample state; the 388-byte
-slot-57 block is bypassed, and the written path makes its own root signature. The loader returns
-`E_NOTIMPL` for slot 86, so the remaining gate is translating one UI shader pair (#53 AOT path) and
-creating the host graphics PSO. Then `SetPipelineState` + a `Draw*`, non-zero RT and PSNR. #89
-(`ExecuteIndirect`) follows once a draw is submitted. The submit recorder **#56** is **in** (run 113).
-Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked. Evidence:
+**Downstream order (maintainer):** #88's register wall is solved (slot 86's written state) and a UI
+VS/PS pair translates through the #53 AOT path with PSV0. Two walls: the runtime uses a different UI
+permutation than the packed pair, and the loader has no graphics PSO adapter (compute-only trait;
+no combined VS/PS root signature/bindings). Capture/translate the exact runtime pair or the set, then
+implement one graphics PSO (host `D3D12_GRAPHICS_PIPELINE_STATE_DESC`, RT format 87 mapping) and
+re-check for `SetPipelineState` + `Draw*`, non-zero RT and PSNR. #89 (`ExecuteIndirect`) follows once
+a draw is submitted. The submit recorder **#56** is **in** (run 113). Do not duplicate #88/#89/#90 or
+#60/#69/#70/#71/#74. #52 stays blocked. Evidence:
 `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
 

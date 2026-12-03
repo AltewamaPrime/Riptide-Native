@@ -2038,6 +2038,9 @@ extern "system" fn create_stream(
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO86_DUMP") {
         dump_pso86(std::path::Path::new(&folder), call, stream_desc);
     }
+    if std::env::var_os("RIPTIDE_PSO86_TRANSLATE").is_some() {
+        probe_pso86_translation(stream_desc);
+    }
     note_missing_hr("Device.CreateStream", E_NOTIMPL);
     E_NOTIMPL
 }
@@ -2076,6 +2079,53 @@ fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
         22 => Some((32, None)),
         9 | 13 | 14 | 16 | 18 | 20 => Some((8, None)),
         _ => None,
+    }
+}
+
+fn probe_pso86_translation(desc: &StreamDesc) {
+    if desc.stream.is_null() || desc.size == 0 || !desc_readable(desc.stream as usize, desc.size) {
+        return;
+    }
+    let mut at = 0usize;
+    while at + 8 <= desc.size {
+        // SAFETY: inside the readable stream.
+        let kind = unsafe { *(desc.stream.add(at) as *const u32) };
+        let Some((size, stage)) = subobject(kind) else {
+            break;
+        };
+        if at + size > desc.size {
+            break;
+        }
+        if let Some(stage) = stage {
+            // SAFETY: a shader subobject has its Bytecode at +8.
+            let code = unsafe { &*(desc.stream.add(at + 8) as *const Bytecode) };
+            if !code.code.is_null() && code.size > 0 && desc_readable(code.code as usize, code.size)
+            {
+                // SAFETY: checked readable.
+                let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
+                match crate::hle::shader::prepare_with_state(bytes, 0, 0) {
+                    Ok(crate::hle::shader::Prepared::Translated(host)) => eprintln!(
+                        "PSO86-TRANSLATE stage={stage} ok host_stage={:?} dxil={} bytes={}",
+                        host.stage,
+                        host.dxil.len(),
+                        code.size
+                    ),
+                    Ok(crate::hle::shader::Prepared::Rebuilt(rebuilt)) => eprintln!(
+                        "PSO86-TRANSLATE stage={stage} rebuilt={} bytes={}",
+                        rebuilt.len(),
+                        code.size
+                    ),
+                    Ok(crate::hle::shader::Prepared::Unchanged) => eprintln!(
+                        "PSO86-TRANSLATE stage={stage} unchanged bytes={}",
+                        code.size
+                    ),
+                    Err(error) => {
+                        eprintln!("PSO86-TRANSLATE stage={stage} {error} bytes={}", code.size)
+                    }
+                }
+            }
+        }
+        at += size;
     }
 }
 

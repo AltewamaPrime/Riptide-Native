@@ -32,6 +32,102 @@ fn parse_key_args(args: &[String]) -> Result<(u32, u32), &'static str> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--merge") {
+        // Merge an existing pack with one or more translated containers:
+        // `native_pack --merge <out.hsh> <existing.hsh> <container>...`.
+        let (Some(output), Some(existing)) = (args.next(), args.next()) else {
+            eprintln!("usage: native_pack --merge <out.hsh> <existing.hsh> <container>...");
+            std::process::exit(2);
+        };
+        let output = PathBuf::from(output);
+        let existing = PathBuf::from(existing);
+        let mut builder = PackBuilder::default();
+        let bytes = match std::fs::read(&existing) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("NATIVE-PACK read {}: {error}", existing.display());
+                std::process::exit(2);
+            }
+        };
+        let mut reader = match riptide_pack::PackReader::open(bytes) {
+            Ok(reader) => reader,
+            Err(error) => {
+                eprintln!("NATIVE-PACK open {}: {error}", existing.display());
+                std::process::exit(2);
+            }
+        };
+        let entries: Vec<_> = reader.entries().collect();
+        for entry in entries {
+            let blob = match reader.lookup(&entry.key) {
+                Ok(blob) => blob.to_vec(),
+                Err(error) => {
+                    eprintln!("NATIVE-PACK lookup {}: {error}", existing.display());
+                    std::process::exit(1);
+                }
+            };
+            if let Err(error) = builder.insert(entry.key.hash, entry.key.stage, blob) {
+                eprintln!("NATIVE-PACK insert: {error}");
+                std::process::exit(1);
+            }
+        }
+        let mut merged = 0;
+        for input in args {
+            let input = PathBuf::from(input);
+            let container = match std::fs::read(&input) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    eprintln!("NATIVE-PACK read {}: {error}", input.display());
+                    std::process::exit(2);
+                }
+            };
+            let host = match translate(&container) {
+                Ok(host) => host,
+                Err(error) => {
+                    eprintln!("NATIVE-PACK translate {}: {error}", input.display());
+                    std::process::exit(1);
+                }
+            };
+            if let Err(diagnostics) = riptide_verify::verify_with_psv0(&host.dxil) {
+                for diagnostic in diagnostics {
+                    eprintln!("NATIVE-PACK verify {diagnostic}");
+                }
+                std::process::exit(1);
+            }
+            let Some(stage) = native_pack_stage(host.stage) else {
+                eprintln!("NATIVE-PACK unsupported stage {:?}", host.stage);
+                std::process::exit(1);
+            };
+            let flags = native_pack_flags(0, 0);
+            let blob = encode_host_shader(&host);
+            let key = match builder.add(stage, &container, &flags, blob) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("NATIVE-PACK add {}: {error}", input.display());
+                    std::process::exit(1);
+                }
+            };
+            let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            println!("NATIVE-PACK merged stage={:?} key={key_hex}", host.stage);
+            merged += 1;
+        }
+        let (bytes, _) = match builder.build() {
+            Ok(built) => built,
+            Err(error) => {
+                eprintln!("NATIVE-PACK build: {error}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = std::fs::write(&output, &bytes) {
+            eprintln!("NATIVE-PACK write {}: {error}", output.display());
+            std::process::exit(2);
+        }
+        println!(
+            "NATIVE-PACK merged entries={merged} pack={} path={}",
+            bytes.len(),
+            output.display()
+        );
+        return;
+    }
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
         eprintln!("usage: native_pack <container> <out.hsh> [node_mask] [flags]");
         std::process::exit(2);

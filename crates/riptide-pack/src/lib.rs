@@ -248,6 +248,19 @@ impl PackBuilder {
         }
     }
 
+    /// Insert an already-compiled blob by its key. Used to merge packs: the
+    /// source bytes and flags of an entry are not kept in a pack, but its key
+    /// and blob are enough to carry it forward.
+    pub fn insert(&mut self, key: [u8; 32], stage: Stage, blob: Vec<u8>) -> Result<(), PackError> {
+        match self.entries.entry(key) {
+            BTreeEntry::Vacant(entry) => {
+                entry.insert((stage, blob));
+                Ok(())
+            }
+            BTreeEntry::Occupied(_) => Err(PackError::DuplicateKey),
+        }
+    }
+
     /// Return the serialized pack and its manifest.
     pub fn build(self) -> Result<(Vec<u8>, Manifest), PackError> {
         let count = u32::try_from(self.entries.len()).map_err(|_| PackError::TooLarge)?;

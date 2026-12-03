@@ -3039,3 +3039,21 @@ shader pair through the #53 AOT path and creating the host graphics PSO; no PSO
 or draw was fabricated. #88 stays open. Pack unchanged (only #53); the slot pin,
 allocator fix, flag-1 deviation, #52, colour twin, placed contents and #344 are
 unchanged.
+
+## 2026-12-03 - #88: the UI VS/PS translate; pack and graphics PSO are the walls
+
+The 1192-byte VS and 1452-byte PS from slot 86's written stream are DXBC and
+translate through the same AOT front end as #53 (`native_pack`:
+`translate` + `verify_with_psv0`), keys `14f079...`/`397807...`, DXIL
+3532/3829. No graphics instruction was unsupported. `PackBuilder::insert` and
+`native_pack --merge` merged #53 + the pair into a 3-entry pack.
+
+The runtime probe shows the #53 Cs entry hits, but the runtime's 1192/1452 pair
+is a different UI permutation (`33bfc6ec...`/`bc7911f9...`) than the packed
+pair; the title creates many permutations. Separately, the loader's
+`HostPipelineDevice` is compute-only: `create_graphics_pipeline` returns
+`E_NOTIMPL`, the host graphics desc is not built, and the combined VS/PS root
+signature and list bindings are not wired. No PSO/draw was fabricated; #88
+stays open. The next step is to capture/translate the exact runtime pair (or
+the set) and implement the one graphics PSO. Pack rule, slot pin, allocator
+fix, flag-1 deviation, #52, colour twin, placed contents and #344 unchanged.
