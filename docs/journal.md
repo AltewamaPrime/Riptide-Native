@@ -2562,3 +2562,30 @@ Next: the general PC-shaped rebuild (STAT/DXIL/RTS0/ILDN), like the 49th but not
 only when the typed-load replacement applies. +0xf2cc4b is after the failures and
 not chased. Colour twin, placed contents and #344 stay open. No crash dump, no
 upload.
+
+## 2026-12-03 - #77: the 7-part PSO family is native FSSM/XBCH, not DXIL
+
+Run 105 closes the question left by run 102. The failed family's DXIL part has no
+LLVM bitcode: its XDAT kind 0x0d entry is XBCH (zlib) and inflates to FSSM v0x101
+(native GFX10). Example: #53 40f2f9ed6d702c11, DXIL part 668 B, XBCH packed=525
+unpacked=1435, payload starts 46 53 53 4d 01 01 00 00; no 42 43 C0 DE anywhere.
+The accepted #52 162216b9cfd91aaf carries the same XBCH entry AND bitcode at
+DXIL+0x78; its STAT is a second program. Across all 271 run-102 dumps: 219 have
+XBCH without bitcode, 52 have both, none other. So the earlier "general PC-shaped
+container rebuild" plan does not apply; the console compiler stripped the portable
+bitcode and kept only native code.
+
+prepare now checks native_blob before the bytecode pre-pass. It requires both the
+kind 0x0d XBCH entry and the absence of 42 43 C0 DE, so #52 stays unchanged and the
+family is named: SHADER-PREPARE native console shader: FSSM/XBCH ... -> E_FAIL.
+riptide-dxbc::build (part table + retail digest) is ported for the tests/NOTICE;
+two native tests pin both branches. Run 105: pso=53 failed=0 rebuild=3 prepare=151
+native=151 removed=0 refused=0 deviation=1 apu_missing=0 dsp_missing=0; #52 call
+#46 creates an object. +0xf2cc4b is reached and not chased. No crash dump, no
+upload.
+
+Next slice: port the reference native front end and DXIL emitter (victory-shader
+native.rs, gfx10/, emit/; translate() at emit/mod.rs:587) and its HostShader
+binding/root-signature scheme (victory-gpu pipeline/root.rs, pipeline/host.rs).
+Emitting the dxil alone will not match the title's root signature. ADR 0001 item
+5 sanctions the port. Open: colour twin, placed contents, #344.

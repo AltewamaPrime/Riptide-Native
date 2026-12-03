@@ -142,6 +142,12 @@ crates/riptide-dxbc
   The XDAT table locates the compiler options record without decoding bitcode
   or native shader code.
 
+crates/riptide-dxbc/src/repack.rs (build)
+  Source: format adapted from the reference translator (GPL-3.0-or-later)
+  Reference: emit/container.rs:310-336 (the container builder)
+  Changes: the same part table layout and order; the digest is the retail
+  DXC modified MD5 from checksum.rs instead of the reference's own hash.
+
 crates/riptide-dxbc/src/checksum.rs
   Source: https://github.com/microsoft/DirectXShaderCompiler
   Upstream: lib/DxilHash/DxilHash.cpp (ComputeHashRetail)

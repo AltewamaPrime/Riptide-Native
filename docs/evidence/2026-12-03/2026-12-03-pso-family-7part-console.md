@@ -1,5 +1,11 @@
 # The 190-PSO family is one 7-part console container shape
 
+> **Correction (run 105):** the family has no LLVM bitcode at all; its `DXIL`
+> part carries an `XBCH` entry that inflates to native `FSSM`/GFX10. The
+> `STAT`-vs-`PRIV` difference is real but not the cause. See
+> [`2026-12-03-pso-family-native-fssm.md`](2026-12-03-pso-family-native-fssm.md).
+> The "Next" section below is superseded.
+
 **Run:** 102 (`RIPTIDE_SHADER_DUMP`), 2026-12-03.
 **Command:**
 
@@ -91,10 +97,9 @@ the `E_INVALIDARG` family.
 
 ## Next
 
-The 7-part console containers need the same PC-shaped rebuild the 49th had
-(DXIL/STAT + RTS0/ILDN), but generally, not only when the typed-load replacement
-applies. The 53 accepted PSOs are the PC-shaped containers (lowered image or
-rebuilt); the failed family is the untranslated console shape.
+Superseded by run 105: the family is native `FSSM`/GFX10, not console DXIL, so
+it needs the native shader front end and DXIL emitter, not a container rebuild.
+See [`2026-12-03-pso-family-native-fssm.md`](2026-12-03-pso-family-native-fssm.md).
 
 ## Open records
 

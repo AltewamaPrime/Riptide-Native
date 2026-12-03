@@ -274,13 +274,21 @@ status/ticket (output silence; convolution not computed, named). Run 101: `break
 because the DSP calls are real, not a stub. The next failure is a compute-PSO family: run 102
 (`RIPTIDE_SHADER_DUMP`) has 53 created and 209 failed (190 `E_INVALIDARG`, 19 `E_OUTOFMEMORY`). All
 209 share one **7-part console container** (`SFI0,ISG1,OSG1,PSV0,HASH,DXIL,PRIV`; 209 unique hashes,
-sizes 572..69384); the first failed call is #53 `40f2f9ed6d702c11` (1264 B, `node_mask=1`, heap). The
-nearest accepted #52 `162216b9cfd91aaf` (5284 B, `node_mask=0`, lowered image) is the **9-part PC
-shape** (`…RTS0,STAT,ILDN…`), and its `STAT` part carries the PC bitcode `42 43 C0 DE 21 0C`.
-`riptide-verify` on the failed container reports `SizeInUint32Mismatch` (167 vs 7 words) and
-`BitcodeMagic`. `prepare` rebuilt only the 49th–51st; these are unchanged console containers. The 19
-OOM are the same shape at 572..64128 B, a separate finding. Next: general PC-shaped rebuild
-(STAT/DXIL/RTS0/ILDN), like the 49th but not only when the typed-load replacement applies.
+sizes 572..69384); the first failed call is #53 `40f2f9ed6d702c11` (1264 B, `node_mask=1`, heap).
+Run 105 names the real cause: the `DXIL` part has **no LLVM bitcode**. It carries an `XBCH` XDAT
+entry whose zlib stream inflates to native `FSSM`/GFX10 (version `0x101`), so `riptide_dxil` cannot
+re-emit it and the "PC-shaped rebuild" plan does not apply. Across the 271 run-102 dumps, 219 are
+`XBCH` with no `BC C0 DE`; the 52 that carry bitcode (including #52 `162216b9cfd91aaf`) stay on the
+bytecode path. `prepare` now fails the native-only shape by name before the host sees it:
+`SHADER-PREPARE native console shader: FSSM/XBCH ...`. Run 105: `pso=53 failed=0 rebuild=3
+prepare=151 native=151 removed=0 refused=0 deviation=1 apu_missing=0 dsp_missing=0`; #52 still
+creates an object. **Next slice:** port the reference native front end and DXIL emitter
+(`public-v082/crates/victory-shader/src/native.rs`, `gfx10/`, `emit/`; `translate()` at
+`emit/mod.rs:587`) and its binding scheme (`HostShader`; `victory-gpu/src/pipeline/root.rs`,
+`pipeline/host.rs`). Emitting the `dxil` alone is not enough: the translated shader uses `b0`
+user data, descriptor-heap indexing and static samplers, so the host root signature and binds must
+be translated with it. ADR 0001 item 5 sanctions the port. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-pso-family-native-fssm.md`.
 `+0xf2cc4b` is after the failures (Bink path key) and is not chased. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is

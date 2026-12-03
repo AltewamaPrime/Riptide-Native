@@ -134,6 +134,9 @@ pub enum Prepared {
 #[non_exhaustive]
 pub enum PrepareError {
     ConsoleOnly(ConsoleOnly),
+    /// A native console shader (FSSM/XBCH), not DXIL. The native translator is
+    /// a separate slice.
+    Native(&'static str),
     Container(riptide_dxbc::ParseError),
     Module(riptide_dxil::Error),
     Replace(riptide_dxbc::ReplaceError),
@@ -146,6 +149,7 @@ impl std::fmt::Display for PrepareError {
             Self::ConsoleOnly(console) => {
                 write!(formatter, "console-only intrinsic {:?}", console.intrinsic)
             }
+            Self::Native(reason) => write!(formatter, "native console shader: {reason}"),
             Self::Container(error) => write!(formatter, "container: {error}"),
             Self::Module(error) => write!(formatter, "module: {error}"),
             Self::Replace(error) => write!(formatter, "replace: {error}"),
@@ -158,6 +162,37 @@ impl std::fmt::Display for PrepareError {
 
 impl std::error::Error for PrepareError {}
 
+/// A console-native shader: the DXIL part carries an `XBCH` XDAT entry (the
+/// zlib-wrapped FSSM native program) and no LLVM bitcode. Of the 271 containers
+/// dumped from run 102, 219 carry `XBCH` with no bitcode and the other 52 carry
+/// both `XBCH` and `BC C0 DE` (the PC bitcode is what the host compiles). The
+/// native translator is a separate slice; name it instead of a generic
+/// container error.
+fn native_blob(container: &[u8]) -> Option<&'static str> {
+    let parts = riptide_dxbc::Container::parse_parts(container).ok()?;
+    let dxil = parts.iter().find(|part| part.fourcc == *b"DXIL")?;
+    let data = &container[dxil.data_range.clone()];
+    // The accepted PC shape carries the same XBCH entry beside its bitcode.
+    if data.windows(4).any(|window| window == b"BC\xc0\xde") {
+        return None;
+    }
+    if data.get(24..28)? != b"XDAT" {
+        return None;
+    }
+    let count = u32::from_le_bytes(data.get(28..32)?.try_into().ok()?) as usize;
+    for index in 0..count {
+        let at = 36 + 12 * index;
+        let kind = u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?);
+        let offset = u32::from_le_bytes(data.get(at + 4..at + 8)?.try_into().ok()?) as usize;
+        if kind == 0x0d && data.get(offset..offset + 4)? == b"XBCH" {
+            return Some(
+                "FSSM/XBCH native program (the native shader translator is not implemented)",
+            );
+        }
+    }
+    None
+}
+
 /// Prepare a submitted container. The whole-container scan keeps the accepted
 /// shaders on the original path; a lowerable console intrinsic scopes the
 /// rewrite to the DXIL part. That part is replaced whole (24-byte program
@@ -165,6 +200,12 @@ impl std::error::Error for PrepareError {}
 /// byte-identical. `replace_part` writes DXC's retail digest, and the result
 /// is checked by `riptide-verify` before the host sees it.
 pub fn prepare(container: &[u8]) -> Result<Prepared, PrepareError> {
+    // A native FSSM/XBCH program has no LLVM bitcode for the bytecode path
+    // below to rewrite; name it before the container scan can mistake the
+    // console blob for a shader the host might accept.
+    if let Some(reason) = native_blob(container) {
+        return Err(PrepareError::Native(reason));
+    }
     let console = match pre_pass(container) {
         Ok(()) => return Ok(Prepared::Unchanged),
         Err(console) => console,
@@ -337,5 +378,55 @@ mod prepare_tests {
         let after = Container::parse(&rebuilt).unwrap();
         assert_eq!(after.verify_checksum(), Ok(()));
         assert_eq!(&rebuilt[after.bitcode_range.clone()], bitcode);
+    }
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+
+    /// A console DXIL part with one `XBCH` XDAT entry and no bitcode, as the
+    /// 7-part PSO family has it; `with_bitcode` appends the `BC C0 DE` that the
+    /// accepted PC shape carries beside the same entry.
+    fn native_container(with_bitcode: bool) -> Vec<u8> {
+        let mut dxil = Vec::new();
+        for word in [0x0005_0066u32, 0, u32::from_le_bytes(*b"DXIL"), 0, 0, 0] {
+            dxil.extend_from_slice(&word.to_le_bytes());
+        }
+        dxil.extend_from_slice(b"XDAT");
+        dxil.extend_from_slice(&1u32.to_le_bytes());
+        dxil.extend_from_slice(&0u32.to_le_bytes());
+        dxil.extend_from_slice(&0x0du32.to_le_bytes());
+        dxil.extend_from_slice(&0x40u32.to_le_bytes());
+        dxil.extend_from_slice(&24u32.to_le_bytes());
+        while dxil.len() < 0x40 {
+            dxil.push(0);
+        }
+        dxil.extend_from_slice(b"XBCH");
+        dxil.extend_from_slice(&[0u8; 20]);
+        if with_bitcode {
+            dxil.extend_from_slice(b"BC\xc0\xde");
+        }
+        riptide_dxbc::build(&[
+            (*b"SFI0", &[0u8; 8]),
+            (*b"DXIL", &dxil),
+            (*b"PRIV", &[0u8; 8]),
+        ])
+    }
+
+    #[test]
+    fn names_a_native_console_program() {
+        let container = native_container(false);
+        assert!(native_blob(&container).is_some());
+        match prepare(&container) {
+            Err(PrepareError::Native(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn leaves_a_console_program_that_also_carries_bitcode_to_the_bytecode_path() {
+        let container = native_container(true);
+        assert!(native_blob(&container).is_none());
     }
 }

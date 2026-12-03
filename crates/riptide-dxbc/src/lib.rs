@@ -10,7 +10,7 @@ pub mod scan;
 mod checksum;
 mod repack;
 
-pub use repack::ReplaceError;
+pub use repack::{ReplaceError, build};
 
 use std::fmt;
 use std::ops::Range;

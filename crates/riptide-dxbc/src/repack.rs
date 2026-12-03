@@ -39,6 +39,34 @@ impl From<ParseError> for ReplaceError {
     }
 }
 
+/// Build a container from parts in order and write the DXC retail checksum.
+/// This is the reference translator's container shape: the caller supplies the
+/// parts (feature flags, signatures, PSV0, hash and the DXIL program).
+pub fn build(parts: &[([u8; 4], &[u8])]) -> Vec<u8> {
+    let table = 0x20 + 4 * parts.len();
+    let total = table + parts.iter().map(|(_, data)| 8 + data.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"DXBC");
+    out.extend_from_slice(&[0; 16]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+    let mut offset = table;
+    for (_, data) in parts {
+        out.extend_from_slice(&(offset as u32).to_le_bytes());
+        offset += 8 + data.len();
+    }
+    for (fourcc, data) in parts {
+        out.extend_from_slice(fourcc);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    let digest = checksum::retail(&out[CHECKSUM_END..]);
+    out[4..CHECKSUM_END].copy_from_slice(&digest);
+    out
+}
+
 impl Container {
     /// Replace the payload of the first matching part in table order.
     ///
@@ -91,5 +119,27 @@ impl Container {
         let digest = checksum::retail(&out[CHECKSUM_END..]);
         out[4..CHECKSUM_END].copy_from_slice(&digest);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Container;
+
+    #[test]
+    fn build_writes_the_retail_digest_and_part_order() {
+        let bytes = build(&[(*b"AAAA", &[1, 2, 3]), (*b"BBBB", &[4, 5])]);
+        assert_eq!(&bytes[..4], b"DXBC");
+        assert_eq!(bytes.len(), 0x20 + 4 * 2 + (8 + 3) + (8 + 2));
+        assert_eq!(
+            Container::retail_checksum(&bytes),
+            Some(bytes[4..20].try_into().unwrap())
+        );
+        let parts = Container::parse_parts(&bytes).unwrap();
+        assert_eq!(
+            parts.iter().map(|part| part.fourcc).collect::<Vec<_>>(),
+            [*b"AAAA", *b"BBBB"]
+        );
     }
 }
