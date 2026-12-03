@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 165** · **Closed issues: 287**
+**Merged PRs: 167** · **Closed issues: 289**
 
 **Merged PRs**
+- [#493 test(mem): cover physical limit cutoff](https://github.com/Nixitov/Riptide-Native/pull/493)
+- [#492 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/pull/492)
 - [#491 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/pull/491)
 - [#482 fix(loader): watch a title slot and name the 0x40 as memset alignment](https://github.com/Nixitov/Riptide-Native/pull/482)
 - [#481 fix(render): preserve native pack input argument](https://github.com/Nixitov/Riptide-Native/pull/481)
@@ -46,11 +48,11 @@ starts from zero at N0.
 - [#479 fix(shader): bound RTHS counts before allocation](https://github.com/Nixitov/Riptide-Native/pull/479)
 - [#475 fix(tools): report a crashed run from its real removal bracket](https://github.com/Nixitov/Riptide-Native/pull/475)
 - [#476 research: offline wall prediction probes and report](https://github.com/Nixitov/Riptide-Native/pull/476)
-- [#474 fix(loader): decide unmap failure from the host view state (#459)](https://github.com/Nixitov/Riptide-Native/pull/474)
-- [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
-- _... and 155 more._
+- _... and 157 more._
 
 **Closed issues**
+- [#468 test(mem): physical_limit only rejects usize::MAX](https://github.com/Nixitov/Riptide-Native/issues/468)
+- [#485 test(texture): padded 3D detile against the Mesa golden offsets](https://github.com/Nixitov/Riptide-Native/issues/485)
 - [#484 feat(pe): include delay imports in the dry-run import report](https://github.com/Nixitov/Riptide-Native/issues/484)
 - [#472 fix(render): single-entry native_pack loses first path to merge probe](https://github.com/Nixitov/Riptide-Native/issues/472)
 - [#471 \[claim\] CI-only run-wall.test.py hookup (Nixitov/Riptide-Native#451)](https://github.com/Nixitov/Riptide-Native/issues/471)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#470 \[claim\] bound RTHS vector counts in shader emit/pack (Nixitov/Riptide-Native#460)](https://github.com/Nixitov/Riptide-Native/issues/470)
 - [#460 bug(shader): pack decoder allocates from unvalidated counts](https://github.com/Nixitov/Riptide-Native/issues/460)
 - [#459 bug(loader): unmap success test is inverted and cannot see a mapped view](https://github.com/Nixitov/Riptide-Native/issues/459)
-- [#432 feat(tools): N2 scatter-map replay parity vs source trace](https://github.com/Nixitov/Riptide-Native/issues/432)
-- [#447 fix(render): frame_compare_cli test invokes the bare python alias on Windows](https://github.com/Nixitov/Riptide-Native/issues/447)
-- _... and 277 more._
+- _... and 279 more._
 <!-- dashboard:end -->
 
 ## The pipeline
