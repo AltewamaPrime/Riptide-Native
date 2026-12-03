@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 198** · **Closed issues: 326**
+**Merged PRs: 199** · **Closed issues: 327**
 
 **Merged PRs**
+- [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
 - [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
 - [#602 fix(tools): require regular visual capture files](https://github.com/Nixitov/Riptide-Native/pull/602)
 - [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#547 docs(tls): prove every title TLS pattern hit is an instruction start (#466)](https://github.com/Nixitov/Riptide-Native/pull/547)
 - [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
 - [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
-- [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
-- _... and 188 more._
+- _... and 189 more._
 
 **Closed issues**
+- [#551 fix(render): preserve PSNR threshold decisions in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/issues/551)
 - [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
 - [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
 - [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#466 research: prove the TLS pattern rewriter only rewrites instruction starts](https://github.com/Nixitov/Riptide-Native/issues/466)
 - [#497 \[claim\] STATUS counter check script (#451)](https://github.com/Nixitov/Riptide-Native/issues/497)
 - [#487 \[claim\] native pack coverage CLI (Nixitov/Riptide-Native#477)](https://github.com/Nixitov/Riptide-Native/issues/487)
-- [#486 \[claim\] physical limit cutoff tests (Nixitov/Riptide-Native#468)](https://github.com/Nixitov/Riptide-Native/issues/486)
-- _... and 316 more._
+- _... and 317 more._
 <!-- dashboard:end -->
 
 ## The pipeline
