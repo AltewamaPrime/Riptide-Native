@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 188** · **Closed issues: 313**
+**Merged PRs: 189** · **Closed issues: 314**
 
 **Merged PRs**
+- [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
 - [#538 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/pull/538)
 - [#534 fix(tools): normalize scatter call aliases for offline replay](https://github.com/Nixitov/Riptide-Native/pull/534)
 - [#532 fix(tools): validate measurement histogram bucket ranges](https://github.com/Nixitov/Riptide-Native/pull/532)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#524 fix(pack): reject incompatible census pipeline stages](https://github.com/Nixitov/Riptide-Native/pull/524)
 - [#522 fix(render): validate the strict indirect host span](https://github.com/Nixitov/Riptide-Native/pull/522)
 - [#519 fix(tools): protect capture inputs from manifest output](https://github.com/Nixitov/Riptide-Native/pull/519)
-- [#516 fix(loader): guard title-pointer probes against non-pointers](https://github.com/Nixitov/Riptide-Native/pull/516)
-- _... and 178 more._
+- _... and 179 more._
 
 **Closed issues**
+- [#539 fix(tools): count null-list scatter unmaps in XMem trace reports](https://github.com/Nixitov/Riptide-Native/issues/539)
 - [#537 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/issues/537)
 - [#450 feat(loader): instrument the 0x31d50 draw phase gate](https://github.com/Nixitov/Riptide-Native/issues/450)
 - [#533 fix(tools): normalize scatter call aliases for offline XMem replay](https://github.com/Nixitov/Riptide-Native/issues/533)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#451 docs(tools): generate status and README counters from the latest wall report](https://github.com/Nixitov/Riptide-Native/issues/451)
 - [#515 N3: root-cause E_INVALIDARG for the 390 translated compute PSOs (run 61)](https://github.com/Nixitov/Riptide-Native/issues/515)
 - [#523 fix(pack): reject incompatible pipeline kinds and stages in census input](https://github.com/Nixitov/Riptide-Native/issues/523)
-- [#517 fix(render): validate the forwarded argument span in strict indirect execution](https://github.com/Nixitov/Riptide-Native/issues/517)
-- _... and 303 more._
+- _... and 304 more._
 <!-- dashboard:end -->
 
 ## The pipeline
