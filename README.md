@@ -35,7 +35,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 139** · **Closed issues: 242**
+**Merged PRs: 139** · **Closed issues: 243**
 
 **Merged PRs**
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
@@ -51,6 +51,7 @@ starts from zero at N0.
 - _... and 129 more._
 
 **Closed issues**
+- [#383 \[claim\] N4/N6 reference capture manifest and comparison rule](https://github.com/Nixitov/Riptide-Native/issues/383)
 - [#393 Test: GPU producer -> consumer fence handoff across two queues (N4)](https://github.com/Nixitov/Riptide-Native/issues/393)
 - [#394 Feat: offline pack DXIL/stage audit for completed packs (N3)](https://github.com/Nixitov/Riptide-Native/issues/394)
 - [#395 Feat: XMem replay transcript vs source-trace order checker (N2)](https://github.com/Nixitov/Riptide-Native/issues/395)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#373 \[claim\] Research: ahead-of-time submit -> draw -> present plan (#362)](https://github.com/Nixitov/Riptide-Native/issues/373)
 - [#371 \[claim\] Standalone triangle draw with readback, no title (#366)](https://github.com/Nixitov/Riptide-Native/issues/371)
 - [#370 \[claim\] PresentX packet parse + plane-to-back-buffer mapping (#364)](https://github.com/Nixitov/Riptide-Native/issues/370)
-- [#369 \[claim\] Real swapchain + present harness with back-buffer readback (#363)](https://github.com/Nixitov/Riptide-Native/issues/369)
-- _... and 232 more._
+- _... and 233 more._
 <!-- dashboard:end -->
 
 ## The pipeline
