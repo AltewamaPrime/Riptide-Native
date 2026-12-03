@@ -30,7 +30,8 @@ tooling around the live path can be parallelised.
 - **Coordinator (this session)**: triage, dispatch, review, merge, watch. No
   implementation, so its context stays available for coordination.
 - **Subagents**: offline, bounded, read-only or branch-scoped. Three
-  concurrent at most. Never run the game or a GPU test. Never commit to
+  concurrent for a focused batch; up to six for a broad sweep the maintainer
+  asks for. Never run the game or a GPU test. Never commit to
   master. Return a report or a patch branch, not a narrative.
 
 ## Concurrency rules
