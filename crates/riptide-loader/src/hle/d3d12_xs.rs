@@ -369,7 +369,58 @@ fn note_placed(
     });
 }
 
+/// `RIPTIDE_WATCH_DESC` (bytes from a heap start, hex or decimal): name every
+/// view create or descriptor copy whose destination range covers this offset,
+/// with the words the host heap holds at that instant. It separates a title
+/// write through a device method from a direct CPU write into the shadow
+/// (which no handler sees).
+fn watched_descriptor_offset() -> Option<u64> {
+    static WATCH: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *WATCH.get_or_init(|| {
+        let text = std::env::var("RIPTIDE_WATCH_DESC").ok()?;
+        let text = text.trim();
+        let digits = text
+            .strip_prefix("0x")
+            .or_else(|| text.strip_prefix("0X"))
+            .unwrap_or(text);
+        u64::from_str_radix(digits, 16)
+            .ok()
+            .or_else(|| text.parse().ok())
+    })
+}
+
+fn watch_descriptor_write(
+    label: &'static str,
+    handle: u64,
+    count: u64,
+    host_handle: u64,
+    record: HeapRecord,
+) {
+    let Some(watch) = watched_descriptor_offset() else {
+        return;
+    };
+    let stride = u64::from(record.stride.max(1));
+    let Some(start) = handle.checked_sub(record.start) else {
+        return;
+    };
+    let end = start.saturating_add(count.saturating_mul(stride));
+    if !(start..end).contains(&watch) {
+        return;
+    }
+    let at = host_handle.wrapping_add(watch - start);
+    let mut words = [0u32; 8];
+    if desc_readable(at as usize, 32) {
+        // SAFETY: `desc_readable` checked the eight words at a live slot.
+        words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+    }
+    eprintln!(
+        "DESC-WATCH {label} heap={:#x} kind={} host_start={:#x} stride={stride} handle={handle:#x} dst_offset={start:#x} count={count} watch={watch:#x} host_at={at:#x} words={words:08x?}",
+        record.start, record.kind, record.host_start
+    );
+}
+
 fn note_view(label: &'static str, handle: u64, host_handle: u64, record: HeapRecord) {
+    watch_descriptor_write(label, handle, 1, host_handle, record);
     *LAST_VIEW.lock().unwrap_or_else(|error| error.into_inner()) = Some(LastView {
         label,
         handle,
@@ -4798,11 +4849,14 @@ extern "system" fn copy_descriptors(
         return E_INVALIDARG as u32 as u64;
     };
     let mut dst_host = Vec::with_capacity(dst_starts.len());
+    let mut dst_records = Vec::with_capacity(dst_starts.len());
     for &start in &dst_starts {
-        let Some((host_start, _)) = descriptor_copy_handle("CopyDescriptors dst", start) else {
+        let Some((host_start, record)) = descriptor_copy_handle("CopyDescriptors dst", start)
+        else {
             return E_INVALIDARG as u32 as u64;
         };
         dst_host.push(host_start);
+        dst_records.push(record);
     }
     let mut src_host = Vec::with_capacity(src_starts.len());
     for &start in &src_starts {
@@ -4835,6 +4889,20 @@ extern "system" fn copy_descriptors(
             src_host[0],
             describe_caller()
         );
+    }
+    for ((&dst, &host), (record, &size)) in dst_starts
+        .iter()
+        .zip(dst_host.iter())
+        .zip(dst_records.iter().zip(dst_sizes.iter()))
+    {
+        let stride = u64::from(record.stride.max(1));
+        let index = dst.saturating_sub(record.start) / stride;
+        let count = if size == u32::MAX {
+            u64::from(record.logical_count).saturating_sub(index)
+        } else {
+            u64::from(size)
+        };
+        watch_descriptor_write("CopyDescriptors", dst, count, host, *record);
     }
     0
 }
@@ -4881,6 +4949,13 @@ extern "system" fn copy_descriptors_simple(
     // SAFETY: the host device and the mapped CPU handles; the host copies the
     // `count` descriptors of `kind`.
     unsafe { call(host, count, dst_host, src_host, kind as u32) };
+    watch_descriptor_write(
+        "CopyDescriptorsSimple",
+        dst as u64,
+        u64::from(count),
+        dst_host,
+        dst_record,
+    );
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
         eprintln!(
@@ -4914,6 +4989,148 @@ extern "system" fn copy_descriptors_simple(
                 words.insert(to, value);
             }
         }
+    }
+    0
+}
+
+/// `D3D12_SAMPLER_DESC` (52 bytes): the host sampler description.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostSamplerDesc {
+    filter: u32,
+    address_u: u32,
+    address_v: u32,
+    address_w: u32,
+    mip_lod_bias: f32,
+    max_anisotropy: u32,
+    comparison_func: u32,
+    border_color: [f32; 4],
+    min_lod: f32,
+    max_lod: f32,
+}
+
+type HostCreateSampler = unsafe extern "system" fn(*mut c_void, *const HostSamplerDesc, u64);
+
+fn finite_lod(value: f32, fallback: f32) -> f32 {
+    if value.is_nan() {
+        fallback
+    } else {
+        value.clamp(-3.4e38, 3.4e38)
+    }
+}
+
+/// The console's 27-word sampler (`CreateSamplerX`): magnification,
+/// minification, mip and depth filters, filter mode, three address modes,
+/// LOD bounds, bias, anisotropy, comparison and border colour, then tuning
+/// words. Ported from the reference's `sampler::console`.
+fn console_sampler_desc(words: &[u32; 27]) -> HostSamplerDesc {
+    let float = |index: usize| f32::from_bits(words[index]);
+    let mag = words[1];
+    let min = words[2];
+    let mip = words[3];
+    let linear = |value: u32| u32::from(value == 1 || value == 3);
+    let aniso = mag >= 2 || min >= 2;
+    let compare = words[16];
+    let compares = (2..=7).contains(&compare);
+    let reduction = match words[5] {
+        1 => 2,
+        2 => 3,
+        _ => u32::from(compares),
+    };
+    let filter = if aniso {
+        0x55
+    } else {
+        linear(min) << 4 | linear(mag) << 2 | u32::from(mip == 2)
+    };
+    let address = |value: u32| if (1..=5).contains(&value) { value } else { 3 };
+    let min_lod = finite_lod(float(9), 0.0);
+    let max_lod = if mip == 0 {
+        min_lod
+    } else {
+        finite_lod(float(10), min_lod).max(min_lod)
+    };
+    let bias = float(11);
+    HostSamplerDesc {
+        filter: reduction << 7 | filter,
+        address_u: address(words[6]),
+        address_v: address(words[7]),
+        address_w: address(words[8]),
+        mip_lod_bias: if bias.is_nan() {
+            0.0
+        } else {
+            bias.clamp(-16.0, 15.99)
+        },
+        max_anisotropy: if aniso { words[13].clamp(1, 16) } else { 1 },
+        comparison_func: if reduction == 1 { compare } else { 1 },
+        border_color: [float(17), float(18), float(19), float(20)],
+        min_lod,
+        max_lod,
+    }
+}
+
+/// Console device slot 61 (`0x1e8`) = `CreateSamplerX` (27 words).
+extern "system" fn create_sampler_x(
+    this: *mut DeviceObject,
+    desc: *const [u32; 27],
+    handle: u64,
+) -> u64 {
+    create_sampler_impl(this, desc.cast(), 27, handle, "Device.CreateSamplerX")
+}
+
+/// Console device slot 22 = standard `CreateSampler` (13 words).
+extern "system" fn create_sampler(
+    this: *mut DeviceObject,
+    desc: *const [u32; 13],
+    handle: u64,
+) -> u64 {
+    create_sampler_impl(this, desc.cast(), 13, handle, "Device.CreateSampler")
+}
+
+fn create_sampler_impl(
+    this: *mut DeviceObject,
+    desc: *const u32,
+    words: usize,
+    handle: u64,
+    label: &'static str,
+) -> u64 {
+    if this.is_null() || handle == 0 {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        note_missing(label);
+        return E_INVALIDARG as u32 as u64;
+    }
+    if desc.is_null() || !desc_readable(desc as usize, words * std::mem::size_of::<u32>()) {
+        eprintln!("D3D12-VIEW {label} desc={desc:p} words={words} is unreadable -> E_INVALIDARG");
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some((host_handle, _record)) = view_handle(label, handle) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let host_desc = if words == 27 {
+        // SAFETY: desc_readable checked 27 words.
+        let console = unsafe { std::ptr::read_unaligned(desc as *const [u32; 27]) };
+        console_sampler_desc(&console)
+    } else {
+        // The plain 13-word form is the host D3D12_SAMPLER_DESC itself.
+        // SAFETY: desc_readable checked 13 words.
+        unsafe { std::ptr::read_unaligned(desc as *const HostSamplerDesc) }
+    };
+    let create =
+        unsafe { host_method::<HostCreateSampler>(device.host, pc::device::CREATE_SAMPLER) };
+    // SAFETY: a host device, the translated sampler description and the host
+    // sampler heap slot.
+    unsafe { create(device.host, &host_desc, host_handle) };
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+        eprintln!(
+            "D3D12-VIEW {label} n={words} handle={handle:#x} host_handle={host_handle:#x} filter={:#x} aniso={} from={}",
+            host_desc.filter,
+            host_desc.max_anisotropy,
+            describe_caller()
+        );
     }
     0
 }
@@ -13808,7 +14025,10 @@ fn device_vtable() -> &'static DeviceVTable {
         table[19] = create_unordered_access_view as *const () as usize;
         table[20] = create_render_target_view as *const () as usize;
         table[21] = create_depth_stencil_view as *const () as usize;
+        table[22] = create_sampler as *const () as usize;
         table[23] = copy_descriptors as *const () as usize;
+        // Console slot 61 (0x1e8): CreateSamplerX (the 27-word sampler).
+        table[61] = create_sampler_x as *const () as usize;
         table[24] = copy_descriptors_simple as *const () as usize;
         table[25] = get_resource_allocation_info as *const () as usize;
         table[pc::device::GET_RESOURCE_ALLOCATION_INFO_2] =
@@ -16475,6 +16695,31 @@ mod tests {
             table.0[pc::device::COPY_DESCRIPTORS_SIMPLE],
             copy_descriptors_simple as *const () as usize
         );
+    }
+
+    #[test]
+    fn a_console_sampler_decodes_to_the_host_filter() {
+        let mut words = [0u32; 27];
+        words[1] = 1; // bilinear magnification
+        words[2] = 0; // point minification
+        words[3] = 2; // linear mips
+        words[6..9].copy_from_slice(&[3, 3, 3]);
+        words[10] = 1000.0f32.to_bits();
+        let desc = console_sampler_desc(&words);
+        assert_eq!(desc.filter, 0x5, "min point, mag and mip linear");
+        assert_eq!(desc.address_w, 3, "CLAMP fallback");
+        assert_eq!(desc.max_lod, 1000.0);
+        assert_eq!(desc.max_anisotropy, 1);
+    }
+
+    #[test]
+    fn the_device_sampler_slots_are_the_sampler_handlers() {
+        let table = device_vtable();
+        assert_eq!(
+            table.0[pc::device::CREATE_SAMPLER],
+            create_sampler as *const () as usize
+        );
+        assert_eq!(table.0[61], create_sampler_x as *const () as usize);
     }
 
     #[test]
