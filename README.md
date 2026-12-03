@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 158** · **Closed issues: 280**
+**Merged PRs: 159** · **Closed issues: 280**
 
 **Merged PRs**
+- [#475 fix(tools): report a crashed run from its real removal bracket](https://github.com/Nixitov/Riptide-Native/pull/475)
 - [#476 research: offline wall prediction probes and report](https://github.com/Nixitov/Riptide-Native/pull/476)
 - [#474 fix(loader): decide unmap failure from the host view state (#459)](https://github.com/Nixitov/Riptide-Native/pull/474)
 - [#446 feat(verify): audit RTHS native .hsh entries in verify_pack](https://github.com/Nixitov/Riptide-Native/pull/446)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#439 fix(tools): verify PSNR report ids against the capture pair](https://github.com/Nixitov/Riptide-Native/pull/439)
 - [#438 feat(tools): emit the applied scatter transcript from the offline harness](https://github.com/Nixitov/Riptide-Native/pull/438)
 - [#433 feat(tools): check scatter replay map parity](https://github.com/Nixitov/Riptide-Native/pull/433)
-- [#429 feat(verify): offline root-bind coverage audit for compute containers](https://github.com/Nixitov/Riptide-Native/pull/429)
-- _... and 148 more._
+- _... and 149 more._
 
 **Closed issues**
 - [#459 bug(loader): unmap success test is inverted and cannot see a mapped view](https://github.com/Nixitov/Riptide-Native/issues/459)
