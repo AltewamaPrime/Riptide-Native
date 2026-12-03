@@ -3173,3 +3173,19 @@ The next gate is the unhostable depth format-53 resource and the reference's
 lazy-null host plus skipped views/draws. Draw and PSNR remain behind that.
 #88 stays open; pack/profile, slot pin, allocator fix, flag-1 deviation, #52,
 colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: depth format 53 hosts as D32_FLOAT; dependent views skipped
+
+The console depth format 53 is the typeless half of the reference's (55,53)
+pair and has no number-compatible host format. It now hosts as D32_FLOAT (40)
+for the resource/DSV and R32_FLOAT (41) for the SRV, a named stand-in; the
+console clear value is omitted for the stand-in (no clear conversion). The
+dependent SRV/DSV of a depth-53 resource removed the device, so both are now
+null descriptors and counted (skipped_views=6, skipped_draws=0).
+
+Run 188: presents 63, removed 0, Game Init/Frame 0. The next resource is the
+format-86 render target at 0xdaf7f0000 (host CreateCommittedResource
+E_INVALIDARG on its console clear value); the clear-value conversion stays
+reverted. #88 stays open; identity values, pack/profile, slot pin, allocator
+fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447 and the
+debug-layer gap unchanged.

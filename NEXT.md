@@ -364,20 +364,16 @@ READBACK buffers and restores the states. The readback is byte-equal to the titl
 (`bytes=33177600 equal=true psnr_db=inf hash=0x7f2c?`); `nonzero=0` because the plane is the RT
 cleared to `[0,0,0,0]` and the title records 0 draws. `presents=2 removed=0`. Evidence:
 `docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md`.
-**#88 phase (runs 159-182):** the graphics adapter is proven (release pack,
-`ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`, 102 graphics PSOs at RT-87/Triangle). The reporter's `int3` at
-`0x3dda76b` was its sandbox check, not the cause. The real identity is read from the title's own
-package: `TitleId 7952987A`, `TargetDeviceFamily Scarlett`, `Microsoft.GameOs 10.0.18362.0`, plus the
-reference's offline console id/device id; the loader now serves XSystem (console/sandbox/device),
-XSystemAnalytics (family/OS) and XGame TitleID. Run 175's reporter fields fill (`TitleID 7952987a`,
-`xbox.id 000?001`, `xbox.family Scarlett`, `xbox.os.version 10.0.18362.0`, `Sandbox RETAIL`). The
-original fault is the title's null resource getter: the 2048?8192 format-53 texture at `0xfa4400000`
-is a committed page outside the pool and is now created from it; the next resource, the 1024?4096
-depth format-53 texture at `0xdae7f0000`, is refused by the host (`E_INVALIDARG`), so the getter
-returns null and the title asserts at `0xcc2834`. Run 182: presents 61, `removed=0`, Game
-Init/Frame 0; #88 stays open. The next gate is the unhostable depth format-53 resource and the
-reference's lazy-null host plus skipped views/draws. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-identity-and-deferred-resource.md`. `#344 pitch_texels`
+**#88 phase (runs 159-188):** the identity path is real (package TitleId/family/OS and the
+reference's offline console ids; reporter fields filled), the graphics adapter is proven, and the
+committed-page placed resources are created. The console depth format 53 (the typeless half of the
+reference's `(55, 53)` pair) has no number-compatible host format; it now hosts as `D32_FLOAT` (40)
+for the resource/DSV and `R32_FLOAT` (41) for the SRV, a named stand-in, and the dependent SRV/DSV of
+a depth-53 resource are null descriptors counted in the stream log (`skipped_views=6`,
+`skipped_draws=0`). Run 188: presents 63, `removed=0`, Game Init/Frame 0. The next resource is the
+format-86 render target at `0xdaf7f0000` (host `CreateCommittedResource` `E_INVALIDARG` on its
+console clear value); the clear-value conversion stays reverted. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-depth-format-53-and-skipped-views.md`. `#344 pitch_texels`
 is queued; **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the

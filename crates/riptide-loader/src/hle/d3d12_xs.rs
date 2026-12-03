@@ -3047,6 +3047,8 @@ type HostCreateCbv = unsafe extern "system" fn(*mut c_void, *const c_void, u64);
 type HostCreateUav =
     unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const c_void, u64);
 static VIEWS_CREATED: AtomicU64 = AtomicU64::new(0);
+static VIEWS_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static DRAWS_SKIPPED: AtomicU64 = AtomicU64::new(0);
 static VIEW_LOGGED: AtomicU64 = AtomicU64::new(0);
 
 fn log_view_function(fp: usize, slot: usize, device: *mut c_void) {
@@ -3581,6 +3583,28 @@ fn create_view_impl(
     let Some(host_resource) = host_view_resource(label, resource) else {
         return E_INVALIDARG as u32 as u64;
     };
+    // The console depth format 53 has no host-compatible shader view: a
+    // shader view of the D32_FLOAT stand-in removes the device. Keep the
+    // resource and write a null descriptor; the dependent view is named and
+    // counted (the reference's lazy-skip path).
+    let host_resource = if (label == "Device.CreateShaderResourceView"
+        || label == "Device.CreateDepthStencilView")
+        && !resource.is_null()
+        && unsafe { (*resource).desc.flags & 0x2 != 0 }
+        && (unsafe { (*resource).desc.format == 53 }
+            || host_resource_desc(unsafe { &(*resource).desc }).format == 40)
+    {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-VIEW {label} skip: console depth format 53 has no host-compatible view; null descriptor (named deviation)"
+            );
+        });
+        VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        std::ptr::null_mut()
+    } else {
+        host_resource
+    };
     // SAFETY: `host_view_resource` accepted the wrapper above.
     let resource_host_format = if resource.is_null() {
         0
@@ -3621,7 +3645,7 @@ fn create_view_impl(
     };
     let title_format = host_words[0];
     if !desc.is_null() {
-        host_words[0] = host_view_format(host_words[0], resource_host_format);
+        host_words[0] = host_view_format(host_words[0], resource_host_format, false);
     }
     let host_desc = if !desc.is_null() && host_words[0] != title_format {
         host_words.as_ptr().cast::<c_void>()
@@ -3895,7 +3919,7 @@ extern "system" fn create_unordered_access_view(
     };
     let title_format = host_words[0];
     if !desc.is_null() {
-        host_words[0] = host_view_format(host_words[0], resource_host_format);
+        host_words[0] = host_view_format(host_words[0], resource_host_format, false);
     }
     let host_desc = if !desc.is_null() && host_words[0] != title_format {
         host_words.as_ptr().cast::<c_void>()
@@ -4128,7 +4152,7 @@ fn create_placed_view_impl(
         ),
     );
     let mut host_view_words = view_words;
-    host_view_words[0] = host_view_format(view_words[0], resource_host_format);
+    host_view_words[0] = host_view_format(view_words[0], resource_host_format, true);
     let host_desc = host_view_words.as_ptr() as *const c_void;
     if unordered {
         let create = unsafe {
@@ -7073,6 +7097,8 @@ fn log_stream_totals(context: &str) {
     let lists = LIST_COUNT.load(Ordering::Relaxed);
     let calls = LIST_CALL_TOTAL.load(Ordering::Relaxed);
     let draws = DRAW_CALLS.load(Ordering::Relaxed);
+    let views_skipped = VIEWS_SKIPPED.load(Ordering::Relaxed);
+    let draws_skipped = DRAWS_SKIPPED.load(Ordering::Relaxed);
     let dispatches = DISPATCH_CALLS.load(Ordering::Relaxed);
     let copies = COPY_CALLS.load(Ordering::Relaxed);
     let frames = FRAMES.load(Ordering::Relaxed);
@@ -7082,7 +7108,7 @@ fn log_stream_totals(context: &str) {
         format!("{:.2}", lists as f64 / frames as f64)
     };
     eprintln!(
-        "D3D12-STREAM {context}: lists={lists} lists_per_frame={per_frame} frames={frames} calls={calls} draws={draws} dispatches={dispatches} copies={copies}"
+        "D3D12-STREAM {context}: lists={lists} lists_per_frame={per_frame} frames={frames} calls={calls} draws={draws} skipped_views={views_skipped} skipped_draws={draws_skipped} dispatches={dispatches} copies={copies}"
     );
 }
 
@@ -9607,6 +9633,13 @@ fn target_stand_in(format: u32) -> Option<u32> {
         .map(|&(_, host)| host)
 }
 
+/// The console's depth format 53 has no host counterpart by number. Host it
+/// as `D32_FLOAT` (40), the common PC depth target, for the resource and its
+/// depth views; the stand-in is named when it is used.
+fn depth_stand_in(format: u32) -> Option<u32> {
+    (format == 53).then_some(40)
+}
+
 /// Whether `desc` names a texture the title renders to or writes as unordered
 /// access. A buffer has no target format.
 fn is_target(desc: &ResourceDesc) -> bool {
@@ -9616,7 +9649,14 @@ fn is_target(desc: &ResourceDesc) -> bool {
 /// The format a view of a stand-in target must name. The stand-in applies only
 /// when the view names the console target format and the resource really is in
 /// that stand-in; a sampled format-67 texture keeps 67.
-fn host_view_format(view_format: u32, resource_host_format: u32) -> u32 {
+fn host_view_format(view_format: u32, resource_host_format: u32, depth_view: bool) -> u32 {
+    if let Some(resource_stand_in) = depth_stand_in(view_format)
+        && resource_stand_in == resource_host_format
+    {
+        // The resource is D32_FLOAT: a depth-stencil view names it, while a
+        // shader/colour view of the same bits names R32_FLOAT (41).
+        return if depth_view { resource_stand_in } else { 41 };
+    }
     match target_stand_in(view_format) {
         Some(stand_in) if stand_in == resource_host_format => stand_in,
         _ => view_format,
@@ -9729,6 +9769,18 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     };
     if is_target(desc) {
         host.format = target_stand_in(host.format).unwrap_or(host.format);
+    }
+    if desc.flags & 0x2 != 0
+        && let Some(stand_in) = depth_stand_in(host.format)
+    {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-RESOURCE depth format {} -> host {stand_in} (D32_FLOAT; named stand-in)",
+                desc.format
+            );
+        });
+        host.format = stand_in;
     }
     host
 }
@@ -10290,9 +10342,25 @@ fn create_gpu_local_resource(
             pc::device::CREATE_COMMITTED_RESOURCE,
         )
     };
+    // The console's clear value names the typeless depth format; the host
+    // stand-in is the typed depth format, whose clear value would differ. The
+    // resource starts COMMON (the reference forces it); omit the console clear
+    // value for this stand-in only, rather than converting it.
+    let clear_value = if requested.flags & 0x2 != 0 && depth_stand_in(requested.format).is_some() {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-RESOURCE depth stand-in omits the console clear value for the host (named deviation)"
+            );
+        });
+        std::ptr::null()
+    } else {
+        clear
+    };
     let mut host_resource: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device, a default heap description, the console
-    // description and the title's clear value.
+    // description and the clear value (converted or omitted for the depth
+    // stand-in).
     let hr = unsafe {
         create(
             device.host,
@@ -10300,7 +10368,7 @@ fn create_gpu_local_resource(
             D3D12_HEAP_FLAG_NONE,
             &host_desc,
             legacy_state(layout),
-            clear,
+            clear_value,
             &IID_ID3D12_RESOURCE,
             &mut host_resource,
         )
@@ -13584,6 +13652,27 @@ mod tests {
         };
         assert_eq!(host_resource_desc(&depth).flags & 0x6, 0x2);
         assert_eq!(host_resource_desc(&colour).flags & 0x5, 0x5);
+    }
+
+    #[test]
+    fn the_console_depth_format_53_hosts_as_the_typed_depth_pair() {
+        let depth = ResourceDesc {
+            dimension: 3,
+            format: 53,
+            flags: 0x2,
+            width: 1024,
+            height: 4096,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            sample_count: 1,
+            ..ResourceDesc::default()
+        };
+        let host = host_resource_desc(&depth);
+        assert_eq!(host.format, 40);
+        assert_eq!(host.flags & 0x2, 0x2);
+        assert_eq!(host_view_format(53, 40, true), 40);
+        assert_eq!(host_view_format(53, 40, false), 41);
+        assert_eq!(host_view_format(53, 53, false), 53);
     }
 
     #[test]
