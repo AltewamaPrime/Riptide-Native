@@ -11,6 +11,11 @@ use std::ops::{BitOr, Range};
 /// D3D12 subresource selector for the entire resource.
 pub const ALL_SUBRESOURCES: u32 = u32::MAX;
 
+/// Conservative cap on a single tracked resource. The tracker stores one
+/// state record per subresource; do not let an untrusted count allocate an
+/// unbounded vector before a device exists.
+pub const MAX_SUBRESOURCES: u32 = 1 << 20;
+
 /// Resource identifier assigned by the caller.
 pub type ResourceId = u64;
 
@@ -175,6 +180,12 @@ pub enum BarrierError {
     DuplicateResource { resource: ResourceId },
     #[error("resource {resource:#x} must have at least one subresource")]
     EmptyResource { resource: ResourceId },
+    #[error("resource {resource:#x} has {count} subresources; max {max}")]
+    TooManySubresources {
+        resource: ResourceId,
+        count: u32,
+        max: u32,
+    },
     #[error("unknown subresource {subresource} of resource {resource:#x}")]
     UnknownSubresource {
         resource: ResourceId,
@@ -270,6 +281,13 @@ impl StateTracker {
         initial_state.validate()?;
         if subresource_count == 0 {
             return Err(BarrierError::EmptyResource { resource });
+        }
+        if subresource_count > MAX_SUBRESOURCES {
+            return Err(BarrierError::TooManySubresources {
+                resource,
+                count: subresource_count,
+                max: MAX_SUBRESOURCES,
+            });
         }
         let Entry::Vacant(entry) = self.resources.entry(resource) else {
             return Err(BarrierError::DuplicateResource { resource });

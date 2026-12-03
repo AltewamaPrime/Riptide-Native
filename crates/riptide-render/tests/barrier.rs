@@ -1,6 +1,6 @@
 use riptide_render::barrier::{
-    ALL_SUBRESOURCES, Barrier, BarrierCounters, BarrierError, Event, ResourceStates as State,
-    StateTracker, TrackerMode, TransitionFlags,
+    ALL_SUBRESOURCES, Barrier, BarrierCounters, BarrierError, Event, MAX_SUBRESOURCES,
+    ResourceStates as State, StateTracker, TrackerMode, TransitionFlags,
 };
 
 // ---------------------------------------------------------------------------
@@ -588,4 +588,20 @@ fn empty_plan_and_noop_transition_are_distinguishable_via_counters() {
         },
         "a satisfied use must not change any counter"
     );
+}
+
+#[test]
+fn register_refuses_an_oversized_subresource_count_without_mutating() {
+    let mut tracker = StateTracker::new(TrackerMode::Strict);
+    assert!(matches!(
+        tracker.register(7, u32::MAX, State::COMMON),
+        Err(BarrierError::TooManySubresources {
+            resource: 7,
+            count: u32::MAX,
+            max: MAX_SUBRESOURCES,
+        })
+    ));
+    tracker
+        .register(7, 1, State::COMMON)
+        .expect("the failed registration must leave the resource slot free");
 }
