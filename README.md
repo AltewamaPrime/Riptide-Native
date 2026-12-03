@@ -34,9 +34,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 122** · **Closed issues: 215**
+**Merged PRs: 124** · **Closed issues: 217**
 
 **Merged PRs**
+- [#357 ci: skip the full suite on the generated dashboard commit](https://github.com/Nixitov/Riptide-Native/pull/357)
+- [#356 docs(plans): source-only PresentX contract note](https://github.com/Nixitov/Riptide-Native/pull/356)
 - [#355 fix(tools): call triage HRESULTs non-zero, not ignored (#345)](https://github.com/Nixitov/Riptide-Native/pull/355)
 - [#353 fix(loader): reject overlapping page-pool registrations (#343)](https://github.com/Nixitov/Riptide-Native/pull/353)
 - [#351 fix(mem): bound null-page scatter traces (#342)](https://github.com/Nixitov/Riptide-Native/pull/351)
@@ -45,11 +47,11 @@ starts from zero at N0.
 - [#339 feat(tools): derive p10/p50 FPS from samples (#311)](https://github.com/Nixitov/Riptide-Native/pull/339)
 - [#336 fix(tools): emit LF from capture-report on Windows (#335)](https://github.com/Nixitov/Riptide-Native/pull/336)
 - [#334 fix(dxil): bound FUNC_DECLAREBLOCKS before allocation (#333)](https://github.com/Nixitov/Riptide-Native/pull/334)
-- [#332 feat(render): PNG capture inputs for frame_compare](https://github.com/Nixitov/Riptide-Native/pull/332)
-- [#331 docs(plans): record PresentX and back-buffer contract (#323)](https://github.com/Nixitov/Riptide-Native/pull/331)
-- _... and 112 more._
+- _... and 114 more._
 
 **Closed issues**
+- [#354 \[claim\] triage: rename ignored HRESULT section to non-zero](https://github.com/Nixitov/Riptide-Native/issues/354)
+- [#352 \[claim\] page_pool: reject duplicate/overlapping live pools](https://github.com/Nixitov/Riptide-Native/issues/352)
 - [#345 triage: do not label every non-zero HRESULT as ignored](https://github.com/Nixitov/Riptide-Native/issues/345)
 - [#343 riptide-loader: define duplicate/overlapping RegisterPagePool semantics](https://github.com/Nixitov/Riptide-Native/issues/343)
 - [#350 \[claim\] mem replay: bound null-page scatter and avoid duplicate list](https://github.com/Nixitov/Riptide-Native/issues/350)
@@ -58,9 +60,7 @@ starts from zero at N0.
 - [#312 Test: detile then GPU upload and exact readback (N4)](https://github.com/Nixitov/Riptide-Native/issues/312)
 - [#338 \[claim\] measurement-log --fps derived p10/p50 view (#311)](https://github.com/Nixitov/Riptide-Native/issues/338)
 - [#317 \[claim\] Detile then GPU upload and exact readback (#312)](https://github.com/Nixitov/Riptide-Native/issues/317)
-- [#311 Feat: offline p10/p50 FPS view in measurement-log.py (N5)](https://github.com/Nixitov/Riptide-Native/issues/311)
-- [#335 \[claim\] capture-report: emit LF on Windows](https://github.com/Nixitov/Riptide-Native/issues/335)
-- _... and 205 more._
+- _... and 207 more._
 <!-- dashboard:end -->
 
 ## The pipeline
