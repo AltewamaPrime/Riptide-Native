@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 196** · **Closed issues: 324**
+**Merged PRs: 198** · **Closed issues: 326**
 
 **Merged PRs**
+- [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
+- [#602 fix(tools): require regular visual capture files](https://github.com/Nixitov/Riptide-Native/pull/602)
 - [#596 fix(pack): accept native paths in the lookup example](https://github.com/Nixitov/Riptide-Native/pull/596)
 - [#552 fix(verify): require descriptor tables for typed views](https://github.com/Nixitov/Riptide-Native/pull/552)
 - [#550 fix(render): highlight alpha-only frame differences](https://github.com/Nixitov/Riptide-Native/pull/550)
@@ -46,11 +48,11 @@ starts from zero at N0.
 - [#545 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/pull/545)
 - [#544 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/pull/544)
 - [#540 fix(tools): count null-list scatter unmaps](https://github.com/Nixitov/Riptide-Native/pull/540)
-- [#538 fix(tools): check capture pass flags without a PSNR threshold](https://github.com/Nixitov/Riptide-Native/pull/538)
-- [#534 fix(tools): normalize scatter call aliases for offline replay](https://github.com/Nixitov/Riptide-Native/pull/534)
-- _... and 186 more._
+- _... and 188 more._
 
 **Closed issues**
+- [#553 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/issues/553)
+- [#599 fix(tools): require files for visual regression capture paths](https://github.com/Nixitov/Riptide-Native/issues/599)
 - [#543 fix(pack): accept native paths in the pack lookup example](https://github.com/Nixitov/Riptide-Native/issues/543)
 - [#548 fix(verify): distinguish root descriptors from texture tables](https://github.com/Nixitov/Riptide-Native/issues/548)
 - [#542 fix(render): show alpha-only changes in frame difference masks](https://github.com/Nixitov/Riptide-Native/issues/542)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#497 \[claim\] STATUS counter check script (#451)](https://github.com/Nixitov/Riptide-Native/issues/497)
 - [#487 \[claim\] native pack coverage CLI (Nixitov/Riptide-Native#477)](https://github.com/Nixitov/Riptide-Native/issues/487)
 - [#486 \[claim\] physical limit cutoff tests (Nixitov/Riptide-Native#468)](https://github.com/Nixitov/Riptide-Native/issues/486)
-- [#535 fix(verify): audit compute bindings in wrapped pack entries](https://github.com/Nixitov/Riptide-Native/issues/535)
-- [#541 fix(dump): reject duplicate numeric arena IDs](https://github.com/Nixitov/Riptide-Native/issues/541)
-- _... and 314 more._
+- _... and 316 more._
 <!-- dashboard:end -->
 
 ## The pipeline
