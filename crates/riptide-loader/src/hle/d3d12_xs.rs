@@ -608,6 +608,9 @@ pub mod pc {
     pub mod list {
         pub const CLOSE: usize = 9;
         pub const RESET: usize = 10;
+        pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
+        pub const OM_SET_STENCIL_REF: usize = 24;
+        pub const RESOURCE_BARRIER: usize = 26;
         pub const SET_PIPELINE_STATE: usize = 25;
         pub const SET_DESCRIPTOR_HEAPS: usize = 28;
         pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
@@ -3849,6 +3852,7 @@ fn execute_lists(
     // SAFETY: the title passes `count` list pointers.
     let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) };
     let mut host_lists = Vec::with_capacity(pointers.len());
+    let mut submitted = Vec::with_capacity(pointers.len());
     for &pointer in pointers {
         if !is_list_object(pointer) {
             eprintln!(
@@ -3870,12 +3874,20 @@ fn execute_lists(
             );
             return E_INVALIDARG;
         }
+        if let Err(reason) = check_waits(list) {
+            eprintln!("D3D12-QUEUE submit {label} list {pointer:p} {reason} -> E_FAIL");
+            return E_FAIL;
+        }
         host_lists.push(host_list);
+        submitted.push(list);
     }
     let execute =
         unsafe { host_method::<HostExecuteCommandLists>(host, pc::queue::EXECUTE_COMMAND_LISTS) };
     // SAFETY: the host queue and the host lists are live; the lists are closed.
     unsafe { execute(host, count, host_lists.as_ptr()) };
+    for &list in &submitted {
+        apply_writes(list);
+    }
     let submits = SUBMITS.fetch_add(1, Ordering::Relaxed) + 1;
     // SAFETY: checked non-null.
     eprintln!(
@@ -5435,6 +5447,21 @@ pub struct CommandListDesc {
 
 const _: () = assert!(std::mem::size_of::<CommandListDesc>() == 16);
 
+/// A bottom-of-pipe 32/64-bit write to title memory, applied at submit.
+struct DeferredWrite {
+    address: u64,
+    value: u64,
+    wide: bool,
+}
+
+/// A memory wait recorded by the list.
+struct ValueWait {
+    address: u64,
+    comparison: u32,
+    reference: u64,
+    wide: bool,
+}
+
 /// The console list prefix. The title's inline writers check the put pointer and
 /// limits at `+0x18..+0x40`; all zero sends every command through the table.
 /// The console layout runs to `+0x560`; `newer` keeps our fields clear of the
@@ -5468,6 +5495,11 @@ struct ListObject {
     /// 1 after a successful host `Close`, 0 after a reset. A submit refuses
     /// a list that is not closed.
     closed: u32,
+    /// Bottom-of-pipe writes recorded since the last reset, applied at submit.
+    writes: Vec<DeferredWrite>,
+    /// Memory waits recorded since the last reset; a submit whose wait is
+    /// unmet polls briefly, then fails by name.
+    waits: Vec<ValueWait>,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -5749,6 +5781,8 @@ extern "system" fn list_reset(
             (*this).title_compute_root = std::ptr::null_mut();
             (*this).title_graphics_root = std::ptr::null_mut();
             (*this).closed = 0;
+            (*this).writes.clear();
+            (*this).waits.clear();
         }
         // SAFETY: checked non-null; keep the allocator the list now uses.
         unsafe {
@@ -6343,8 +6377,6 @@ macro_rules! missing_list {
 }
 
 missing_list!(list_resolve, "List.ResolveSubresource");
-missing_list!(list_topology, "List.IASetPrimitiveTopology");
-missing_list!(list_stencil, "List.OMSetStencilRef");
 missing_list!(list_barrier, "List.ResourceBarrier");
 missing_list!(list_begin_query, "List.BeginQuery");
 missing_list!(list_end_query, "List.EndQuery");
@@ -6354,10 +6386,452 @@ missing_list!(
     list_graphics_constants,
     "List.SetGraphicsRoot32BitConstants"
 );
-missing_list!(list_barrier_group, "List.BarrierGroup");
 missing_list!(list_allocate_upload, "List.AllocateUploadMemory");
-missing_list!(list_sync_top, "List.SyncTopOfPipeX");
-missing_list!(list_sync_bottom, "List.SyncBottomOfPipeX");
+
+/// A console barrier as the host lays it out: type, flags, resource and the
+/// transition/aliasing tail. The UAV barrier names no resource.
+#[repr(C)]
+struct Barrier {
+    kind: u32,
+    flags: u32,
+    first: *mut c_void,
+    second: u64,
+    last: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<Barrier>() == 32);
+
+const UAV_BARRIER: Barrier = Barrier {
+    kind: 2,
+    flags: 0,
+    first: std::ptr::null_mut(),
+    second: 0,
+    last: 0,
+};
+
+type HostIASetPrimitiveTopology = unsafe extern "system" fn(*mut c_void, u32);
+type HostOMSetStencilRef = unsafe extern "system" fn(*mut c_void, u32);
+type HostResourceBarrier = unsafe extern "system" fn(*mut c_void, u32, *const Barrier);
+
+/// Console-only shapes become a triangle list, as the reference
+/// (`victory-gpu/src/draw.rs:1448-1463`): RECTANGLES 17, LINE_LOOP 18,
+/// QUADS 19, QUAD_STRIP 20, TRIANGLE_FAN 6.
+fn host_topology(topology: u32) -> Option<u32> {
+    match topology {
+        1..=5 => Some(topology),
+        6 | 17..=20 => Some(4),
+        _ => None,
+    }
+}
+
+extern "system" fn list_topology(
+    this: *mut ListObject,
+    topology: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "IASetPrimitiveTopology");
+    let topology = topology as u32;
+    let Some(host_topology) = host_topology(topology) else {
+        eprintln!(
+            "D3D12-LIST topology {topology} is not a console or host primitive topology -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    };
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let call = unsafe {
+        host_method::<HostIASetPrimitiveTopology>(host, pc::list::IA_SET_PRIMITIVE_TOPOLOGY)
+    };
+    // SAFETY: a live host list.
+    unsafe { call(host, host_topology) };
+    if topology != host_topology {
+        eprintln!(
+            "D3D12-LIST topology console={topology} -> host={host_topology} (console-only shape drawn as a triangle list)"
+        );
+    }
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_stencil(
+    this: *mut ListObject,
+    reference: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "OMSetStencilRef");
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let reference = reference as u32;
+    let call = unsafe { host_method::<HostOMSetStencilRef>(host, pc::list::OM_SET_STENCIL_REF) };
+    // SAFETY: a live host list.
+    unsafe { call(host, reference) };
+    eprintln!("D3D12-LIST stencil ref={reference}");
+    S_OK as u32 as u64
+}
+
+fn emit_uav_barrier(this: *mut ListObject) -> Result<(), i32> {
+    if this.is_null() {
+        return Err(E_INVALIDARG);
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return Err(E_NOTIMPL);
+    }
+    let call = unsafe { host_method::<HostResourceBarrier>(host, pc::list::RESOURCE_BARRIER) };
+    // SAFETY: a live host list and the static UAV barrier.
+    unsafe { call(host, 1, &UAV_BARRIER) };
+    Ok(())
+}
+
+extern "system" fn list_barrier_group(
+    this: *mut ListObject,
+    count: usize,
+    _groups: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "BarrierGroup");
+    let count = count as u32;
+    if count == 0 {
+        return S_OK as u32 as u64;
+    }
+    match emit_uav_barrier(this) {
+        Ok(()) => {
+            eprintln!("D3D12-LIST barrier group count={count} -> UAV barrier");
+            S_OK as u32 as u64
+        }
+        Err(hr) => hr as u32 as u64,
+    }
+}
+
+fn list_sync(
+    this: *mut ListObject,
+    flags: u32,
+    control: u32,
+    address: u64,
+    size: u64,
+    label: &'static str,
+) -> u64 {
+    list_call(this, label);
+    match emit_uav_barrier(this) {
+        Ok(()) => {
+            eprintln!(
+                "D3D12-LIST {label} flags={flags:#x} control={control:#x} address={address:#x} size={size:#x} -> UAV barrier"
+            );
+            S_OK as u32 as u64
+        }
+        Err(hr) => hr as u32 as u64,
+    }
+}
+
+extern "system" fn list_sync_top(
+    this: *mut ListObject,
+    flags: usize,
+    control: usize,
+    address: usize,
+    size: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_sync(
+        this,
+        flags as u32,
+        control as u32,
+        address as u64,
+        size as u64,
+        "SyncTopOfPipeX",
+    )
+}
+
+extern "system" fn list_sync_bottom(
+    this: *mut ListObject,
+    flags: usize,
+    control: usize,
+    address: usize,
+    size: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_sync(
+        this,
+        flags as u32,
+        control as u32,
+        address as u64,
+        size as u64,
+        "SyncBottomOfPipeX",
+    )
+}
+
+fn record_write(
+    this: *mut ListObject,
+    address: u64,
+    value: u64,
+    wide: bool,
+    flush: u32,
+    flags: u32,
+    label: &'static str,
+) -> u64 {
+    list_call(this, label);
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    if address == 0 {
+        eprintln!("D3D12-LIST {label} address=0 -> E_INVALIDARG");
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    unsafe {
+        (*this).writes.push(DeferredWrite {
+            address,
+            value,
+            wide,
+        })
+    };
+    eprintln!(
+        "D3D12-LIST {label} address={address:#x} value={value:#x} flush={flush:#x} flags={flags:#x} (applied at submit)"
+    );
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_write32(
+    this: *mut ListObject,
+    address: usize,
+    value: usize,
+    flush: usize,
+    flags: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    record_write(
+        this,
+        address as u64,
+        value as u32 as u64,
+        false,
+        flush as u32,
+        flags as u32,
+        "WriteValue32",
+    )
+}
+
+extern "system" fn list_write64(
+    this: *mut ListObject,
+    address: usize,
+    value: usize,
+    flush: usize,
+    flags: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    record_write(
+        this,
+        address as u64,
+        value as u64,
+        true,
+        flush as u32,
+        flags as u32,
+        "WriteValue64",
+    )
+}
+
+fn readable(address: u64, bytes: usize) -> bool {
+    if address == 0 {
+        return false;
+    }
+    // SAFETY: our own address space; the structure is ours.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let read = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    read != 0
+        && info.State == MEM_COMMIT
+        && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
+        && (address as usize).saturating_add(bytes)
+            <= (info.BaseAddress as usize).saturating_add(info.RegionSize)
+}
+
+fn read_value(address: u64, wide: bool) -> Option<u64> {
+    let bytes = if wide { 8 } else { 4 };
+    if !readable(address, bytes) {
+        return None;
+    }
+    // SAFETY: readable() checked the committed range.
+    Some(unsafe {
+        if wide {
+            std::ptr::read_unaligned(address as *const u64)
+        } else {
+            u64::from(std::ptr::read_unaligned(address as *const u32))
+        }
+    })
+}
+
+fn wait_met(wait: &ValueWait) -> bool {
+    let Some(value) = read_value(wait.address, wait.wide) else {
+        return false;
+    };
+    let (value, reference) = if wait.wide {
+        (value, wait.reference)
+    } else {
+        (value & 0xffff_ffff, wait.reference & 0xffff_ffff)
+    };
+    match wait.comparison {
+        1 => false,
+        2 => value < reference,
+        3 => value == reference,
+        4 => value <= reference,
+        5 => value > reference,
+        6 => value != reference,
+        7 => value >= reference,
+        _ => true,
+    }
+}
+
+fn record_wait(
+    this: *mut ListObject,
+    address: u64,
+    comparison: u32,
+    reference: u64,
+    wide: bool,
+    label: &'static str,
+) -> u64 {
+    list_call(this, label);
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    let wait = ValueWait {
+        address,
+        comparison,
+        reference,
+        wide,
+    };
+    let met = wait_met(&wait);
+    // SAFETY: checked non-null; the list lives for the call.
+    unsafe { (*this).waits.push(wait) };
+    eprintln!(
+        "D3D12-LIST {label} address={address:#x} comparison={comparison} reference={reference:#x} wide={wide} met={met}"
+    );
+    S_OK as u32 as u64
+}
+
+extern "system" fn list_wait_value(
+    this: *mut ListObject,
+    address: usize,
+    comparison: usize,
+    reference: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    record_wait(
+        this,
+        address as u64,
+        comparison as u32,
+        reference as u64,
+        false,
+        "WaitValue32",
+    )
+}
+
+extern "system" fn list_wait_value64(
+    this: *mut ListObject,
+    address: usize,
+    comparison: usize,
+    reference: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    record_wait(
+        this,
+        address as u64,
+        comparison as u32,
+        reference as u64,
+        true,
+        "WaitValue64",
+    )
+}
+
+fn apply_writes(this: *mut ListObject) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    let writes = unsafe { std::mem::take(&mut (*this).writes) };
+    for write in writes {
+        let bytes = if write.wide { 8 } else { 4 };
+        if !readable(write.address, bytes) {
+            eprintln!(
+                "D3D12-LIST write address={:#x} is not committed memory; skipped",
+                write.address
+            );
+            continue;
+        }
+        // SAFETY: readable() checked the committed range.
+        unsafe {
+            if write.wide {
+                std::ptr::write_unaligned(write.address as *mut u64, write.value);
+            } else {
+                std::ptr::write_unaligned(write.address as *mut u32, write.value as u32);
+            }
+        }
+        eprintln!(
+            "D3D12-LIST write applied address={:#x} value={:#x}",
+            write.address, write.value
+        );
+    }
+}
+
+fn check_waits(this: *mut ListObject) -> Result<(), String> {
+    if this.is_null() {
+        return Ok(());
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    let waits = unsafe { &mut (*this).waits };
+    if waits.is_empty() {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_millis(50);
+    loop {
+        if let Some(index) = waits.iter().position(|wait| !wait_met(wait)) {
+            if Instant::now() >= deadline {
+                let wait = &waits[index];
+                return Err(format!(
+                    "wait at {:#x} comparison {} reference {:#x} is unmet",
+                    wait.address, wait.comparison, wait.reference
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        waits.clear();
+        return Ok(());
+    }
+}
 
 extern "system" fn list_missing_unknown(
     this: *mut ListObject,
@@ -6409,6 +6883,10 @@ fn list_vtable() -> &'static ListVTable {
         table[38] = list_graphics_constant as *const () as usize;
         table[39] = list_compute_constants as *const () as usize;
         table[40] = list_graphics_constants as *const () as usize;
+        table[71] = list_write32 as *const () as usize;
+        table[72] = list_write64 as *const () as usize;
+        table[73] = list_wait_value as *const () as usize;
+        table[74] = list_wait_value64 as *const () as usize;
         table[139] = list_reset as *const () as usize;
         table[146] = list_barrier_group as *const () as usize;
         table[148] = list_allocate_upload as *const () as usize;
@@ -6540,6 +7018,8 @@ extern "system" fn create_command_list_x(
         title_compute_root: std::ptr::null_mut(),
         title_graphics_root: std::ptr::null_mut(),
         closed: 0,
+        writes: Vec::new(),
+        waits: Vec::new(),
     });
     let pointer = Box::into_raw(list);
     list_objects()
@@ -9639,6 +10119,8 @@ mod tests {
             title_compute_root: std::ptr::null_mut(),
             title_graphics_root: std::ptr::null_mut(),
             closed: 1,
+            writes: Vec::new(),
+            waits: Vec::new(),
         }
     }
 
@@ -9701,6 +10183,91 @@ mod tests {
         assert!(TEST_SUBMITTED.lock().unwrap().is_empty());
 
         list_objects().lock().unwrap().remove(&list_address);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    static TEST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_STENCIL: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_BARRIERS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_BARRIER_CALLS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static TEST_BARRIER_TYPE: AtomicU32 = AtomicU32::new(0);
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_topology(_this: *mut c_void, topology: u32) {
+        TEST_TOPOLOGY.store(topology, Ordering::Relaxed);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_stencil(_this: *mut c_void, reference: u32) {
+        TEST_STENCIL.store(reference, Ordering::Relaxed);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn fake_barrier(_this: *mut c_void, count: u32, barriers: *const u32) {
+        TEST_BARRIER_CALLS.fetch_add(1, Ordering::Relaxed);
+        TEST_BARRIERS.store(count, Ordering::Relaxed);
+        if !barriers.is_null() {
+            // SAFETY: the test passes a barrier array.
+            TEST_BARRIER_TYPE.store(unsafe { *barriers }, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_state_and_barriers_reach_the_host() {
+        let mut host_table = [0usize; 27];
+        host_table[20] = fake_topology as *const () as usize;
+        host_table[24] = fake_stencil as *const () as usize;
+        host_table[26] = fake_barrier as *const () as usize;
+        let mut host_list = host_table.as_ptr();
+        let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+        TEST_TOPOLOGY.store(0, Ordering::Relaxed);
+        TEST_STENCIL.store(0, Ordering::Relaxed);
+        TEST_BARRIERS.store(0, Ordering::Relaxed);
+        TEST_BARRIER_CALLS.store(0, Ordering::Relaxed);
+
+        let _ = list_topology(&mut list, 4, 0, 0, 0, 0, 0);
+        let _ = list_stencil(&mut list, 7, 0, 0, 0, 0, 0);
+        let _ = list_barrier_group(&mut list, 1, 0, 0, 0, 0, 0);
+        let _ = list_sync_top(&mut list, 0x0070_0000, 0, 0, 0, 0, 0);
+
+        assert_eq!(TEST_TOPOLOGY.load(Ordering::Relaxed), 4);
+        assert_eq!(TEST_STENCIL.load(Ordering::Relaxed), 7);
+        assert_eq!(TEST_BARRIER_CALLS.load(Ordering::Relaxed), 2);
+        assert_eq!(TEST_BARRIERS.load(Ordering::Relaxed), 1);
+        assert_eq!(TEST_BARRIER_TYPE.load(Ordering::Relaxed), 2);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_bottom_of_pipe_write_is_applied_at_submit() {
+        let mut list = test_list(std::ptr::null_mut());
+        let mut value = 0u32;
+        let address = std::ptr::from_mut(&mut value).addr();
+        let _ = list_write32(&mut list, address, 0x1234, 0, 0, 0, 0);
+        assert_eq!(
+            value, 0,
+            "the write is deferred, not applied at record time"
+        );
+        apply_writes(&mut list);
+        assert_eq!(value, 0x1234);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_met_wait_passes_and_an_unmet_wait_is_named() {
+        let mut list = test_list(std::ptr::null_mut());
+        let value = AtomicU32::new(7);
+        let address = std::ptr::from_ref(&value).cast::<c_void>().addr();
+        let _ = list_wait_value(&mut list, address, 3, 7, 0, 0, 0);
+        assert!(check_waits(&mut list).is_ok());
+        let _ = list_wait_value(&mut list, address, 3, 8, 0, 0, 0);
+        let error = check_waits(&mut list).unwrap_err();
+        assert!(error.contains("unmet"), "{error}");
     }
 
     #[cfg(target_arch = "x86_64")]

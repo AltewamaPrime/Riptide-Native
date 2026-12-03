@@ -2816,3 +2816,28 @@ state/sync setters (`IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup`,
 `SyncTop/BottomOfPipeX`, and slot 71 `WaitValue`), not a missing resource, PSO,
 root signature or query. Pack rule unchanged (only #53; `bacbbd27...`). #52, the
 colour twin, placed contents and `#344` unchanged.
+
+## 2026-12-03 - #77: list state/sync real; the clear wall
+
+`IASetPrimitiveTopology` (slot 20) now maps console 6/17..20 to triangle list 4
+and 1..5 through, then calls the host; `OMSetStencilRef` (24) calls the host;
+`BarrierGroup` (146) and `SyncTop/BottomOfPipeX` (131/132) emit a host UAV
+barrier. The newer list layout correction: slot 71/72 (`0x238/0x240`) are
+`WriteValue32/64`, and the waits are 73/74 (`0x248/0x250`); the old 0x238 call
+is a bottom-of-pipe write, not a wait. Writes are recorded and applied at
+submit; waits are recorded and checked before submit (50 ms poll, named
+failure). A flag-1 write stores the passed value, not a GPU timestamp (named
+deviation). Tests `list_state_and_barriers_reach_the_host`,
+`a_bottom_of_pipe_write_is_applied_at_submit`,
+`a_met_wait_passes_and_an_unmet_wait_is_named`; 215 loader tests, clippy clean.
+
+Run 114: `topo/stencil/barrier/sync_missing=0`, 16 writes, 4 met waits
+(`0xdd2b00000 comparison=7 reference=0x1`), submits=4, presents=2, removed=0,
+draws=0, 580 refusals + #53 = 581, #52 accepted.
+
+New wall before a draw: `ClearRenderTargetView` (console list slot 52, call
+`+0x50a62d8`, return `+0x50a62de`) is `List.Unknown`; our vtable has no slot 52.
+Named and stopped per the rule; no batch or widening. The next slice starts
+with that clear (the present image needs it). `+0x3dda76b` remains: the title's
+no-identity path, recorded, not chased. Pack rule unchanged (only #53;
+`bacbbd27...`). #52, the colour twin, placed contents and `#344` unchanged.

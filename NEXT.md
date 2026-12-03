@@ -337,29 +337,31 @@ to the null pointer; test `a_scatter_with_page_zero_unmaps`. Run 112: `scatter_f
 chain on the 32-byte crash-context text at `rsi+0x2e` (the object holds
 `guid=00000000-0000-0000-0000-000000000000` and XML), no AV/throw/device removal; the title writes
 a 30,642,893-byte minidump and tries `submit.backtrace.io` (DNS 12007). ~9.5 s, not the 120 s
-bound. No draw. **Queue submit and present (run 113):** `Queue.ExecuteCommandLists`/`X` now map
-console lists to our host lists (registry + `closed` flag) and call the host queue's
-`ExecuteCommandLists`; foreign/unclosed/hostless lists fail by name. `Queue.PresentX` creates a
-hidden-window flip-discard swapchain on the title's DIRECT queue and presents every call, returning
-the real DXGI status; the back buffer is not cleared and the title's plane is not copied yet (named
-deviations). Run 113: `exec_missing=0 present_missing=0`, 4 submits (1+1+1+2 = 5 lists), 2 presents
-(index 0/1, S_OK), `swapchain=1`, `removed=0`, `pso=54 translated=1 registered=1`, 642 refusals +
-#53 = 643, #52 accepted; draws 0. The 625 are created/closed, not submitted; the title submits 5.
-`+0x3dda76b` remains after the queue calls succeed: the title's own no-identity path (zero GUID,
-empty console identity), recorded, not chased. The first draw is gated by the title's load
-condition; the only failing D3D12 calls in the direct-list path are state/sync setters
-(`IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup`, `SyncTop/BottomOfPipeX`, slot 71
-`WaitValue`), not a resource/PSO/query. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md`. `#344
+bound. No draw. **Queue submit and present (run 113):** `Queue.ExecuteCommandLists`/`X` map
+console lists to our host lists (registry + `closed`) and call the host queue; `Queue.PresentX`
+creates a hidden-window swapchain on the DIRECT queue and presents every call with the real DXGI
+status. Run 113: `exec_missing=0 present_missing=0`, 4 submits (1+1+1+2 = 5 lists), 2 presents
+(S_OK), `removed=0`, `pso=54 translated=1 registered=1`, 642 refusals + #53 = 643, #52 accepted;
+draws 0. The 625 are created/closed, not submitted. **List state/sync (run 114):**
+`IASetPrimitiveTopology`, `OMSetStencilRef`, `BarrierGroup` and `SyncTop/BottomOfPipeX` now call the
+host (topology mapping, UAV barriers); the newer layout's writes (slots 71/72) and waits (73/74) are
+real: 16 writes applied at submit, 4 met waits. Run 114: `topo/stencil/barrier/sync_missing=0`,
+`submits=4 presents=2 removed=0 draws=0`, 580 refusals + #53 = 581, #52 accepted. **New wall:**
+`ClearRenderTargetView` (console list slot 52, call `+0x50a62d8`, return `+0x50a62de`) is
+`List.Unknown`; our vtable has no slot 52. Named and stopped per the rule; the next slice starts
+with that clear (the present image needs it). `+0x3dda76b` remains: the title's own no-identity
+path, recorded, not chased. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md` and
+`docs/evidence/2026-12-03/2026-12-03-native-list-state-sync-and-clear-wall.md`. `#344
 pitch_texels` is queued; **do not change `xg.rs`** until the title's call site for the value is
 checked. `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
 pre-pass/allow list stay unchanged.
 
-**Downstream order (maintainer):** #88 (record draw/dispatch/copy into the host list) is now
-the short pole; #89 (`ExecuteIndirect`) follows, and the submit recorder **#56** is **in** (run
-113). Do not duplicate #88/#89/#90 or #60/#69/#70/
-#71/#74. #52 stays blocked.
+**Downstream order (maintainer):** the next wall is `ClearRenderTargetView` (console list slot
+52), then the present-image clear/copy/readback; #88 (record draw/dispatch/copy into the host list)
+follows once the title records a draw, then #89 (`ExecuteIndirect`). The submit recorder **#56** is
+**in** (run 113). Do not duplicate #88/#89/#90 or #60/#69/#70/#71/#74. #52 stays blocked.
 Evidence: `docs/evidence/2026-12-02/2026-12-02-typed-load-lowering.md` (runs 94-98).
 
 
