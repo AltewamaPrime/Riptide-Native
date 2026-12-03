@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-26..2026-12-03)
 
-**Merged PRs: 145** · **Closed issues: 258**
+**Merged PRs: 146** · **Closed issues: 259**
 
 **Merged PRs**
+- [#420 fix(tools): make explicit command win over text fences in evidence index (#390)](https://github.com/Nixitov/Riptide-Native/pull/420)
 - [#419 fix(examples): keep the Windows runner out of Linux all-targets (#389)](https://github.com/Nixitov/Riptide-Native/pull/419)
 - [#416 fix(pack): require an ASCII hex key in lookup (#405)](https://github.com/Nixitov/Riptide-Native/pull/416)
 - [#415 fix(capture-reference): reject non-finite thresholds and JSON numbers (#404)](https://github.com/Nixitov/Riptide-Native/pull/415)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#406 test(render): GPU two-queue fence handoff via queue Wait](https://github.com/Nixitov/Riptide-Native/pull/406)
 - [#397 feat(verify): offline pack DXIL/stage audit example](https://github.com/Nixitov/Riptide-Native/pull/397)
 - [#396 feat(tools): add XMem replay parity checker](https://github.com/Nixitov/Riptide-Native/pull/396)
-- [#392 feat(captures): add reference manifest and comparison rules (#368)](https://github.com/Nixitov/Riptide-Native/pull/392)
-- _... and 135 more._
+- _... and 136 more._
 
 **Closed issues**
+- [#390 Tooling: evidence index treats a leading text fence as the command, ignoring command:](https://github.com/Nixitov/Riptide-Native/issues/390)
 - [#417 \[claim\] Linux all-targets run example (#389)](https://github.com/Nixitov/Riptide-Native/issues/417)
 - [#389 Tooling: Linux cargo clippy --workspace --all-targets fails on the Windows-only run example](https://github.com/Nixitov/Riptide-Native/issues/389)
 - [#414 \[claim\] lookup strict hex key (#405)](https://github.com/Nixitov/Riptide-Native/issues/414)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#405 bug(pack): lookup example panics on a non-ASCII 64-byte key](https://github.com/Nixitov/Riptide-Native/issues/405)
 - [#404 bug(tools): capture-reference accepts NaN threshold and writes invalid JSON](https://github.com/Nixitov/Riptide-Native/issues/404)
 - [#403 bug(pack-build): --out ./in.census bypasses the distinct-path check and overwrites input](https://github.com/Nixitov/Riptide-Native/issues/403)
-- [#402 bug(tools): triage drops BREAKPOINT when describe() returns bare hex](https://github.com/Nixitov/Riptide-Native/issues/402)
-- _... and 248 more._
+- _... and 249 more._
 <!-- dashboard:end -->
 
 ## The pipeline
