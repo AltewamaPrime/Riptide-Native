@@ -225,17 +225,81 @@ def _check_lines(lines, source, *, plan_example=False):
     return failures, measurements, synthetic
 
 
+def _fps_view(lines):
+    rates = []
+    unavailable = 0
+    measurements = 0
+    synthetic = 0
+    for _, line in lines:
+        try:
+            if isinstance(line, bytes):
+                line = line.decode("utf-8")
+            if not line.strip(" \t\r\n"):
+                continue
+            row = json.loads(line, parse_constant=_reject_constant)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get("record_type") == SYNTHETIC:
+            synthetic += 1
+            continue
+        if row.get("record_type") != "measurement":
+            continue
+        measurements += 1
+        samples = row.get("interval_samples_ns")
+        if isinstance(samples, list):
+            for interval in samples:
+                if type(interval) is int and interval > 0:
+                    rates.append(1_000_000_000 / interval)
+                else:
+                    unavailable += 1
+        else:
+            count = row.get("sample_count")
+            if type(count) is int and count > 0:
+                unavailable += count
+    rates.sort()
+    lines_out = [
+        "fps view: derived, not canonical",
+        f"measurement rows: {measurements}; synthetic rows: {synthetic} (not evidence)",
+        f"samples: {len(rates)} valid; unavailable: {unavailable}",
+    ]
+    if not rates:
+        lines_out.extend([
+            "p10_rate_fps: unavailable",
+            "p50_rate_fps: unavailable",
+            "max_rate_fps: unavailable",
+        ])
+        return "\n".join(lines_out)
+    def percentile(p):
+        rank = (p * len(rates) + 99) // 100
+        return rates[rank - 1]
+    lines_out.extend([
+        f"p10_rate_fps: {percentile(10):.3f} (slow side; equals interval p90)",
+        f"p50_rate_fps: {percentile(50):.3f}",
+        f"max_rate_fps: {rates[-1]:.3f}",
+    ])
+    return "\n".join(lines_out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", metavar="FILE", nargs="?", type=Path,
                         help="JSONL file (default: the plan's synthetic example)")
+    parser.add_argument("--fps", action="store_true",
+                        help="print the derived per-sample rate p10/p50/max view")
     args = parser.parse_args()
     try:
         if args.file is None:
-            failures, measurements, synthetic = _check_lines(_plan_example(), PLAN, plan_example=True)
+            lines = list(_plan_example())
+            source = PLAN
+            plan_example = True
         else:
             with args.file.open("rb") as stream:
-                failures, measurements, synthetic = _check_lines(enumerate(stream, 1), args.file)
+                lines = list(enumerate(stream, 1))
+            source = args.file
+            plan_example = False
+        failures, measurements, synthetic = _check_lines(lines, source, plan_example=plan_example)
     except OSError as exc:
         parser.exit(1, f"{exc}\n")
     except ValueError as exc:
@@ -246,6 +310,8 @@ def main():
         return 1
     print(f"rows: {measurements + synthetic}; measurement rows: {measurements}; "
           f"synthetic rows: {synthetic} (not evidence)")
+    if args.fps:
+        print(_fps_view(lines))
     return 0
 
 
