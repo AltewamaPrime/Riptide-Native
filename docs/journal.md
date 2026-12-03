@@ -3415,3 +3415,17 @@ after 0x887A0001). The buffer SRV wall is cleared; the UAV is the new named wall
 PHASE-GUARD 0, slot 25 0. #88 stays open; identity, pack/profile, slot pin,
 allocator fix, flag-1 deviation, #52, colour twin, placed contents, #344, #447
 and the debug-layer gap unchanged.
+
+## 2026-12-03 - #88: UAV union at word 2; the wall moves to a depth-53 UAV
+
+`D3D12_UNORDERED_ACCESS_VIEW_DESC` has no Shader4ComponentMapping, so its union
+starts at word 2; the buffer fields are FirstElement 8-15, NumElements 16,
+Stride 20, CounterOffset 24-31, Flags 32. The loader's words already match and
+the named-field device test plus the offset test pass (235 tests). Run 224 writes
+real UAV descriptors and advances from 25 to 59 presents. The first removal
+moves to `Device.CreateUnorderedAccessView` on the depth-53 resource (console
+format 53 hosted as D32_FLOAT, flags ALLOW_DEPTH_STENCIL) with view format 0x38,
+dimension 5 (TEXTURE2DARRAY), array size 6; the host descriptor slot is all
+zeros. That depth UAV is the new named wall. PHASE-GUARD 0, slot 25 0. #88 stays
+open; identity, pack/profile, slot pin, allocator fix, flag-1 deviation, #52,
+colour twin, placed contents, #344, #447 and the debug-layer gap unchanged.

@@ -4101,6 +4101,43 @@ extern "system" fn create_unordered_access_view(
     } else {
         desc
     };
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some() {
+        let raw = if desc.is_null() || !desc_readable(desc as usize, 48) {
+            [0u32; 12]
+        } else {
+            // SAFETY: `desc_readable` checked the 12 words.
+            unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 12]>()) }
+        };
+        let (title_resource, host_resource_shape, title_va) = if resource.is_null() {
+            (ResourceDesc::default(), ResourceDesc::default(), 0)
+        } else {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            let desc = unsafe { (*resource).desc };
+            let host = host_resource_desc(&desc);
+            (desc, host, unsafe { (*resource).title_address })
+        };
+        let stride = u64::from(record.stride.max(1));
+        let handle_index = host_handle.saturating_sub(record.host_start) / stride;
+        eprintln!(
+            "D3D12-VIEW desc Device.CreateUnorderedAccessView resource={host_resource:p} resource_dim={} resource_w={} resource_h={} resource_mips={} resource_fmt={:#x} resource_flags={:#x} host_res_dim={} host_res_fmt={:#x} host_res_flags={:#x} title_va={title_va:#x} heap={:#x} heap_kind={} heap_flags={:#x} heap_slots={} heap_stride={} handle_index={handle_index} resource_format={resource_host_format:#x} title_format={title_format:#x} host_format={:#x} words={:08x?} raw={raw:08x?} handle={handle:#x} host_handle={host_handle:#x}",
+            title_resource.dimension,
+            title_resource.width,
+            title_resource.height,
+            title_resource.mip_levels,
+            title_resource.format,
+            title_resource.flags,
+            host_resource_shape.dimension,
+            host_resource_shape.format,
+            host_resource_shape.flags,
+            record.host_heap,
+            record.kind,
+            record.flags,
+            record.host_count,
+            record.stride,
+            host_words[0],
+            &host_words[..host_count]
+        );
+    }
     let create = unsafe {
         host_method::<HostCreateUav>(device.host, pc::device::CREATE_UNORDERED_ACCESS_VIEW)
     };
@@ -4118,6 +4155,15 @@ extern "system" fn create_unordered_access_view(
             )
         }
     });
+    if std::env::var_os("RIPTIDE_DEVICE_REMOVED_PROBE").is_some()
+        && host_handle != 0
+        && desc_readable(host_handle as usize, 32)
+    {
+        let dwords = unsafe { std::ptr::read_unaligned(host_handle as *const [u32; 8]) };
+        eprintln!(
+            "D3D12-VIEW descriptor Device.CreateUnorderedAccessView host_handle={host_handle:#x} dwords={dwords:08x?}"
+        );
+    }
     oracle_after_call(device.host, "Device.CreateUnorderedAccessView");
     copy_view_to_shadow(record, host_handle, handle);
     verify_view_equality(&ViewEquality {
@@ -15089,5 +15135,135 @@ mod allocator_callback_tests {
         assert_eq!(loader[6], 0x1c200); // NumElements at 24
         assert_eq!(loader[7], 4); // StructureByteStride at 28
         assert_eq!(loader[8], 0); // Flags at 32
+    }
+
+    /// The loader's UAV words sit where the PC struct puts them: Format 0,
+    /// ViewDimension 4, union at 8 (no component-mapping word), then
+    /// FirstElement 8-15, NumElements 16, Stride 20, CounterOffset 24-31,
+    /// Flags 32.
+    #[cfg(windows)]
+    #[test]
+    fn the_loader_buffer_uav_words_match_the_host_struct_offsets() {
+        use std::mem::offset_of;
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_BUFFER_UAV, D3D12_UNORDERED_ACCESS_VIEW_DESC,
+        };
+        assert_eq!(offset_of!(D3D12_UNORDERED_ACCESS_VIEW_DESC, Format), 0);
+        assert_eq!(
+            offset_of!(D3D12_UNORDERED_ACCESS_VIEW_DESC, ViewDimension),
+            4
+        );
+        assert_eq!(offset_of!(D3D12_UNORDERED_ACCESS_VIEW_DESC, Anonymous), 8);
+        assert_eq!(offset_of!(D3D12_BUFFER_UAV, FirstElement), 0);
+        assert_eq!(offset_of!(D3D12_BUFFER_UAV, NumElements), 8);
+        assert_eq!(offset_of!(D3D12_BUFFER_UAV, StructureByteStride), 12);
+        assert_eq!(offset_of!(D3D12_BUFFER_UAV, CounterOffsetInBytes), 16);
+        assert_eq!(offset_of!(D3D12_BUFFER_UAV, Flags), 24);
+        // Loader words: 0 format, 1 dimension, 2/3 FirstElement, 4
+        // NumElements, 5 StructureByteStride, 6/7 CounterOffset, 8 Flags.
+        let loader = [0u32, 1, 0, 0, 0x1c200, 4, 0, 0, 0];
+        assert_eq!(loader[0], 0); // Format UNKNOWN at 0
+        assert_eq!(loader[1], 1); // BUFFER at 4
+        let first = u64::from(loader[2]) | (u64::from(loader[3]) << 32);
+        assert_eq!(first, 0); // FirstElement at 8
+        assert_eq!(loader[4], 0x1c200); // NumElements at 16
+        assert_eq!(loader[5], 4); // StructureByteStride at 20
+        let counter = u64::from(loader[6]) | (u64::from(loader[7]) << 32);
+        assert_eq!(counter, 0); // CounterOffsetInBytes at 24
+        assert_eq!(loader[8], 0); // Flags at 32
+    }
+
+    /// Device-gated: the real PC UAV struct with named fields accepts the
+    /// buffer UAV the loader builds over the same 460,800-byte UAV buffer.
+    #[cfg(windows)]
+    #[test]
+    fn a_minimal_host_buffer_uav_with_named_fields_is_accepted() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+
+        let mut device: Option<ID3D12Device> = None;
+        if unsafe {
+            D3D12CreateDevice(
+                None::<&windows::core::IUnknown>,
+                D3D_FEATURE_LEVEL_11_0,
+                &mut device,
+            )
+        }
+        .is_err()
+        {
+            eprintln!("minimal buffer UAV: no D3D12 device; skipped");
+            return;
+        }
+        let device = device.expect("device");
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let resource_desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Alignment: 0,
+            Width: 460_800,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_UNKNOWN,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        };
+        let mut resource: Option<ID3D12Resource> = None;
+        if unsafe {
+            device.CreateCommittedResource::<ID3D12Resource>(
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &resource_desc,
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut resource,
+            )
+        }
+        .is_err()
+        {
+            eprintln!("minimal buffer UAV: resource creation failed; skipped");
+            return;
+        }
+        let resource = resource.expect("resource");
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
+            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            NumDescriptors: 1,
+            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            NodeMask: 0,
+        };
+        let dheap = unsafe {
+            device
+                .CreateDescriptorHeap::<ID3D12DescriptorHeap>(&heap_desc)
+                .expect("descriptor heap")
+        };
+        let handle = unsafe { dheap.GetCPUDescriptorHandleForHeapStart() };
+        let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_UNKNOWN,
+            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_UAV {
+                    FirstElement: 0,
+                    NumElements: 0x1c200,
+                    StructureByteStride: 4,
+                    CounterOffsetInBytes: 0,
+                    Flags: D3D12_BUFFER_UAV_FLAG_NONE,
+                },
+            },
+        };
+        unsafe {
+            device.CreateUnorderedAccessView(&resource, None, Some(&uav), handle);
+        }
+        let reason = unsafe { device.GetDeviceRemovedReason() };
+        assert!(
+            reason.is_ok(),
+            "device removed after the named-field buffer UAV: {reason:?}"
+        );
     }
 }

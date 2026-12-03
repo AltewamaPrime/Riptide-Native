@@ -391,10 +391,13 @@ host desc dim=1/460800/format 0/ROW_MAJOR, all valid. The offset test fixes the 
 12, because the 8-byte-aligned union follows the mapping word; word 3 is padding. The console record matches
 that, so the loader copies the words in place and the widths include the padding word (BUFFER 9, TEXTURE2D 8,
 TEXTURE2DARRAY 10). The device-gated named-field test passes and the buffer SRV now writes a real descriptor.
-Run 222 reaches 25 presents and the first removal transition moves to a new call:
-`Device.CreateUnorderedAccessView` (seq 4376, before S_OK, after `0x887A0001`). The buffer SRV wall is cleared;
-the UAV is the new named wall. PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
-`docs/evidence/2026-12-03/2026-12-03-native-buffer-srv-field-mapping.md`. `#344 pitch_texels` is queued;
+Run 224: the UAV union is at word 2 (no `Shader4ComponentMapping`); the loader copies the console words
+in place and the named-field device test passes (235 tests). UAV descriptors write real bytes and the run
+advances from 25 to **59 presents**. The first removal moves to `Device.CreateUnorderedAccessView` on a
+depth-53 resource (console format 53 hosted as D32_FLOAT, flags ALLOW_DEPTH_STENCIL) with view format 0x38,
+dimension 5 (TEXTURE2DARRAY), array size 6; the host slot is all zeros. That depth UAV is the new named wall.
+PHASE-GUARD 0, slot 25 0. #88 stays open. Evidence:
+`docs/evidence/2026-12-03/2026-12-03-native-uav-descriptor-and-depth-wall.md`. `#344 pitch_texels` is queued;
 **do not change `xg.rs`** until the title's call site for the value is checked.
 `RIPTIDE_CBV_UNTRANSLATED` is a crawl aid (null descriptor, loud), not a fix. Rebuild is
 content-scoped (3/2); the debug probe is hash-scoped. Writer port #91 proceeds in parallel; the
