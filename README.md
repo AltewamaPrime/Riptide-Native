@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 270** · **Closed issues: 455**
+**Merged PRs: 271** · **Closed issues: 457**
 
 **Merged PRs**
+- [#807 refactor(ci): move the dashboard push retry into a tested script](https://github.com/Nixitov/Riptide-Native/pull/807)
 - [#805 test(tools): add offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/pull/805)
 - [#803 test(tools): gate tool self-test coverage (#742)](https://github.com/Nixitov/Riptide-Native/pull/803)
 - [#801 test(tools): exercise Windows DXIL archive extraction (#743)](https://github.com/Nixitov/Riptide-Native/pull/801)
@@ -47,11 +48,11 @@ starts from zero at N0.
 - [#787 fix(tools): correct run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/pull/787)
 - [#793 fix(tools): keep run-wall repeat labels without markers](https://github.com/Nixitov/Riptide-Native/pull/793)
 - [#791 fix(tools): fail run-wall invalid captures closed](https://github.com/Nixitov/Riptide-Native/pull/791)
-- [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
-- _... and 260 more._
+- _... and 261 more._
 
 **Closed issues**
-- [#583 research: add a host probe for DXBC version/size/PSV0 mutations](https://github.com/Nixitov/Riptide-Native/issues/583)
+- [#744 refactor(ci): move the dashboard push retry into a tested script](https://github.com/Nixitov/Riptide-Native/issues/744)
+- [#746 test(tools): add an offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/issues/746)
 - [#738 test(tools): schema-drift check for N5/N6 Python constants](https://github.com/Nixitov/Riptide-Native/issues/738)
 - [#739 fix(tools): fail run-wall --repeat when every capture is invalid](https://github.com/Nixitov/Riptide-Native/issues/739)
 - [#742 test(tools): gate tool self-test coverage](https://github.com/Nixitov/Riptide-Native/issues/742)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#748 test(verify): check graphics-stage PSV0 resources, not only compute](https://github.com/Nixitov/Riptide-Native/issues/748)
 - [#750 research: scan every console slot call site and diff it against the loader vtable](https://github.com/Nixitov/Riptide-Native/issues/750)
 - [#751 research: backfill journal and NEXT with runs 139-144 and 2026-12-04](https://github.com/Nixitov/Riptide-Native/issues/751)
-- [#757 test(render): draw through a shader-visible descriptor table on GPU](https://github.com/Nixitov/Riptide-Native/issues/757)
-- _... and 445 more._
+- _... and 447 more._
 <!-- dashboard:end -->
 
 ## The pipeline
