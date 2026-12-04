@@ -19,7 +19,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 53; draws: 0; presents: 22; tests: not measured. Snapshot: 2026-12-03.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: not measured. Snapshot: 2026-12-04.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
@@ -35,33 +35,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 235** · **Closed issues: 392**
+**Merged PRs: 244** · **Closed issues: 409**
 
 **Merged PRs**
+- [#708 chore(loader): remove the dead record and submit modules (#463)](https://github.com/Nixitov/Riptide-Native/pull/708)
+- [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
+- [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
+- [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
+- [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
+- [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
+- [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
+- [#689 feat(loader): select the XMem LowMemory profile and report usage (#578)](https://github.com/Nixitov/Riptide-Native/pull/689)
+- [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
 - [#685 research(verify): census root-signature versions and kinds (#562)](https://github.com/Nixitov/Riptide-Native/pull/685)
-- [#683 fix(ci): retry the dashboard commit after concurrent merges (#681)](https://github.com/Nixitov/Riptide-Native/pull/683)
-- [#682 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/pull/682)
-- [#680 fix(ci): make the DXIL validator gate network-free (#671)](https://github.com/Nixitov/Riptide-Native/pull/680)
-- [#678 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/pull/678)
-- [#675 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/pull/675)
-- [#674 fix(loader): check title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/pull/674)
-- [#670 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/pull/670)
-- [#664 fix(loader): bound HLE wide and narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/pull/664)
-- [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
-- _... and 225 more._
+- _... and 234 more._
 
 **Closed issues**
-- [#658 \[claim\] Reject missing and duplicate N6 example options (#656)](https://github.com/Nixitov/Riptide-Native/issues/658)
-- [#656 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/issues/656)
-- [#677 \[claim\] Validate capture-reference pixel count (#676)](https://github.com/Nixitov/Riptide-Native/issues/677)
-- [#676 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/issues/676)
-- [#673 \[claim\] validate title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/issues/673)
-- [#657 \[claim\] Preserve phi inputs after writer reachability pruning (#655)](https://github.com/Nixitov/Riptide-Native/issues/657)
-- [#655 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/issues/655)
-- [#661 \[claim\] bound HLE wide/narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/issues/661)
-- [#646 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/issues/646)
-- [#520 bug(loader): xmem free model/backing lock gap allows a concurrent allocate](https://github.com/Nixitov/Riptide-Native/issues/520)
-- _... and 382 more._
+- [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
+- [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
+- [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
+- [#698 \[claim\] Check PSO forced sampling and depth-stencil compatibility (#697)](https://github.com/Nixitov/Riptide-Native/issues/698)
+- [#697 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/issues/697)
+- [#690 \[claim\] specify CBV upload lifetime and submit refresh (#563)](https://github.com/Nixitov/Riptide-Native/issues/690)
+- [#688 \[claim\] select and honour the XMem LowMemory profile (#578)](https://github.com/Nixitov/Riptide-Native/issues/688)
+- [#686 \[claim\] full console view-descriptor width/field table (#558)](https://github.com/Nixitov/Riptide-Native/issues/686)
+- [#701 \[claim\] Record repeat report working directory and timeout (#700)](https://github.com/Nixitov/Riptide-Native/issues/701)
+- [#700 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/issues/700)
+- _... and 399 more._
 <!-- dashboard:end -->
 
 ## The pipeline
