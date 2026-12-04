@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 274** · **Closed issues: 464**
+**Merged PRs: 275** · **Closed issues: 466**
 
 **Merged PRs**
+- [#823 fix(tools): fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/pull/823)
 - [#821 fix(tools): reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/pull/821)
 - [#819 docs(evidence): retire the slot-57 register block as not needed (#556)](https://github.com/Nixitov/Riptide-Native/pull/819)
 - [#809 docs(evidence): retire the console RTAS SRV width row (#754)](https://github.com/Nixitov/Riptide-Native/pull/809)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#801 test(tools): exercise Windows DXIL archive extraction (#743)](https://github.com/Nixitov/Riptide-Native/pull/801)
 - [#800 test(tools): harden schema-drift parser (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/800)
 - [#798 test(tools): validate wall-lookup evidence paths (#745)](https://github.com/Nixitov/Riptide-Native/pull/798)
-- [#796 test(tools): schema drift check for Python/Rust constants (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/796)
-- _... and 264 more._
+- _... and 265 more._
 
 **Closed issues**
+- [#813 fix(tools): fail closed on a missing reference directory in the surface tools](https://github.com/Nixitov/Riptide-Native/issues/813)
+- [#820 \[claim\] reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/issues/820)
 - [#812 fix(tools): reject an out-of-range bounding box in capture reports](https://github.com/Nixitov/Riptide-Native/issues/812)
 - [#818 \[claim\] decode or retire the slot-57 register block (#556)](https://github.com/Nixitov/Riptide-Native/issues/818)
 - [#808 \[claim\] resolve or retire the console RTAS SRV width (#754)](https://github.com/Nixitov/Riptide-Native/issues/808)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#804 \[claim\] offline capture-report end-to-end fixture (#746)](https://github.com/Nixitov/Riptide-Native/issues/804)
 - [#744 refactor(ci): move the dashboard push retry into a tested script](https://github.com/Nixitov/Riptide-Native/issues/744)
 - [#746 test(tools): add an offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/issues/746)
-- [#738 test(tools): schema-drift check for N5/N6 Python constants](https://github.com/Nixitov/Riptide-Native/issues/738)
-- [#739 fix(tools): fail run-wall --repeat when every capture is invalid](https://github.com/Nixitov/Riptide-Native/issues/739)
-- _... and 454 more._
+- _... and 456 more._
 <!-- dashboard:end -->
 
 ## The pipeline
