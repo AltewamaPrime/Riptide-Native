@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pe_test_fixture import run_tool, write_pe_fixture
+from pe_test_fixture import run_tool, write_ordinal_pe_fixture, write_pe_fixture
 
 TOOL = Path(__file__).resolve().with_name("wall-probe.py")
 
@@ -41,6 +41,19 @@ class WallProbeTest(unittest.TestCase):
         self.assertIn("imports: 1 symbols, 1 DLLs; console DLLs: 1", report)
         self.assertIn("== uncovered console imports: 0 ==", report)
         self.assertIn("     1  ours    KERNEL32.dll!GetCurrentProcessId", report)
+
+    def test_ordinal_only_import_is_reported_in_the_census_and_uncovered_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = write_ordinal_pe_fixture(root)
+            hle = self._write_hle(root)
+            report = run_tool("wall-probe.py", "--exe", fixture, "--hle", hle, "--top", "5")
+
+        self.assertIn("imports: 1 symbols, 1 DLLs; console DLLs: 1", report)
+        self.assertIn("== uncovered console imports: 1 ==", report)
+        self.assertIn("  KERNEL32.dll!ordinal:123 iat_rva=0x10c0", report)
+        self.assertIn("       1  MISSING KERNEL32.dll!ordinal:123", report)
+        self.assertNotIn("GetCurrentProcessId", report)
 
     def test_boot_reachability_follows_the_direct_call_to_the_thunk(self):
         with tempfile.TemporaryDirectory() as directory:

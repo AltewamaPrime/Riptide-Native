@@ -6,11 +6,18 @@ from pathlib import Path
 from struct import pack_into
 
 
-def write_pe_fixture(directory: Path, exports: bool = True) -> Path:
+ORDINAL_IMPORT = 123
+
+
+def write_pe_fixture(
+    directory: Path, exports: bool = True, ordinal: int | None = None
+) -> Path:
     """Write two export names, one import, and a small .text/.pdata pair.
 
     With exports=False the export directory entry is left zeroed, so the image
-    has no export table; every other byte stays the same.
+    has no export table; every other byte stays the same. With ordinal=N
+    (1 <= N <= 0xFFFF) the single thunk is an import-by-ordinal entry instead of
+    the named import; the layout is unchanged.
     """
     file_alignment = 0x200
     section_rva = 0x1000
@@ -82,10 +89,15 @@ def write_pe_fixture(directory: Path, exports: bool = True) -> Path:
 
     # One import descriptor, plus the zero terminator and two terminated thunk tables.
     pack_into("<5I", data, 0x80, rva(0xB0), 0, 0, rva(0xD0), rva(0xC0))
-    pack_into("<Q", data, 0xB0, rva(0xE0))
-    pack_into("<Q", data, 0xC0, rva(0xE0))
+    if ordinal is None:
+        pack_into("<Q", data, 0xB0, rva(0xE0))
+        pack_into("<Q", data, 0xC0, rva(0xE0))
+        put(0xE0, b"\0\0GetCurrentProcessId\0")
+    else:
+        thunk = 0x8000000000000000 | ordinal
+        pack_into("<Q", data, 0xB0, thunk)
+        pack_into("<Q", data, 0xC0, thunk)
     put(0xD0, b"KERNEL32.dll\0")
-    put(0xE0, b"\0\0GetCurrentProcessId\0")
 
     # .text: an IAT thunk, a direct call to it, a console-slot call, and the
     # x64 TLS load pattern (`65 48 8B 04 25 58 00 00 00`).
@@ -105,6 +117,11 @@ def write_pe_fixture(directory: Path, exports: bool = True) -> Path:
     path = directory / "fixture.dll"
     path.write_bytes(image)
     return path
+
+
+def write_ordinal_pe_fixture(directory: Path) -> Path:
+    """Write the same image with one import-by-ordinal IAT entry."""
+    return write_pe_fixture(directory, ordinal=ORDINAL_IMPORT)
 
 
 def run_tool(script: str, *args: str | Path) -> str:
