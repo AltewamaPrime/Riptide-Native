@@ -19,13 +19,22 @@ def main() -> int:
         print(__doc__.strip())
         return 2
     path = sys.argv[1]
-    wanted = [int(value, 0) for value in sys.argv[2:]]
+    wanted = []
+    for value in sys.argv[2:]:
+        try:
+            wanted.append(int(value, 0))
+        except ValueError:
+            print(f"invalid ordinal: {value}", file=sys.stderr)
+            return 2
 
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(
         directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]]
     )
-    export = pe.DIRECTORY_ENTRY_EXPORT
+    export = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+    if export is None:
+        print(f"no export directory: {path}", file=sys.stderr)
+        return 2
     name = export.name
     print(f"file: {path}")
     print(f"name: {name.decode(errors='replace') if isinstance(name, bytes) else name}")
