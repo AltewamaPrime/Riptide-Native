@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 288** · **Closed issues: 491**
+**Merged PRs: 289** · **Closed issues: 494**
 
 **Merged PRs**
+- [#865 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/pull/865)
 - [#863 fix(tools): report dashboard items past the first page (#854)](https://github.com/Nixitov/Riptide-Native/pull/863)
 - [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
 - [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
@@ -47,10 +48,12 @@ starts from zero at N0.
 - [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
 - [#841 fix(verify): require named DXIL entry points to resolve](https://github.com/Nixitov/Riptide-Native/pull/841)
 - [#842 fix(tools): keep claims -Json output pure (#817)](https://github.com/Nixitov/Riptide-Native/pull/842)
-- [#838 fix(pack): reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/pull/838)
-- _... and 278 more._
+- _... and 279 more._
 
 **Closed issues**
+- [#864 \[claim\] evidence-check unknown base on PowerShell 5.1 (#857)](https://github.com/Nixitov/Riptide-Native/issues/864)
+- [#857 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/issues/857)
+- [#862 \[claim\] stop dashboard limit under-reporting (#854)](https://github.com/Nixitov/Riptide-Native/issues/862)
 - [#854 fix(tools): stop the dashboard under-reporting when limit exceeds one page](https://github.com/Nixitov/Riptide-Native/issues/854)
 - [#860 \[claim\] verify arbitrary containers never panic (#852)](https://github.com/Nixitov/Riptide-Native/issues/860)
 - [#852 test(verify): add a deterministic no-panic pass over arbitrary containers](https://github.com/Nixitov/Riptide-Native/issues/852)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#850 fix(tools): fail cleanly on an unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/issues/850)
 - [#849 \[claim\] index the metadata command block (#811)](https://github.com/Nixitov/Riptide-Native/issues/849)
 - [#811 fix(evidence): index the command from the prescribed metadata block](https://github.com/Nixitov/Riptide-Native/issues/811)
-- [#847 \[claim\] strict evidence host and date match (#810)](https://github.com/Nixitov/Riptide-Native/issues/847)
-- [#810 fix(evidence): require host and a matching date in strict evidence checks](https://github.com/Nixitov/Riptide-Native/issues/810)
-- [#845 \[claim\] cover ordinal-only PE imports in the fixture (#834)](https://github.com/Nixitov/Riptide-Native/issues/845)
-- _... and 481 more._
+- _... and 484 more._
 <!-- dashboard:end -->
 
 ## The pipeline
