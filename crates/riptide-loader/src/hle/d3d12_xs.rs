@@ -10379,6 +10379,7 @@ static OFFSCREEN_FIRST_LOGGED: AtomicBool = AtomicBool::new(false);
 static LAST_DRAW_VERTICES: AtomicU32 = AtomicU32::new(0);
 static LAST_DRAW_FIRST: AtomicU32 = AtomicU32::new(0);
 static UI_DRAW_LOGGED: AtomicU64 = AtomicU64::new(0);
+static UI_STATE_ONCE: AtomicU64 = AtomicU64::new(0);
 static ROOT_SRV_UPLOADED: Mutex<Option<HashSet<(usize, u64)>>> = Mutex::new(None);
 static ROOT_SRV_STAGING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 type MirrorCache = HashMap<(u64, u64, u64), u64>;
@@ -11581,6 +11582,32 @@ fn resolve_tint_descriptor(this: *mut ListObject, native: &crate::hle::native_bi
                         dwords(&title_bytes)
                     );
                 }
+                if std::env::var_os("RIPTIDE_TINT_FORCE").is_some() && upload.host_bytes >= 48 {
+                    // Force a red tint in the CBV the offscreen pass reads.
+                    let color: [u32; 4] = [0x3f80_0000, 0, 0, 0x3f80_0000];
+                    // SAFETY: the persistent mapping covers host_bytes.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            color.as_ptr() as *const u8,
+                            (upload.cpu as *mut u8).add(0x20),
+                            16,
+                        );
+                    }
+                    if desc_readable(upload.title as usize + 0x20, 16) {
+                        // SAFETY: desc_readable checked the title range.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                color.as_ptr() as *const u8,
+                                (upload.title as *mut u8).add(0x20),
+                                16,
+                            );
+                        }
+                    }
+                    eprintln!(
+                        "TINT-FORCE color=red title={:#x} at=+0x20 size={}",
+                        upload.title, upload.host_bytes
+                    );
+                }
                 if let Some((resource, resource_offset, resource_gpu, resource_size)) =
                     resource_containing(upload.title)
                 {
@@ -12164,6 +12191,66 @@ extern "system" fn list_draw(
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        if std::env::var_os("RIPTIDE_UI_STATE").is_some()
+            && UI_STATE_ONCE.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            let pipeline = &native.binding.pipeline;
+            let ps = &pipeline.host.dxil;
+            let ps_text = String::from_utf8_lossy(ps);
+            let vs_len = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+            let roots = native.binding.roots();
+            let dwords = native.binding.dwords().unwrap_or_default();
+            let descriptors = pipeline.translated_root_descriptors();
+            eprintln!(
+                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
+                target_resources[0],
+                pipeline.dsv_format,
+                pipeline.rtv_format,
+                pipeline.blend_enable,
+                pipeline.src_blend,
+                pipeline.dest_blend,
+                pipeline.src_blend_alpha,
+                pipeline.dest_blend_alpha,
+                pipeline.write_mask,
+                ps.len(),
+                fnv1a(ps),
+                ps_text.matches("dx.op.sample").count(),
+                ps_text.matches("dx.op.textureLoad").count(),
+                ps_text.matches("dx.op.loadInput").count(),
+                ps_text.matches("dx.op.cbufferLoad").count()
+            );
+            // SAFETY: the list is live for this draw.
+            let views = unsafe { (*this).root_views };
+            for (slot, address) in views.iter().enumerate() {
+                if *address == 0 {
+                    continue;
+                }
+                if let Some((host, title, offset, desc)) = resource_by_gpu(*address) {
+                    let at = title.saturating_add(offset);
+                    let mut first = [0u8; 16];
+                    let readable = desc_readable(at as usize, first.len());
+                    if readable {
+                        // SAFETY: checked above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                at as *const u8,
+                                first.as_mut_ptr(),
+                                first.len(),
+                            )
+                        };
+                    }
+                    eprintln!(
+                        "UI-ROOT-SRV slot={slot} address={:#x} host={host:#x} title={title:#x} offset={offset:#x} dim={} width={} height={} format={} flags={:#x} readable={readable} first={first:02x?}",
+                        *address, desc.dimension, desc.width, desc.height, desc.format, desc.flags
+                    );
+                } else {
+                    eprintln!(
+                        "UI-ROOT-SRV slot={slot} address={:#x} unregistered",
+                        *address
+                    );
+                }
+            }
+        }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
         if n < 16 {
             eprintln!(
@@ -12415,6 +12502,66 @@ extern "system" fn list_draw_indexed(
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
+        if std::env::var_os("RIPTIDE_UI_STATE").is_some()
+            && UI_STATE_ONCE.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            let pipeline = &native.binding.pipeline;
+            let ps = &pipeline.host.dxil;
+            let ps_text = String::from_utf8_lossy(ps);
+            let vs_len = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+            let roots = native.binding.roots();
+            let dwords = native.binding.dwords().unwrap_or_default();
+            let descriptors = pipeline.translated_root_descriptors();
+            eprintln!(
+                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
+                target_resources[0],
+                pipeline.dsv_format,
+                pipeline.rtv_format,
+                pipeline.blend_enable,
+                pipeline.src_blend,
+                pipeline.dest_blend,
+                pipeline.src_blend_alpha,
+                pipeline.dest_blend_alpha,
+                pipeline.write_mask,
+                ps.len(),
+                fnv1a(ps),
+                ps_text.matches("dx.op.sample").count(),
+                ps_text.matches("dx.op.textureLoad").count(),
+                ps_text.matches("dx.op.loadInput").count(),
+                ps_text.matches("dx.op.cbufferLoad").count()
+            );
+            // SAFETY: the list is live for this draw.
+            let views = unsafe { (*this).root_views };
+            for (slot, address) in views.iter().enumerate() {
+                if *address == 0 {
+                    continue;
+                }
+                if let Some((host, title, offset, desc)) = resource_by_gpu(*address) {
+                    let at = title.saturating_add(offset);
+                    let mut first = [0u8; 16];
+                    let readable = desc_readable(at as usize, first.len());
+                    if readable {
+                        // SAFETY: checked above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                at as *const u8,
+                                first.as_mut_ptr(),
+                                first.len(),
+                            )
+                        };
+                    }
+                    eprintln!(
+                        "UI-ROOT-SRV slot={slot} address={:#x} host={host:#x} title={title:#x} offset={offset:#x} dim={} width={} height={} format={} flags={:#x} readable={readable} first={first:02x?}",
+                        *address, desc.dimension, desc.width, desc.height, desc.format, desc.flags
+                    );
+                } else {
+                    eprintln!(
+                        "UI-ROOT-SRV slot={slot} address={:#x} unregistered",
+                        *address
+                    );
+                }
+            }
+        }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
         if n < 16 {
             eprintln!(

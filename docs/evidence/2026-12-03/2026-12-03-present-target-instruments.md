@@ -3139,6 +3139,38 @@ present-offscreen diagnostic (`RIPTIDE_PRESENT_OFFSCREEN`) yields a non-zero
 present (4,147,200 alpha) but RGB 0; the exact fix for a visible frame is the
 scene colour pass (mesh/PS) or a correct UI SRV/colour composite, not the
 present source. The diagnostic stays env-gated.
+## Run 258-261: the UI/draw PS is a COLOR*tint pass; both factors are zero
+
+**Draw sequence (run 258).** Each frame has three 3-vertex full-screen passes:
+`#0/#1` to the offscreen `0xd5cd70000` (host target) with `dsv=20 rtv=28
+vs=3035 ps=1983`, layout empty; `#2` to the same target with `vs=2619 ps=2873`,
+layout POSITION/COLOR/TEXCOORD, `cull=3`; and `#3` to the UI planes
+(`0x...a76e2d0`/`0x...c70d0b0`) with `dsv=0 rtv=28 vs=4481 ps=3237`,
+`blend=true src=2 dst=6`, layout POSITION/COLOR/TEXCOORD. There are no mesh
+draws (all draws are 3 vertices). The colour pass is present and runs before
+the AV; it is not skipped.
+
+**UI state (run 259).** `UI-STATE target=<plane> dsv=0 rtv=28 blend=true
+src=2 dst=6 mask=15 ps_len=3237 ps_hash=0x2bdacc12c355f9c9 vs_len=4481
+samples=0 texloads=0 loadinput=0 cbuffer=0 roots=[Some(Table{offset:0xb5dea0})]`.
+The PS has no sample/textureLoad/loadInput/cbuffer in its DXIL (a tint/constant
+pass), and the only root SRV is the 3-vertex vertex buffer (dim=1, first
+`[e3,08,...]`). The UI source is not a scene texture.
+
+**PS opcode.** The offscreen pass `ps-2873` disassembly (dumped offline) loads
+the COLOR input and a tint CBV (`cbufferLoadLegacy` reg 2, then
+`createHandleFromHeap`), multiplies them (`fmul`) and `storeOutput`s; there is no
+texture sample. The UI PS 3237 has the same no-sample pattern in the DXIL scan.
+
+**First offender.** `TINT-RESOLVE` (run 260) shows the tint CBV all zero:
+`title=0x28ecff20` 96 bytes all zero, upload dwords all zero, `tint gpu=0x1fc78000
+unreadable/not registered`. `RIPTIDE_TINT_FORCE` (run 261) writes red into the
+CBV upload/title, but the offscreen stays `first_rgba=[0,0,0,255]` and the
+present plane remains zero: the COLOR input is also zero, and `COLOR * tint`
+is zero. The colour pass is present but black (zero COLOR and zero tint), not
+missing or AV-gated. To get non-zero RGB, fix the title's COLOR input/tint
+(vertex/constant data), not the present source. The present-offscreen
+diagnostic stays env-gated; the 0x89 baseline and type-5 0x20/0x87 design stay.
 ## Counters
 
 - pso=60676
