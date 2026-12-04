@@ -2674,6 +2674,59 @@ uninitialized: the object is in the next SBA page and the `0x8e` copy ends at
 `0xdfa139000` before that page header. The real fix is the object/list
 initialization (`0x1856d0`) or skipping the insert for an empty list, not the
 copy size.
+## Run 217-221: the link is called but object vt8 faults before it
+
+**The link call.** `0x1856d0` is called for our object
+(`LINK-object-init container=0xdf9480f40 object=0xdfa139440 flags=0x1`,
+object vtable `0x658da80`). For the 30 earlier objects the link block
+executes (`LINK-object-link`: object `+0x10` = old head, `+0x18` =
+`container+0xa0`, `container+0xb0` = object). Our object is the last init and
+has no link log.
+
+**The gates.** `LINK-GATE gate-vt10` shows object vtable `+0x10`
+(`0x1858e0`, `[object+0x60]!=0`) passes: `object+0x60=0xdfa1394a8`, `al=1`.
+`LINK-GATE gate-vt48` shows container vtable `+0x48` (`0x4584360`) passes
+(`al=1`). `LINK-GATE object-vt8` shows object vtable `+8` (`0x186170`) is
+entered (`object=0xdfa139440`, `+0x10/+0x18=0`, `+0x60=0xdfa1394a8`), and there
+is no `gate-vt8` return log: the first AV is `+0x515b037` inside that call.
+The link block at `0x185761` is after the vt8 call, so it never runs:
+`+0x10/+0x18` stay 0 and `container+0xb0` stays the previous head
+(`0xdf9ae91d0`, then `0xdfa0119b0` after the vt48 call).
+
+**Which step sets the list head.** The explicit link in `0x1856d0` at
+`0x185761` writes `container+0xb0 = object`, `object+0x10 = old head`,
+`object+0x18 = container+0xa0` (the list sentinel). It is part of the
+**type-5 command's object registration** (`0x184f2f -> 0x1856d0`), not the
+type-5 copy (`0x550e2d0`/`0x550e343`). The object's `+0xa0` is its list/map
+sub-object (init log `0xdfa1394e4`, later vtable `0x6631b10`); object vt8
+(`0x186170`) performs the registration insert before that link, and the insert
+uses the static sentinel `0x6639ac0`.
+
+**Named limitation (title-side).** `object-registration-order`: the type-5
+command calls object vt8 (`0x186170`) before the container link
+(`0x1856d0 @ 0x185761`); vt8's insert at `0x515ae70/0x515af00` faults on the
+unlinked object/list (bucket pointer is the empty-list sentinel). The gates are
+title fields and vtables (`+0x60`, container `+0x48`, object `+8`); there is no
+HLE-visible condition. The dynamic copy size (page remainder `0x8e`) is applied
+and the old `+0x13360a3` AV is gone; the copy is not the gate.
+
+**Minimal patch evaluation (not applied).** (a) Reorder the link block
+(`0x185761..0x185787`) before the vt8 call (`0x185738`): it sets
+`object+0x10/+0x18` and `container+0xb0` before the insert. This is a
+control-flow rewrite, not a single fixed-byte deviation, and needs a test to
+see whether vt8's insert then succeeds. (b) Skip the insert when the bucket
+pointer is the sentinel `0x6639ac0` (`0x515af00`/`0x599a6e`): it avoids the AV
+but leaves the object unregistered. (c) Initialize the container head from the
+loader at the copy hook: the copy hook precedes the link init, but the loader
+does not have the container pointer in a named field, so it is not viable
+without more tracing. Recommendation: evaluate (a) as a named deviation after
+approval; do not apply it blindly.
+
+**Trace hygiene.** Runs 219/220 with a hook on the `0x599a6e` call site exited
+`0x80000003` (an unhandled breakpoint from nesting an int3 hook on a call
+target); the call-site hook was removed. Run 221 with the 15-hook trace is
+stable: `COPY-SIZE applied ... size=0x8e old=0x100`, `presents=123 draws=370`,
+and the same `+0x515b037` wall.
 ## Counters
 
 - pso=60676

@@ -60,22 +60,55 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 5] = [0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343];
-    const HOOK_NAMES: [&str; 5] = [
+    const HOOK_RVAS: [usize; 15] = [
+        0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
+        0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170,
+    ];
+    const HOOK_NAMES: [&str; 15] = [
         "filter-register",
         "filter",
         "phase-guard",
         "av-object",
         "dest-load",
+        "object-init",
+        "object-link",
+        "object-link-skip",
+        "object-vt10-false",
+        "object-vt48-false",
+        "object-relink",
+        "gate-vt10",
+        "gate-vt48",
+        "gate-vt8",
+        "object-vt8",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 5] = [
+    static HOOK_ADDRESS: [AtomicUsize; 15] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 5] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 15] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -112,6 +145,7 @@ mod windows_impl {
     fn install_title_hooks(base: usize) {
         let phase_probe = std::env::var_os("RIPTIDE_PHASE_PROBE").is_some();
         let av_entry = std::env::var_os("RIPTIDE_AV_ENTRY").is_some();
+        let link_trace = std::env::var_os("RIPTIDE_LINK_TRACE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
                 continue;
@@ -120,6 +154,9 @@ mod windows_impl {
                 continue;
             }
             if index == 4 && !av_entry {
+                continue;
+            }
+            if index >= 5 && !link_trace {
                 continue;
             }
             let address = base + rva;
@@ -747,6 +784,75 @@ mod windows_impl {
                         // the hook received; readable_len checked the field.
                         let _ = unsafe { riptide_loader::hle::copy_size::apply(dest, r14) };
                     }
+                }
+                if (5..=10).contains(&index) {
+                    // SAFETY: the context the system passes.
+                    let (rcx, rdx, r8, r14, rsi, rbx) = unsafe {
+                        (
+                            (*context).Rcx as usize,
+                            (*context).Rdx as usize,
+                            (*context).R8 as usize,
+                            (*context).R14 as usize,
+                            (*context).Rsi as usize,
+                            (*context).Rbx as usize,
+                        )
+                    };
+                    let (container, object, flags) = if index == 5 {
+                        (rcx, rdx, r8)
+                    } else {
+                        (r14, rsi, rbx)
+                    };
+                    let read = |address: usize| -> u64 {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const u64) }
+                        } else {
+                            0
+                        }
+                    };
+                    eprintln!(
+                        "LINK-{} container={container:#x} object={object:#x} flags={flags:#x} obj_vt={:#x} obj10={:#x} obj18={:#x} objA0={:#x} contA0={:#x} contB0={:#x} contC0={:#x} tid={}",
+                        HOOK_NAMES[index],
+                        read(object),
+                        read(object.wrapping_add(0x10)),
+                        read(object.wrapping_add(0x18)),
+                        read(object.wrapping_add(0xa0)),
+                        read(container.wrapping_add(0xa0)),
+                        read(container.wrapping_add(0xb0)),
+                        read(container.wrapping_add(0xc0)),
+                        // SAFETY: reads the current thread id.
+                        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    );
+                }
+                if (11..=14).contains(&index) {
+                    // SAFETY: the context the system passes.
+                    let (rcx, r14, rsi, rax) = unsafe {
+                        (
+                            (*context).Rcx as usize,
+                            (*context).R14 as usize,
+                            (*context).Rsi as usize,
+                            (*context).Rax as usize,
+                        )
+                    };
+                    let read = |address: usize| -> u64 {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const u64) }
+                        } else {
+                            0
+                        }
+                    };
+                    let (container, object) = if index == 14 { (rcx, rcx) } else { (r14, rsi) };
+                    eprintln!(
+                        "LINK-GATE {} container={container:#x} object={object:#x} ret={rax:#x} obj10={:#x} obj18={:#x} obj60={:#x} contB0={:#x} tid={}",
+                        HOOK_NAMES[index],
+                        read(object.wrapping_add(0x10)),
+                        read(object.wrapping_add(0x18)),
+                        read(object.wrapping_add(0x60)),
+                        read(container.wrapping_add(0xb0)),
+                        // SAFETY: reads the current thread id.
+                        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    );
                 }
                 if index == 2 {
                     // SAFETY: the context the system passes.
