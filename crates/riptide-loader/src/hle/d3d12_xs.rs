@@ -10489,6 +10489,7 @@ fn mirrored_this_frame(record: HeapRecord, offset: u64, range: u64) -> bool {
 }
 static DISPATCH_CALLS: AtomicU64 = AtomicU64::new(0);
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
+static COPY_TEXTURE_REGION_X_CALLS: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static FIRST_LIST: AtomicUsize = AtomicUsize::new(0);
 static LIST_OBJECTS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
@@ -12954,6 +12955,163 @@ extern "system" fn list_copy(
     E_NOTIMPL as u32 as u64
 }
 
+/// Swap a title copy location's resource for the host resource, keeping the
+/// copy type and the subresource/footprint union bytes.
+fn map_copy_location(location: TextureCopyLocation, host: *mut c_void) -> TextureCopyLocation {
+    let mut mapped = location;
+    mapped.resource = host;
+    mapped
+}
+
+/// Move one tracked resource to `target`, recording the new state so the next
+/// transition starts from what the host actually holds.
+fn transition_resource_to(host: *mut c_void, resource: *mut c_void, target: u32) {
+    if host.is_null() || resource.is_null() {
+        return;
+    }
+    let mut states = rtv_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let before = *states
+        .get(&(resource as usize))
+        .unwrap_or(&D3D12_RESOURCE_STATE_COMMON);
+    if before == target {
+        return;
+    }
+    let barrier = Barrier {
+        kind: 0,
+        flags: 0,
+        first: resource,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(target),
+    };
+    let call = unsafe { host_method::<HostResourceBarrier>(host, pc::list::RESOURCE_BARRIER) };
+    // SAFETY: a live host list and the resource's one barrier.
+    unsafe { call(host, 1, &barrier) };
+    states.insert(resource as usize, target);
+}
+
+/// Console list slot 85 (newer layout; old slot 83), `CopyTextureRegionX`:
+/// `(dst*, x, y, z, src*, source_box*, flags)`. The extra `flags` is not used
+/// by the title; the copy is the host `CopyTextureRegion` of the named region.
+/// Only subresource-index locations are accepted (a placed footprint would need
+/// a console-to-host format translation).
+extern "system" fn list_copy_texture_region_x(
+    this: *mut ListObject,
+    dst: *const TextureCopyLocation,
+    x: u32,
+    y: u32,
+    z: u32,
+    src: *const TextureCopyLocation,
+    source_box: *const Box3,
+    flags: u32,
+) -> u64 {
+    list_call(this, "CopyTextureRegionX");
+    let n = COPY_TEXTURE_REGION_X_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if this.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() || dst.is_null() || src.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    let size = std::mem::size_of::<TextureCopyLocation>();
+    if !desc_readable(dst as usize, size) || !desc_readable(src as usize, size) {
+        eprintln!("COPY-TEXTURE-X #{n} location unreadable -> E_INVALIDARG");
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: desc_readable checked both locations.
+    let dst_location = unsafe { *dst };
+    let src_location = unsafe { *src };
+    let src_placed = src_location.kind == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    if dst_location.kind != D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX
+        || !(src_location.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX || src_placed)
+    {
+        eprintln!(
+            "COPY-TEXTURE-X #{n} unsupported dst_kind={} src_kind={} -> E_NOTIMPL",
+            dst_location.kind, src_location.kind
+        );
+        return E_NOTIMPL as u32 as u64;
+    }
+    let Some(dst_host) = host_view_resource(
+        "CopyTextureRegionX dst",
+        dst_location.resource as *mut ResourceObject,
+    ) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    let Some(src_host) = host_view_resource(
+        "CopyTextureRegionX src",
+        src_location.resource as *mut ResourceObject,
+    ) else {
+        return E_INVALIDARG as u32 as u64;
+    };
+    if dst_host.is_null() || src_host.is_null() {
+        eprintln!("COPY-TEXTURE-X #{n} null host dst={dst_host:p} src={src_host:p}");
+        return E_INVALIDARG as u32 as u64;
+    }
+    let (dst_title, _, dst_desc) =
+        resource_by_host(dst_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
+    let (src_title, _, src_desc) =
+        resource_by_host(src_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
+    transition_resource_to(host, dst_host, D3D12_RESOURCE_STATE_COPY_DEST);
+    transition_resource_to(host, src_host, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    let mapped_dst = map_copy_location(dst_location, dst_host);
+    let mut mapped_src = map_copy_location(src_location, src_host);
+    if src_placed {
+        // Buffer -> texture: the footprint must name the destination texture's
+        // host format (the console record carries the console format word).
+        let dst_host_desc = host_resource_desc(&dst_desc);
+        mapped_src.placed.footprint.format = dst_host_desc.format;
+    }
+    let copy = unsafe { host_method::<HostCopyTextureRegion>(host, pc::list::COPY_TEXTURE_REGION) };
+    // SAFETY: a live host list, both locations mapped to live host resources,
+    // and a source box that is either null or the title's own live box.
+    unsafe { copy(host, &mapped_dst, x, y, z, &mapped_src, source_box) };
+    transition_resource_to(host, dst_host, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    transition_resource_to(host, src_host, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if n <= 8 {
+        let box_text = if source_box.is_null() {
+            "full".to_string()
+        } else {
+            // SAFETY: the title passes a live box or null; checked above.
+            let value = unsafe { *source_box };
+            format!(
+                "{},{},{}-{},{},{}",
+                value.left, value.top, value.front, value.right, value.bottom, value.back
+            )
+        };
+        eprintln!(
+            "COPY-TEXTURE-X #{n} dst={dst_host:p} dst_title={dst_title:#x} {}x{} src={src_host:p} src_title={src_title:#x} {}x{} x={x} y={y} z={z} box={box_text} flags={flags}",
+            dst_desc.width, dst_desc.height, src_desc.width, src_desc.height
+        );
+    }
+    S_OK as u32 as u64
+}
+
+/// Decode the console list slot from the `call qword ptr [reg + disp32]` that
+/// reached a missing table entry. `bytes` is the eight bytes ending at the
+/// return address.
+fn decode_call_slot(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() >= 8 && bytes[1] == 0x41 && bytes[2] == 0xff && bytes[3] == 0x92 {
+        return Some(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) / 8);
+    }
+    if bytes.len() >= 8 && bytes[2] == 0xff && (bytes[3] & 0xf8) == 0x90 {
+        return Some(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) / 8);
+    }
+    None
+}
+
+fn caller_slot() -> Option<u32> {
+    let address = crate::thunks::caller();
+    if address < 8 || !desc_readable(address - 8, 8) {
+        return None;
+    }
+    // SAFETY: desc_readable checked eight bytes before the return address.
+    let bytes = unsafe { std::slice::from_raw_parts((address - 8) as *const u8, 8) };
+    decode_call_slot(bytes)
+}
+
 type HostSetPipelineState = unsafe extern "system" fn(*mut c_void, *mut c_void);
 type HostDispatch = unsafe extern "system" fn(*mut c_void, u32, u32, u32);
 type HostSetDescriptorHeaps = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
@@ -14513,9 +14671,21 @@ extern "system" fn list_missing_unknown(
     _f: usize,
 ) -> u64 {
     list_call(this, "Unknown");
+    let slot = caller_slot();
+    if let Some(slot) = slot {
+        static SLOTS: OnceLock<Mutex<std::collections::BTreeSet<u32>>> = OnceLock::new();
+        let first = SLOTS
+            .get_or_init(|| Mutex::new(std::collections::BTreeSet::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(slot);
+        if first {
+            eprintln!("LIST-MISSING-SLOT slot={slot} from={}", describe_caller());
+        }
+    }
     if list_trace_enabled() {
         eprintln!(
-            "D3D12-LIST unknown this={this:p} a={_a:#x} b={_b:#x} c={_c:#x} d={_d:#x} e={_e:#x} f={_f:#x} from={}",
+            "D3D12-LIST unknown this={this:p} slot={slot:?} a={_a:#x} b={_b:#x} c={_c:#x} d={_d:#x} e={_e:#x} f={_f:#x} from={}",
             describe_caller()
         );
     }
@@ -14539,6 +14709,8 @@ fn list_vtable() -> &'static ListVTable {
         table[pc::list::COPY_BUFFER_REGION] = list_copy as *const () as usize;
         table[pc::list::COPY_TEXTURE_REGION] = list_copy as *const () as usize;
         table[pc::list::COPY_RESOURCE] = list_copy as *const () as usize;
+        // Console slot 85 (newer layout; old 83): CopyTextureRegionX.
+        table[85] = list_copy_texture_region_x as *const () as usize;
         table[19] = list_resolve as *const () as usize;
         table[20] = list_topology as *const () as usize;
         table[21] = list_viewports as *const () as usize;
@@ -20363,6 +20535,39 @@ mod tests {
         assert!(view_handle("test", tail).is_none());
         assert!(descriptor_copy_handle("test", 0x1000_0000 + 8 * 32).is_none());
         unregister_heap(0x1000_0000, 0x2000_0000);
+    }
+
+    #[test]
+    fn the_unknown_list_slot_is_decoded_from_the_call_site() {
+        // `41 FF 92 A8 02 00 00` = call qword ptr [r10 + 0x2a8] (slot 85).
+        assert_eq!(
+            decode_call_slot(&[0x90, 0x41, 0xff, 0x92, 0xa8, 0x02, 0x00, 0x00]),
+            Some(85)
+        );
+        // `FF 96 18 03 00 00` = call qword ptr [rsi + 0x318] (slot 99).
+        assert_eq!(
+            decode_call_slot(&[0x90, 0x90, 0xff, 0x96, 0x18, 0x03, 0x00, 0x00]),
+            Some(99)
+        );
+        assert_eq!(decode_call_slot(&[0; 8]), None);
+    }
+
+    #[test]
+    fn a_copy_x_location_keeps_the_subresource_and_swaps_the_resource() {
+        let mut location = TextureCopyLocation {
+            resource: 0x1234 as *mut c_void,
+            kind: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            _pad: 0,
+            placed: PlacedFootprint::default(),
+        };
+        location.placed.offset = 7;
+        let mapped = map_copy_location(location, 0x5678 as *mut c_void);
+        assert_eq!(mapped.resource as usize, 0x5678);
+        assert_eq!(mapped.kind, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX);
+        assert_eq!(
+            mapped.placed.offset, 7,
+            "the subresource index survives the resource swap"
+        );
     }
 
     /// The bind-time mirror copies the title-written cell into the host heap

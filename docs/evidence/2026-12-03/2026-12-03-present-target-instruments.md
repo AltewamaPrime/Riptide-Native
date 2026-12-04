@@ -3432,6 +3432,58 @@ copy is necessary but not sufficient: both `0x1062120000` and `0xd5cd70000`
 currently hold the same coverage mask, so no colour producer is present yet.
 No constants forced; present-offscreen stays env-gated; #500 is draft.
 
+## Run 272-275: slot 85 CopyTextureRegionX runs; it is a 256x1 upload, not the colour link
+
+**Slot 85 implemented.** `table[85] = list_copy_texture_region_x` (newer
+layout; old slot 83). The handler maps `(dst*, x, y, z, src*, source_box*,
+flags)`, accepts a subresource destination with a subresource or placed-footprint
+source, maps both title resources to their hosts, swaps the location resources,
+rewrites a placed footprint's format to the destination's host format, and calls
+the host `CopyTextureRegion`. It counts `COPY_TEXTURE_REGION_X_CALLS` and logs
+`COPY-TEXTURE-X #n dst=... dst_title=... WxH src=... src_title=... WxH x/y/z
+box flags`. Tests: `the_unknown_list_slot_is_decoded_from_the_call_site` (slot
+85 from `41 FF 92 A8 02 00 00`) and
+`a_copy_x_location_keeps_the_subresource_and_swaps_the_resource`.
+
+**The only slot-85 call is an upload.** `COPY-TEXTURE-X #1
+dst_title=0xdcb788000 256x1 src_title=0x2a470000 182452224x1 x=0 y=0 z=0
+box=full flags=0` (runs 273-275; the dst title changes per run). It is a
+buffer-to-texture upload of a 256x1 texture, not a colour blit. Before the
+placed-footprint path it was refused (`dst_kind=0 src_kind=1 unsupported`);
+after it the copy executes.
+
+**Readbacks after the copy.** `RIPTIDE_READBACK_VA=0x1062120000`:
+`nonzero=4,147,200 hash=0xa374632a16076d25 first_rgba=[0,0,0,255]`.
+`RIPTIDE_READBACK_OFFSCREEN` for `0xd5cd70000`:
+`nonzero=4,147,200 hash=0xa374632a16076d25 first_rgba=[0,0,0,255]
+covered=[0,0,0,0] uncovered=[0,0,0,255]`. Both are the same coverage mask; the
+copy changed neither. The copy is necessary for the upload but is **not
+sufficient** for colour, and this run claims no colour progress.
+
+**Unimplemented slots hit.** After mapping 85, `LIST-MISSING-SLOT` is 0 and
+no `List.Unknown` is logged. The remaining named list stub is slot 40
+`List.SetGraphicsRoot32BitConstants` (`call [rax+0x140]` at +0x3246c, from
++0x32472). The base copy slots 15/16/17 (`List.Copy`) are not called; slots
+83/84/86 and compute 39/41/43/45 are not hit. Device-side misses remain
+`Device.Unknown` (+0x24800db) and `Device.CreateGraphicsPipelineStateX`
+(+0x247757e). No dropped list command is the colour producer.
+
+**Frame state.** Every draw is a 3-vertex full-screen pass (the unique
+`DrawInstanced vertices=` value is 3); no indexed/mesh/dispatch draws appear.
+The run opens RPF assets (`G:\navmeshes.rpf` via DStorage) and the first
+`EXCEPTION` `rip=game_scarlett_master.exe+0x538d68e` is after the present loop.
+This is a loading/menu mask that precedes the asset/scene load; the colour
+scene is expected after the AV, so surviving `+0x538d68e` is the priority
+again.
+
+**ps=3032 layout risk (not fixed).** `vs=4305/5441` reads `COLOR` 0 float4
+(16 bytes), `COLOR` 1 float4 (16 bytes), `POSITION` float2 (8 bytes), so the
+host layout should be 0/16/32. The loader reports
+`[("COLOR",0,0,0),("COLOR",1,0,4),("POSITION",0,0,8)]`; offsets 4/8 overlap the
+float4/float2 elements. That is valid only if the elements are packed 4-byte
+formats (the tuple omits the element format); with 16-byte formats it misreads
+COLOR1/POSITION. Named as a layout risk; not fixed in this build.
+
 ## Counters
 
 - pso=60676
