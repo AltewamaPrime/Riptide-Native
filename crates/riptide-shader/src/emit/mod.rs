@@ -477,17 +477,21 @@ pub struct HostShader {
     pub root_indexed_views: Vec<crate::resource::RootIndexedView>,
 }
 
+/// D3D12 root constants are limited to 64 dwords.
+pub const MAX_USER_DATA_DWORDS: u32 = 64;
+
 impl HostShader {
     /// Size of the user-data buffer the shader declares, in dwords (a
-    /// multiple of 4; 0 when it reads none). Root constants must cover it.
+    /// multiple of 4; 0 when it reads none). The size is capped at the
+    /// D3D12 root-constants limit; callers reject an out-of-range index.
     pub fn user_data_dwords(&self) -> u32 {
-        let n = self
-            .user_data
+        self.user_data
             .iter()
-            .map(|u| u.index + 1)
+            .map(|u| u.index.saturating_add(1))
             .max()
-            .unwrap_or(0);
-        n.next_multiple_of(4)
+            .unwrap_or(0)
+            .min(MAX_USER_DATA_DWORDS)
+            .next_multiple_of(4)
     }
 }
 
