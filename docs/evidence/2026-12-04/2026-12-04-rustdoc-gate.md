@@ -22,3 +22,6 @@ doc_exit=0
 ```
 
 `riptide-loader` documents on Linux too, so the gate covers the whole workspace.
+
+Re-verified after merging `upstream/master` (`9fc27dc`): the workspace still
+documents with warnings denied and `riptide-shader` reports 183 passed, 2 ignored.
