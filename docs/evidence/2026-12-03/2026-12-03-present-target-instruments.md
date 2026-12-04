@@ -4334,6 +4334,41 @@ class set, not a wider skip.
 No game data in the repo; the packs and dumps are in temp. Class-erase off,
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 305: the erase stack base is engine shutdown after WM_QUIT, not a load destructor
+
+**The thread.** The run-305 dump (`riptide-wall-143n/cache/temp/d12fe633-...dmp`)
+puts the fault thread at `tid=9736`, start address RVA `0x2215ea0` -- the
+shared worker-thread thunk used by ~50 title threads. The main title thread is
+`tid=12444`, start RVA `0x55e8b00`, created about 2 ms earlier. The fault
+thread is a worker, but it is the one running the game loop.
+
+**The stack base.** The game loop `+0x23cf0ef` calls `0x5441be0` and
+`0x23cf210` (the frame) until `0x5441be0` returns true. `0x5441be0` is a
+message pump (`xor edx,edx; call [rip+0x1351f34]; test eax,eax; sete al`): it
+returns true when the pump returns 0, i.e. on `WM_QUIT`. On quit the loop calls
+`[rsi+0xc0]` = the engine shutdown `0x4fd1ad0`, which sets the shutdown flag
+and calls `0x4fd1b20` -> `0x4fd1d80` (`[+0x121a4]=1`, `0x11f830`,
+`0x124760`) -> `0x124a20` (`0x22d3c20` -> `0x118560`, the CRT shutdown with the
+5000 ms wait) -> the manager/resource teardown (`+0x182bdc` erase) -> the
+`+0x538d68e` AV.
+
+**Verdict.** This is **process/engine exit cleanup**: a `WM_QUIT` in the game
+loop -> engine shutdown -> CRT exit -> manager destruction. It is not a normal
+load-manager destructor after a completed load, and the process does not
+continue after it; the AV is a symptom. Per the decision rule, stop patching
+the teardown. The real blocker is the `WM_QUIT` before the menu: the next step
+is to hook `PostQuitMessage`/the pump and log the caller (a title error path or
+a window close), not a wider erase skip.
+
+**The experiment.** The pointer-map-unlink-skip (commit 5e1b67c) is a teardown
+patch: run 305 skipped 12 nodes, still faulted at `+0x538d68e` on a third
+class-0x1 table, and neither `+0x13360a3` nor `+0x1884a` returned. It is now
+**reverted** (`run.rs` restored to the pre-experiment state) and the evidence
+stays for the record. Class-erase stays off; no erase patch/skip.
+
+No game data in the repo; the dumps and packs are in temp. Slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
