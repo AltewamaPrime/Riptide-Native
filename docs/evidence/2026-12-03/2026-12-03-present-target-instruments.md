@@ -3204,6 +3204,40 @@ other. The colour pass is present and black by zero COLOR/tint, not AV-gated.
 comes from the wrong 128-byte buffer SRV plus zero COLOR. The fix is to bind
 the offscreen scene texture at the UI table (or translate title `0x10c4de20`),
 not to force constants. Present-offscreen stays env-gated; #500 draft.
+## Run 262-263: PS 3237 samples Texture2D<4xF32>; the UI table binds a 128-byte buffer
+
+**Corrected PS access.** The dxc disassembly of `ps-3237` shows
+`dx.op.sample.f32` of a handle annotated `Texture2D<4xF32>`, with a
+`SamplerState` S0, at the TEXCOORD input; it then loads COLOR (inputSigId 1),
+`fmul` sample × COLOR, and `storeOutput`. The earlier string scan
+(`samples=0/texloads=0`) was unreliable; the UI PS is a Texture2D sample, not a
+bufferLoad and not a constant-only PS.
+
+**Resource 0x10c4de20.** `PLACED-SMALL-BUFFER label=Device.CreatePlacedSRVX
+address=0x10c4de20 width=128 view0=0x27 view1=0x1 view2=0x1688`;
+`D3D12-RESOURCE backing ... va=0xe3cde20 ... gpu=0x1fc79000 size=0x10000`.
+`DESC-TABLE-SRV offset=0xb5dea0` resolves it as `dimension=1 width=128
+format=0 flags=0`, four 1.0 floats. It is the loader's placed small buffer (the
+`CreatePlacedSRVX` HLE path), not a Texture2D; the 1.0 data is the title/HLE
+small-buffer content.
+
+**UI table 0xb5dea0.** The UI PS reads the descriptor-heap index from CB0 reg 2
+(`b0[8]=0xb5dea0`); `DESC-TABLE-MIRROR offset=0xb5dea0 cells=4 mirrored=4
+total=16 skipped=[]` and `DESC-SRV-UPLOAD title_va=0x10c4de20 bytes=128`
+copy the small-buffer SRV. The table therefore binds a Buffer while the shader
+declares Texture2D; the sample is invalid/black. The scene SRV (Texture2D,
+3840×2160) is not in the UI table. The descriptor content is the first
+offender, not the tint CBV.
+
+**UI vertex buffer.** 128 bytes = 16-byte header + 3×32-byte vertices;
+COLOR at `+12` is zero, TEXCOORD at `+16` is zero; positions at `+16` are
+`(-1,1)`, `(0,0)`, `(1,3)`. The root SRV upload is 100 bytes from the title
+buffer. The zero COLOR is secondary: the Texture2D/Buffer descriptor mismatch
+makes the sample black first.
+
+The tint CBV title `0x28ecff20` zero is the offscreen `ps-2873` tint, not the
+UI texture. Present-offscreen stays env-gated; the 0x89 baseline and type-5
+0x20/0x87 design stay. #500 is draft.
 ## Counters
 
 - pso=60676
