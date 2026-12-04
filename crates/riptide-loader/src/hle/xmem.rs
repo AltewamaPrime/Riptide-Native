@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use riptide_mem::{AddressSpace, MAX_ADDRESS, PAGE_SIZE, PageNumber};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -50,6 +50,9 @@ static MAIN_BASE: AtomicUsize = AtomicUsize::new(0);
 static POOL_283_BASE: AtomicUsize = AtomicUsize::new(0);
 static SPACE: OnceLock<Mutex<AddressSpace>> = OnceLock::new();
 static PHYSICAL: OnceLock<Mutex<Physical>> = OnceLock::new();
+/// Serializes physical allocate/free so the model accounting and the backing
+/// map change as one step to a concurrent allocation of the same frame.
+static PHYSICAL_OPS: Mutex<()> = Mutex::new(());
 /// Base -> size of every reservation this layer made, so `XMemFree*` can
 /// release the model without asking Windows first.
 /// A reservation this layer made, with the fact `VirtualQuery` does not report:
@@ -90,6 +93,12 @@ fn physical() -> std::sync::MutexGuard<'static, Physical> {
                 pages: HashMap::new(),
             })
         })
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn physical_ops() -> MutexGuard<'static, ()> {
+    PHYSICAL_OPS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
 }
@@ -644,6 +653,7 @@ extern "system" fn xmem_allocate_physical_pages(
     if size == 0 {
         return 0;
     }
+    let _ops = physical_ops();
     let numbers = match space().allocate_physical(n) {
         Ok(numbers) => numbers,
         Err(error) => {
@@ -696,6 +706,7 @@ extern "system" fn xmem_free_physical_pages(n: usize, pages: *const usize) -> i3
             }
         }
     }
+    let _ops = physical_ops();
     // Validate and free in the model before touching the backing: duplicates,
     // unknown frames and still-mapped pages all reject here, and a rejected
     // free must leave the section in place for the next map.
@@ -1655,6 +1666,35 @@ mod tests {
             before,
             "the budgeted pages return when the section cannot be created"
         );
+    }
+    #[test]
+    fn an_allocate_waits_for_an_in_flight_free() {
+        let _guard = setup();
+        let free_window = physical_ops();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let mut count = 1usize;
+            let mut frame = 0usize;
+            let result = xmem_allocate_physical_pages(0, &mut count, &mut frame);
+            done_tx.send((result, frame)).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err(),
+            "an allocate must not enter the model while a free is between its two steps"
+        );
+        drop(free_window);
+        let (result, frame) = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the allocate completes after the free closes");
+        assert_eq!(result, 1);
+        assert_ne!(frame, 0);
+        assert_eq!(xmem_free_physical_pages(1, &frame), 1);
+        worker.join().unwrap();
     }
 }
 

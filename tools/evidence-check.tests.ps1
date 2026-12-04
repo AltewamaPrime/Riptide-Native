@@ -27,12 +27,16 @@ if (-not (Test-Path -LiteralPath $hostExe -PathType Leaf)) {
 function Invoke-Checker {
     param(
         [string]$ScanPath,
-        [switch]$Strict
+        [switch]$Strict,
+        [string]$Changed = ''
     )
 
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $checker, '-Path', $ScanPath)
     if ($Strict) {
         $arguments += '-Strict'
+    }
+    if ($Changed) {
+        $arguments += @('-Changed', $Changed)
     }
     $output = & $hostExe @arguments 2>&1 | Out-String
     [pscustomobject]@{
@@ -171,11 +175,64 @@ try {
     $missingPath = Invoke-Checker -ScanPath (Join-Path $temp 'does-not-exist')
     Assert-Code -Result $missingPath -Expected 2 -Label 'missing path'
 
+    # -Changed skips unchanged legacy notes and checks added or modified files.
+    $changedRepo = Join-Path $temp 'changed'
+    $changedEvidence = Join-Path $changedRepo 'docs/evidence'
+    New-Item -ItemType Directory -Path $changedEvidence -Force | Out-Null
+    & git -C $changedRepo init -q
+    & git -C $changedRepo config user.email 'selftest@example.invalid'
+    & git -C $changedRepo config user.name 'self-test'
+    $legacyInvalid = @'
+# Legacy evidence 2026-12-01
+
+This note predates the metadata contract.
+'@
+    Set-Content -LiteralPath (Join-Path $changedEvidence 'legacy.md') -Value $legacyInvalid -Encoding UTF8
+    & git -C $changedRepo add -A
+    & git -C $changedRepo commit -q -m 'base'
+    if ($LASTEXITCODE -ne 0) { throw 'changed/fixture: base commit failed' }
+    $baseRevision = (& git -C $changedRepo rev-parse HEAD).Trim()
+
+    $unchanged = Invoke-Checker -ScanPath $changedEvidence -Changed $baseRevision -Strict
+    Assert-Code -Result $unchanged -Expected 0 -Label 'changed/unchanged'
+    Assert-Contains -Text $unchanged.Output -Needle 'checked 0 evidence files' -Label 'changed/unchanged'
+
+    $newBadDir = Join-Path $changedEvidence '2026-12-02'
+    New-Item -ItemType Directory -Path $newBadDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $newBadDir 'new-bad.md') -Value $legacyInvalid -Encoding UTF8
+    & git -C $changedRepo add -A
+    & git -C $changedRepo commit -q -m 'add bad'
+    $addedBad = Invoke-Checker -ScanPath $changedEvidence -Changed $baseRevision -Strict
+    Assert-Code -Result $addedBad -Expected 1 -Label 'changed/added-bad'
+    Assert-Contains -Text $addedBad.Output -Needle '2026-12-02/new-bad.md: missing command' -Label 'changed/added-bad'
+    Assert-Contains -Text $addedBad.Output -Needle '2026-12-02/new-bad.md: missing result' -Label 'changed/added-bad'
+
+    Set-Content -LiteralPath (Join-Path $newBadDir 'new-bad.md') -Value $valid -Encoding UTF8
+    & git -C $changedRepo add -A
+    & git -C $changedRepo commit -q -m 'fix bad'
+    $addedGood = Invoke-Checker -ScanPath $changedEvidence -Changed $baseRevision -Strict
+    Assert-Code -Result $addedGood -Expected 0 -Label 'changed/modified-good'
+    Assert-Contains -Text $addedGood.Output -Needle 'checked 1 evidence files' -Label 'changed/modified-good'
+
+    Add-Content -LiteralPath (Join-Path $changedEvidence 'legacy.md') -Value 'Edited 2026-12-03.' -Encoding UTF8
+    & git -C $changedRepo add -A
+    & git -C $changedRepo commit -q -m 'edit legacy'
+    $modifiedLegacy = Invoke-Checker -ScanPath $changedEvidence -Changed $baseRevision -Strict
+    Assert-Code -Result $modifiedLegacy -Expected 1 -Label 'changed/modified-legacy'
+    Assert-Contains -Text $modifiedLegacy.Output -Needle 'legacy.md: missing command' -Label 'changed/modified-legacy'
+
+    $unknownBase = Invoke-Checker -ScanPath $changedEvidence -Changed 'does-not-exist' -Strict
+    Assert-Code -Result $unknownBase -Expected 2 -Label 'changed/unknown-base'
+
     Write-Output 'PASS valid file in default and strict mode'
     Write-Output 'PASS inline command passes compatibility and fails strict'
     Write-Output 'PASS README.md and INDEX.md are skipped'
     Write-Output 'PASS missing command, result and date are named and exit 1'
     Write-Output 'PASS missing directory exits 2'
+    Write-Output 'PASS -Changed skips unchanged legacy notes'
+    Write-Output 'PASS -Changed fails added and modified invalid entries'
+    Write-Output 'PASS -Changed accepts an added or modified valid entry'
+    Write-Output 'PASS -Changed with an unknown base exits 2'
     Write-Output 'PASS evidence-check self-test'
     exit 0
 }

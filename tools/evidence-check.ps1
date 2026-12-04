@@ -23,16 +23,24 @@ Directory to scan. Defaults to ../docs/evidence relative to this script.
 .PARAMETER Strict
 Use the strict README contract instead of the compatibility checks.
 
+.PARAMETER Changed
+Only check evidence files added or modified since this git revision. The evidence
+path must be inside a git repository; unchanged legacy notes are left alone.
+
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Strict
+
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Changed origin/master -Strict
 #>
 [CmdletBinding()]
 param(
     [string]$Path = '',
-    [switch]$Strict
+    [switch]$Strict,
+    [string]$Changed = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +61,30 @@ $files = @(
         Where-Object { $_.Name -ine 'README.md' -and $_.FullName -ine $index } |
         Sort-Object FullName
 )
+
+if ($Changed) {
+    $repoRoot = $null
+    $resolved = & git -C $root rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -eq 0 -and $resolved) {
+        $repoRoot = ($resolved | Select-Object -First 1).Trim()
+    }
+    if (-not $repoRoot) {
+        Write-Output ("error: -Changed needs {0} inside a git repository" -f $root)
+        exit 2
+    }
+    $changedPaths = @(& git -C $repoRoot diff --name-only --diff-filter=AM ("{0}...HEAD" -f $Changed) 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output ("error: git diff against {0} failed" -f $Changed)
+        exit 2
+    }
+    $changedFiles = @{}
+    foreach ($relativePath in $changedPaths) {
+        if ([string]::IsNullOrWhiteSpace($relativePath)) { continue }
+        $full = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $relativePath))
+        $changedFiles[$full] = $true
+    }
+    $files = @($files | Where-Object { $changedFiles.ContainsKey($_.FullName) })
+}
 
 $datePattern = '\d{4}-\d{2}-\d{2}'
 $dateHeaderPattern = '(?im)^\s*(?:[-*]\s*)?date\s*:'
@@ -138,7 +170,8 @@ foreach ($file in $files) {
 }
 
 $mode = if ($Strict) { 'strict' } else { 'compatibility' }
-Write-Output ("checked {0} evidence files in {1} mode; {2} missing" -f $files.Count, $mode, $missingFiles)
+$scope = if ($Changed) { " (changed since $Changed)" } else { '' }
+Write-Output ("checked {0} evidence files in {1} mode{2}; {3} missing" -f $files.Count, $mode, $scope, $missingFiles)
 
 if ($missingFiles -gt 0) {
     exit 1
