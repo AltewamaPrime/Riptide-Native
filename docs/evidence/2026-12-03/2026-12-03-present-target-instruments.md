@@ -3756,6 +3756,37 @@ semantics are fixed. The slot-85 copy is correct and stays. The class-erase
 stays off by default; skip stays off; `0x89`/`0x20`/`0x87` and the
 present-offscreen gate stay; #500 is draft.
 
+## Run 288: the first fatal failure is the missing graphics stream shader
+
+**Earlier non-fatal misses.** The boot has optional API misses (`MISSING-QAPI`,
+`MISSING-GAMEINPUT`) and the first missing shader at line 109878:
+`SHADER-PREPARE ... cb3aa84d... (Cs) is not in the pack -> E_FAIL`, followed by
+more compute-shader misses. The game continues through them (121 presents).
+
+**The fatal load failure.** At line 290642 the title asks for the graphics
+stream shader `193a208b327e2ea94250eb307f7e2312920d233d46d4cd3976a43adb7f5c1547`
+(Vs) and the pack does not have it:
+`D3D12-PSO graphics Vs native console shader: ... 193a208b... (Vs) is not in
+the pack`; `D3D12-PSO graphics stream failed hr=0x80004001 size=688
+stream=0x633f9ff410 readable=true from=game_scarlett_master.exe+0x2479a8d`;
+`D3D12-STREAM Device.CreateStream failed hr=0x80004001 (stream shader not in the
+pack)`. More stream VS containers (`f55eed6a...`, `8a2dcf7e...`, `2928bef7...`,
+`69f88741...`) fail the same way. The `+0x1884a` breakpoint is at line 305059,
+about 14,400 lines later.
+
+**Operation and teardown.** The operation is a **failed graphics stream shader
+load** (`Device.CreateStream`), not a normal eviction: the failed load leaves the
+partial stream/path object to be torn down; the `+0x455a6c0` path-class
+destructor frees its refcounted child at `+0x40` (`+0x455ae77`) and its array at
+`+0x38` (`+0x455aee4`), and the cleanup then hits the `+0x1884a` allocator
+assert. So the teardown is cleanup after a failed load, and the heap assert is
+downstream of it.
+
+**Next single variable.** The missing graphics stream shader translation (Vs
+container `193a208b...`, and the other stream Vs), not the cleanup AV. The
+class-erase, skip, slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen gate
+stay as they are; #500 is draft.
+
 ## Counters
 
 - pso=60676
