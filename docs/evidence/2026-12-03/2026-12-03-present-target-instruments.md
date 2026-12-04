@@ -3118,6 +3118,27 @@ The offscreen is opaque black (`RGB=0`, `A=255`), so the next fix is the scene
 color/UI composite (make the offscreen color non-zero or composite the UI
 scene onto it), not the present source. Exact fix tested: source =
 `LAST_OFFSCREEN_TARGET` at the present copy (env-gated).
+## Run 256-257: the offscreen is a coverage mask; the UI source is not the colour scene
+
+The offscreen `0x1e52bf6b790` has `RGB=0`, `A=255` (nonzero=4,147,200),
+`covered=[0,0,0,0]`, `uncovered=[0,0,0,255]`: it is an **alpha coverage mask**,
+not the scene colour. The UI draws are 3-vertex fullscreen triangles targeting
+the two UI planes (`0x1e12247e4c0`/`0x1e11f50d0a0`); each plane is cleared to
+`[0,0,0,0]`, and the present plane is zero. The only logged root SRV for the
+UI draw is the 3-vertex vertex buffer (`ROOT-SRV-UPLOAD`); no descriptor-table
+SRV is logged, so the UI pixel source is a root SRV/black texture or a solid
+black PS, not the scene colour. The present copy uses the UI plane, not the
+offscreen.
+
+The title's composite structure is therefore: offscreen coverage mask
+(`0x1e52bf6b790`) and UI planes (`0x1e12247e4c0`/`0x1e11f50d0a0`) -> present;
+the colour scene resource is not in the chain (or is the zero UI plane). The
+mesh colour pass is missing or gated by the type-5/erase AV before the frame;
+the UI composite is the only content before the AV, and it is black. The
+present-offscreen diagnostic (`RIPTIDE_PRESENT_OFFSCREEN`) yields a non-zero
+present (4,147,200 alpha) but RGB 0; the exact fix for a visible frame is the
+scene colour pass (mesh/PS) or a correct UI SRV/colour composite, not the
+present source. The diagnostic stays env-gated.
 ## Counters
 
 - pso=60676
