@@ -1,21 +1,22 @@
 //! Named deviation: skip the generic hash erase on resource/copy containers.
 //!
-//! The title's `0x538d410` erase expects a hash-table node array. The
-//! resource/copy tables (`[begin]` is the copy-resource vtable `0x66314a8`)
-//! are different containers; their object fields are not hash nodes, so the
-//! node metadata is huge and the free/empty skip (`cmp ecx,3; jb`) is not
-//! taken. The hook checks the table class and returns the not-found path
-//! without touching the resource container. Real hash-table erases proceed.
+//! The title's `0x538d330` erase wrapper receives the container in `rcx` and
+//! the container's erase table in `rcx+0x18`. The resource/copy containers
+//! have a resource vtable (`0x66314a8`/`0x66314b0`/`0x6631250`); their table
+//! fields are not hash nodes, so the generic erase at `0x538d410` computes a
+//! huge node metadata and underflows. The hook checks the wrapper's container
+//! vtable and returns the not-found path without touching the resource
+//! container. Real hash-table erases proceed.
 
 /// Stable identifier used in the log and in evidence.
 pub const ID: &str = "resource-container-class-mismatch";
-/// The erase function entry.
-pub const SITE: usize = 0x538d410;
-/// The first 12 bytes of the erase function prologue.
+/// The erase wrapper entry that receives the container in rcx.
+pub const SITE: usize = 0x538d330;
+/// The wrapper prologue bytes.
 pub const ORIGINAL: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x68,
 ];
-/// The resource/copy class vtables seen as a table begin header.
+/// The resource/copy class vtables.
 pub const RESOURCE_VTABLES: &[usize] = &[0x66314a8, 0x66314b0, 0x6631250];
 /// When the deviation can be removed.
 pub const REMOVAL: &str = "when the title's erase path distinguishes container classes, or the HLE resource/command exposes the container kind";

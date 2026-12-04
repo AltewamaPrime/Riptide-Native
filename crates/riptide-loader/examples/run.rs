@@ -60,12 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 19] = [
+    const HOOK_RVAS: [usize; 20] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30, 0x538d410,
+        0x515af30, 0x538d410, 0x538d330,
     ];
-    const HOOK_NAMES: [&str; 19] = [
+    const HOOK_NAMES: [&str; 20] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -85,8 +85,10 @@ mod windows_impl {
         "prelink",
         "insert-guard",
         "header-restore",
+        "resource-erase",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 19] = [
+    static HOOK_ADDRESS: [AtomicUsize; 20] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -107,7 +109,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 19] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 20] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -194,8 +197,11 @@ mod windows_impl {
             if index == 18 && !(preserve || skip_resource) {
                 continue;
             }
+            if index == 19 && !skip_resource {
+                continue;
+            }
             let address = base + rva;
-            if index == 18 {
+            if index == 19 {
                 let expected = riptide_loader::hle::resource_container::ORIGINAL;
                 // SAFETY: the address is the mapped title image prologue.
                 let bytes =
@@ -1155,8 +1161,40 @@ mod windows_impl {
                     }
                 }
                 if index == 18 {
-                    // SAFETY: the context the system passes.
-                    let (table, out) = unsafe { ((*context).Rcx as usize, (*context).R8 as usize) };
+                    let dest = PRESERVE_DEST.swap(0, Ordering::AcqRel);
+                    if dest != 0 && readable_len(dest, 0x10) == 0x10 {
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let old0 = read(dest);
+                        let old8 = read(dest.wrapping_add(8));
+                        let new0 = PRESERVE_0.load(Ordering::Acquire);
+                        let new8 = PRESERVE_8.load(Ordering::Acquire);
+                        let new10 = PRESERVE_10.load(Ordering::Acquire);
+                        let new18 = PRESERVE_18.load(Ordering::Acquire);
+                        // SAFETY: dest is the saved table node and the copy
+                        // header was captured before the copy.
+                        unsafe {
+                            std::ptr::write_unaligned(dest as *mut usize, new0);
+                            std::ptr::write_unaligned(dest.wrapping_add(8) as *mut usize, new8);
+                            std::ptr::write_unaligned(dest.wrapping_add(0x10) as *mut usize, new10);
+                            std::ptr::write_unaligned(dest.wrapping_add(0x18) as *mut usize, new18);
+                        }
+                        eprintln!(
+                            "HEADER-RESTORE dest={dest:#x} old0={old0:#x} old8={old8:#x} new0={new0:#x} new8={new8:#x} new10={new10:#x} new18={new18:#x}"
+                        );
+                    }
+                }
+                if index == 19 {
+                    // SAFETY: the context the system passes; the wrapper
+                    // receives the container in rcx and the caller out in r8.
+                    let (container, out) =
+                        unsafe { ((*context).Rcx as usize, (*context).R8 as usize) };
                     let read = |address: usize| -> usize {
                         if readable_len(address, 8) == 8 {
                             // SAFETY: checked readable.
@@ -1165,65 +1203,38 @@ mod windows_impl {
                             0
                         }
                     };
-                    let begin = read(out.wrapping_add(0x18));
-                    let class = read(begin);
+                    let vtable = read(container.wrapping_add(0x18));
                     let base = riptide_loader::boot::main_base().unwrap_or(0);
                     let is_resource = base != 0
-                        && riptide_loader::hle::resource_container::is_resource_vtable(class, base);
+                        && riptide_loader::hle::resource_container::is_resource_vtable(
+                            vtable, base,
+                        );
                     let checks = RESOURCE_ERASE_CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
                     let skip_env = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
                     let original_ok = HOOK_ORIGINAL[index].load(Ordering::Acquire) == 0x41;
-                    let skipped = is_resource && skip_env && original_ok && base != 0;
-                    if skipped {
+                    if is_resource && skip_env && original_ok && base != 0 {
                         let skips = RESOURCE_ERASE_SKIPS.fetch_add(1, Ordering::Relaxed) + 1;
-                        if readable_len(out.wrapping_add(0x38), 8) == 8 {
-                            // SAFETY: the out record is on the caller stack.
+                        if readable_len(out, 0x18) == 0x18 {
+                            // SAFETY: the wrapper's out record is on the caller stack.
                             unsafe {
-                                std::ptr::write_unaligned(out.wrapping_add(0x30) as *mut usize, 0);
-                                std::ptr::write_unaligned(out.wrapping_add(0x38) as *mut usize, 0);
+                                std::ptr::write_unaligned(out as *mut usize, 0);
+                                std::ptr::write_unaligned(out.wrapping_add(8) as *mut usize, 0);
+                                std::ptr::write_unaligned(out.wrapping_add(0x10) as *mut usize, 0);
                             }
                         }
-                        // SAFETY: the erase returns the not-found path.
+                        // SAFETY: the wrapper's not-found path returns zero.
                         unsafe { (*context).Rax = 0 };
-                        HOOK_REDIRECT.store(base + 0x538d539, Ordering::Release);
+                        HOOK_REDIRECT.store(base + 0x538d3bc, Ordering::Release);
                         eprintln!(
-                            "RESOURCE-ERASE-SKIP id={} site={:#x} begin={begin:#x} class={class:#x} table={table:#x} checks={checks} skips={skips} removal={}",
+                            "RESOURCE-ERASE-SKIP id={} site={:#x} container={container:#x} vtable={vtable:#x} checks={checks} skips={skips} removal={}",
                             riptide_loader::hle::resource_container::ID,
                             riptide_loader::hle::resource_container::SITE,
                             riptide_loader::hle::resource_container::REMOVAL
                         );
                     } else if checks <= 8 {
                         eprintln!(
-                            "RESOURCE-ERASE-CHECK begin={begin:#x} class={class:#x} table={table:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
+                            "RESOURCE-ERASE-CHECK container={container:#x} vtable={vtable:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
                         );
-                    }
-                    if !skipped {
-                        let dest = PRESERVE_DEST.swap(0, Ordering::AcqRel);
-                        if dest != 0 && readable_len(dest, 0x10) == 0x10 {
-                            let old0 = read(dest);
-                            let old8 = read(dest.wrapping_add(8));
-                            let new0 = PRESERVE_0.load(Ordering::Acquire);
-                            let new8 = PRESERVE_8.load(Ordering::Acquire);
-                            let new10 = PRESERVE_10.load(Ordering::Acquire);
-                            let new18 = PRESERVE_18.load(Ordering::Acquire);
-                            // SAFETY: dest is the saved table node and the copy
-                            // header was captured before the copy.
-                            unsafe {
-                                std::ptr::write_unaligned(dest as *mut usize, new0);
-                                std::ptr::write_unaligned(dest.wrapping_add(8) as *mut usize, new8);
-                                std::ptr::write_unaligned(
-                                    dest.wrapping_add(0x10) as *mut usize,
-                                    new10,
-                                );
-                                std::ptr::write_unaligned(
-                                    dest.wrapping_add(0x18) as *mut usize,
-                                    new18,
-                                );
-                            }
-                            eprintln!(
-                                "HEADER-RESTORE dest={dest:#x} old0={old0:#x} old8={old8:#x} new0={new0:#x} new8={new8:#x} new10={new10:#x} new18={new18:#x}"
-                            );
-                        }
                     }
                 }
                 if index == 2 {

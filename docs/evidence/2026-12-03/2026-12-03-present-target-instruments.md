@@ -2959,6 +2959,27 @@ still passes its table in runs 242/244. Named limitation:
 `resource-container-class-mismatch`; removal when the title's erase path
 distinguishes container classes or the HLE exposes the container kind. The
 0x89 baseline and the type-5 0x20/0x87 design stay.
+## Run 247-248: the wrapper class check does not expose the resource vtable
+
+The erase wrapper `0x538d330` receives the container in `rcx`, builds
+`r14=rcx+0x18` as the erase table, and calls `0x538d410`. The new hook at
+`0x538d330` checks `[rcx]` (run 247) and then `[rcx+0x18]` (run 248):
+
+- Run 247: `container=0xe0fe730d8`, `vtable=0x101791c20`, `resource=false` for
+  every check; no `RESOURCE-ERASE-SKIP`; the first AV is `+0x538d68e`;
+  `presents=81 draws=241`.
+- Run 248: `container=0xdf94730d8`, `[container+0x18]` is
+  `0x0`/`0xc000...`/`0x9000...`; `resource=false`; no skip; the process exits
+  `0x80000004` (unhandled single-step), `presents=52 draws=154`, with no
+  `EXCEPTION first`. The wrapper hook is unstable at this hot site.
+
+The resource class `0x66314a8` is in the generic erase's out begin (the
+table metadata), not in the wrapper's container/table fields. Moving the check
+to the wrapper therefore does not identify the resource erase; the correct
+class check would have to run after the generic erase's out record is filled,
+or at the caller that builds that record. The probe stays env-gated/off; the
+named limitation `resource-container-class-mismatch` remains. The 0x89
+baseline and the type-5 0x20/0x87 design stay.
 ## Counters
 
 - pso=60676
