@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 252** · **Closed issues: 419**
+**Merged PRs: 253** · **Closed issues: 429**
 
 **Merged PRs**
+- [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
 - [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
 - [#727 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/pull/727)
 - [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#714 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/pull/714)
 - [#710 test(loader): cover hostile pointers on the list probes (#521)](https://github.com/Nixitov/Riptide-Native/pull/710)
 - [#708 chore(loader): remove the dead record and submit modules (#463)](https://github.com/Nixitov/Riptide-Native/pull/708)
-- [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
-- _... and 242 more._
+- _... and 243 more._
 
 **Closed issues**
-- [#724 \[claim\] Summarize XMem traces without page maps (#723)](https://github.com/Nixitov/Riptide-Native/issues/724)
-- [#723 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/issues/723)
-- [#719 \[claim\] Reject blank text in synthetic memory rows (#718)](https://github.com/Nixitov/Riptide-Native/issues/719)
-- [#718 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/issues/718)
-- [#717 \[claim\] Check target-zero PSO blend state (#716)](https://github.com/Nixitov/Riptide-Native/issues/717)
-- [#716 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/issues/716)
-- [#709 \[claim\] direct hostile-pointer coverage for loader probes (#521)](https://github.com/Nixitov/Riptide-Native/issues/709)
-- [#712 \[claim\] Clarify near-threshold PSNR failure text (#711)](https://github.com/Nixitov/Riptide-Native/issues/712)
-- [#711 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/issues/711)
-- [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
-- _... and 409 more._
+- [#575 chore(ci): gate rustdoc with cargo doc --workspace --no-deps](https://github.com/Nixitov/Riptide-Native/issues/575)
+- [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
+- [#589 fix(loader): validate title array counts before HLE slicing](https://github.com/Nixitov/Riptide-Native/issues/589)
+- [#563 research: specify the CBV upload lifetime and submission-refresh contract](https://github.com/Nixitov/Riptide-Native/issues/563)
+- [#558 research: derive the full console view-descriptor width and field table](https://github.com/Nixitov/Riptide-Native/issues/558)
+- [#562 research: census pack root-signature versions and close the 1.2/root-desc audit gap](https://github.com/Nixitov/Riptide-Native/issues/562)
+- [#591 fix(loader): bound wide and narrow string walks in HLE entry points](https://github.com/Nixitov/Riptide-Native/issues/591)
+- [#648 chore(ci): refresh STATUS counters in the nightly dashboard job](https://github.com/Nixitov/Riptide-Native/issues/648)
+- [#726 \[claim\] Validate per-vertex PSO input step rates (#725)](https://github.com/Nixitov/Riptide-Native/issues/726)
+- [#725 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/issues/725)
+- _... and 419 more._
 <!-- dashboard:end -->
 
 ## The pipeline
