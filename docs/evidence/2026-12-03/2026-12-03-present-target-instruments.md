@@ -2556,6 +2556,38 @@ counters advance. The fixed `0x8e` is the fault buffer's size, so a
 zero-descriptor resource with a different buffer could be under-copied; the env
 gate keeps it opt-in. Plane pass and the depth readback stay separate.
 
+## Run 201-203: the new wall is separate, and the size is the object boundary
+
+**The new wall.** `+0x515b037` is inside `0x515af00..0x515b128`, a hash/bucket
+insert: `mov [r10-0x10], rcx` with `r10=0x11f21394e0`, so the write to
+`0x11f21394d0` faults (`info0=1`). `rsi=0xdfa1394e0` is the object plus 0xa0
+(the hash header), not the copy destination. With the diagnostic hooks run 203
+hit a different hash site, `+0x538d738`, whose `r10`/`info1` are title-image
+addresses (`+0x9e30740`/`+0x6639ac8`, read-only). Both are bucket inserts on
+invalid bucket bases (one host-like/unmapped, one image const), **not** the copy
+destination `0xdfa13e560` or its buffer; the shortened copy does not write the
+object or its hash. The new wall is separate from the copy, not missing copy
+data.
+
+**The size.** The destination load yields `dest=0xdfa13e560`; the object is at
+`+0x8e0`. The words before `dest` are `[dest-0x10]=dest`, `[dest-8]=0`; the
+object's `[0]` is `0xdfa139bc0`. The ctor's `[+0x38]=0x100` float4s,
+`[+0x3c]=1` (the title expects 0x1000 bytes) because the resource descriptor
+`[+0x10]` is zero. `0x8e0` is the object boundary, not a proven buffer length;
+the `0x8e` constant is the boundary's float4 count and can under-copy a larger
+buffer. The deviation text now says so.
+
+**Long-term option (proposed, not applied).** A hook at `0x1854d0` (or the copy
+routine) that sets `[+0x38]`/`[+0x3c]` from the destination allocation's float4
+count in the loader's memory model, or a resource property that makes
+`[+0x10]` nonzero so `0x185fc0` computes the size. The hook is cleaner: actual
+length, no title constant, every type-5 upload preserved. It needs approval.
+
+**Deviation posture.** `av-copy-size-8e` stays off by default (`RIPTIDE_PATCH_AV_COPY_SIZE`),
+byte-checked (refuses on mismatch and logs), and has a table test
+(`the_av_copy_size_deviation_is_well_formed_and_off_by_default`). The plane pass
+and the depth readback stay separate.
+
 ## Counters
 
 - pso=60676

@@ -664,10 +664,10 @@ mod windows_impl {
                     // SAFETY: the context the system passes.
                     let r14 = unsafe { (*context).R14 as usize };
                     let rbx = unsafe { (*context).Rbx as usize };
-                    let read_q = |address: usize| -> u64 {
+                    let read_q = |address: usize| -> usize {
                         if address >= 0x1000 && readable_len(address, 8) == 8 {
                             // SAFETY: checked readable.
-                            unsafe { *(address as *const u64) }
+                            unsafe { *(address as *const usize) }
                         } else {
                             0
                         }
@@ -676,10 +676,16 @@ mod windows_impl {
                     let res28 = read_q(r14.wrapping_add(0x28));
                     let out0 = read_q(rbx);
                     let dest = read_q(rbx.wrapping_add(0x18));
+                    let obj = dest.wrapping_add(0x8e0);
+                    let dest_m10 = read_q(dest.wrapping_sub(0x10));
+                    let dest_m8 = read_q(dest.wrapping_sub(8));
+                    let obj_m10 = read_q(obj.wrapping_sub(0x10));
+                    let obj_m8 = read_q(obj.wrapping_sub(8));
+                    let obj0 = read_q(obj);
                     let hits = AV_DEST_LOAD_HITS.fetch_add(1, Ordering::Relaxed) + 1;
                     if hits <= 8 || (dest >= 0xdf00_0000 && hits <= 256) {
                         eprintln!(
-                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} dest={dest:#x} tid={}",
+                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} dest={dest:#x} dest-10={dest_m10:#x} dest-8={dest_m8:#x} obj={obj:#x} obj-10={obj_m10:#x} obj-8={obj_m8:#x} obj0={obj0:#x} tid={}",
                             // SAFETY: reads the current thread id.
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
@@ -842,6 +848,12 @@ mod windows_impl {
                             (*context).R13,
                             (*context).R14,
                             (*context).R15,
+                        );
+                        eprintln!(
+                            "EXCEPTION fault r10={:#x} r10_owner={} info1={info1:#x} info1_owner={}",
+                            (*context).R10,
+                            rsi_owner((*context).R10 as usize),
+                            rsi_owner(info1)
                         );
                         if std::env::var_os("RIPTIDE_AV_DUMP").is_some() && info1 == usize::MAX {
                             let dump = (*context).Rsi as usize;

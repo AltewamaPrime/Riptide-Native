@@ -34,8 +34,8 @@ pub const DEVIATIONS: &[Deviation] = &[Deviation {
     rva: 0x185560,
     original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
     patched: &[0xb8, 0x8e, 0x00, 0x00, 0x00],
-    effect: "the default copy size for a resource with a zero descriptor becomes 0x8e float4s (0x8e0 bytes), the fault buffer's size, so the type-5 copy stops before the object at +0x8e0",
-    removal: "when the fault resource's descriptor [+0x10] is nonzero (the 0x185fc0 size path) or the buffer size is known from the resource",
+    effect: "the zero-descriptor default copy size becomes 0x8e float4s (0x8e0 bytes), the measured object boundary, so the copy stops before the object; this is the object boundary, not a proven buffer length",
+    removal: "when the resource descriptor [+0x10] is nonzero (0x185fc0 size path) or a hook sets the actual destination buffer's float4 count",
     env: "RIPTIDE_PATCH_AV_COPY_SIZE",
 }];
 
@@ -125,4 +125,33 @@ pub unsafe fn apply(base: usize) -> usize {
         );
     }
     applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_av_copy_size_deviation_is_well_formed_and_off_by_default() {
+        let deviation = &DEVIATIONS[0];
+        assert_eq!(deviation.id, "av-copy-size-8e");
+        assert_eq!(deviation.rva, 0x185560);
+        assert_eq!(deviation.env, "RIPTIDE_PATCH_AV_COPY_SIZE");
+        assert_eq!(
+            deviation.original,
+            &[0xb8, 0x00, 0x01, 0x00, 0x00],
+            "the site is the copy ctor's `mov eax,0x100`"
+        );
+        assert_eq!(
+            deviation.patched,
+            &[0xb8, 0x8e, 0x00, 0x00, 0x00],
+            "0x8e = 0x8e0 / 0x10 float4s"
+        );
+        assert_eq!(deviation.original.len(), deviation.patched.len());
+        assert!(
+            std::env::var_os(deviation.env).is_none(),
+            "the deviation is off unless {} is set",
+            deviation.env
+        );
+    }
 }
