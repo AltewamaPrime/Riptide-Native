@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 245** · **Closed issues: 410**
+**Merged PRs: 247** · **Closed issues: 413**
 
 **Merged PRs**
+- [#715 docs(loader): plan the d3d12_xs seam split (#453)](https://github.com/Nixitov/Riptide-Native/pull/715)
+- [#714 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/pull/714)
 - [#710 test(loader): cover hostile pointers on the list probes (#521)](https://github.com/Nixitov/Riptide-Native/pull/710)
 - [#708 chore(loader): remove the dead record and submit modules (#463)](https://github.com/Nixitov/Riptide-Native/pull/708)
 - [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
@@ -46,11 +48,12 @@ starts from zero at N0.
 - [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
 - [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
 - [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
-- [#689 feat(loader): select the XMem LowMemory profile and report usage (#578)](https://github.com/Nixitov/Riptide-Native/pull/689)
-- [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
-- _... and 235 more._
+- _... and 237 more._
 
 **Closed issues**
+- [#709 \[claim\] direct hostile-pointer coverage for loader probes (#521)](https://github.com/Nixitov/Riptide-Native/issues/709)
+- [#712 \[claim\] Clarify near-threshold PSNR failure text (#711)](https://github.com/Nixitov/Riptide-Native/issues/712)
+- [#711 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/issues/711)
 - [#521 test(loader): direct hostile-pointer coverage and named refusal logging for list_heaps/list_pipeline/list_probe_slot](https://github.com/Nixitov/Riptide-Native/issues/521)
 - [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
 - [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#698 \[claim\] Check PSO forced sampling and depth-stencil compatibility (#697)](https://github.com/Nixitov/Riptide-Native/issues/698)
 - [#697 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/issues/697)
 - [#690 \[claim\] specify CBV upload lifetime and submit refresh (#563)](https://github.com/Nixitov/Riptide-Native/issues/690)
-- [#688 \[claim\] select and honour the XMem LowMemory profile (#578)](https://github.com/Nixitov/Riptide-Native/issues/688)
-- [#686 \[claim\] full console view-descriptor width/field table (#558)](https://github.com/Nixitov/Riptide-Native/issues/686)
-- [#701 \[claim\] Record repeat report working directory and timeout (#700)](https://github.com/Nixitov/Riptide-Native/issues/701)
-- _... and 400 more._
+- _... and 403 more._
 <!-- dashboard:end -->
 
 ## The pipeline
