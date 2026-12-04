@@ -35,33 +35,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 209** · **Closed issues: 348**
+**Merged PRs: 218** · **Closed issues: 372**
 
 **Merged PRs**
+- [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
+- [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
+- [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
+- [#641 fix(pack): count and cache failed blob checks](https://github.com/Nixitov/Riptide-Native/pull/641)
+- [#640 test(tools): run offline DXIL validator gates on both hosts](https://github.com/Nixitov/Riptide-Native/pull/640)
+- [#637 fix(dxbc): list parts in standalone root-signature containers](https://github.com/Nixitov/Riptide-Native/pull/637)
+- [#633 fix(verify): keep intrinsic example paths in one TSV field](https://github.com/Nixitov/Riptide-Native/pull/633)
+- [#626 test(tools): cover the PE decoders with synthetic fixtures (#573)](https://github.com/Nixitov/Riptide-Native/pull/626)
+- [#635 fix(tools): require an explicit Boolean in the memory-row example](https://github.com/Nixitov/Riptide-Native/pull/635)
 - [#622 chore(ci): gate the remaining offline checks (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/pull/622)
-- [#620 fix(shader): cap user-data indices at the root-constant limit (#590)](https://github.com/Nixitov/Riptide-Native/pull/620)
-- [#618 fix(dxil): bound branch and phi block targets (#588)](https://github.com/Nixitov/Riptide-Native/pull/618)
-- [#614 fix(shader): reject overlapping native DXBC part ranges (#593)](https://github.com/Nixitov/Riptide-Native/pull/614)
-- [#608 fix(render): cap barrier subresource registration (#592)](https://github.com/Nixitov/Riptide-Native/pull/608)
-- [#613 fix(dxil): bound symbol-table IDs before resizing (#587)](https://github.com/Nixitov/Riptide-Native/pull/613)
-- [#610 fix(native_pack): reject aliased input and output paths (#594)](https://github.com/Nixitov/Riptide-Native/pull/610)
-- [#598 fix(tools): bound XMem parity numbers](https://github.com/Nixitov/Riptide-Native/pull/598)
-- [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
-- [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
-- _... and 199 more._
+- _... and 208 more._
 
 **Closed issues**
-- [#621 \[claim\] CI offline gates batch (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/issues/621)
-- [#634 \[claim\] N4 typed command IR schema (#581)](https://github.com/Nixitov/Riptide-Native/issues/634)
-- [#555 research: name the render-phase state that gates slot-12/13 draw submission](https://github.com/Nixitov/Riptide-Native/issues/555)
-- [#619 \[claim\] shader user-data index cap (#590)](https://github.com/Nixitov/Riptide-Native/issues/619)
-- [#590 fix(shader): reject oversized user-data indices in translated shaders](https://github.com/Nixitov/Riptide-Native/issues/590)
-- [#617 \[claim\] dxil branch/phi target bounds (#588)](https://github.com/Nixitov/Riptide-Native/issues/617)
-- [#588 fix(dxil): reject branch and phi targets outside the function](https://github.com/Nixitov/Riptide-Native/issues/588)
-- [#612 \[claim\] dxil symbol table ID bound (#587)](https://github.com/Nixitov/Riptide-Native/issues/612)
-- [#611 \[claim\] native DXBC part overlap rejection (#593)](https://github.com/Nixitov/Riptide-Native/issues/611)
-- [#609 \[claim\] native_pack aliased input/output rejection (#594)](https://github.com/Nixitov/Riptide-Native/issues/609)
-- _... and 338 more._
+- [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
+- [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
+- [#511 research: map the drawn format-28 target to the presented texture (run 50)](https://github.com/Nixitov/Riptide-Native/issues/511)
+- [#512 \[claim\] offline wave 1: loader probes, xmem failure paths, evidence CI, present-target analysis](https://github.com/Nixitov/Riptide-Native/issues/512)
+- [#462 test(render): GPU-gated tests pass without a device on CI](https://github.com/Nixitov/Riptide-Native/issues/462)
+- [#560 research: assess paired-lane lowering for the 16 wave64 LDS shaders](https://github.com/Nixitov/Riptide-Native/issues/560)
+- [#557 research: recover the format-86 optimized-clear dependency without clear conversion](https://github.com/Nixitov/Riptide-Native/issues/557)
+- [#559 research: confirm the title pool size branch; retire or keep the end deviation](https://github.com/Nixitov/Riptide-Native/issues/559)
+- [#561 research: reconcile the 1,245,184-descriptor heap request with the 1M host cap](https://github.com/Nixitov/Riptide-Native/issues/561)
+- [#639 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/issues/639)
+- _... and 362 more._
 <!-- dashboard:end -->
 
 ## The pipeline
