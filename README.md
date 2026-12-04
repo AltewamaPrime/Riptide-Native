@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 207** · **Closed issues: 342**
+**Merged PRs: 209** · **Closed issues: 348**
 
 **Merged PRs**
+- [#622 chore(ci): gate the remaining offline checks (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/pull/622)
+- [#620 fix(shader): cap user-data indices at the root-constant limit (#590)](https://github.com/Nixitov/Riptide-Native/pull/620)
 - [#618 fix(dxil): bound branch and phi block targets (#588)](https://github.com/Nixitov/Riptide-Native/pull/618)
 - [#614 fix(shader): reject overlapping native DXBC part ranges (#593)](https://github.com/Nixitov/Riptide-Native/pull/614)
 - [#608 fix(render): cap barrier subresource registration (#592)](https://github.com/Nixitov/Riptide-Native/pull/608)
@@ -46,22 +48,20 @@ starts from zero at N0.
 - [#598 fix(tools): bound XMem parity numbers](https://github.com/Nixitov/Riptide-Native/pull/598)
 - [#606 test(tools): cover PE metadata tools with offline fixtures](https://github.com/Nixitov/Riptide-Native/pull/606)
 - [#605 test(tools): cover the dashboard renderer offline](https://github.com/Nixitov/Riptide-Native/pull/605)
-- [#604 fix(render): preserve PSNR precision in frame comparison JSON](https://github.com/Nixitov/Riptide-Native/pull/604)
-- [#603 fix(dxbc): require a compute template for generated PSV0](https://github.com/Nixitov/Riptide-Native/pull/603)
-- _... and 197 more._
+- _... and 199 more._
 
 **Closed issues**
+- [#621 \[claim\] CI offline gates batch (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/issues/621)
+- [#634 \[claim\] N4 typed command IR schema (#581)](https://github.com/Nixitov/Riptide-Native/issues/634)
+- [#555 research: name the render-phase state that gates slot-12/13 draw submission](https://github.com/Nixitov/Riptide-Native/issues/555)
+- [#619 \[claim\] shader user-data index cap (#590)](https://github.com/Nixitov/Riptide-Native/issues/619)
+- [#590 fix(shader): reject oversized user-data indices in translated shaders](https://github.com/Nixitov/Riptide-Native/issues/590)
+- [#617 \[claim\] dxil branch/phi target bounds (#588)](https://github.com/Nixitov/Riptide-Native/issues/617)
 - [#588 fix(dxil): reject branch and phi targets outside the function](https://github.com/Nixitov/Riptide-Native/issues/588)
 - [#612 \[claim\] dxil symbol table ID bound (#587)](https://github.com/Nixitov/Riptide-Native/issues/612)
 - [#611 \[claim\] native DXBC part overlap rejection (#593)](https://github.com/Nixitov/Riptide-Native/issues/611)
 - [#609 \[claim\] native_pack aliased input/output rejection (#594)](https://github.com/Nixitov/Riptide-Native/issues/609)
-- [#607 \[claim\] render barrier max subresources (#592)](https://github.com/Nixitov/Riptide-Native/issues/607)
-- [#593 fix(shader): reject overlapping parts in the native DXBC parser](https://github.com/Nixitov/Riptide-Native/issues/593)
-- [#592 fix(render): refuse oversized subresource counts in the barrier tracker](https://github.com/Nixitov/Riptide-Native/issues/592)
-- [#587 fix(dxil): bound symbol-table IDs before resizing](https://github.com/Nixitov/Riptide-Native/issues/587)
-- [#594 fix(native_pack): reject aliased input and output paths](https://github.com/Nixitov/Riptide-Native/issues/594)
-- [#597 fix(tools): validate unsigned values in XMem parity inputs](https://github.com/Nixitov/Riptide-Native/issues/597)
-- _... and 332 more._
+- _... and 338 more._
 <!-- dashboard:end -->
 
 ## The pipeline

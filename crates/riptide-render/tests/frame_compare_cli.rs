@@ -341,10 +341,24 @@ fn png_inputs_compare_rgba_pixels_and_reject_bad_files_with_names() {
                 "compared: 1\nexact: 0\nwithin threshold: 1\nover threshold: 0\nmissing: 0\n"
             );
         }
-        None => eprintln!(
-            "skipping the capture-report check: no Python interpreter found \
-             (tried RIPTIDE_PYTHON, python3, python, py -3)"
-        ),
+        None => {
+            // Outside CI a developer without Python may still run the Rust-only
+            // checks; with a pinned interpreter or in CI the skip would hide a
+            // broken cross-language contract (#568).
+            let required = std::env::var("RIPTIDE_PYTHON").is_ok_and(|value| !value.is_empty())
+                || std::env::var("CI").is_ok_and(|value| {
+                    !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+                });
+            assert!(
+                !required,
+                "no Python interpreter found (tried RIPTIDE_PYTHON, python3, python, py -3), \
+                 but a pinned RIPTIDE_PYTHON or CI requires one"
+            );
+            eprintln!(
+                "skipping the capture-report check: no Python interpreter found \
+                 (tried RIPTIDE_PYTHON, python3, python, py -3)"
+            );
+        }
     }
 
     fs::write(&b, b"\x89PNG\r\n\x1a\nbad").unwrap();
@@ -362,17 +376,18 @@ fn python_interpreter() -> Option<Command> {
     // Windows installs the interpreter as `python` or the `py -3` launcher, and
     // a Store execution alias named `python3` exits nonzero without running.
     // `RIPTIDE_PYTHON` pins the interpreter that runs the harness, so a
-    // Python-driven run can pass `sys.executable` here.
+    // Python-driven run can pass `sys.executable` here; a pin that does not run
+    // fails instead of falling through to a different interpreter.
     let mut candidates: Vec<Vec<OsString>> = Vec::new();
-    if let Some(python) = std::env::var_os("RIPTIDE_PYTHON")
-        && !python.is_empty()
-    {
-        candidates.push(vec![python]);
-    }
-    candidates.push(vec![OsString::from("python3")]);
-    candidates.push(vec![OsString::from("python")]);
-    if cfg!(windows) {
-        candidates.push(vec![OsString::from("py"), OsString::from("-3")]);
+    match std::env::var_os("RIPTIDE_PYTHON") {
+        Some(python) if !python.is_empty() => candidates.push(vec![python]),
+        _ => {
+            candidates.push(vec![OsString::from("python3")]);
+            candidates.push(vec![OsString::from("python")]);
+            if cfg!(windows) {
+                candidates.push(vec![OsString::from("py"), OsString::from("-3")]);
+            }
+        }
     }
 
     candidates.into_iter().find_map(|mut argv| {
