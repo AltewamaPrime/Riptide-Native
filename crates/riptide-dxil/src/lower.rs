@@ -346,21 +346,33 @@ impl Lowerer<'_> {
                 let value = self.value(value)?;
                 self.target.atomic(block, rmw(*op)?, ptr, value)
             }
-            Op::CmpXchg {
-                ptr,
-                expected,
-                new,
-            } => {
+            Op::CmpXchg { ptr, expected, new } => {
                 let ptr = self.value(ptr)?;
                 let expected = self.value(expected)?;
                 let new = self.value(new)?;
                 self.target.cmpxchg(block, ptr, expected, new)
             }
-            Op::Load { ptr, .. } => self.target.load(block, self.value(ptr)?),
-            Op::Store { ptr, value, .. } => {
+            Op::Load { ptr, volatile, .. } => {
+                let ptr = self.value(ptr)?;
+                if *volatile {
+                    self.target.volatile_load(block, ptr)
+                } else {
+                    self.target.load(block, ptr)
+                }
+            }
+            Op::Store {
+                ptr,
+                value,
+                volatile,
+                ..
+            } => {
                 let ptr = self.value(ptr)?;
                 let value = self.value(value)?;
-                self.target.store(block, ptr, value);
+                if *volatile {
+                    self.target.volatile_store(block, ptr, value);
+                } else {
+                    self.target.store(block, ptr, value);
+                }
                 return Ok(None);
             }
             Op::Alloca { ty, size, .. } => {

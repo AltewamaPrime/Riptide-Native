@@ -57,21 +57,13 @@ fn drop_group_roundtrips_and_removes_the_calls() {
     // The window drops exactly one raw load and its single extract: the
     // 11th load is the one that flips the NVIDIA OOM.
     let mut windowed = Module::parse(&part[24..]).unwrap();
-    let dropped = drop_calls_window(
-        &mut windowed,
-        &["dx.op.rawBufferLoad.f32"],
-        10,
-        Some(1),
-    )
-    .unwrap();
+    let dropped =
+        drop_calls_window(&mut windowed, &["dx.op.rawBufferLoad.f32"], 10, Some(1)).unwrap();
     assert_eq!(dropped, 2, "one load and one extract");
     let reemitted = lower_with(&windowed, TypedLoadLowering::Keep).unwrap();
     let again = Module::parse(&reemitted).unwrap();
     eprintln!("baseline rawBufferLoad.f32 = {baseline}");
-    assert_eq!(
-        count_calls(&again, "dx.op.rawBufferLoad.f32"),
-        baseline - 1
-    );
+    assert_eq!(count_calls(&again, "dx.op.rawBufferLoad.f32"), baseline - 1);
 }
 
 fn count_calls(module: &Module, wanted: &str) -> usize {

@@ -7,11 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::Error;
 use crate::constants::ConstKind;
 use crate::function::{FunctionBody, Op, Term, ValueRef};
 use crate::module::{Module, ValueKind};
 use crate::types::TypeDef;
-use crate::Error;
 
 /// Drop the calls to `names` and the extracts of their results.
 pub fn drop_calls(module: &mut Module, names: &[&str]) -> Result<usize, Error> {
@@ -240,11 +240,7 @@ fn visit_op(op: &Op, f: &mut impl FnMut(&ValueRef)) {
             f(ptr);
             f(value);
         }
-        Op::CmpXchg {
-            ptr,
-            expected,
-            new,
-        } => {
+        Op::CmpXchg { ptr, expected, new } => {
             f(ptr);
             f(expected);
             f(new);
@@ -346,11 +342,7 @@ fn visit_op_mut(op: &mut Op, f: &mut impl FnMut(&mut ValueRef)) {
             f(ptr);
             f(value);
         }
-        Op::CmpXchg {
-            ptr,
-            expected,
-            new,
-        } => {
+        Op::CmpXchg { ptr, expected, new } => {
             f(ptr);
             f(expected);
             f(new);
