@@ -78,8 +78,9 @@ def validate_report(payload, path):
         return [f"{path}: expected a JSON object"]
 
     errors = []
-    for field in ("width", "height"):
-        value = payload.get(field)
+    width = payload.get("width")
+    height = payload.get("height")
+    for field, value in (("width", width), ("height", height)):
         if not _is_int(value) or value <= 0:
             errors.append(f"{path}: {field} must be a positive integer")
     for field in ("exact", "pass"):
@@ -105,6 +106,18 @@ def validate_report(payload, path):
             or not all(_is_int(value) for value in bbox)
         ):
             errors.append(f"{path}: bbox must be null or four integers")
+        elif _is_int(width) and width > 0 and _is_int(height) and height > 0:
+            x0, y0, x1, y1 = bbox
+            if not 0 <= x0 <= x1 <= width:
+                errors.append(
+                    f"{path}: bbox must satisfy 0 <= x0 <= x1 <= width "
+                    f"(got x0={x0}, x1={x1}, width={width})"
+                )
+            if not 0 <= y0 <= y1 <= height:
+                errors.append(
+                    f"{path}: bbox must satisfy 0 <= y0 <= y1 <= height "
+                    f"(got y0={y0}, y1={y1}, height={height})"
+                )
 
     if "id" in payload and not isinstance(payload["id"], str):
         errors.append(f"{path}: id must be a string when present")
