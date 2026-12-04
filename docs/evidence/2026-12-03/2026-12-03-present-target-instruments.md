@@ -2795,6 +2795,29 @@ not part of the fix.
 static sentinel `0x6639ac0`; that value is the node's current metadata. It
 expects the bucket array (at `dest+0x890`) to be intact; preserving that array
 is the fix.
+## Run 234-235: the next wall is the table erase, not the copy size
+
+With the 0x89 copy the `+0x515b037` insert fault is gone. The first AV is
+`+0x538d68e` inside `0x538d410..0x538d6b4`, a hash erase/unlink:
+`rsi=rdx=0xdfa138720` (the table begin and destination), `rax=0xdfa138fb0`
+(`dest+0x890`, the bucket array), `rbp` negative, and the fault is
+`and dword [rax + r9*4], ecx` with an underflowed node index (`r9` derived
+from the node's metadata/index). It is the same table/buffer (`begin=dest`,
+`bucket=dest+0x890`) but a different operation (erase), not the copy
+destination write.
+
+The 0x89 copy preserves the bucket array; the erase's node index underflows
+because the node at the table begin carries resource data / inconsistent
+metadata. It is not caused by the 0x89 under-copy: a different copy length
+would not fix the erase, and the exact copy length remains `0x89` (0x890
+bytes = page end minus the `0x50` table reserve). The first offender is the
+erase's node-index computation at `+0x538d68e` on the node at `dest`
+(`0xdfa138720`); the next fix is the table/node initialization, not the copy
+size. Runs 234/235: old `+0x515b037` gone, next `+0x538d68e`,
+`presents=119/358` and `109/328`.
+
+**Status.** The 0x89 fix and the dynamic copy-size hook stay; the insert is
+untouched. #500 is draft.
 ## Counters
 
 - pso=60676
