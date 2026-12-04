@@ -11365,7 +11365,8 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
 /// Dump every distinct depth-enabled (offscreen) pipeline's VS/PS DXIL once,
 /// with its bound target, so the pass that rewrites the offscreen is visible.
 fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
-    if native.binding.pipeline.dsv_format == 0 {
+    if native.binding.pipeline.dsv_format == 0 && std::env::var_os("RIPTIDE_UI_PSO_DUMP").is_none()
+    {
         return;
     }
     let Ok(dir) = std::env::var("RIPTIDE_OFFSCREEN_PSO_DUMP") else {
@@ -12202,7 +12203,7 @@ extern "system" fn list_draw(
             let dwords = native.binding.dwords().unwrap_or_default();
             let descriptors = pipeline.translated_root_descriptors();
             eprintln!(
-                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
+                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} input_layout={:?} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
                 target_resources[0],
                 pipeline.dsv_format,
                 pipeline.rtv_format,
@@ -12214,6 +12215,7 @@ extern "system" fn list_draw(
                 pipeline.write_mask,
                 ps.len(),
                 fnv1a(ps),
+                pipeline.input_layout,
                 ps_text.matches("dx.op.sample").count(),
                 ps_text.matches("dx.op.textureLoad").count(),
                 ps_text.matches("dx.op.loadInput").count(),
@@ -12243,6 +12245,18 @@ extern "system" fn list_draw(
                         "UI-ROOT-SRV slot={slot} address={:#x} host={host:#x} title={title:#x} offset={offset:#x} dim={} width={} height={} format={} flags={:#x} readable={readable} first={first:02x?}",
                         *address, desc.dimension, desc.width, desc.height, desc.format, desc.flags
                     );
+                    if slot == 0 && desc_readable(at as usize, 128) {
+                        let mut bytes = vec![0u8; 128];
+                        // SAFETY: checked above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                at as *const u8,
+                                bytes.as_mut_ptr(),
+                                bytes.len(),
+                            )
+                        };
+                        eprintln!("UI-VERTEX slot=0 at={at:#x} bytes=128 data={bytes:02x?}");
+                    }
                 } else {
                     eprintln!(
                         "UI-ROOT-SRV slot={slot} address={:#x} unregistered",
@@ -12513,7 +12527,7 @@ extern "system" fn list_draw_indexed(
             let dwords = native.binding.dwords().unwrap_or_default();
             let descriptors = pipeline.translated_root_descriptors();
             eprintln!(
-                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
+                "UI-STATE target={:#x} dsv={} rtv={} blend={} src={} dst={} src_a={} dst_a={} mask={} ps_len={} ps_hash={:#x} vs_len={vs_len} input_layout={:?} samples={} texloads={} loadinput={} cbuffer={} roots={roots:?} dwords={dwords:02x?} descriptors={descriptors}",
                 target_resources[0],
                 pipeline.dsv_format,
                 pipeline.rtv_format,
@@ -12525,6 +12539,7 @@ extern "system" fn list_draw_indexed(
                 pipeline.write_mask,
                 ps.len(),
                 fnv1a(ps),
+                pipeline.input_layout,
                 ps_text.matches("dx.op.sample").count(),
                 ps_text.matches("dx.op.textureLoad").count(),
                 ps_text.matches("dx.op.loadInput").count(),
@@ -12554,6 +12569,18 @@ extern "system" fn list_draw_indexed(
                         "UI-ROOT-SRV slot={slot} address={:#x} host={host:#x} title={title:#x} offset={offset:#x} dim={} width={} height={} format={} flags={:#x} readable={readable} first={first:02x?}",
                         *address, desc.dimension, desc.width, desc.height, desc.format, desc.flags
                     );
+                    if slot == 0 && desc_readable(at as usize, 128) {
+                        let mut bytes = vec![0u8; 128];
+                        // SAFETY: checked above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                at as *const u8,
+                                bytes.as_mut_ptr(),
+                                bytes.len(),
+                            )
+                        };
+                        eprintln!("UI-VERTEX slot=0 at={at:#x} bytes=128 data={bytes:02x?}");
+                    }
                 } else {
                     eprintln!(
                         "UI-ROOT-SRV slot={slot} address={:#x} unregistered",

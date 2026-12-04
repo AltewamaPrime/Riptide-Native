@@ -3171,6 +3171,39 @@ is zero. The colour pass is present but black (zero COLOR and zero tint), not
 missing or AV-gated. To get non-zero RGB, fix the title's COLOR input/tint
 (vertex/constant data), not the present source. The present-offscreen
 diagnostic stays env-gated; the 0x89 baseline and type-5 0x20/0x87 design stay.
+## Run 262-263: VS 4481/PS 3237; the UI samples a 128-byte buffer, not the scene texture
+
+**VS 4481 / input layout.** Input signature: POSITION (xyz), COLOR (xyzw),
+TEXCOORD (xy), SV_InstanceID (x). Output: SV_Position, COLOR, TEXCOORD. The
+bound input layout is `POSITION offset 0, COLOR offset 12, TEXCOORD offset 16`.
+The 128-byte root buffer is a 16-byte header plus three 32-byte vertices:
+positions `(-1,1,·)`, `(0,0,·)`, `(1,3,·)`; the COLOR at `+12` is `0` and the
+TEXCOORD at `+16` is `0` for the entries. The VS does write COLOR/TEXCOORD; the
+COLOR is zero.
+
+**PS 3237.** The disassembly shows `loadInput` TEXCOORD (inputSigId 2), a
+`dx.op.sample` of a texture handle obtained from the descriptor heap, `loadInput`
+COLOR (inputSigId 1), `fmul` sample × COLOR, and `storeOutput`. The earlier
+DXIL string scan was unreliable; the UI PS is a texture composite.
+
+**The binding.** The UI descriptor table at `0xb5dea0` resolves to
+`dimension=1 width=128 format=0 title_va=0x10c4de20`, first dwords four `1.0`
+floats; `DESC-SRV-UPLOAD` copies that 128-byte buffer. It is a **buffer**, not
+the offscreen scene texture (`dimension=3`, 3840×2160). The UI PS samples a
+buffer as a texture, which is invalid/black; the COLOR input is also zero. The
+first wrong object is the UI descriptor/SRV at `0xb5dea0` / title
+`0x10c4de20`, not the tint CBV.
+
+**Offscreen passes.** `ps-1983` (vs 3035, layout empty) passes TEXCOORD through
+to the target (coverage/UV mask); `ps-2873` (vs 2619) computes COLOR × tint
+(no sample). Both write the same offscreen RT sequentially; neither samples the
+other. The colour pass is present and black by zero COLOR/tint, not AV-gated.
+
+**Tint/CBV.** The 96-byte title `0x28ecff20` is zero and feeds the offscreen
+`ps-2873` tint CBV (`b0[8]=0xb5ef00`); it is not the UI texture. The UI zero
+comes from the wrong 128-byte buffer SRV plus zero COLOR. The fix is to bind
+the offscreen scene texture at the UI table (or translate title `0x10c4de20`),
+not to force constants. Present-offscreen stays env-gated; #500 draft.
 ## Counters
 
 - pso=60676
