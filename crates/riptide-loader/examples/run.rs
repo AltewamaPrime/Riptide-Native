@@ -293,24 +293,24 @@ mod windows_impl {
         // normal: counter, original mov [rbx+0x30],r12; mov eax,[rsi+8]
         code.extend_from_slice(&[0x48, 0xb8]);
         code.extend_from_slice(&normal_counter.to_le_bytes());
-        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]);
+        code.extend_from_slice(&[0x48, 0xff, 0x00]);
         code.extend_from_slice(&[0x4c, 0x89, 0x63, 0x30, 0x8b, 0x46, 0x08]);
-        code.extend_from_slice(&[0x48, 0xb8]);
+        // jmp qword ptr [rip+0] with the absolute resume address; keeps EAX
+        // from `mov eax,[rsi+8]` and does not clobber a register.
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
         code.extend_from_slice(&resume.to_le_bytes());
-        code.extend_from_slice(&[0xff, 0xe0]);
         let skip = code.len();
         for position in je_positions {
             let relative = skip as i32 - (position as i32 + 6);
             code[position + 2..position + 6].copy_from_slice(&relative.to_le_bytes());
         }
-        // skip: counter, return null via the function epilogue
+        // skip: counter, RAX=0, jmp qword ptr [rip+0] to the epilogue.
         code.extend_from_slice(&[0x48, 0xb8]);
         code.extend_from_slice(&skip_counter.to_le_bytes());
-        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]);
+        code.extend_from_slice(&[0x48, 0xff, 0x00]);
         code.extend_from_slice(&[0x31, 0xc0]);
-        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
         code.extend_from_slice(&epilogue.to_le_bytes());
-        code.extend_from_slice(&[0xff, 0xe0]);
         // SAFETY: the page is RWX and large enough.
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
         let relative = page as i64 - (site as i64 + 5);

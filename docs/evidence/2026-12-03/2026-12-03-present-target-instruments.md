@@ -3073,6 +3073,23 @@ wall.
 **Status.** The 0x89 baseline and the type-5 0x20/0x87 design stay; the erase
 probes are off. The container type is not the wrong object here; the node/table
 class is. #500 is draft.
+## Run 254: the trampoline reaches the class (46 skips) and removes +0x538d68e, but the old AV returns
+
+The trampoline's normal jump was fixed to an indirect `jmp qword ptr [rip+0]`
+so the `EAX` from `mov eax,[rsi+8]` is preserved; the skip path uses the same
+indirect jump with `RAX=0`. Run 254 installs it and reports `skips=46
+normals=104031`: the faulting invocation is the same function, is seen at
+`0x538d477`, and its resource class is derivable; the `+0x538d68e` erase is
+gone. The first wall is now the old `+0x13360a3` (`presents=114 draws=343`):
+skipping the 46 resource erases leaves the copy object's lifecycle/registration
+broken, so the original AV returns. Real hash erases still ran
+(`normals=104031`), but the resource skips are not safe.
+
+The class point and the skip are correct mechanically; the erase is not
+optional for the resource/copy object. The root cause remains the
+table/node class mismatch (the copy resource stored where a hash table is
+expected), not the erase itself. Stop skipping; the next wall with the probe is
+`+0x13360a3`. The 0x89 baseline and the type-5 0x20/0x87 design stay.
 ## Counters
 
 - pso=60676
