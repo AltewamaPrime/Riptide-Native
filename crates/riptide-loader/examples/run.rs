@@ -1320,13 +1320,43 @@ mod windows_impl {
                             0
                         }
                     };
-                    let vtable = read(container.wrapping_add(0x18));
+                    let container_vtable = read(container);
+                    let table = read(container.wrapping_add(0x18));
+                    let table_class = read(table);
                     let base = riptide_loader::boot::main_base().unwrap_or(0);
                     let is_resource = base != 0
                         && riptide_loader::hle::resource_container::is_resource_vtable(
-                            vtable, base,
+                            table_class,
+                            base,
                         );
                     let checks = RESOURCE_ERASE_CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if checks <= 8 || is_resource {
+                        let vtable_module = module_at(container_vtable)
+                            .map(|(base, name)| {
+                                format!("{name}+{:#x}", container_vtable.wrapping_sub(base))
+                            })
+                            .unwrap_or_else(|| "unknown".to_string());
+                        let container_module = module_at(container)
+                            .map(|(base, name)| {
+                                format!("{name}+{:#x}", container.wrapping_sub(base))
+                            })
+                            .unwrap_or_else(|| "unknown".to_string());
+                        let (alloc, region, kind) = region_of(container);
+                        let mut slot = 0usize;
+                        for entry in 0..0x80usize {
+                            if base != 0
+                                && read(container_vtable.wrapping_add(entry * 8))
+                                    == base + 0x538d330
+                            {
+                                slot = entry * 8;
+                                break;
+                            }
+                        }
+                        eprintln!(
+                            "RESOURCE-ERASE-OWNER container={container:#x} container_vtable={container_vtable:#x} vtable_module={vtable_module} container_module={container_module} region={alloc:#x}+{region:#x} kind={kind:#x} table={table:#x} table_class={table_class:#x} class_owner={} slot={slot:#x} checks={checks}",
+                            rsi_owner(table_class)
+                        );
+                    }
                     let skip_env = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
                     let original_ok = HOOK_ORIGINAL[index].load(Ordering::Acquire) == 0x41;
                     if is_resource && skip_env && original_ok && base != 0 {
@@ -1343,14 +1373,14 @@ mod windows_impl {
                         unsafe { (*context).Rax = 0 };
                         HOOK_REDIRECT.store(base + 0x538d3bc, Ordering::Release);
                         eprintln!(
-                            "RESOURCE-ERASE-SKIP id={} site={:#x} container={container:#x} vtable={vtable:#x} checks={checks} skips={skips} removal={}",
+                            "RESOURCE-ERASE-SKIP id={} site={:#x} container={container:#x} table_class={table_class:#x} checks={checks} skips={skips} removal={}",
                             riptide_loader::hle::resource_container::ID,
                             riptide_loader::hle::resource_container::SITE,
                             riptide_loader::hle::resource_container::REMOVAL
                         );
                     } else if checks <= 8 {
                         eprintln!(
-                            "RESOURCE-ERASE-CHECK container={container:#x} vtable={vtable:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
+                            "RESOURCE-ERASE-CHECK container={container:#x} table_class={table_class:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
                         );
                     }
                 }

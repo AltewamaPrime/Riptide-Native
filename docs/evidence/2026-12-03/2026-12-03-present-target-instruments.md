@@ -3047,6 +3047,32 @@ construction at `0x101791c20` and the type-5 registration.
 
 **Status.** The 0x89 baseline and the type-5 0x20/0x87 design stay; the erase
 probes are off. #500 is draft.
+## Run 252: the container is a title hash table; container+0x18 is not the copy resource
+
+At the wrapper `0x538d330` the first containers are `0xdf94730d8` with
+`container_vtable=0xd01591c20` (module unknown; region
+`0xdf6000000+0x21f8d000`, `MEM_PRIVATE`), and `container+0x18` is
+`0x0`/`0xc000...`/`0x9000...`, not the copy resource. The vtable slot scan for
+`0x538d330` is 0; the wrapper is reached indirectly, and the vtable is a
+title-heap/console copy, not a module export. In run 247 the same wrapper saw
+`container=0xe0fe730d8` with `vtable=0x101791c20` (a host pointer), so the
+container vtable varies with allocation; it is a title object with a copied
+heap vtable, not a stable HLE module object.
+
+The copy-resource object `0xdf983c440` (vtable `0x66314a8`) is in the generic
+erase's **out record begin**, derived from the node's `+0x10` table
+(`0x6632ee0`/pointer), not from `container+0x18`. The premise that
+`container+0x18` holds the copy resource is false for this run. The container
+itself is a hash table; the first wrong object is the erase node's `+0x10`
+table object / the out begin `0xdf983c440`, not the container. The wrapper
+hook is unstable (`presents=52 draws=151`, no `EXCEPTION first`), so the erase
+probe is not a fix. The class point `0x538d477` (out begin/class) remains the
+correct table-begin check; the resource erase was not reached before the early
+wall.
+
+**Status.** The 0x89 baseline and the type-5 0x20/0x87 design stay; the erase
+probes are off. The container type is not the wrong object here; the node/table
+class is. #500 is draft.
 ## Counters
 
 - pso=60676
