@@ -60,15 +60,23 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 4] = [0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20];
-    const HOOK_NAMES: [&str; 4] = ["filter-register", "filter", "phase-guard", "av-object"];
-    static HOOK_ADDRESS: [AtomicUsize; 4] = [
+    const HOOK_RVAS: [usize; 5] = [0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343];
+    const HOOK_NAMES: [&str; 5] = [
+        "filter-register",
+        "filter",
+        "phase-guard",
+        "av-object",
+        "dest-load",
+    ];
+    static HOOK_ADDRESS: [AtomicUsize; 5] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 4] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 5] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -81,6 +89,7 @@ mod windows_impl {
     static AV_ENTRY_HITS: AtomicUsize = AtomicUsize::new(0);
     static AV_ENTRY_WRITES: AtomicUsize = AtomicUsize::new(0);
     static AV_DEST_WRITES: AtomicUsize = AtomicUsize::new(0);
+    static AV_DEST_LOAD_HITS: AtomicUsize = AtomicUsize::new(0);
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
@@ -108,6 +117,9 @@ mod windows_impl {
                 continue;
             }
             if index == 3 && !av_entry {
+                continue;
+            }
+            if index == 4 && !av_entry {
                 continue;
             }
             let address = base + rva;
@@ -645,6 +657,34 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 4 {
+                    // The destination load `mov rbx,[rbx+0x18]` in the copy
+                    // routine. Log the out element and the copy object's
+                    // resource so the patch can use the resource buffer.
+                    // SAFETY: the context the system passes.
+                    let r14 = unsafe { (*context).R14 as usize };
+                    let rbx = unsafe { (*context).Rbx as usize };
+                    let read_q = |address: usize| -> u64 {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const u64) }
+                        } else {
+                            0
+                        }
+                    };
+                    let res30 = read_q(r14.wrapping_add(0x30));
+                    let res28 = read_q(r14.wrapping_add(0x28));
+                    let out0 = read_q(rbx);
+                    let dest = read_q(rbx.wrapping_add(0x18));
+                    let hits = AV_DEST_LOAD_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if hits <= 8 || (dest >= 0xdf00_0000 && hits <= 256) {
+                        eprintln!(
+                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} dest={dest:#x} tid={}",
+                            // SAFETY: reads the current thread id.
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
                 if index == 2 {
                     // SAFETY: the context the system passes.
                     let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
@@ -1145,6 +1185,12 @@ mod windows_impl {
         }
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
+        // SAFETY: the title image is mapped; each deviation checks its own
+        // original bytes and is enabled only by its environment variable.
+        let deviations = unsafe { riptide_loader::hle::image_patch::apply(main.base()) };
+        if deviations > 0 {
+            eprintln!("IMAGE-PATCH deviations applied={deviations}");
+        }
         if std::env::var_os("RIPTIDE_TRACE_WATCH").is_some_and(|value| value == "1") {
             let base = main.base();
             std::thread::spawn(move || {

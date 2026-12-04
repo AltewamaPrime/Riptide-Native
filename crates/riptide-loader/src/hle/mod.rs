@@ -12,6 +12,7 @@ pub mod dsp;
 pub mod dstorage;
 pub mod files;
 pub mod gameinput;
+pub mod image_patch;
 pub mod kernel;
 pub mod memory;
 pub(crate) mod native_bind;

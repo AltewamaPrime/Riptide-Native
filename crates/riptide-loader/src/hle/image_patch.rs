@@ -1,0 +1,128 @@
+//! Named title-image deviations.
+//!
+//! A deviation is a single small byte patch at a fixed title RVA with a name,
+//! the exact original bytes, the exact replacement, the expected effect, the
+//! removal condition and the environment variable that enables it. The patch is
+//! refused by name when the original bytes do not match, so a title build that
+//! moved the site cannot be silently patched. Nothing here runs unless its
+//! variable is set.
+
+use std::ffi::c_void;
+
+/// One titled byte deviation.
+pub struct Deviation {
+    /// Stable identifier used in the log and in evidence.
+    pub id: &'static str,
+    /// Title image RVA (not a VA).
+    pub rva: usize,
+    /// The bytes the site must hold for the patch to apply.
+    pub original: &'static [u8],
+    /// The replacement bytes.
+    pub patched: &'static [u8],
+    /// What the change is expected to do.
+    pub effect: &'static str,
+    /// When the deviation can be removed.
+    pub removal: &'static str,
+    /// Environment variable that enables this deviation.
+    pub env: &'static str,
+}
+
+/// The checked-in deviations. Each is enabled only by its environment variable.
+pub const DEVIATIONS: &[Deviation] = &[Deviation {
+    id: "av-copy-size-8e",
+    // `0x1854d0`'s default branch (`[rdi+0x10] == 0`): `mov eax, 0x100`.
+    rva: 0x185560,
+    original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
+    patched: &[0xb8, 0x8e, 0x00, 0x00, 0x00],
+    effect: "the default copy size for a resource with a zero descriptor becomes 0x8e float4s (0x8e0 bytes), the fault buffer's size, so the type-5 copy stops before the object at +0x8e0",
+    removal: "when the fault resource's descriptor [+0x10] is nonzero (the 0x185fc0 size path) or the buffer size is known from the resource",
+    env: "RIPTIDE_PATCH_AV_COPY_SIZE",
+}];
+
+fn enabled(deviation: &Deviation) -> bool {
+    std::env::var_os(deviation.env).is_some()
+}
+
+/// Apply every enabled deviation to the title image at `base`. Returns the
+/// number applied. A site whose bytes differ is refused and logged.
+///
+/// # Safety
+/// `base` must be the mapped title image base and stay mapped for the call;
+/// each deviation writes only its fixed site.
+pub unsafe fn apply(base: usize) -> usize {
+    let mut applied = 0;
+    for deviation in DEVIATIONS {
+        if !enabled(deviation) {
+            continue;
+        }
+        let address = base.wrapping_add(deviation.rva);
+        let length = deviation.original.len();
+        if length != deviation.patched.len() || length == 0 {
+            eprintln!(
+                "IMAGE-PATCH REFUSED id={} site={:#x} reason=length mismatch",
+                deviation.id, address
+            );
+            continue;
+        }
+        // SAFETY: the caller names the mapped title image; the range is the
+        // fixed site the deviation was written for.
+        let current = unsafe { std::slice::from_raw_parts(address as *const u8, length) };
+        if current != deviation.original {
+            let hex: String = current.iter().map(|byte| format!("{byte:02x}")).collect();
+            let want: String = deviation
+                .original
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            eprintln!(
+                "IMAGE-PATCH REFUSED id={} site={:#x} found={hex} want={want}",
+                deviation.id, address
+            );
+            continue;
+        }
+        let mut old = 0u32;
+        // SAFETY: the title image is mapped; the page is made writable for the
+        // single fixed write and restored to its previous protection.
+        let writable = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                address as *const c_void,
+                length,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if writable == 0 {
+            eprintln!(
+                "IMAGE-PATCH REFUSED id={} site={:#x} reason=VirtualProtect",
+                deviation.id, address
+            );
+            continue;
+        }
+        // SAFETY: the range is writable and holds `length` bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(deviation.patched.as_ptr(), address as *mut u8, length);
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                address as *const c_void,
+                length,
+                old,
+                &mut old,
+            );
+        }
+        applied += 1;
+        let original: String = deviation
+            .original
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let patched: String = deviation
+            .patched
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        eprintln!(
+            "IMAGE-PATCH applied id={} site={:#x} original={original} patched={patched} effect={} removal={}",
+            deviation.id, address, deviation.effect, deviation.removal
+        );
+    }
+    applied
+}

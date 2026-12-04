@@ -2526,6 +2526,36 @@ chain, so no HLE mapping fix applies. The title patches A/B are not applied
 comes only after this destination trace. The plane pass and the depth readback
 `found=0` stay separate.
 
+## Run 201-202: the minimal copy-size deviation
+
+**Why the destination load is not the site.** The destination load is
+`0x550e343` (`48 8b 5b 18`, `mov rbx,[rbx+0x18]`). At the fault it yields
+`dest=0xdfa13e560`, a resource buffer, not the object. The object is
+`0xdfa13f440`, `+0x8e0` later. The copy ctor `0x1854d0` takes the
+`[rdi+0x10]==0` default: `[+0x38]=0x100` (float4s), `[+0x3c]=1`, so the first
+copy writes `0x1000` bytes from `0xdfa13e560` and runs into the object at
+`+0x8e0`. Pointing the destination at `[rsi+0x58]` (a different resource,
+`0xdf947f240`) would not fix the overrun; the minimal site is the default size.
+
+**The named deviation.** `IMAGE-PATCH` (new `hle/image_patch.rs`) is a
+byte-checked, env-gated table. The one entry:
+`id=av-copy-size-8e`, site `0x185560`, original `b8 00 01 00 00`
+(`mov eax,0x100`), patched `b8 8e 00 00 00` (`mov eax,0x8e`, 0x8e0 bytes), env
+`RIPTIDE_PATCH_AV_COPY_SIZE`, effect "the default copy size stops before the
+object", removal "when the fault descriptor [+0x10] is nonzero (the 0x185fc0
+size path) or the buffer size is known from the resource". The apply refuses
+and logs on any byte mismatch; it logs `IMAGE-PATCH applied id=... site=...
+original=... patched=... effect=... removal=...` on success.
+
+**Test.** Run 201 (with the AV hooks): `IMAGE-PATCH applied`, the copy ran
+(`AV-DEST-LOAD ... out0=0x10000008e`, the copy object exists), `+0x13360a3` is
+gone, and a new wall appears at `+0x515b037` (`info0=1`). Run 202 (clean,
+patched): `presents=118`, `draws=355` (baseline 179: 123/370), the old AV is
+gone and the new wall is `+0x515b037`; the type-5 upload still runs and the
+counters advance. The fixed `0x8e` is the fault buffer's size, so a
+zero-descriptor resource with a different buffer could be under-copied; the env
+gate keeps it opt-in. Plane pass and the depth readback stay separate.
+
 ## Counters
 
 - pso=60676
