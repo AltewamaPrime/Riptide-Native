@@ -2068,6 +2068,32 @@ next fix is the XMem region/heap backing for that slot, not forcing
 SetPipelineState=355 translated=2671 native_refused=18`; black 102/102
 `nonzero=0`; same `0x2219650`.
 
+## Run 144a-c: the dim>1 heap is the 0xd49400000 pool, and it is full
+
+`0x24746d0` calls `0x4fc99c0` with hardcoded `cl=0, dl=0`, which returns the
+heap object from the title's runtime region table. At the crash the object is
+`0x7ff8d0d62808` (vtable `0x61883a0`, allocator `0x221a620`), with base
+`0xd49400000` and size `0x89700000`. The allocator calls `0x10ca6d0` with
+`size=0x260000`, `align=0x10000`; when it cannot place the block it returns
+`0xffffffff` and `0x4fac3c0` raises at `0x2219620`.
+
+The object's last free block starts at `0x896d4560` (`base + 0x896d4560 =
+0xdd2ad4560`) while the pool ends at `0xdd2b00000`, so the block is
+`0x2baa0` (178 KiB), far below the `0x260000` (2.5 MiB) request; field
+`+0x80` holds `0x1f400000`. The allocator returns no fit for 2.5 MiB in
+this heap; the run has backed 6,136 resources (`bytes=2756907008`). This is
+the title-pool free state, not a refused `VirtualAlloc` and not the `+0x45`
+flag.
+
+Implication: the mirror path (`[rsi+0x45] & 4` -> `XMemVirtualAlloc`) would
+allocate the 2.5 MiB from system pages and bypass the full pool, but the flag
+is title-side and opt-in. The next lever is either the title resource-free
+path (reclaim pool VA) or a named-deviation desc patch that sets `+0xd & 4`.
+
+**Run 144c counters.** `pso=60676 presents=103 draws=307
+SetPipelineState=353 translated=2671 native_refused=18`; black 103/103
+`nonzero=0`; same `0x2219650`.
+
 ## Counters
 
 - presents=74
