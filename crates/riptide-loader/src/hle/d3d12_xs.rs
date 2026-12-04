@@ -15839,6 +15839,41 @@ fn finish_resource(
     S_OK
 }
 
+/// The clear value the host receives. A console clear value names the console
+/// format; the host rejects it when the host resource format differs (for
+/// example console depth 118 -> host `D24_UNORM_S8_UINT` 45). A format-86
+/// target keeps an optimized clear with a host zero colour (the console
+/// B5G5R5A1 channels are not a safe direct map); other format stand-ins omit
+/// the optimized clear rather than pass a mismatched format. The title's
+/// explicit clears still run.
+fn host_clear_for(
+    requested: &ResourceDesc,
+    host_desc: &ResourceDesc,
+    clear: *const c_void,
+    host_clear: *const c_void,
+) -> *const c_void {
+    if requested.format == 86 && requested.dimension != 1 && requested.flags & 0x1 != 0 {
+        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        LOGGED.get_or_init(|| {
+            eprintln!(
+                "D3D12-RESOURCE format 86 target: host clear value zero (format 28) as the named content deviation; the console clear colour is not mapped"
+            );
+        });
+        return host_clear;
+    }
+    if clear.is_null() || host_desc.format == requested.format {
+        return clear;
+    }
+    static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    LOGGED.get_or_init(|| {
+        eprintln!(
+            "D3D12-RESOURCE clear value format {} -> host {}: optimized clear omitted (named deviation)",
+            requested.format, host_desc.format
+        );
+    });
+    std::ptr::null()
+}
+
 /// A real GPU-local committed resource for the write-heavy class. The title VA
 /// is a key, not the backing; the first CPU touch of each title page is watched
 /// (ADR 0016), and every byte moved is counted. No copy is made here.
@@ -15903,28 +15938,13 @@ fn create_gpu_local_resource(
     // 28, colour zero) instead of omitting it. The console B5G5R5A1 channels
     // are not a safe direct map to R8G8B8A8 (BGR vs RGBA), so zero stands as the
     // named content deviation.
-    let format_86_target =
-        requested.format == 86 && requested.dimension != 1 && requested.flags & 0x1 != 0;
     let host_clear = [host_desc.format, 0u32, 0u32, 0u32, 0u32];
-    let clear_value = if format_86_target {
-        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        LOGGED.get_or_init(|| {
-            eprintln!(
-                "D3D12-RESOURCE format 86 target: host clear value zero (format 28) as the named content deviation; the console clear colour is not mapped"
-            );
-        });
-        host_clear.as_ptr().cast::<c_void>()
-    } else if requested.flags & 0x2 != 0 && depth_stand_in(requested.format).is_some() {
-        static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        LOGGED.get_or_init(|| {
-            eprintln!(
-                "D3D12-RESOURCE depth stand-in omits the console clear value for the host (named deviation)"
-            );
-        });
-        std::ptr::null()
-    } else {
-        clear
-    };
+    let clear_value = host_clear_for(
+        requested,
+        &host_desc,
+        clear,
+        host_clear.as_ptr().cast::<c_void>(),
+    );
     let mut host_resource: *mut c_void = std::ptr::null_mut();
     probe_device_removed(device.host, "Device.CreateCommittedResource.before");
     // SAFETY: the host device, a default heap description, the console
@@ -15946,7 +15966,20 @@ fn create_gpu_local_resource(
     fence_oracle("ResourcesHeaps");
     oracle_after_call(device.host, "Device.CreateCommittedResource");
     if hr < 0 || host_resource.is_null() {
-        eprintln!("D3D12-RESOURCE host committed create failed hr={hr:#x}");
+        let clear_format = if clear.is_null() {
+            None
+        } else {
+            // SAFETY: a D3D12_CLEAR_VALUE starts with the format word.
+            Some(unsafe { std::ptr::read_unaligned(clear.cast::<u32>()) })
+        };
+        eprintln!(
+            "D3D12-RESOURCE host committed create failed hr={hr:#x} desc_fmt={} host_fmt={} flags={:#x} host_flags={:#x} clear_format={clear_format:?} layout={layout:#x} state={:#x}",
+            requested.format,
+            host_desc.format,
+            requested.flags,
+            host_desc.flags,
+            legacy_state(layout)
+        );
         return refuse_backing(address, requested, "host CreateCommittedResource failed");
     }
     let gpu = unsafe {
@@ -16101,8 +16134,30 @@ extern "system" fn create_committed_resource3(
     probe_device_removed(device.host, "Device.CreateCommittedResource3");
     oracle_after_call(device.host, "Device.CreateCommittedResource3");
     if hr < 0 || host_resource.is_null() {
+        // SAFETY: `heap` is checked non-null at the top.
+        let heap_desc = unsafe { *heap };
         eprintln!(
-            "D3D12-RESOURCE CreateCommittedResource3 host create failed hr={hr:#x} host={host_resource:p} from={}",
+            "D3D12-RESOURCE CreateCommittedResource3 host create failed hr={hr:#x} host={host_resource:p} device10={used_device10} heap_type={} cpu={} pool={} node={}/{} heap_flags={heap_flags:#x} clear_null={} desc=dim{} {}x{}x{} mips{} fmt{} s{} q{} align={} layout{:#x} flags={:#x} host_fmt={} host_flags={:#x} desc_layout={:#x} from={}",
+            heap_desc.heap_type,
+            heap_desc.cpu_page_property,
+            heap_desc.memory_pool_preference,
+            heap_desc.creation_node_mask,
+            heap_desc.visible_node_mask,
+            clear.is_null(),
+            requested.dimension,
+            requested.width,
+            requested.height,
+            requested.depth_or_array_size,
+            requested.mip_levels,
+            requested.format,
+            requested.sample_count,
+            requested.sample_quality,
+            requested.alignment,
+            requested.layout,
+            requested.flags,
+            host_desc.format,
+            host_desc.flags,
+            host_desc.layout,
             crate::boot::describe(caller)
         );
         return if hr < 0 { hr } else { E_FAIL };
@@ -18774,6 +18829,75 @@ mod tests {
             0,
             "a texture is UNKNOWN"
         );
+    }
+
+    #[test]
+    fn a_mismatched_console_clear_value_is_omitted_for_the_host() {
+        let requested = ResourceDesc {
+            dimension: 3,
+            width: 1024,
+            height: 1024,
+            mip_levels: 1,
+            format: 118,
+            sample_count: 1,
+            flags: 0x1800002,
+            ..ResourceDesc::default()
+        };
+        let host = host_resource_desc(&requested);
+        assert_eq!(
+            host.format, 45,
+            "console depth 118 -> host D24_UNORM_S8_UINT"
+        );
+        let console_clear = [118u32, 0, 0, 0, 0];
+        let host_clear = [45u32, 0, 0, 0, 0];
+        assert!(
+            host_clear_for(
+                &requested,
+                &host,
+                console_clear.as_ptr().cast(),
+                host_clear.as_ptr().cast()
+            )
+            .is_null(),
+            "a console clear format must not reach a different host format"
+        );
+
+        // A matching host format keeps the console clear value.
+        let matching = ResourceDesc {
+            format: 45,
+            ..requested
+        };
+        let host_matching = host_resource_desc(&matching);
+        assert_eq!(
+            host_clear_for(
+                &matching,
+                &host_matching,
+                console_clear.as_ptr().cast(),
+                host_clear.as_ptr().cast()
+            ),
+            console_clear.as_ptr().cast()
+        );
+
+        // The format-86 target keeps an optimized clear, with the host format.
+        let target86 = ResourceDesc {
+            format: 86,
+            flags: 0x1,
+            ..requested
+        };
+        let host86 = host_resource_desc(&target86);
+        let host_clear86 = [28u32, 0, 0, 0, 0];
+        assert_eq!(host86.format, 28);
+        assert_eq!(
+            host_clear_for(
+                &target86,
+                &host86,
+                console_clear.as_ptr().cast(),
+                host_clear86.as_ptr().cast()
+            ),
+            host_clear86.as_ptr().cast()
+        );
+
+        // A null console clear stays null.
+        assert!(host_clear_for(&requested, &host, std::ptr::null(), std::ptr::null()).is_null());
     }
 
     #[test]
