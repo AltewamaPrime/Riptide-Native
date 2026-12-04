@@ -760,6 +760,40 @@ mod windows_impl {
                 );
             }
         }
+        if let Some(base) = riptide_loader::boot::main_base()
+            && rip == base + 0x2219650
+            && !context.is_null()
+            && std::env::var_os("RIPTIDE_BREAKPOINT_HEAP").is_some()
+        {
+            let object = unsafe { (*context).Rbx as usize };
+            eprintln!("BREAKPOINT heap object={object:#x}");
+            if readable_len(object, 0x1280) == 0x1280 {
+                // SAFETY: readable_len checked the heap object's fields.
+                unsafe {
+                    for offset in [
+                        0x0usize, 0x8, 0x10, 0x14, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x44, 0x48,
+                        0x4c, 0x50, 0x58, 0x60, 0x68, 0x70, 0x78, 0x80, 0x88, 0x1230, 0x1240,
+                        0x1248, 0x1258,
+                    ] {
+                        let value = std::ptr::read_unaligned((object + offset) as *const u64);
+                        eprintln!("BREAKPOINT heap +{offset:#x} {value:#x}");
+                    }
+                }
+            }
+            // The 0x24746d0 frame saved the resource context in its pushed rsi.
+            // Dump the raw stack; the 0x193e248 return address locates the frame.
+            unsafe {
+                let rsp = (*context).Rsp as usize;
+                for offset in (0..0x300).step_by(8) {
+                    let at = rsp + offset;
+                    if readable_len(at, 8) != 8 {
+                        break;
+                    }
+                    let value = std::ptr::read_unaligned(at as *const u64);
+                    eprintln!("BREAKPOINT stack +{offset:#x} {value:#x}");
+                }
+            }
+        }
         riptide_loader::hle::d3d12_xs::dump_behavior();
         if !context.is_null() {
             let rsi = unsafe { (*context).Rsi as usize };
