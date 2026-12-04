@@ -66,13 +66,10 @@ def normalize(raw) -> dict:
             raise ValueError(f"{name} detail exceeds 64 characters")
     tests = raw.get("tests")
     if not (
-        isinstance(tests, int)
-        and not isinstance(tests, bool)
-        and tests >= 0
-        or isinstance(tests, str)
-        and tests.strip()
+        (isinstance(tests, int) and not isinstance(tests, bool) and tests >= 0)
+        or tests == "not measured"
     ):
-        raise ValueError("tests must be a non-negative integer or a non-empty string")
+        raise ValueError('tests must be a non-negative integer or "not measured"')
     return {
         "psos": _counter(raw.get("psos"), "psos"),
         "draws": _counter(raw.get("draws"), "draws"),

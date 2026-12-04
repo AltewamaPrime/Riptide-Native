@@ -60,6 +60,34 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(progress["detail"]["N0"], "boot · device and queues")
         self.assertEqual(progress["detail"]["N3"], "53 PSOs · 3 containers rebuilt · storage read")
 
+    def test_tests_sentinel_is_kept(self):
+        self.assertEqual(sample()["tests"], "not measured")
+
+    def test_tests_accepts_a_non_negative_integer(self):
+        text = SAMPLE.replace('tests = "not measured"', "tests = 0")
+        self.assertEqual(_mod.parse_status(text)["tests"], 0)
+
+    def _assert_tests_rejected(self, value: str):
+        text = SAMPLE.replace('tests = "not measured"', f"tests = {value}")
+        with self.assertRaises(ValueError) as caught:
+            _mod.parse_status(text)
+        message = str(caught.exception)
+        self.assertIn("tests", message)
+        self.assertIn("non-negative integer", message)
+        self.assertIn('"not measured"', message)
+
+    def test_tests_rejects_an_unknown_string(self):
+        self._assert_tests_rejected('"garbage"')
+
+    def test_tests_rejects_a_numeric_string(self):
+        self._assert_tests_rejected('"12"')
+
+    def test_tests_rejects_a_negative_integer(self):
+        self._assert_tests_rejected("-1")
+
+    def test_tests_rejects_a_padded_sentinel(self):
+        self._assert_tests_rejected('" not measured "')
+
     def test_unknown_detail_is_named(self):
         text = DETAIL_SAMPLE.replace("[progress.detail]", "[progress.detail]\nN7 = \"x\"", 1)
         with self.assertRaises(ValueError) as caught:
