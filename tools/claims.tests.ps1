@@ -5,10 +5,10 @@
 .DESCRIPTION
   The fake gh serves a 31-issue fixture and mirrors gh's 30-issue default when
   --limit is absent, so the test fails on the pre-#817 truncation instead of
-  only checking the command line. It also records every invocation: the table
-  and -Json runs must both ask for --limit 200, and the single title-only claim
-  must produce exactly one `gh issue edit --add-label claim`. No network and no
-  real gh binary are used.
+  only checking the command line. The table and -Json runs each start from the
+  unlabeled fixture: the table proves 31 rows and one label edit, and the -Json
+  run proves a fresh title-only claim still yields parseable raw JSON. No
+  network and no real gh binary are used.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/claims.tests.ps1
@@ -36,10 +36,45 @@ foreach ($name in 'GH_FAKE_LOG', 'GH_FAKE_EDITS', 'GH_FAKE_MARKER', 'GH_FAKE_UNL
 function Invoke-Claims {
     param([string[]]$Arguments = @())
 
-    $output = & $hostExe -NoProfile -ExecutionPolicy Bypass -File $script @Arguments 2>&1 | Out-String
+    # Capture stdout only. -Json must parse without any repair notice.
+    $output = & $hostExe -NoProfile -ExecutionPolicy Bypass -File $script @Arguments | Out-String
     [pscustomobject]@{
         ExitCode = $LASTEXITCODE
         Output = $output
+    }
+}
+
+function Reset-FakeGh {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $edits -Force -ErrorAction SilentlyContinue
+}
+
+function Assert-ListCalls {
+    $listLines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^issue list ' })
+    if ($listLines.Count -lt 1) {
+        throw 'No gh issue list invocation was logged.'
+    }
+    foreach ($line in $listLines) {
+        if ($line -notmatch '--state open') {
+            throw "gh issue list lost --state open: $line"
+        }
+        if ($line -notmatch '--limit 200') {
+            throw "gh issue list did not carry --limit 200: $line"
+        }
+        if ($line -notmatch '--json number,title,labels,body') {
+            throw "gh issue list lost the JSON field list: $line"
+        }
+    }
+}
+
+function Assert-OneEdit {
+    $editLines = @(Get-Content -LiteralPath $edits -ErrorAction SilentlyContinue | Where-Object { $_ })
+    if ($editLines.Count -ne 1) {
+        throw "Expected exactly one gh issue edit, got $($editLines.Count): $($editLines -join '; ')"
+    }
+    if ($editLines[0] -ne 'issue edit 131 --add-label claim') {
+        throw "Unexpected label edit: $($editLines[0])"
     }
 }
 
@@ -109,14 +144,17 @@ exit 0
 '@
     [IO.File]::WriteAllText((Join-Path $shimDir 'gh.ps1'), $shim, $utf8)
 
-    $env:PATH = "$shimDir$([IO.Path]::PathSeparator)$previousPath"
+    # The shim directory is the whole PATH, so the test cannot reach a real gh.
+    $env:PATH = $shimDir
     $env:GH_FAKE_LOG = $log
     $env:GH_FAKE_EDITS = $edits
     $env:GH_FAKE_MARKER = $marker
     $env:GH_FAKE_UNLABELED = $unlabeledFixture
     $env:GH_FAKE_LABELED = $labeledFixture
 
-    # 1. The table lists every claim, including the 31st title-only one.
+    # 1. The table lists every claim, including the 31st title-only one, and
+    #    repairs its label exactly once.
+    Reset-FakeGh
     $table = Invoke-Claims
     if ($table.ExitCode -ne 0) {
         throw "claims.ps1 exited $($table.ExitCode): $($table.Output)"
@@ -130,11 +168,18 @@ exit 0
             throw "Claim #$number is missing from the table: $($table.Output)"
         }
     }
+    Assert-ListCalls
+    Assert-OneEdit
 
-    # 2. -Json returns all 31 issues, not the 30-row default.
+    # 2. A fresh title-only queue makes -Json return parseable raw JSON with
+    #    all 31 issues, not the 30-row default and not a repair notice.
+    Reset-FakeGh
     $json = Invoke-Claims @('-Json')
     if ($json.ExitCode -ne 0) {
         throw "claims.ps1 -Json exited $($json.ExitCode): $($json.Output)"
+    }
+    if (-not $json.Output.TrimStart().StartsWith('[')) {
+        throw "claims.ps1 -Json wrote non-JSON to stdout: $($json.Output)"
     }
     $parsed = @($json.Output | ConvertFrom-Json)
     # Windows PowerShell 5.1 returns a JSON array as one nested array object.
@@ -142,32 +187,10 @@ exit 0
     if ($parsed.Count -ne 31) {
         throw "Expected 31 JSON issues, got $($parsed.Count): $($json.Output)"
     }
+    Assert-ListCalls
+    Assert-OneEdit
 
-    # 3. Every list call carries the limit; the title-only claim was edited
-    #    once. The table run lists once; the -Json run lists once for the
-    #    claim pass and once for the raw output, so the two code paths appear
-    #    as three invocations in one table-plus-Json run.
-    $listLines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^issue list ' })
-    if ($listLines.Count -ne 3) {
-        throw "Expected three gh issue list invocations, got $($listLines.Count): $($listLines -join '; ')"
-    }
-    foreach ($line in $listLines) {
-        if ($line -notmatch '--limit 200') {
-            throw "gh issue list did not carry --limit 200: $line"
-        }
-        if ($line -notmatch '--json number,title,labels,body') {
-            throw "gh issue list lost the JSON field list: $line"
-        }
-    }
-    $editLines = @(Get-Content -LiteralPath $edits -ErrorAction SilentlyContinue | Where-Object { $_ })
-    if ($editLines.Count -ne 1) {
-        throw "Expected exactly one gh issue edit, got $($editLines.Count): $($editLines -join '; ')"
-    }
-    if ($editLines[0] -ne 'issue edit 131 --add-label claim') {
-        throw "Unexpected label edit: $($editLines[0])"
-    }
-
-    Write-Output 'PASS: claims.ps1 lists all 31 claims, both gh issue list calls carry --limit 200, -Json returns 31 issues, and the title-only claim is edited once.'
+    Write-Output 'PASS: claims.ps1 lists all 31 claims, every gh issue list call carries --limit 200, a fresh title-only queue yields 31 parseable JSON issues, and each run edits exactly one title-only claim.'
 } finally {
     $env:PATH = $previousPath
     foreach ($name in $previousEnv.Keys) {

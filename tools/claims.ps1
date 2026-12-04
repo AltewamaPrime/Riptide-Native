@@ -42,13 +42,22 @@ $parsed = $raw | ConvertFrom-Json
 $claims = @($parsed | Where-Object { IsClaim $_ })
 
 # A title-only claim is still a claim; make the label match the title.
+# -Json documents raw gh JSON, so keep its stdout parseable even when a
+# title-only claim still needs the label repaired.
 foreach ($claim in $claims) {
     if ((LabelNames $claim) -notcontains 'claim') {
         try {
             gh issue edit $claim.number --add-label claim | Out-Null
-            Write-Output "added label 'claim' to #$($claim.number)"
+            if (-not $Json) {
+                Write-Output "added label 'claim' to #$($claim.number)"
+            }
         } catch {
-            Write-Output "could not add label 'claim' to #$($claim.number): $($_.Exception.Message)"
+            $message = "could not add label 'claim' to #$($claim.number): $($_.Exception.Message)"
+            if ($Json) {
+                [Console]::Error.WriteLine($message)
+            } else {
+                Write-Output $message
+            }
         }
     }
 }
