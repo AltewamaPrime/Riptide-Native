@@ -154,6 +154,7 @@ mod windows_impl {
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
+    static POINTER_MAP_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -304,16 +305,35 @@ mod windows_impl {
         let inline_zero = std::env::var_os("RIPTIDE_CLASS_ERASE_INLINE").is_some();
         let epilogue = base + 0x538d529;
         let resume = base + 0x538d47e;
+        let pointer_skip = std::env::var_os("RIPTIDE_POINTER_MAP_UNLINK_SKIP").is_some();
+        let class_probe = !pointer_skip;
+        let pointer_counter = (&POINTER_MAP_SKIPS as *const AtomicUsize) as usize;
         let mut code: Vec<u8> = Vec::new();
         // mov rax,[rbx+0x18] (begin); mov rcx,[rax] (class)
         code.extend_from_slice(&[0x48, 0x8b, 0x43, 0x18, 0x48, 0x8b, 0x08]);
         let mut je_positions = Vec::new();
-        for vtable in [0x66314a8usize, 0x66314b0, 0x6631250] {
-            code.extend_from_slice(&[0x48, 0xba]);
-            code.extend_from_slice(&(base + vtable).to_le_bytes());
-            code.extend_from_slice(&[0x48, 0x39, 0xd1]);
-            je_positions.push(code.len());
-            code.extend_from_slice(&[0x0f, 0x84, 0, 0, 0, 0]);
+        if class_probe {
+            for vtable in [0x66314a8usize, 0x66314b0, 0x6631250] {
+                code.extend_from_slice(&[0x48, 0xba]);
+                code.extend_from_slice(&(base + vtable).to_le_bytes());
+                code.extend_from_slice(&[0x48, 0x39, 0xd1]);
+                je_positions.push(code.len());
+                code.extend_from_slice(&[0x0f, 0x84, 0, 0, 0, 0]);
+            }
+        }
+        // The two pointer-map classes fail the hash unlink (their nodes are
+        // {next,prev,value} with pointer links, not a hash bitmap). This
+        // narrow diagnostic deviation takes the not-found/return path for
+        // those two classes only; other classes keep the normal hash unlink.
+        let mut ptr_je_positions = Vec::new();
+        if pointer_skip {
+            for vtable in [0x6632900usize, 0x6638ca0] {
+                code.extend_from_slice(&[0x48, 0xba]);
+                code.extend_from_slice(&(base + vtable).to_le_bytes());
+                code.extend_from_slice(&[0x48, 0x39, 0xd1]);
+                ptr_je_positions.push(code.len());
+                code.extend_from_slice(&[0x0f, 0x84, 0, 0, 0, 0]);
+            }
         }
         // normal: counter, original mov [rbx+0x30],r12; mov eax,[rsi+8]
         code.extend_from_slice(&[0x48, 0xb8]);
@@ -370,6 +390,19 @@ mod windows_impl {
         code.extend_from_slice(&[0x31, 0xc0]);
         code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
         code.extend_from_slice(&epilogue.to_le_bytes());
+        // pointer-map skip: count the node and take the not-found/return path
+        // without unlinking and without calling the resource destructor.
+        let ptr_skip = code.len();
+        for position in ptr_je_positions {
+            let relative = ptr_skip as i32 - (position as i32 + 6);
+            code[position + 2..position + 6].copy_from_slice(&relative.to_le_bytes());
+        }
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&pointer_counter.to_le_bytes());
+        code.extend_from_slice(&[0x48, 0xff, 0x00]);
+        code.extend_from_slice(&[0x31, 0xc0]);
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
+        code.extend_from_slice(&epilogue.to_le_bytes());
         // SAFETY: the page is RWX and large enough.
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
         let relative = page as i64 - (site as i64 + 5);
@@ -404,7 +437,7 @@ mod windows_impl {
             windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
         }
         eprintln!(
-            "RESOURCE-ERASE-TRAMPOLINE installed site={site:#x} trampoline={page:#x} bytes={} skips={skip_counter:#x} normals={normal_counter:#x}",
+            "RESOURCE-ERASE-TRAMPOLINE installed site={site:#x} trampoline={page:#x} bytes={} skips={skip_counter:#x} normals={normal_counter:#x} pointer_skips={pointer_counter:#x} pointer_skip={pointer_skip} class_probe={class_probe}",
             code.len()
         );
     }
@@ -1755,9 +1788,10 @@ mod windows_impl {
                     riptide_loader::boot::describe(at)
                 );
                 eprintln!(
-                    "RESOURCE-ERASE-TRAMPOLINE counters skips={} normals={}",
+                    "RESOURCE-ERASE-TRAMPOLINE counters skips={} normals={} pointer_skips={}",
                     TRAMPOLINE_SKIPS.load(Ordering::Relaxed),
-                    TRAMPOLINE_NORMALS.load(Ordering::Relaxed)
+                    TRAMPOLINE_NORMALS.load(Ordering::Relaxed),
+                    POINTER_MAP_SKIPS.load(Ordering::Relaxed)
                 );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };

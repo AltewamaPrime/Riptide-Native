@@ -4287,6 +4287,53 @@ No game data in the repo; the dumps and packs are in temp. Class-erase off,
 skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 305: pointer-map-unlink-skip (two classes) is a negative result; the fault moves to class 0x1
+
+**Implementation.** The stable trampoline at `0x538d477` now has
+`RIPTIDE_POINTER_MAP_UNLINK_SKIP`: when set, it compares `[begin]` to
+`base+0x6632900` and `base+0x6638ca0`; on a match it increments
+`POINTER_MAP_SKIPS`, sets `RAX=0`, and jumps to the epilogue `0x538d529`
+without calling the resource destructor and without the generic hash erase.
+`class_probe=false` in that mode, so the resource classes and every other
+class keep the normal hash unlink (class-erase off). Installed:
+`RESOURCE-ERASE-TRAMPOLINE installed ... bytes=166 pointer_skip=true
+class_probe=false`.
+
+**Run 305.** `RESOURCE-ERASE-TRAMPOLINE counters skips=0 normals=104015
+pointer_skips=12`; `presents=116 draws=349` (baseline 114/343). The run still
+faults at `+0x538d68e`, but on a **third table**:
+
+```
+ERASE-FAULT node=0xdf9ff3fd0 node0=0x3 node8=0xffffffffffffff
+node10=0xd00000000 begin=0xdf9ff3870 end=0xdf9ff4870 bucket=0xdf9ff4010
+class=0x1 class0=0x0 begin0=0x1 begin8=0x7 begin10=0xffffffffffffffff
+begin18=0x0
+```
+
+The table's `[begin]` is `1`, not one of the two pointer-map vtables, so the
+two-class skip does not cover it: the erase metadata is
+`((n8 & 0xf) << 4) | (n0 & 0xf) = 0xf3` and the index is
+`0xf3 + 0x76 - 1 = 0x168`, past the bucket. `AV-CONTAINER ... c18=...4f
+(79 entries) c20=0xdfa13d4f0`.
+
+**Old walls / scene.** `+0x13360a3` and `+0x1884a` do **not** return (counts
+0, so no revert for that reason). The scene/colour phase does **not** begin:
+the last `D3D12-PRESENT image` is `nonzero=0 equal=true` (black) at
+presents=116, then the wall.
+
+**Verdict.** The two-class pointer-map-unlink-skip is a negative result: it
+removes 12 nodes, but the fault family includes a third table whose `[begin]`
+is `1`, and the run does not pass `+0x538d68e`. It is not the final fix. The
+env-gated deviation stays off by default; **removal condition**: remove it
+when the pointer-map unlink/map derivation is modeled, or when the class
+dispatch covers the full heterogeneous family (including the `[begin]=1`
+table). The next variable is that class-1 table (`begin=0xdf9ff3870`,
+`node0=0x3`, `node8=0xffffffffffffff`, `node10=0xd00000000`) and the full
+class set, not a wider skip.
+
+No game data in the repo; the packs and dumps are in temp. Class-erase off,
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
