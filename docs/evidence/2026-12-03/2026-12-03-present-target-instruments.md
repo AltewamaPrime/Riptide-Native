@@ -2903,6 +2903,35 @@ sentinel/payload design (payload at `dest+0x20`, size `0x87`, or the 0x20
 restore); vtable-node containers get their own node/iterator init. Do not
 apply the 0x20 restore to every table. The 0x89 dynamic hook remains the
 baseline; the 0x87 shift and 0x20 restore are type-5 probes.
+## Run 242-245: the other tables are resource/copy containers, not hash tables
+
+The second table (`0xdf9ff0c80..0xdf9ff1c80`, `bucket=begin+0x390`) and the
+third (`0xdf983c440..0xdf983d440`, `bucket=begin+0xB70`) begin with
+vtables/pointers, not the type-5 sentinel: `begin0=0x7ff8962414a8` (title
+`0x66314a8`, the copy-resource class), `node10=0x7ff896242ee0` (a vtable), and
+headers such as `node0=0x6`, `node8=0xff..`, `node10=0x3787001a5fc0`. Their
+node layouts and bucket offsets differ from the type-5 table. The type-5 copy
+destination is `0xdfa138720`; it does not touch these tables. The lookup/erase
+returns a node because the table object is a resource/copy container, not a
+hash table; the "node" is an object field (pointer/vtable), not a free hash
+node.
+
+The title's free/empty skip is `cmp ecx,3; jb 0x538d697` at `0x538d454` (the
+packed node metadata below 3). It is not taken because the object field's
+metadata is huge (>3), so the erase treats it as a live node and the index
+underflows (`rbp` negative, `r9` huge). The class is title-side: the vtable
+`0x66314a8` is the copy-resource class set by the copy constructor `0x1854d0`;
+no HLE flag or resource field selects it. Named limitation:
+`resource-container-class-mismatch`.
+
+**Minimal patch evaluation (not applied).** (P1) At `0x538d410`, check the
+table object's class/vtable and skip the erase for resource/copy containers;
+this is the narrow class check. (P2) At `0x538d454`, treat non-node metadata
+(>3) as free/invalid and take the skip path; broader and may hide real nodes.
+Both are title-side; P1 is preferred only after the container class is proven.
+The type-5 table keeps the 0x20 sentinel/payload at `dest+0x20` (0x87) or the
+0x20 restore; vtable containers need their own init, not the 0x20 restore. The
+0x89 dynamic baseline stays.
 ## Counters
 
 - pso=60676
