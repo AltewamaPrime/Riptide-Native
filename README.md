@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 261** · **Closed issues: 436**
+**Merged PRs: 262** · **Closed issues: 437**
 
 **Merged PRs**
+- [#791 fix(tools): fail run-wall invalid captures closed](https://github.com/Nixitov/Riptide-Native/pull/791)
 - [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
 - [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
 - [#783 fix(tools): keep DEVICE runtime calls in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/783)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
 - [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
 - [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
-- [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
-- _... and 251 more._
+- _... and 252 more._
 
 **Closed issues**
+- [#788 \[claim\] journal and NEXT backfill (#751)](https://github.com/Nixitov/Riptide-Native/issues/788)
 - [#784 \[claim\] console slot call-site scan (#750)](https://github.com/Nixitov/Riptide-Native/issues/784)
 - [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
 - [#778 \[claim\] classify CPP-THROW separately in triage (#749)](https://github.com/Nixitov/Riptide-Native/issues/778)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#730 \[claim\] host DXBC/PSV0 mutation probe (#583)](https://github.com/Nixitov/Riptide-Native/issues/730)
 - [#575 chore(ci): gate rustdoc with cargo doc --workspace --no-deps](https://github.com/Nixitov/Riptide-Native/issues/575)
 - [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
-- [#589 fix(loader): validate title array counts before HLE slicing](https://github.com/Nixitov/Riptide-Native/issues/589)
-- _... and 426 more._
+- _... and 427 more._
 <!-- dashboard:end -->
 
 ## The pipeline
