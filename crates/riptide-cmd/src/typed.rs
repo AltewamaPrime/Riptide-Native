@@ -2,7 +2,7 @@
 //!
 //! A command records a handle the runtime already resolved (`ResourceId` or
 //! [`PipelineId`]), never a guest address. The design and its explicit exclusions
-//! are in `docs/plans/N4-command-ir.md`.
+//! are in `docs/plans/N4-typed-command-ir.md`.
 
 use std::collections::HashSet;
 

@@ -9,18 +9,15 @@ title: N4 typed command IR schema (#581)
 `crates/riptide-cmd/src/typed.rs` adds the minimal typed IR the architecture already
 grounds: resolved `ResourceId`/`PipelineId` handles, position-independent command ids,
 a recorder, and a replay that rejects duplicate ids before emitting. The design and its
-explicit exclusions are in `docs/plans/N4-command-ir.md`.
+explicit exclusions are in `docs/plans/N4-typed-command-ir.md`.
 
 ```text
 $ cargo test --locked -p riptide-cmd
-running 8 tests
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
-
-     Running tests/typed.rs
-running 2 tests
-test a_duplicate_id_is_refused_before_any_command_is_emitted ... ok
-test records_and_replays_the_typed_commands_in_order ... ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+     Running tests/replay.rs
+running 10 tests
+test typed_commands_round_trip_through_the_in_memory_sink ... ok
+test typed_duplicate_id_is_refused_before_any_command_is_emitted ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 $ cargo clippy --locked -p riptide-cmd --all-targets -- -D warnings
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s
