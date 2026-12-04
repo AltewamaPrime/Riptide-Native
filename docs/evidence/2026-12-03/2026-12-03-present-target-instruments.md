@@ -3920,6 +3920,72 @@ merge.
 No game data in the repo; packs are in temp. Class-erase off, skip off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 294: the erase is a normal post-copy teardown, not Cs/stream cleanup
+
+**Failure inventory before the erase (exception at line 304287).** The only
+loader-shader failures are the 18 unique Cs containers
+(`SHADER-PREPARE ... (Cs) is not in the pack -> E_FAIL`, lines 109870..119072);
+there is no `D3D12-PSO ... failed`, no `Device.CreateStream failed`, no
+`DEVICE-REMOVED`, and no missing Vs/Ps/Ms. The run presents 114 frames; the
+last Cs miss is at line 119072 and 110 of the 114 presents are after it, so
+the title continues after each Cs E_FAIL (it creates the following compute
+PSOs and presents). The earlier "the game continues after Cs misses" note is
+verified, not refuted. The wall report confirms `native_refused=18`.
+
+**The nearest HRESULT failure is a non-fatal Map.** At line 304216 the 256x1
+copy destination is created (`XG-TEXTURE create width=256 height=1 format=2
+size=4096`) and `D3D12-RESOURCE map subresource=0 hr=0x80070057 ptr=0x0`
+returns E_INVALIDARG; D3D12Core throws `_com_error` (lines 304226 and 304247),
+the title catches it, and the slot-85 `COPY-TEXTURE-X #1` still runs (304265)
+before the erase. The Map failure precedes the erase but does not abort the
+load or the copy.
+
+**Stack comparison.** Run 294 frames 4..17 are exactly run 282's
+(stream-failure: 59 `Device.CreateStream failed`, 57 Vs misses, presents=117)
+frames 4..17: `+0x538d68e <- +0x538d36c <- +0x538d17d <- +0x503e3c9 <-
++0x503d85f <- +0x503d656 <- +0x180f2d <- +0x503ce73 <- +0x41f3f8 <-
++0x4039633 <- +0x4fc68ba <- +0x4fc6849 <- +0x11871d <- +0x118687 ...`. The
+run-251 baseline keeps frames 4..6 and differs at frame 7 (`+0x182bdc`). The
+stream/Cs failures therefore do not select the erase; it is the same recursive
+manager eviction in every run.
+
+**Control.** The Cs misses are already non-fatal and the load is allowed to
+continue; the erase still occurs at the same call chain. Nothing has to be
+skipped to make the Cs non-fatal, and the Cs are therefore not causal.
+
+**Operation and object.** The operation is the manager's recursive tree-map
+erase: slot 0x70 of the manager vtable `0x663bde0` is `0x538d040` (tree-map
+erase) -> `0x538d220` -> wrapper `0x538d330` -> generic hash erase `0x538d410`;
+the fault `+0x538d68e` is `and dword [rax + r9*4], ecx` with
+`r9=0x100000000000003`, a non-canonical address. Run 294's registers are
+`rsi=0xdf9ff0fe0` (node), `rdx=0xdf9ff0c80` (begin), `rax=0xdf9ff1010`
+(bucket), `r14=0xdf94730f0`, `r10=0xdfa138fa0`, `r13=4`, `r15=0xb0`. The
+object is the container table `begin=0xdf9ff0c80 end=0xdf9ff1c80`
+(`bucket=begin+0x390`, `node=begin+0x360`), the table the type-5 sentinel
+preserve moved the wall to (run 242's second table: `node0=0x6`,
+`node8=0xffffffffffffff`, `node10=0x3787001a5fc0`, `begin0` a title
+vtable/pointer). It is not a hash node, so the index underflows. The manager is
+`0xdf9473020` (container+8), the container `0xdf94730d8`
+(`vtable=0xd01591c20`, `c8=0xdf9473020`, `c18=0x800000000000000b`,
+`c20=0xdfa138fa0`); the resource class is `0x66314a8` (refcount +8, AddRef slot
+2 `0x7d50f0`).
+
+**Verdict.** The erase is a normal post-copy/teardown path (the loading
+screen's container teardown after the slot-85 copy), not cleanup after a
+failed load. The Cs are non-fatal and non-causal, so the wave64 port is not
+started. The wall is the container table's node class: a resource/pointer node
+is erased as a hash node. Patching the erase (class-erase, skip) remains
+disproven: `+0x13360a3` returns, the `edx=0` inline hits the allocator assert
+`+0x1884a`, and the next-present queue frees too early (execute AV
+`0xdf981414e00`). The ownership evidence stands: the copy holds a raw pointer,
+the owner refcount is at +8 (AddRef slot 2 `0x7d50f0`), and the completion
+point is the command-list submit/fence, not the next present. The next single
+variable is the container table's node construction/class (or a reference held
+across the copy), not the erase.
+
+No game data in the repo; the packs are in temp. Class-erase off, skip off,
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
