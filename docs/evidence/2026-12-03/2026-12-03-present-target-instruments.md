@@ -2877,6 +2877,32 @@ destination.
 and the 0x20 restore are env-gated probes. The table sentinel must be preserved
 or initialized with its 0x20-byte header; the payload starts after it. #500 is
 draft.
+## Run 244: the 0x20 restore fixes the type-5 table; the next tables are other container kinds
+
+After the 0x20 restore passes the type-5 table's erase, the next `+0x538d68e`
+wall is the same erase function on a different container:
+`0xdf983c440..0xdf983d440`, `bucket=begin+0xB70`, node `0xdf983cc40`,
+`begin0=0x7ff8962414a8` (title vtable `0x66314a8`), `begin8=0xd00000001`,
+`begin10=0`, `begin18=0x200000000`, `node0=0xdf983ccf6`,
+`node8=0xffffffffffffff`, `node10=0x7ff896242ee0` (a vtable). The second table
+from run 242 (`0xdf9ff0c80..0xdf9ff1c80`, `bucket=begin+0x390`, node
+`begin+0x360`, `node0=0x6`, `node8=0xff..`, `node10=0x3787001a5fc0`) is
+likewise a different node kind, not the type-5 0x20 sentinel.
+
+These tables begin with a vtable/pointer node, not the self-link/owner sentinel
+of the type-5 table (`[begin]=begin+9`, `[begin+8]=begin+8`,
+`[begin+0x10]=owner`). The type-5 copy destination is `0xdfa138720`; it does
+not touch these tables. Their erase lookup matched a non-member/free node, so
+the node index underflows. The invariant is that a valid hash node must belong
+to the table's node array and match the table's node class; the type-5 table's
+sentinel is the 0x20 header, while the other containers have vtable/pointer
+nodes and need their own constructor/iterator init.
+
+**Generalization.** Classify by `[begin]`: the type-5 table gets the 0x20
+sentinel/payload design (payload at `dest+0x20`, size `0x87`, or the 0x20
+restore); vtable-node containers get their own node/iterator init. Do not
+apply the 0x20 restore to every table. The 0x89 dynamic hook remains the
+baseline; the 0x87 shift and 0x20 restore are type-5 probes.
 ## Counters
 
 - pso=60676

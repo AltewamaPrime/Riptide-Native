@@ -1363,14 +1363,19 @@ mod windows_impl {
                         );
                         let erase_out = (*context).Rbx as usize;
                         let erase_node = (*context).Rsi as usize;
+                        let erase_begin = read(erase_out.wrapping_add(0x18));
                         eprintln!(
-                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} rax={:#x} rbp={:#x} r9={:#x}",
+                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} rax={:#x} rbp={:#x} r9={:#x}",
                             read(erase_node),
                             read(erase_node.wrapping_add(8)),
                             read(erase_node.wrapping_add(0x10)),
-                            read(erase_out.wrapping_add(0x18)),
+                            erase_begin,
                             read(erase_out.wrapping_add(0x20)),
                             read(erase_out.wrapping_add(0x10)),
+                            read(erase_begin),
+                            read(erase_begin.wrapping_add(8)),
+                            read(erase_begin.wrapping_add(0x10)),
+                            read(erase_begin.wrapping_add(0x18)),
                             (*context).Rax,
                             (*context).Rbp,
                             (*context).R9
