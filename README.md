@@ -35,33 +35,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 222** · **Closed issues: 374**
+**Merged PRs: 226** · **Closed issues: 380**
 
 **Merged PRs**
+- [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
+- [#631 chore(ci): enforce the evidence contract on changed entries (#566)](https://github.com/Nixitov/Riptide-Native/pull/631)
+- [#669 refactor(texture): name layout validation errors](https://github.com/Nixitov/Riptide-Native/pull/669)
+- [#668 fix(loader): serialize XMem physical free with allocation (#520)](https://github.com/Nixitov/Riptide-Native/pull/668)
 - [#663 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/pull/663)
 - [#624 chore(ci): gate the workspace docs with warnings denied (#575)](https://github.com/Nixitov/Riptide-Native/pull/624)
 - [#662 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/pull/662)
 - [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
 - [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
 - [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
-- [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
-- [#641 fix(pack): count and cache failed blob checks](https://github.com/Nixitov/Riptide-Native/pull/641)
-- [#640 test(tools): run offline DXIL validator gates on both hosts](https://github.com/Nixitov/Riptide-Native/pull/640)
-- [#637 fix(dxbc): list parts in standalone root-signature containers](https://github.com/Nixitov/Riptide-Native/pull/637)
-- _... and 212 more._
+- _... and 216 more._
 
 **Closed issues**
+- [#653 \[claim\] N5 summary percentile and histogram agreement (#651)](https://github.com/Nixitov/Riptide-Native/issues/653)
+- [#651 test(tools): check N5 summary percentiles against histogram ranks](https://github.com/Nixitov/Riptide-Native/issues/651)
+- [#616 \[claim\] Name texture layout validation failures (#595)](https://github.com/Nixitov/Riptide-Native/issues/616)
+- [#595 refactor(texture): split Error::Invalid into named failures](https://github.com/Nixitov/Riptide-Native/issues/595)
+- [#659 \[claim\] nightly dashboard refreshes STATUS counters (#648)](https://github.com/Nixitov/Riptide-Native/issues/659)
+- [#623 \[claim\] workspace rustdoc gate (#575)](https://github.com/Nixitov/Riptide-Native/issues/623)
 - [#650 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/issues/650)
 - [#647 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/issues/647)
 - [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
 - [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
-- [#511 research: map the drawn format-28 target to the presented texture (run 50)](https://github.com/Nixitov/Riptide-Native/issues/511)
-- [#512 \[claim\] offline wave 1: loader probes, xmem failure paths, evidence CI, present-target analysis](https://github.com/Nixitov/Riptide-Native/issues/512)
-- [#462 test(render): GPU-gated tests pass without a device on CI](https://github.com/Nixitov/Riptide-Native/issues/462)
-- [#560 research: assess paired-lane lowering for the 16 wave64 LDS shaders](https://github.com/Nixitov/Riptide-Native/issues/560)
-- [#557 research: recover the format-86 optimized-clear dependency without clear conversion](https://github.com/Nixitov/Riptide-Native/issues/557)
-- [#559 research: confirm the title pool size branch; retire or keep the end deviation](https://github.com/Nixitov/Riptide-Native/issues/559)
-- _... and 364 more._
+- _... and 370 more._
 <!-- dashboard:end -->
 
 ## The pipeline
