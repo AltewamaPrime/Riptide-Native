@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 250** · **Closed issues: 417**
+**Merged PRs: 252** · **Closed issues: 419**
 
 **Merged PRs**
+- [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
+- [#727 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/pull/727)
 - [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
 - [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
 - [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
@@ -46,11 +48,11 @@ starts from zero at N0.
 - [#710 test(loader): cover hostile pointers on the list probes (#521)](https://github.com/Nixitov/Riptide-Native/pull/710)
 - [#708 chore(loader): remove the dead record and submit modules (#463)](https://github.com/Nixitov/Riptide-Native/pull/708)
 - [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
-- [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
-- [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
-- _... and 240 more._
+- _... and 242 more._
 
 **Closed issues**
+- [#724 \[claim\] Summarize XMem traces without page maps (#723)](https://github.com/Nixitov/Riptide-Native/issues/724)
+- [#723 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/issues/723)
 - [#719 \[claim\] Reject blank text in synthetic memory rows (#718)](https://github.com/Nixitov/Riptide-Native/issues/719)
 - [#718 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/issues/718)
 - [#717 \[claim\] Check target-zero PSO blend state (#716)](https://github.com/Nixitov/Riptide-Native/issues/717)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#712 \[claim\] Clarify near-threshold PSNR failure text (#711)](https://github.com/Nixitov/Riptide-Native/issues/712)
 - [#711 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/issues/711)
 - [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
-- [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
-- [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
-- _... and 407 more._
+- _... and 409 more._
 <!-- dashboard:end -->
 
 ## The pipeline
