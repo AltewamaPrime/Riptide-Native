@@ -2419,6 +2419,36 @@ loader returned. The plane pass timing is unchanged (it matches
 `twins_to_depth` at `host.rs:7775`); the depth readback `found=0` stays a
 separate open item.
 
+## Run 196+: the variant selector is a title command type
+
+**The two constructors.** The `[+0x30]` sub-object is built by one of two title
+constructors. The resource variant `0x56c0d10` installs vtable `0x6631250` and
+writes the constant `9` at `[+0x28]`. The copy variant `0x1854d0` installs
+vtable `0x66314b0`, writes `[+0x38]=0x100000001` (or `0x185fc0`'s size when
+`[rdi+0x10]` is nonzero) and `[+0x30]=rdi` (the resource). The object constructor
+`0x185570` installs `0x658da80` and stores `[+0x30]=r15` (the already-built
+sub-object), `[+0x44]=bl` (an argument flag) and `[+0x46]=bp`. The element
+constructor `0x1dc6c00` installs the element vtables `0x658db60`/`0x658dc68`.
+
+**The selector is a title constant, not an HLE return.** The element/command
+type at `[+0x28]`'s element `+8` is written by title code: `1` at
+`0x1d4af41` (`mov [r14+8], ecx`), `2` at `0x5bc2980` (`mov [r8+8], ecx`), and
+the copy handler allocates with type `3` at `0x1852b6` (`mov dword [r9], 3`)
+before calling `0x1854d0`. Type 2 takes the resource sub-object
+(`0x56c0d10`), type 3 the copy sub-object (`0x1854d0`), which is the entry that
+writes the 1.0 array. The field comes from the title's command handler, not from
+a resource format/flag or a host pointer the loader returns. Both the object and
+its sub-object are title `MEM_PRIVATE` objects (`resource_at_title=None`).
+
+**Decision.** Only title-side data drives the selection, so no HLE mapping is
+changed and title code is not patched. The copy path is a type-3 command
+handler reached for the title's render content (frame ~120), not a first-frame
+path; it is legitimate content and cannot be avoided without changing the
+title's stream. The named limitation: the title's type-3 command selects the
+copy variant whose descriptor `+0x18` points at the object, overwriting the
+vtable. The plane pass stays as is (it matches `twins_to_depth` at
+`host.rs:7775`); the depth readback `found=0` remains separate.
+
 ## Counters
 
 - pso=60676
