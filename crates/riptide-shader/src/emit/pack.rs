@@ -31,6 +31,8 @@ pub enum PackError {
     BadStage(u8),
     #[error("unknown root kind {0}")]
     BadRoot(u32),
+    #[error("user-data index {index} exceeds the {max}-dword limit")]
+    UserDataIndexTooLarge { index: u32, max: u32 },
 }
 
 fn stage_code(stage: HwStage) -> u8 {
@@ -196,8 +198,15 @@ pub fn decode_host_shader(bytes: &[u8]) -> Result<HostShader, PackError> {
     let user_count = reader.array_count(USER_RECORD_BYTES)?;
     let mut user_data = Vec::with_capacity(user_count);
     for _ in 0..user_count {
+        let index = reader.u32()?;
+        if index >= super::MAX_USER_DATA_DWORDS {
+            return Err(PackError::UserDataIndexTooLarge {
+                index,
+                max: super::MAX_USER_DATA_DWORDS,
+            });
+        }
         user_data.push(UserData {
-            index: reader.u32()?,
+            index,
             slot: reader.u8()?,
             root: root_from(reader.u32()?)?,
             dword: reader.u32()?,
@@ -338,6 +347,20 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn an_out_of_range_user_data_index_is_refused() {
+        let mut host = host();
+        host.user_data[0].index = u32::MAX;
+        let bytes = encode_host_shader(&host);
+        assert_eq!(
+            decode_host_shader(&bytes),
+            Err(PackError::UserDataIndexTooLarge {
+                index: u32::MAX,
+                max: 64,
+            })
+        );
     }
 
     #[test]
