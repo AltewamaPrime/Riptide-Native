@@ -12617,6 +12617,9 @@ pub fn module() -> HleModule {
 }
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -12771,6 +12774,7 @@ mod tests {
         iid: *const Guid,
         out: *mut *mut c_void,
     ) -> i32 {
+        super::test_support::fake_call("signature.host_create");
         // SAFETY: the test supplies the mock device. The caller must supply the PC
         // descriptor, IID and writable output, each valid for this call.
         unsafe {
@@ -13082,6 +13086,7 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_queue_frequency(_queue: *mut c_void, out: *mut u64) -> i32 {
+        super::test_support::fake_call("queue_desc.frequency");
         // SAFETY: the test supplies an aligned and writable output address.
         unsafe { out.write(TEST_QUEUE_FREQUENCY) };
         S_OK
@@ -13093,6 +13098,7 @@ mod tests {
         fence: *mut c_void,
         value: u64,
     ) -> i32 {
+        super::test_support::fake_call("queue_desc.signal");
         // SAFETY: the test's fake host fence is a writable u64.
         unsafe { fence.cast::<u64>().write(value) };
         S_OK
@@ -13203,6 +13209,7 @@ mod tests {
         count: u32,
         lists: *const *mut c_void,
     ) {
+        super::test_support::fake_call("slot18.execute");
         // SAFETY: the test passes `count` list pointers.
         let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) }
             .iter()
@@ -13268,16 +13275,19 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_topology(_this: *mut c_void, topology: u32) {
+        super::test_support::fake_call("submit.topology");
         TEST_TOPOLOGY.store(topology, Ordering::Relaxed);
     }
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_stencil(_this: *mut c_void, reference: u32) {
+        super::test_support::fake_call("submit.stencil");
         TEST_STENCIL.store(reference, Ordering::Relaxed);
     }
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_barrier(_this: *mut c_void, count: u32, barriers: *const u32) {
+        super::test_support::fake_call("submit.barrier");
         TEST_BARRIER_CALLS.fetch_add(1, Ordering::Relaxed);
         TEST_BARRIERS.store(count, Ordering::Relaxed);
         if !barriers.is_null() {
@@ -13361,6 +13371,7 @@ mod tests {
         count: u32,
         _rects: *const c_void,
     ) {
+        super::test_support::fake_call("wait.clear");
         TEST_CLEARS.fetch_add(1, Ordering::Relaxed);
         TEST_CLEAR_HANDLE.store(handle, Ordering::Relaxed);
         TEST_CLEAR_RECTS.store(count, Ordering::Relaxed);
@@ -13368,6 +13379,7 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_transition(_this: *mut c_void, count: u32, barriers: *const Barrier) {
+        super::test_support::fake_call("wait.transition");
         if count > 0 && !barriers.is_null() {
             TEST_TRANSITIONS.fetch_add(1, Ordering::Relaxed);
             // SAFETY: the test passes a barrier array.
@@ -13656,6 +13668,7 @@ mod tests {
         _count: u32,
         descs: *const ResourceDesc,
     ) {
+        super::test_support::fake_call("placed_view.allocation");
         // The first description's width is its allocation size; 4 KiB alignment.
         // SAFETY: the caller passes one description and room for the result.
         let desc = unsafe { *descs };
@@ -13668,6 +13681,7 @@ mod tests {
     }
 
     extern "system" fn fake_cbv(_this: *mut c_void, desc: *const c_void, handle: u64) {
+        super::test_support::fake_call("placed_view.cbv");
         // SAFETY: the caller passes a 16-byte CBV description.
         let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) };
         FAKE_CBV_LOCATION.store(
@@ -13688,6 +13702,7 @@ mod tests {
         desc: *const c_void,
         handle: u64,
     ) {
+        super::test_support::fake_call("placed_view.uav");
         FAKE_UAV_RESOURCE.store(resource as usize as u64, Ordering::Relaxed);
         FAKE_UAV_COUNTER.store(counter as usize as u64, Ordering::Relaxed);
         FAKE_UAV_DESC.store(desc as usize as u64, Ordering::Relaxed);
@@ -14189,9 +14204,11 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_release(_this: *mut c_void) -> u32 {
+            super::test_support::fake_call("create3.release");
             1
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("create3.gpu_address");
             0xfeed
         }
         extern "system" fn fake_qi(
@@ -14199,6 +14216,7 @@ mod tests {
             iid: *const [u8; 16],
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("create3.qi");
             let expected = unsafe {
                 std::slice::from_raw_parts(
                     &IID_ID3D12_DEVICE10 as *const Guid as *const u8,
@@ -14225,6 +14243,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("create3.create");
             // SAFETY: the test passes a full description.
             let desc = unsafe { &*desc };
             *FAKE3.lock().unwrap_or_else(|error| error.into_inner()) = [
@@ -14360,6 +14379,7 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("fallback.gpu_address");
             0xbeef
         }
         extern "system" fn fake_absent(
@@ -14367,6 +14387,7 @@ mod tests {
             _iid: *const [u8; 16],
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("fallback.absent");
             // SAFETY: the caller passes an out pointer.
             unsafe { out.write(std::ptr::null_mut()) };
             E_NOINTERFACE
@@ -14381,6 +14402,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("fallback.create");
             *FALLBACK.lock().unwrap_or_else(|error| error.into_inner()) = [
                 this as usize,
                 heap as usize,
@@ -14494,6 +14516,7 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("commit.gpu_address");
             0xbeef
         }
         extern "system" fn fake_create(
@@ -14506,6 +14529,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("commit.create");
             *CALL.lock().unwrap_or_else(|error| error.into_inner()) = [
                 this as usize,
                 heap as usize,
@@ -14610,6 +14634,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("query_heap.create");
             *CALL.lock().unwrap_or_else(|error| error.into_inner()) =
                 [this as usize, desc as usize, iid as usize, out as usize];
             // SAFETY: checked non-null in the caller.
@@ -14778,6 +14803,7 @@ mod tests {
             count: u32,
             descs: *const ResourceDesc,
         ) {
+            super::test_support::fake_call("format86.allocation");
             assert_eq!(count, 1);
             // SAFETY: the caller passes one description and room for the result.
             let desc = unsafe { *descs };
@@ -14840,6 +14866,7 @@ mod tests {
             desc: *const c_void,
             handle: u64,
         ) {
+            super::test_support::fake_call("format86.rtv");
             // SAFETY: the caller passes a view description (at least the format
             // word) and a host descriptor slot.
             let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) };
@@ -14967,6 +14994,7 @@ mod tests {
             count: *mut u32,
             desc: *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("dxgi_output.host_get");
             CALLED.fetch_add(1, Ordering::Relaxed);
             assert_eq!(format, 0);
             assert_eq!(flags, 0);
@@ -15081,10 +15109,12 @@ mod tests {
         _count: u32,
         _heaps: *const *mut c_void,
     ) {
+        super::test_support::fake_call("hostile.heaps");
         HOSTILE_HEAPS_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
     }
 
     extern "system" fn hostile_pipeline_host(_this: *mut c_void, _pso: *mut c_void) {
+        super::test_support::fake_call("hostile.pipeline");
         HOSTILE_PIPELINE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -15098,6 +15128,7 @@ mod tests {
         _e: usize,
         _f: usize,
     ) -> u64 {
+        super::test_support::fake_call("hostile.probe");
         HOSTILE_PROBE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
         0
     }
@@ -15317,6 +15348,7 @@ mod allocator_callback_tests {
     fn the_bracket_names_the_call_that_flips_the_reason() {
         static REASON: AtomicUsize = AtomicUsize::new(0);
         extern "system" fn fake_removed(_this: *mut c_void) -> i32 {
+            super::test_support::fake_call("bracket.removed");
             REASON.load(Ordering::Relaxed) as i32
         }
         #[repr(C)]
