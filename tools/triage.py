@@ -38,11 +38,25 @@ CPP_THROW_SYSTEM_ERROR_RE = re.compile(
 )
 CPP_THROW_SCALAR_RE = re.compile(r"^CPP-THROW scalar=(0x[0-9a-fA-F]+)$")
 CPP_THROW_FRAME_RE = re.compile(r"^CPP-THROW frame (\d+) (\S+)$")
-# The loader's HLE record prefixes. A terminal throw is attributed to the last
-# HLE line before it, so a later D3D12-* line means the throw was caught.
-HLE_RE = re.compile(
-    r"^(?:BEHAVIOR|MISSING-(?:D3D12|CALL|EXPORT|QAPI|GAMEINPUT|DSTORAGE)|"
-    r"D3D12-[A-Z0-9-]+)\b"
+# HLE call/record prefixes. Startup and shutdown summaries (D3D12-DEVICE,
+# D3D12-QUEUE created, D3D12-STREAM) are not call events. The breakpoint VEH
+# also prints a dump_behavior() block of BEHAVIOR lines; analyse() marks that
+# block and excludes it so a terminal int3 is not hidden by its own diagnostics.
+HLE_EVENT_RE = re.compile(
+    r"^(?:"
+    r"BEHAVIOR call #\d+ "
+    r"|MISSING-(?:D3D12|CALL|EXPORT|QAPI|GAMEINPUT|DSTORAGE)\b"
+    r"|D3D12-(?!DEVICE\b|QUEUE created\b|STREAM\b|DEBUG\b|VTABLE\b|INFOQUEUE\b)"
+    r"[A-Z0-9-]+\b"
+    r"|NATIVE-(?:BIND|ROOT)\b"
+    r"|CBV-[A-Z0-9-]+\b"
+    r"|XMEM-[A-Z0-9-]+\b"
+    r"|XG-[A-Z0-9-]+\b"
+    r"|RESOURCE-[A-Z0-9-]+\b"
+    r"|DESC-[A-Z0-9-]+\b"
+    r"|ROOT-SIG(?:-DUMP)?\b"
+    r"|SHADER-(?:TRANSLATED|PREPARE|VERIFY)\b"
+    r")"
 )
 
 WATCH_EVENT_RE = re.compile(r"^RESOURCE-WATCH (pending|armed|released|deferred|probe)\b")
@@ -291,10 +305,17 @@ def analyse(lines):
     shader_verify = []
     cpp_throws = []
     hle_lines = []
+    behavior_dump = False
 
     for line_no, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
-        if HLE_RE.match(line):
+        if line.startswith("BEHAVIOR null_descriptors="):
+            behavior_dump = True
+        if behavior_dump:
+            if line.startswith("BEHAVIOR"):
+                continue
+            behavior_dump = False
+        if HLE_EVENT_RE.match(line):
             hle_lines.append({"line": line_no, "text": line})
         match = CPP_THROW_START_RE.match(line)
         if match:
