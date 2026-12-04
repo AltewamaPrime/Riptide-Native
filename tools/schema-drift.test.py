@@ -22,6 +22,7 @@ ADDRESS = ROOT / "crates/riptide-mem/src/address.rs"
 
 U64_MAX = (1 << 64) - 1
 _TOOLS = {}
+_RUST_U64_CONST = re.compile(r"\bpub const\s+([A-Z][A-Z0-9_]*)\s*:\s*u64\s*=\s*([^;]+);")
 
 
 class DriftError(Exception):
@@ -53,16 +54,72 @@ def _read(path):
         raise DriftError(f"cannot read {_display(path)}: {exc}") from exc
 
 
+def _strip_comments(text):
+    """Blank Rust comments while keeping every offset and line break intact."""
+    chars = list(text)
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            if end < 0:
+                end = length
+            for offset in range(index, end):
+                chars[offset] = " "
+            index = end
+        elif text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            end = length if end < 0 else end + 2
+            for offset in range(index, end):
+                if text[offset] != "\n":
+                    chars[offset] = " "
+            index = end
+        elif text[index] == '"':
+            index += 1
+            while index < length:
+                if text[index] == "\\":
+                    index += 2
+                elif text[index] == '"':
+                    index += 1
+                    break
+                else:
+                    index += 1
+        elif text[index] == "'":
+            end = text.find("'", index + 1)
+            newline = text.find("\n", index + 1)
+            if end >= 0 and (newline < 0 or end < newline):
+                index = end + 1
+            else:
+                index += 1
+        else:
+            index += 1
+    return "".join(chars)
+
+
+def _read_rust(path):
+    return _strip_comments(_read(path))
+
+
 def _line_of(text, offset):
     return text.count("\n", 0, offset) + 1
 
 
 def _constant_ref(path, name):
-    text = _read(path)
-    match = re.search(rf"^{re.escape(name)}\s*=", text, re.M)
-    if match is None:
-        raise DriftError(f"{_display(path)}: cannot find {name}")
-    return f"{_display(path)}:{_line_of(text, match.start())}"
+    source = _read(path)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise DriftError(f"{_display(path)}: cannot parse Python source: {exc}") from exc
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if any(isinstance(target, ast.Name) and target.id == name for target in targets):
+            return f"{_display(path)}:{node.lineno}"
+    raise DriftError(f"{_display(path)}: cannot find {name}")
 
 
 def _load_tool(path):
@@ -82,12 +139,28 @@ def _load_tool(path):
     return module
 
 
+def _tool_constant(tool, name, path):
+    try:
+        return getattr(tool, name)
+    except AttributeError as exc:
+        raise DriftError(f"{_display(path)}: missing {name}") from exc
+
+
 def _eval_rust_int(expression, constants):
     """Evaluate the integer subset used by the Rust const tables."""
     text = expression.strip()
-    text = re.sub(r"(?<=\d)_(?=\d)", "", text)
-    text = re.sub(r"(?<=\d)_(?:u64|usize)\b", "", text)
     text = re.sub(r"\bu64::MAX\b", str(U64_MAX), text)
+    text = re.sub(r"\s+as\s+u64\b", "", text)
+    text = re.sub(
+        r"\b(0x[0-9A-Fa-f_]+|[0-9][0-9_]*)_?(?:u64|usize)\b",
+        lambda match: match.group(1),
+        text,
+    )
+    text = re.sub(
+        r"\b(0x[0-9A-Fa-f_]+|[0-9][0-9_]*)\b",
+        lambda match: match.group(1).replace("_", ""),
+        text,
+    )
     try:
         tree = ast.parse(text, mode="eval")
     except SyntaxError as exc:
@@ -128,14 +201,14 @@ def _eval_rust_int(expression, constants):
     return evaluate(tree)
 
 
-def _array_values(source, name):
+def _array_values(source, name, path):
     match = re.search(
         rf"\bconst\s+{re.escape(name)}\s*:\s*\[\s*u64\s*;\s*(?P<len>[0-9]+)\s*\]"
         rf"\s*=\s*\[(?P<body>[^\]]*)\]\s*;",
         source,
     )
     if match is None:
-        raise DriftError(f"cannot find const {name} in {_display(PRESENT_STATS)}")
+        raise DriftError(f"cannot find const {name} in {_display(path)}")
     values = [
         _eval_rust_int(item, {})
         for item in match.group("body").split(",")
@@ -144,28 +217,60 @@ def _array_values(source, name):
     declared = int(match.group("len"))
     if declared != len(values):
         raise DriftError(f"{name} declares {declared} values but lists {len(values)}")
-    return values, match.start()
+    return values, _line_of(source, match.start())
 
 
-def _u64_constants(source, path):
-    pattern = re.compile(r"\bpub const\s+([A-Z][A-Z0-9_]*)\s*:\s*u64\s*=\s*([^;]+);")
-    pending = [(m.group(1), m.group(2), m.start()) for m in pattern.finditer(source)]
-    constants = {}
-    offsets = {}
-    while pending:
-        rest = []
-        for name, expression, offset in pending:
-            try:
-                constants[name] = _eval_rust_int(expression, constants)
-            except DriftError:
-                rest.append((name, expression, offset))
-            else:
-                offsets[name] = offset
-        if len(rest) == len(pending):
-            name, expression, _ = rest[0]
-            raise DriftError(f"{_display(path)}: cannot evaluate {name} = {expression.strip()}")
-        pending = rest
-    return constants, offsets
+class _RustConstants:
+    """Resolve only the Rust constants a check actually asks for."""
+
+    def __init__(self, definitions):
+        self._definitions = definitions
+        self._values = {}
+        self._resolving = set()
+
+    def __contains__(self, name):
+        return name in self._definitions or name in self._values
+
+    def __getitem__(self, name):
+        return self.resolve(name)
+
+    def resolve(self, name):
+        if name in self._values:
+            return self._values[name]
+        definition = self._definitions.get(name)
+        if definition is None:
+            raise DriftError(f"cannot find Rust constant {name}")
+        expression, path, _ = definition
+        if name in self._resolving:
+            raise DriftError(f"{_display(path)}: cycle through {name}")
+        self._resolving.add(name)
+        try:
+            value = _eval_rust_int(expression, self)
+        except DriftError as exc:
+            raise DriftError(f"{_display(path)}: cannot evaluate {name}: {exc}") from exc
+        finally:
+            self._resolving.discard(name)
+        self._values[name] = value
+        return value
+
+    def ref(self, name):
+        definition = self._definitions.get(name)
+        if definition is None:
+            raise DriftError(f"cannot find Rust constant {name}")
+        _, path, line = definition
+        return f"{_display(path)}:{line}"
+
+
+def _rust_u64_constants(*sources):
+    definitions = {}
+    for path, source in sources:
+        for match in _RUST_U64_CONST.finditer(source):
+            definitions[match.group(1)] = (
+                match.group(2),
+                path,
+                _line_of(source, match.start()),
+            )
+    return _RustConstants(definitions)
 
 
 def _function_body(source, name, path):
@@ -186,8 +291,8 @@ def _function_body(source, name, path):
     raise DriftError(f"unbalanced body for {name} in {_display(path)}")
 
 
-def _budget_fields(source, name, constants):
-    body, body_start, function_offset = _function_body(source, name, BUDGET)
+def _budget_fields(source, name, constants, path):
+    body, body_start, function_offset = _function_body(source, name, path)
     fields = {}
     offsets = {}
     for match in re.finditer(r"\b([a-z_][a-z0-9_]*)\s*:\s*([^,\n]+),", body):
@@ -203,11 +308,11 @@ def _budget_fields(source, name, constants):
 
 def _histogram_checks():
     tool = _load_tool(MEASUREMENT_LOG)
-    source = _read(PRESENT_STATS)
-    rust_values, offset = _array_values(source, "HISTOGRAM_EDGES_NS")
-    python_values = tuple(tool.HISTOGRAM_EDGES_NS)
+    source = _read_rust(PRESENT_STATS)
+    rust_values, rust_line = _array_values(source, "HISTOGRAM_EDGES_NS", PRESENT_STATS)
+    python_values = tuple(_tool_constant(tool, "HISTOGRAM_EDGES_NS", MEASUREMENT_LOG))
     python_ref = _constant_ref(MEASUREMENT_LOG, "HISTOGRAM_EDGES_NS")
-    rust_ref = f"{_display(PRESENT_STATS)}:{_line_of(source, offset)}"
+    rust_ref = f"{_display(PRESENT_STATS)}:{rust_line}"
     checks = []
     if len(python_values) != len(rust_values):
         checks.append(Check("length", len(python_values), len(rust_values), python_ref, rust_ref))
@@ -224,24 +329,37 @@ def _histogram_checks():
 
 def _budget_checks():
     tool = _load_tool(MEMORY_REPORT)
-    source = _read(BUDGET)
-    rust_constants, _ = _u64_constants(_read(ADDRESS), ADDRESS)
-    resources = tuple(tool.RESOURCES)
+    budget_source = _read_rust(BUDGET)
+    address_source = _read_rust(ADDRESS)
+    rust_constants = _rust_u64_constants(
+        (ADDRESS, address_source),
+        (BUDGET, budget_source),
+    )
+    resources = tuple(_tool_constant(tool, "RESOURCES", MEMORY_REPORT))
+    profile_caps = _tool_constant(tool, "PROFILE_CAPS", MEMORY_REPORT)
+    if not isinstance(profile_caps, dict):
+        raise DriftError(f"{_display(MEMORY_REPORT)}: PROFILE_CAPS is not a dict")
     python_ref = _constant_ref(MEMORY_REPORT, "PROFILE_CAPS")
+    resources_ref = _constant_ref(MEMORY_REPORT, "RESOURCES")
     checks = []
     for function, profile in (("default_profile", "Default"), ("low_memory", "LowMemory")):
-        fields, field_offsets, function_offset = _budget_fields(source, function, rust_constants)
+        fields, field_offsets, function_offset = _budget_fields(
+            budget_source,
+            function,
+            rust_constants,
+            BUDGET,
+        )
         rust_names = tuple(fields)
-        function_ref = f"{_display(BUDGET)}:{_line_of(source, function_offset)}"
+        function_ref = f"{_display(BUDGET)}:{_line_of(budget_source, function_offset)}"
         if resources != rust_names:
             checks.append(Check(
                 f"{profile} resource order",
                 resources,
                 rust_names,
-                python_ref,
+                resources_ref,
                 function_ref,
             ))
-        caps = tool.PROFILE_CAPS.get(profile)
+        caps = profile_caps.get(profile)
         if caps is None:
             checks.append(Check(f"{profile} caps", "missing", "present", python_ref, function_ref))
             continue
@@ -257,7 +375,7 @@ def _budget_checks():
         for index, name in enumerate(resources):
             python_value = caps[index] if index < len(caps) else "missing"
             rust_ref = (
-                f"{_display(BUDGET)}:{_line_of(source, field_offsets[name])}"
+                f"{_display(BUDGET)}:{_line_of(budget_source, field_offsets[name])}"
                 if name in field_offsets else function_ref
             )
             checks.append(Check(
@@ -272,18 +390,15 @@ def _budget_checks():
 
 def _address_checks():
     tool = _load_tool(MEMORY_REPORT)
-    source = _read(ADDRESS)
-    constants, offsets = _u64_constants(source, ADDRESS)
-    if "MAX_PAGE_INDEX" not in constants:
-        raise DriftError(f"{_display(ADDRESS)}: cannot find MAX_PAGE_INDEX")
+    source = _read_rust(ADDRESS)
+    rust_constants = _rust_u64_constants((ADDRESS, source))
     python_ref = _constant_ref(MEMORY_REPORT, "DIRECTORY_ENTRIES")
-    rust_ref = f"{_display(ADDRESS)}:{_line_of(source, offsets['MAX_PAGE_INDEX'])}"
     return [Check(
         "DIRECTORY_ENTRIES vs MAX_PAGE_INDEX",
-        tool.DIRECTORY_ENTRIES,
-        constants["MAX_PAGE_INDEX"],
+        _tool_constant(tool, "DIRECTORY_ENTRIES", MEMORY_REPORT),
+        rust_constants["MAX_PAGE_INDEX"],
         python_ref,
-        rust_ref,
+        rust_constants.ref("MAX_PAGE_INDEX"),
     )]
 
 
@@ -310,6 +425,10 @@ def main():
         except DriftError as exc:
             failed += 1
             print(f"FAIL {name}: {exc}")
+            continue
+        except Exception as exc:
+            failed += 1
+            print(f"FAIL {name}: unexpected {type(exc).__name__}: {exc}")
             continue
         mismatches = [
             check for check in checks
