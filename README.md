@@ -35,22 +35,24 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 218** · **Closed issues: 372**
+**Merged PRs: 222** · **Closed issues: 374**
 
 **Merged PRs**
+- [#663 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/pull/663)
+- [#624 chore(ci): gate the workspace docs with warnings denied (#575)](https://github.com/Nixitov/Riptide-Native/pull/624)
+- [#662 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/pull/662)
+- [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
 - [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
 - [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
 - [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
 - [#641 fix(pack): count and cache failed blob checks](https://github.com/Nixitov/Riptide-Native/pull/641)
 - [#640 test(tools): run offline DXIL validator gates on both hosts](https://github.com/Nixitov/Riptide-Native/pull/640)
 - [#637 fix(dxbc): list parts in standalone root-signature containers](https://github.com/Nixitov/Riptide-Native/pull/637)
-- [#633 fix(verify): keep intrinsic example paths in one TSV field](https://github.com/Nixitov/Riptide-Native/pull/633)
-- [#626 test(tools): cover the PE decoders with synthetic fixtures (#573)](https://github.com/Nixitov/Riptide-Native/pull/626)
-- [#635 fix(tools): require an explicit Boolean in the memory-row example](https://github.com/Nixitov/Riptide-Native/pull/635)
-- [#622 chore(ci): gate the remaining offline checks (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/pull/622)
-- _... and 208 more._
+- _... and 212 more._
 
 **Closed issues**
+- [#650 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/issues/650)
+- [#647 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/issues/647)
 - [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
 - [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
 - [#511 research: map the drawn format-28 target to the presented texture (run 50)](https://github.com/Nixitov/Riptide-Native/issues/511)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#560 research: assess paired-lane lowering for the 16 wave64 LDS shaders](https://github.com/Nixitov/Riptide-Native/issues/560)
 - [#557 research: recover the format-86 optimized-clear dependency without clear conversion](https://github.com/Nixitov/Riptide-Native/issues/557)
 - [#559 research: confirm the title pool size branch; retire or keep the end deviation](https://github.com/Nixitov/Riptide-Native/issues/559)
-- [#561 research: reconcile the 1,245,184-descriptor heap request with the 1M host cap](https://github.com/Nixitov/Riptide-Native/issues/561)
-- [#639 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/issues/639)
-- _... and 362 more._
+- _... and 364 more._
 <!-- dashboard:end -->
 
 ## The pipeline
