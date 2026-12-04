@@ -4207,6 +4207,45 @@ No game data in the repo; the dump and packs are in temp. Class-erase off,
 skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 298: the pointer-map class is 0x6632900, and its unlink takes the node, not the key
+
+**Address correction.** The fault's `class=0x7ffeb4ce2900`; the dump's
+ModuleList puts the title image (`riptide-image-b99f876b74d4a77f.dll`) at
+`0x7ffeae6b0000`, so the class RVA is **0x6632900**, not the 0x67e2900 used
+earlier. `class0=0x7ffeb016be40` is slot 0 of an **inline** vtable at
+0x6632900 (RVA 0x1abbe40), not a vtable pointer; the on-disk class struct
+starts `0x141abbe40`.
+
+**The slots (inline vtable at 0x6632900).** Slot 0x00 `0x1abbe40` is the
+**free** slot (scalar deleting destructor: `mov edi,edx; call 0x1abbe70;
+test edi,edi; if nonzero call [allocator+0x60]`). The **clear** slots are
+0x08 `0x4589870` (calls `0x181f60` on `[map+0x98]`/`map+0x70`, releases
+`[map+0x98]`, resets `[map+0x82]`) and 0x1e `0x456a6c0` (iterates
+`[rcx+0x60]..[rcx+0x78]` via `[node+0x18]`, calling `[node_vtable+0x60]`).
+Slot 0x09 `0x4589810` clears one node at `map+0x70` by building
+`{map+0x70,map+0x70,1}` and calling `0x181070`. The unlink primitives are
+`0x181f60` (find-by-index; reads `[r9+0x12]` and calls `[map vtable+0x10]`
+with `(map,index,1)`) and `0x181070`/`0x1810e0` (tree/range erase).
+
+**The missing piece.** The erase wrapper `0x538d330` has
+`(rcx = container, rdx = key, r8 = out)` and calls `0x538d410` with
+`rcx = container+0x18, rdx = key, r8 = out`. The pointer-map unlink
+primitives take the **node** (`0x181f60`) or the node index
+(`[node+0x12]`), and no class slot takes the `(key, out)` signature. The
+node is only available after the hash lookup, as `r12 = [rsi+0x10]` at the
+class point `0x538d477`. So a class dispatch at the wrapper cannot unlink the
+key without the node; the dispatch must be at the class point (where `r12`
+is the node) or the wrapper needs a key-to-node find. Calling the whole-map
+clear (`0x4589870`/`0x456a6c0`) or passing `out` as a flag would be wrong.
+
+**Decision.** Stop at the missing piece rather than patch/skip the erase:
+no code change this turn, no byte-checked dispatch, no env gate, no two-path
+count. The next variable is a class dispatch at the class point `0x538d477`
+with `r12` as the node (call the pointer-map unlink), or a documented
+key-to-node find for the wrapper. No game data in the repo; the dump and
+packs are in temp. Class-erase off, skip off, slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
