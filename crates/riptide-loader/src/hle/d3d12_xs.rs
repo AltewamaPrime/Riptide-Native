@@ -8451,6 +8451,33 @@ fn present_copy_and_readback(
             read_region(pipeline.offscreen_readback, offscreen);
             transition(offscreen, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
         }
+        // `RIPTIDE_READBACK_VA` (a title VA, hex or decimal): read one named
+        // resource at present, independent of the last offscreen target.
+        let probe_host = std::env::var("RIPTIDE_READBACK_VA")
+            .ok()
+            .and_then(|text| {
+                let text = text.trim();
+                let digits = text
+                    .strip_prefix("0x")
+                    .or_else(|| text.strip_prefix("0X"))
+                    .unwrap_or(text);
+                u64::from_str_radix(digits, 16)
+                    .ok()
+                    .or_else(|| text.parse().ok())
+            })
+            .and_then(resource_at)
+            .map(|pointer| (*pointer).host)
+            .filter(|host| !host.is_null());
+        if let Some(host) = probe_host {
+            let before = *rtv_states()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(&(host as usize))
+                .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            read_region(pipeline.offscreen_readback, host);
+            transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+        }
         transition(
             back,
             D3D12_RESOURCE_STATE_COPY_DEST,
@@ -8628,6 +8655,24 @@ fn present_copy_and_readback(
             }
             eprintln!(
                 "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?} covered={covered:?} uncovered={uncovered:?} upper_u_gt_v={upper} lower_u_le_v={lower}",
+                pixels.len(),
+                fnv1a(&pixels)
+            );
+        }
+        if let Some(host) = probe_host {
+            let pixels = read(pipeline.offscreen_readback)?;
+            let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+            let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
+                let start = index & !3;
+                [
+                    pixels[start],
+                    pixels[start + 1],
+                    pixels[start + 2],
+                    pixels[start + 3],
+                ]
+            });
+            eprintln!(
+                "D3D12-READBACK-VA resource={host:p} bytes={} nonzero={nonzero} first_rgba={first_rgba:?} hash={:#x}",
                 pixels.len(),
                 fnv1a(&pixels)
             );

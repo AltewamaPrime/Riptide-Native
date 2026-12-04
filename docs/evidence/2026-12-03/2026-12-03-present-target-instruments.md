@@ -3386,6 +3386,52 @@ presents, so the scene and colour passes run **before** the AV, not after. Frame
 109's `0xd5cd70000` is the frozen mask (`nonzero=4,147,200`); it never held the
 game colour. `0x89`/`0x20`/`0x87` stay; present-offscreen is env-gated; #500 is
 draft.
+## Run 270-271: the colour target is also the mask; the missing link is CopyTextureRegionX (slot 85)
+
+**Readback of `0x1062120000`.** `RIPTIDE_READBACK_VA=0x1062120000` reads it at
+every present: `nonzero=4,147,200 first_rgba=Some([0,0,0,255])
+hash=0xa374632a16076d25 bytes=33,177,600`, format 28, 3840x2160 -- **the same
+coverage mask as `0xd5cd70000`**. It is not 33 MB of zero (an earlier
+`POST-DRAW` sample showed zero because it armed on the first producer draw) and
+it is not game colour: RGB is 0, alpha carries the mask.
+
+**The title's copy is `CopyTextureRegionX`.** The only unknown list call is at
+`game_scarlett_master.exe+0x4f4819`, `call qword ptr [r10 + 0x2a8]` (slot
+`0x2a8/8 = 85`). The reference `victory-gpu/src/list.rs` maps old slot 83
+`copy_texture_region_x` and old 84 `copy_resource_x`; newer lists shift >=59 by
+two, so slot 85 = `copy_texture_region_x`. The call shape matches
+`(this, dst*, x, y, z, src*, source_box*, flags)`: `rdx=&dst_location
+[rsp+0x130]`, `r8/r9/z=[obj+0x20/24/28]`, `[rsp+0x28]=&src_location
+[rsp+0x90]`, `[rsp+0x30]=0`, `[rsp+0x38]=0`. The loader's vtable has no slots
+83-86, so slot 85 reaches `list_missing_unknown` -> `List.Unknown` E_NOTIMPL.
+The base copy slots 15/16/17 map to `list_copy`, which is itself an E_NOTIMPL
+stub. `ResolveSubresource` (slot 19) is a stub and is never called (no
+`List.ResolveSubresource` and `List.Copy` count is 0).
+
+**Descriptor cell 1.** `RIPTIDE_WATCH_DESC=0xb5dec0` logged no
+`DESC-WATCH`: no view create or `CopyDescriptors` writes cell 1. The table
+mirror copies the four cells by raw `copy_nonoverlapping`. Cell 1 therefore
+stays the mask SRV `0xd5cd70000`; the title never rewrites it to
+`0x1062120000`. The missing update is the console copy/descriptor write that
+would retarget the UI source; the dropped slot-85 copy is the closest command.
+
+**`ps=3032`.** `vs=4305/5441 ps=3032 target=0x1062120000 rtv=28 dsv=20`
+viewport/scissor full 3840x2160, `topology=4`, `blend=true src=5 dst=6`
+(`SRC_ALPHA`/`INV_SRC_ALPHA`), depth off, `write_mask=15`, `cull=1`,
+`layout=[COLOR 0, COLOR 4, POSITION 8]`. The PS loads `COLOR0/COLOR1/
+TEXCOORD0/TEXCOORD1`, does `FMad`/`FMax`, and stores four components; it samples
+no texture. It is a full-screen vertex-colour composite into `0x1062120000`,
+and its output is the mask-like image, not game colour.
+
+**Minimal chain.** colour target `0x1062120000` -> `CopyTextureRegionX`
+(slot 85) or a cell-1 descriptor retarget -> UI source `0xd5cd70000` (cell 1)
+-> `ps=3237` -> plane. The first missing link is the **dropped console
+`CopyTextureRegionX`** (unmapped HLE slot 85), not the D3D12
+`ResolveSubresource` stub (never called) and not a title-side omission. The
+copy is necessary but not sufficient: both `0x1062120000` and `0xd5cd70000`
+currently hold the same coverage mask, so no colour producer is present yet.
+No constants forced; present-offscreen stays env-gated; #500 is draft.
+
 ## Counters
 
 - pso=60676
