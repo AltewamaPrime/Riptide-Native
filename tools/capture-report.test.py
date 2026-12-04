@@ -240,6 +240,65 @@ class ErrorTest(unittest.TestCase):
         self.assertTrue(any("bbox must be null or four integers" in error for error in errors))
         self.assertEqual(summary["compared"], 0)
 
+    def test_out_of_range_bbox_is_rejected(self):
+        cases = (
+            ("reversed-x", [10, 0, 5, 10]),
+            ("negative-x", [-1, 0, 10, 10]),
+            ("past-width", [0, 0, 11, 10]),
+            ("past-height", [0, 0, 10, 11]),
+        )
+        for name, bbox in cases:
+            with self.subTest(name=name), _tmpdir() as root:
+                payload = _payload("a")
+                payload.update(width=10, height=10, bbox=bbox)
+                path = _write(root, "a.compare.json", payload)
+                summary, missing, errors = _mod.build_report([_entry("a")], root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"{path}: bbox", errors[0])
+                self.assertEqual(summary["compared"], 0)
+                self.assertEqual(missing, ["a"])
+
+    def test_cli_rejects_out_of_range_bbox(self):
+        cases = (
+            ("reversed-x", [10, 0, 5, 10]),
+            ("negative-x", [-1, 0, 10, 10]),
+            ("past-width", [0, 0, 11, 10]),
+            ("past-height", [0, 0, 10, 11]),
+        )
+        with _tmpdir() as root:
+            list_path = os.path.join(root, "list.toml")
+            with open(list_path, "w", encoding="utf-8") as fh:
+                fh.write("[[regression]]\n")
+                for field, value in _entry("a").items():
+                    fh.write(f"{field} = {json.dumps(value)}\n")
+            for name, bbox in cases:
+                with self.subTest(name=name):
+                    payload = _payload("a", differing=1)
+                    payload.update(width=10, height=10, bbox=bbox)
+                    path = _write(root, "a.compare.json", payload)
+                    result = subprocess.run(
+                        [sys.executable, _MODULE_PATH, "--dir", root, "--list", list_path],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"{path}: bbox", result.stderr)
+                    self.assertIn("compared: 0\n", result.stdout)
+                    self.assertIn("missing: 1\n", result.stdout)
+
+    def test_null_and_full_extent_bbox_are_accepted(self):
+        with _tmpdir() as root:
+            null_bbox = _payload("a", exact=True)
+            full_extent = _payload("b", differing=0)
+            full_extent.update(width=10, height=10, bbox=[0, 0, 10, 10])
+            _write(root, "a.compare.json", null_bbox)
+            _write(root, "b.compare.json", full_extent)
+            summary, missing, errors = _mod.build_report(
+                [_entry("a"), _entry("b")], root
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual(summary["compared"], 2)
+        self.assertEqual(missing, [])
+
 
 class ListTest(unittest.TestCase):
     def test_invalid_list_is_named(self):
