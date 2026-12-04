@@ -15332,6 +15332,68 @@ mod allocator_callback_tests {
         );
     }
 
+    /// Pins the full width matrix from `host_view_width`/`console_view_width`.
+    /// Every shape is code-derived from the PC union; the observed subset is in
+    /// `docs/plans/console-view-descriptors.md`.
+    #[test]
+    fn every_view_dimension_matches_the_documented_width() {
+        let srv = [
+            (1, 9),  // BUFFER
+            (2, 7),  // TEXTURE1D
+            (3, 9),  // TEXTURE1DARRAY
+            (4, 8),  // TEXTURE2D
+            (5, 10), // TEXTURE2DARRAY
+            (6, 5),  // TEXTURE2DMS
+            (7, 6),  // TEXTURE2DMSARRAY
+            (8, 7),  // TEXTURE3D
+            (9, 7),  // TEXTURECUBE
+            (10, 9), // TEXTURECUBEARRAY
+            (11, 5), // RAYTRACING_ACCELERATION_STRUCTURE
+        ];
+        for (dimension, width) in srv {
+            assert_eq!(
+                host_view_width("Device.CreateShaderResourceView", dimension),
+                width,
+                "SRV dimension {dimension}"
+            );
+            assert_eq!(
+                console_view_width("Device.CreateShaderResourceView", dimension),
+                width,
+                "console SRV dimension {dimension}"
+            );
+        }
+        for (dimension, width) in [
+            (1, 4),
+            (2, 3),
+            (3, 5),
+            (4, 4),
+            (5, 6),
+            (6, 3),
+            (7, 4),
+            (8, 5),
+        ] {
+            assert_eq!(
+                host_view_width("Device.CreateRenderTargetView", dimension),
+                width,
+                "RTV dimension {dimension}"
+            );
+        }
+        for (dimension, width) in [(1, 3), (2, 5), (3, 3), (4, 5), (5, 3), (6, 4)] {
+            assert_eq!(
+                host_view_width("Device.CreateDepthStencilView", dimension),
+                width,
+                "DSV dimension {dimension}"
+            );
+        }
+        for (dimension, width) in [(1, 9), (2, 3), (3, 5), (4, 4), (5, 6), (8, 5)] {
+            assert_eq!(
+                host_view_width("Device.CreateUnorderedAccessView", dimension),
+                width,
+                "UAV dimension {dimension}"
+            );
+        }
+    }
+
     /// The loader's eight host words sit exactly where the PC struct puts them.
     /// This is the byte-offset comparison for the minimal device test.
     #[cfg(windows)]
