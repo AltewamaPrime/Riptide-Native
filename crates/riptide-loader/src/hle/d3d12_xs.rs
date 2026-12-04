@@ -16270,7 +16270,9 @@ struct PlanePass {
     srv_cpu: u64,
     srv_gpu: u64,
     srv_step: u32,
-    dsv_heap: *mut c_void,
+    /// Owns the DSV heap (the descriptors are CPU handles, so the heap is kept
+    /// alive only by its COM reference).
+    _dsv_heap: *mut c_void,
     dsv_cpu: u64,
     dsv_step: u32,
 }
@@ -16280,7 +16282,9 @@ static PLANE_PASS: OnceLock<Mutex<Option<PlanePass>>> = OnceLock::new();
 // under the mutex.
 unsafe impl Send for PlanePass {}
 unsafe impl Sync for PlanePass {}
-static PLANE_PIPELINES: OnceLock<Mutex<HashMap<(bool, u32), (usize, usize)>>> = OnceLock::new();
+/// Root signature and pipeline, by (16-bit steps, depth-stencil format).
+type PlanePipelines = HashMap<(bool, u32), (usize, usize)>;
+static PLANE_PIPELINES: OnceLock<Mutex<PlanePipelines>> = OnceLock::new();
 static PLANE_VIEW_NEXT: AtomicU32 = AtomicU32::new(0);
 static PLANE_PASSES: AtomicU64 = AtomicU64::new(0);
 static PLANE_PASS_SKIPPED: AtomicU64 = AtomicU64::new(0);
@@ -16429,7 +16433,7 @@ fn plane_pass_for(device: *mut c_void) -> Option<PlanePass> {
         srv_cpu,
         srv_gpu,
         srv_step,
-        dsv_heap,
+        _dsv_heap: dsv_heap,
         dsv_cpu,
         dsv_step,
     };
@@ -16692,7 +16696,7 @@ fn record_plane_pass(
                 array_size: 1,
             };
             let width = ((desc.width >> mip).max(1)) as u32;
-            let height = ((desc.height >> mip).max(1)) as u32;
+            let height = (desc.height >> mip).max(1);
             let dsv_handle = HostCpuDescriptorHandle { ptr: dsv_cpu };
             let viewport = PlaneViewport {
                 top_left_x: 0.0,
@@ -17061,7 +17065,7 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
             request.depth,
             request.plane
         );
-        let mut states = plane_states()
+        let states = plane_states()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let depth_before = plane_lookup_state(
@@ -17211,6 +17215,65 @@ fn resource_containing(address: u64) -> Option<(*mut ResourceObject, u64, u64, u
         let offset = address - object.title_address;
         if size != 0 && offset < size {
             return Some((pointer, offset, object.gpu_address, size));
+        }
+    }
+    None
+}
+
+/// Describe the registered resource whose title placement contains `address`,
+/// for the AV probe: the resource's shape, its host backing and its page state.
+/// A texture's size comes from the host, since its console description does not
+/// carry the allocation.
+pub fn resource_at_title(address: u64) -> Option<String> {
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for &entry in registry.iter() {
+        let pointer = entry as *mut ResourceObject;
+        if pointer.is_null() {
+            continue;
+        }
+        // SAFETY: the registry only holds live wrappers.
+        let object = unsafe { &*pointer };
+        if object.title_address == 0 || object.device.is_null() {
+            continue;
+        }
+        // SAFETY: the device lives with its resources.
+        let device = unsafe { (*object.device).host };
+        if device.is_null() {
+            continue;
+        }
+        let host = host_resource_desc(&object.desc);
+        let get = unsafe {
+            host_method::<HostAllocationInfo>(device, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+        };
+        let mut info = ResourceAllocationInfo::default();
+        // SAFETY: a live device and our out value.
+        unsafe { get(device, &mut info, 0, 0, &host) };
+        if info.size == 0 {
+            continue;
+        }
+        if address >= object.title_address
+            && address < object.title_address.saturating_add(info.size)
+        {
+            let (class, _) = resource_class(&object.desc);
+            let twin = depth_twin(pointer)
+                .map(|t| format!(" twin_depth={:#x} twin_stencil={:#x}", t.depth, t.stencil))
+                .unwrap_or_default();
+            return Some(format!(
+                "title={:#x} size={:#x} offset={:#x} host={:p} gpu={:#x} dim={} {}x{}x{} fmt={:#x} flags={:#x} class={class:?}{twin}",
+                object.title_address,
+                info.size,
+                address - object.title_address,
+                object.host,
+                object.gpu_address,
+                object.desc.dimension,
+                object.desc.width,
+                object.desc.height,
+                object.desc.depth_or_array_size,
+                object.desc.format,
+                object.desc.flags,
+            ));
         }
     }
     None

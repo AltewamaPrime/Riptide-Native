@@ -601,7 +601,11 @@ mod windows_impl {
                         );
                         if std::env::var_os("RIPTIDE_AV_DUMP").is_some() && info1 == usize::MAX {
                             let dump = (*context).Rsi as usize;
-                            eprintln!("AV-DUMP rsi={dump:#x}");
+                            eprintln!(
+                                "AV-DUMP rsi={dump:#x} page={:?} resource={:?}",
+                                riptide_loader::hle::xmem::query_page(dump as u64),
+                                riptide_loader::hle::d3d12_xs::resource_at_title(dump as u64)
+                            );
                             for off in (0..0x100).step_by(8) {
                                 let at = dump.wrapping_add(off);
                                 if readable_len(at, 8) != 8 {
