@@ -690,6 +690,21 @@ mod windows_impl {
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
                     }
+                    if std::env::var_os("RIPTIDE_HASH_DUMP").is_some() {
+                        for (name, base) in [("res30", res30), ("res28", res28)] {
+                            for off in (0..0x80).step_by(8) {
+                                let at = base.wrapping_add(off);
+                                if readable_len(at, 8) != 8 {
+                                    break;
+                                }
+                                let value = read_q(at);
+                                eprintln!(
+                                    "AV-{name} +{off:#x} {value:#x} owner={}",
+                                    rsi_owner(value)
+                                );
+                            }
+                        }
+                    }
                 }
                 if index == 2 {
                     // SAFETY: the context the system passes.
@@ -873,6 +888,29 @@ mod windows_impl {
                                     "AV-DUMP rsi+{off:#x} {value:#x} owner={}",
                                     rsi_owner(value as usize)
                                 );
+                            }
+                        }
+                        if std::env::var_os("RIPTIDE_HASH_DUMP").is_some() {
+                            let rsi = (*context).Rsi as usize;
+                            let r10 = (*context).R10 as usize;
+                            let r14 = (*context).R14 as usize;
+                            eprintln!(
+                                "HASH-DUMP rsi={rsi:#x} r10={r10:#x} delta={:#x} r14={r14:#x}",
+                                r10.wrapping_sub(rsi)
+                            );
+                            for (name, base) in [("rsi", rsi), ("r14", r14)] {
+                                for off in (0..0x80).step_by(8) {
+                                    let at = base.wrapping_add(off);
+                                    if readable_len(at, 8) != 8 {
+                                        break;
+                                    }
+                                    // SAFETY: readable_len checked eight bytes.
+                                    let value = *(at as *const u64);
+                                    eprintln!(
+                                        "HASH-DUMP {name}+{off:#x} {value:#x} owner={}",
+                                        rsi_owner(value as usize)
+                                    );
+                                }
                             }
                         }
                         if std::env::var_os("RIPTIDE_BREAKPOINT_TABLE").is_some() {

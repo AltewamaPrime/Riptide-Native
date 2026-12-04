@@ -2593,6 +2593,43 @@ with RIPTIDE_PATCH_AV_COPY_SIZE=1 logs IMAGE-PATCH applied, loses the old
 +0x13360a3 wall, hits the same separate +0x515b037 bucket insert, and records
 presents=126 draws=379. The deviation's site is unchanged by the merge.
 
+## Run 204-209: the new wall is separate, and 0x8e0 is not the buffer length
+
+**Correction.** The run-201-203 note called 0x8e0 the object boundary. Runs
+205-209 show it is not: the AV object (the one whose `[+0x30]` is the copy
+object) has been at dest+0xd20 (run 208) and dest+0xee0 (run 200), so 0x8e0 is
+a conservative stop below the object, not a measured buffer length.
+
+**The new wall is a separate hash insert.** With the 0x8e deviation, the first
+fault is `+0x515b037` inside `0x515af00..0x515b128`: `mov [r10-0x10], rcx`
+where `r10-rsi=0x3f8000000`. The bucket pointer `rcx` is the title-image
+address `0x7ff896249ac0` (`+0x6639ac0`), whose first dword is `0x3f800000`
+(1.0f); the node `rsi=dest+0xdc0` has `[rsi]` equal to the same address and
+`[rsi+0x48]=0x10000008e` (the copy element size), so the node is the AV
+object's field, not a hole in the destination buffer. With size 0xee (run 208)
+or 0xde (run 209) the old `+0x13360a3` AV returns at `rsi=0xdfa139440` =
+dest+0xd20. The short copy stops before that object and exposes its bad bucket
+array; it is not missing destination bytes. A full 0x100-size copy into a host
+scratch (run 206) moved the wall to `+0x538d68e` with `rsi=dest`, showing the
+title also hashes the buffer, but the first wall with the real short copy is
+the AV object's table.
+
+**The size.** The title expects 0x100 float4s (0x1000 bytes) from the
+zero-descriptor default; the AV object starts at dest+0xd20, so the copy must
+stop below it. 0x8e (0x8e0) is safe but under-copies; 0xde/0xee hit the object
+and restore `+0x13360a3`. The destination allocation length is still not in the
+title's resource object `res30` (`[+0x10]=0`, `[+0x1c]=2`,
+`[+0x20]=0xdf9726690`); the buffer length is not proven. The long-term fix is a
+hook at `0x185535`/`0x185560` that takes the size from the destination
+allocation's float4 count. Forcing `[+0x10]` nonzero is not cleaner: `0x185fc0`
+reads `[+0x10]` as a format (`cmp 2` at `0x1860db`) and computes a texture size,
+not a buffer length.
+
+**Deviation.** `av-copy-size-8e` stays off by default
+(`RIPTIDE_PATCH_AV_COPY_SIZE`), byte-checked, and recorded with the corrected
+effect/removal text. Runs: 204 post-merge presents=126 draws=379; 207 (0xee)
+presents=119 draws=355; 209 (0xde) presents=130 draws=391; 0xde/0xee end at the
+old `+0x13360a3`, and 204 ends at the separate `+0x515b037`.
 ## Counters
 
 - pso=60676

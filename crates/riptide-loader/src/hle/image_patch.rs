@@ -31,11 +31,13 @@ pub struct Deviation {
 pub const DEVIATIONS: &[Deviation] = &[Deviation {
     id: "av-copy-size-8e",
     // `0x1854d0`'s default branch (`[rdi+0x10] == 0`): `mov eax, 0x100`.
+    // The copy object has been observed at dest+0xd20 and dest+0xee0, so
+    // 0x8e0 is a conservative stop, not the buffer's measured length.
     rva: 0x185560,
     original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
     patched: &[0xb8, 0x8e, 0x00, 0x00, 0x00],
-    effect: "the zero-descriptor default copy size becomes 0x8e float4s (0x8e0 bytes), the measured object boundary, so the copy stops before the object; this is the object boundary, not a proven buffer length",
-    removal: "when the resource descriptor [+0x10] is nonzero (0x185fc0 size path) or a hook sets the actual destination buffer's float4 count",
+    effect: "the zero-descriptor default copy size becomes 0x8e float4s (0x8e0 bytes), a conservative probe below the observed copy object at dest+0xd20; it stops before the object but under-copies the buffer, so it is not a proven buffer length",
+    removal: "when a hook at 0x185535/0x185560 takes the copy size from the destination allocation's float4 count; forcing [+0x10] nonzero is not the buffer fix because 0x185fc0 reads it as a format (cmp 2) and computes a texture size",
     env: "RIPTIDE_PATCH_AV_COPY_SIZE",
 }];
 
