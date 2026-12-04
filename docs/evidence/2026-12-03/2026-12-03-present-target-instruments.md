@@ -2131,6 +2131,38 @@ filter `int3`s at `0x131a2ad`. Counters: `pso=60676 presents=108 draws=319
 SetPipelineState=366 translated=2671 native_refused=18`; black 108/108
 `nonzero=0`.
 
+## Runs 147-150: console depth 118 clear value, then Map device removal
+
+**The 1024x1024 format-118 failure.** `create_gpu_local_resource` builds the
+host description `format 118 -> 45` (`D24_UNORM_S8_UINT`), `flags 0x1800002 ->
+0x2` (`ALLOW_DEPTH_STENCIL`), layout UNKNOWN, and passes the console clear
+value unchanged. The console `D3D12_CLEAR_VALUE.Format` is 118 while the host
+resource format is 45; the host rejects a clear value whose format differs
+from the resource with `hr=0x80070057` (`E_INVALIDARG`). Run 147b:
+`desc_fmt=118 host_fmt=45 flags=0x1800002 host_flags=0x2
+clear_format=Some(118) layout=0xffffffff state=0x0`.
+
+**Fix.** `host_clear_for` omits the optimized clear whenever the console clear
+format differs from the host resource format (the format-86 target keeps its
+host zero-colour clear; a null clear stays null). The title's explicit clears
+still run. Test: `a_mismatched_console_clear_value_is_omitted_for_the_host`
+(118->45 omitted, a matching format kept, 86->28 host clear kept, null stays
+null). 275 loader tests pass.
+
+**Run 150a.** The 118 resource backs: `format 118 -> host 45`,
+`size=0x500000`, `created_total=6444 refused=0`; `+0x131a2ad` is gone (0
+occurrences). The next terminal is `+0x2474606`: `Map` returns
+`hr=0x887a0005` (`DXGI_ERROR_DEVICE_REMOVED`), thrown by D3D12Core as a
+`_com_error` (`0xe06d7363`). Counters: `pso=60676 presents=102 draws=301
+SetPipelineState=345 translated=2671 native_refused=18`; black 102/102.
+
+**Residual, separate.** Seven `CreateCommittedResource3` calls still return
+`E_INVALIDARG` for UPLOAD/READBACK buffers (`dim1 ... fmt0 layout1 flags0`,
+`clear_null=true`). They are non-fatal; the title continues. Their initial
+state is COMMON, which the host forbids for UPLOAD/READBACK; a corrected
+COPY_DEST/GENERIC_READ run (149b) still failed, so another field precedes it.
+This is a separate gap from the format-118 fix.
+
 ## Counters
 
 - presents=74
