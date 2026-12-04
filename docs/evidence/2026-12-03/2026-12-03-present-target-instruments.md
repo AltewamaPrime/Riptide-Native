@@ -3277,6 +3277,58 @@ first offender. The fix direction is to translate/register the scene cell's
 GPU to title `0xd5cd70000` (and ensure the shader reads that cell, or copy the
 scene descriptor to the selected cell), not to force constants. Present-
 offscreen stays env-gated; #500 is draft.
+## Run 264-267: the UI table is a CBV table at b27; the SRV is heap cell 1, the scene texture
+
+**Correction.** The earlier claim that the UI PS selects table cell 0 (the
+128-byte buffer) and that cell 3 is the scene was wrong. It came from
+`bound_table_resource` (a GPU-registry match) and
+`dump_nearest_table_resource` (the nearest registered resource, not the one the
+descriptor names). The authoritative resolver is the descriptor-words map
+(`UI-SRV` / `DESC-SRV-TEXTURE`).
+
+**Root signature.** The bound UI root `0x20afc055220` is
+`params=1 samplers=0 flags=0x1`: `param0 table visibility=ALL ranges=1`,
+`range0 CBV num=1 reg=27 space=1 offset=0xffffffff` (APPEND). So the one
+declared descriptor is a **CBV at b27 space1**, which is table cell 0 (the
+128-byte buffer of four 1.0 floats). The scene SRV is not a member of this
+range. The PS uses resource-descriptor-heap indexing (the DXIL note says so).
+
+**Which cell the PS samples.** `ps-3237` computes
+`createHandleFromHeap((b0[8] + 32) >> 5)`; `b0[8] = 0xb5dea0` (the table base),
+so it reads table `+0x20` = **cell 1**, not cell 0 and not cell 3.
+`UI-SRV table=0x... cell=1 words=[eb000000, 00000002, 00070020, 30080b1a, ...]
+mapped=SrvRecord{ title=0xd5cd70000, dimension=3, width=3840, height=2160,
+format=28 }` - the host-written scene SRV. The UI samples the scene texture.
+
+**Cells and mirror.** `DESC-TABLE-CELLS`: cell 0 = buffer title `0x10c4de20`
+(CBV, four 1.0); cell 1 = scene Texture2D `0xd5cd70000` (3840x2160); cell 2 =
+buffer `0x10c4de20` at `+0x1000`; cell 3 = null (all zero, last dword
+`0xffffffff`). `title_words == host_words` for all four cells: the mirror is an
+identity copy, four cells, no reorder, drop, shift, or overwrite.
+
+**Register mapping is not the offender.** `table_range_counts` reads only
+`NumDescriptors`; it does not use `BaseShaderRegister`/`RegisterSpace`/`Offset`.
+That is harmless: the loader maps the table base into `b0` and the translated
+shader adds the console shader's table-relative descriptor offset (`0x20`,
+from `resource.rs` `byte_offset`). It does not bind the table base to register
+0, and the selection is correct.
+
+**The scene is black.** `D3D12-PRESENT image width=3840 height=2160
+bytes=33177600 nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`: the
+whole scene readback is zero. `RESOURCE-IDENTITY offscreen host=... title=
+0xd5cd70000 gpu=0x0` is a tracked-GPU gap on the wrapper, but the descriptor is
+the host-written scene SRV, so the descriptor is not the first offender.
+
+**Vertex data.** The UI buffer is 16 header bytes (`0x8e3`, `0xee4`) plus
+3x32-byte vertices; COLOR at `+12` is `(0,0,0,1)`, `(0,0,1,3)`, `(0,1,0,0)`
+under stride 32, not uniformly zero or 1.0. The declared TEXCOORD offset `16`
+overlaps COLOR (`12..28`); TEXCOORD should be `28`. This is a secondary layout
+risk, not the cause: `sample (0) * COLOR = 0` regardless.
+
+**First offender.** Not root-signature register mapping, not mirror ordering,
+not null cell 3 (not selected). The UI samples a **fully black scene texture**
+(`0xd5cd70000`); the colour pass/AV wall leaves it zero. No constants were
+forced; present-offscreen stays env-gated; #500 is draft.
 ## Counters
 
 - pso=60676

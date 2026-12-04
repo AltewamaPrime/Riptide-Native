@@ -1808,7 +1808,8 @@ fn root_table_ranges() -> &'static Mutex<HashMap<usize, Vec<u32>>> {
 
 /// Sum the descriptor counts of each table parameter in a root signature, so
 /// the bind-time mirror knows the bound range. Indexed by root parameter.
-fn table_range_counts(desc: &HostRootSignatureDesc) -> Vec<u32> {
+fn table_range_counts(desc: &HostRootSignatureDesc, object: usize) -> Vec<u32> {
+    let dump = std::env::var_os("RIPTIDE_DUMP_ROOT_RANGES").is_some();
     let mut counts = Vec::with_capacity(desc.num_parameters as usize);
     for index in 0..desc.num_parameters as usize {
         // SAFETY: the deserializer's parameter array has num_parameters entries.
@@ -1823,12 +1824,28 @@ fn table_range_counts(desc: &HostRootSignatureDesc) -> Vec<u32> {
                 // SAFETY: the table points at `ranges` 20-byte ranges.
                 let entry = unsafe { std::slice::from_raw_parts(pointer.add(range * 5), 5) };
                 let count = entry[1];
+                if dump {
+                    eprintln!(
+                        "ROOT-RANGE param={index} kind={} ranges={ranges} range={range} type={} count={} base_register={} space={} table_offset={}",
+                        parameter.kind, entry[0], entry[1], entry[2], entry[3], entry[4]
+                    );
+                }
                 total = if count == u32::MAX {
                     u32::MAX
                 } else {
                     total.saturating_add(count)
                 };
             }
+            if dump && ranges == 0 {
+                eprintln!(
+                    "ROOT-RANGE object={object:#x} param={index} kind=0 ranges=0 (empty table)"
+                );
+            }
+        } else if dump {
+            eprintln!(
+                "ROOT-RANGE object={object:#x} param={index} kind={} (not a table) visibility={}",
+                parameter.kind, parameter.visibility
+            );
         }
         counts.push(total);
     }
@@ -1890,7 +1907,7 @@ fn record_root_table_ranges(blob: *const c_void, blob_size: usize, object: usize
             let desc = unsafe { get(deserializer) };
             if !desc.is_null() {
                 // SAFETY: the deserializer owns a live description.
-                counts = Some(table_range_counts(unsafe { &*desc }));
+                counts = Some(table_range_counts(unsafe { &*desc }, object));
             }
             // SAFETY: the deserializer we created.
             unsafe { host_release(deserializer) };
@@ -1918,9 +1935,10 @@ fn record_root_table_ranges(blob: *const c_void, blob_size: usize, object: usize
             let desc = unsafe { get(deserializer) };
             if !desc.is_null() {
                 // SAFETY: Version (u32) + padding, then the 1.0/1.1 description.
-                counts = Some(table_range_counts(unsafe {
-                    &*(desc.add(8) as *const HostRootSignatureDesc)
-                }));
+                counts = Some(table_range_counts(
+                    unsafe { &*(desc.add(8) as *const HostRootSignatureDesc) },
+                    object,
+                ));
             }
             // SAFETY: the deserializer we created.
             unsafe { host_release(deserializer) };
@@ -4162,6 +4180,30 @@ fn mirror_bound_table(
     // bound shaders read adjacent heap cells (+32 the PS texture, +64 the VS
     // CBV); mirror the shader window and name the declared count.
     let declared = root_range_count(this, slot, label);
+    if std::env::var_os("RIPTIDE_DUMP_ROOT_RANGES").is_some() {
+        // SAFETY: the caller checked the list is non-null and live.
+        let root = unsafe {
+            if label == "compute table" {
+                (*this).title_compute_root
+            } else {
+                (*this).title_graphics_root
+            }
+        };
+        static DUMPED_ROOTS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+        let mut seen = DUMPED_ROOTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !seen.contains(&(root as usize)) {
+            seen.push(root as usize);
+            drop(seen);
+            dump_root_signature(root as usize);
+        }
+        eprintln!(
+            "ROOT-TABLE-BIND {label} slot={slot} root={:#x} declared={declared}",
+            root as usize
+        );
+    }
     let range = declared.clamp(4, 32);
     // Queue the depth-plane pass for any twin UAV this table binds. The
     // reference's `twin_use` sees the bind; the loader maps the host
