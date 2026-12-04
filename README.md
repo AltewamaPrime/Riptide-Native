@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 259** · **Closed issues: 435**
+**Merged PRs: 260** · **Closed issues: 435**
 
 **Merged PRs**
+- [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
 - [#783 fix(tools): keep DEVICE runtime calls in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/783)
 - [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
 - [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
 - [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
 - [#727 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/pull/727)
-- [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
-- _... and 249 more._
+- _... and 250 more._
 
 **Closed issues**
 - [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
