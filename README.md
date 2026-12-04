@@ -35,33 +35,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 226** · **Closed issues: 380**
+**Merged PRs: 230** · **Closed issues: 387**
 
 **Merged PRs**
+- [#675 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/pull/675)
+- [#674 fix(loader): check title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/pull/674)
+- [#670 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/pull/670)
+- [#664 fix(loader): bound HLE wide and narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/pull/664)
 - [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
 - [#631 chore(ci): enforce the evidence contract on changed entries (#566)](https://github.com/Nixitov/Riptide-Native/pull/631)
 - [#669 refactor(texture): name layout validation errors](https://github.com/Nixitov/Riptide-Native/pull/669)
 - [#668 fix(loader): serialize XMem physical free with allocation (#520)](https://github.com/Nixitov/Riptide-Native/pull/668)
 - [#663 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/pull/663)
 - [#624 chore(ci): gate the workspace docs with warnings denied (#575)](https://github.com/Nixitov/Riptide-Native/pull/624)
-- [#662 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/pull/662)
-- [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
-- [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
-- [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
-- _... and 216 more._
+- _... and 220 more._
 
 **Closed issues**
+- [#657 \[claim\] Preserve phi inputs after writer reachability pruning (#655)](https://github.com/Nixitov/Riptide-Native/issues/657)
+- [#655 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/issues/655)
+- [#661 \[claim\] bound HLE wide/narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/issues/661)
+- [#646 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/issues/646)
+- [#520 bug(loader): xmem free model/backing lock gap allows a concurrent allocate](https://github.com/Nixitov/Riptide-Native/issues/520)
+- [#667 \[claim\] make XMem model free and backing removal atomic (#520)](https://github.com/Nixitov/Riptide-Native/issues/667)
+- [#630 \[claim\] evidence-check changed-only gate (#566)](https://github.com/Nixitov/Riptide-Native/issues/630)
 - [#653 \[claim\] N5 summary percentile and histogram agreement (#651)](https://github.com/Nixitov/Riptide-Native/issues/653)
 - [#651 test(tools): check N5 summary percentiles against histogram ranks](https://github.com/Nixitov/Riptide-Native/issues/651)
 - [#616 \[claim\] Name texture layout validation failures (#595)](https://github.com/Nixitov/Riptide-Native/issues/616)
-- [#595 refactor(texture): split Error::Invalid into named failures](https://github.com/Nixitov/Riptide-Native/issues/595)
-- [#659 \[claim\] nightly dashboard refreshes STATUS counters (#648)](https://github.com/Nixitov/Riptide-Native/issues/659)
-- [#623 \[claim\] workspace rustdoc gate (#575)](https://github.com/Nixitov/Riptide-Native/issues/623)
-- [#650 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/issues/650)
-- [#647 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/issues/647)
-- [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
-- [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
-- _... and 370 more._
+- _... and 377 more._
 <!-- dashboard:end -->
 
 ## The pipeline

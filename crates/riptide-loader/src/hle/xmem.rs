@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use riptide_mem::{AddressSpace, MAX_ADDRESS, PAGE_SIZE, PageNumber};
+
+use super::d3d12_xs::title_span;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
 use windows_sys::Win32::System::Memory::{
@@ -694,7 +696,11 @@ extern "system" fn xmem_free_physical_pages(n: usize, pages: *const usize) -> i3
     if pages.is_null() {
         return 0;
     }
-    // SAFETY: the title passes `n` page numbers.
+    if let Err(reason) = title_span(pages as usize, n, std::mem::size_of::<usize>()) {
+        eprintln!("XMEM-FREE pages={pages:p} n={n} refused: {reason} -> 0");
+        return 0;
+    }
+    // SAFETY: title_span checked `n` readable page numbers.
     let frames = unsafe { std::slice::from_raw_parts(pages, n) };
     let mut numbers = Vec::with_capacity(frames.len());
     for frame in frames {
@@ -754,7 +760,12 @@ fn source_frames(address: u64, count: u32) -> Result<Vec<usize>, String> {
     let mut frames = Vec::with_capacity(count as usize);
     let guard = space();
     for index in 0..count {
-        let at = address + u64::from(index) * PAGE as u64;
+        let offset = u64::from(index)
+            .checked_mul(PAGE as u64)
+            .ok_or_else(|| format!("page offset overflows at {address:#x}"))?;
+        let at = address
+            .checked_add(offset)
+            .ok_or_else(|| format!("pool address overflows at {address:#x}"))?;
         match guard.query(at) {
             riptide_mem::PageState::Mapped { physical } => frames.push(physical.frame() as usize),
             other => {
@@ -829,7 +840,14 @@ pub(crate) fn copy_page_mappings(
     if flags != 0 {
         eprintln!("D3D12-QUEUE page mappings flags={flags:#x} (ignored)");
     }
-    // SAFETY: the title passes `count` batches.
+    if let Err(reason) = title_span(
+        batches as usize,
+        count as usize,
+        std::mem::size_of::<PageBatch>(),
+    ) {
+        return Err(format!("batch array refused: {reason}"));
+    }
+    // SAFETY: title_span checked `count` readable batches.
     let batches = unsafe { std::slice::from_raw_parts(batches, count as usize) };
     for batch in batches {
         if batch.count > 0 && batch.ranges.is_null() {
@@ -838,11 +856,23 @@ pub(crate) fn copy_page_mappings(
         if batch.count == 0 {
             continue;
         }
-        // SAFETY: the batch holds `count` ranges.
+        if let Err(reason) = title_span(
+            batch.ranges as usize,
+            batch.count as usize,
+            std::mem::size_of::<PageRange>(),
+        ) {
+            return Err(format!(
+                "batch at {:#x} ranges refused: {reason}",
+                batch.destination
+            ));
+        }
+        // SAFETY: title_span checked `count` readable ranges.
         let ranges = unsafe { std::slice::from_raw_parts(batch.ranges, batch.count as usize) };
         let mut at = batch.destination;
         for range in ranges {
-            let len = u64::from(range.count) * PAGE as u64;
+            let len = u64::from(range.count)
+                .checked_mul(PAGE as u64)
+                .ok_or_else(|| format!("range length overflows at {at:#x}"))?;
             match range.kind {
                 0 => {
                     let inside = range
@@ -855,8 +885,14 @@ pub(crate) fn copy_page_mappings(
                             range.start, range.count
                         ));
                     }
-                    let frames =
-                        source_frames(pool + u64::from(range.start) * PAGE as u64, range.count)?;
+                    let pool_address = pool
+                        .checked_add(
+                            u64::from(range.start)
+                                .checked_mul(PAGE as u64)
+                                .ok_or_else(|| format!("pool offset overflows at {pool:#x}"))?,
+                        )
+                        .ok_or_else(|| format!("pool address overflows at {pool:#x}"))?;
+                    let frames = source_frames(pool_address, range.count)?;
                     map_frames(at, &frames)?;
                 }
                 1 => {
@@ -867,7 +903,14 @@ pub(crate) fn copy_page_mappings(
                             range.start
                         ));
                     }
-                    let frame = source_frame(pool + u64::from(range.start) * PAGE as u64)?;
+                    let pool_address = pool
+                        .checked_add(
+                            u64::from(range.start)
+                                .checked_mul(PAGE as u64)
+                                .ok_or_else(|| format!("pool offset overflows at {pool:#x}"))?,
+                        )
+                        .ok_or_else(|| format!("pool address overflows at {pool:#x}"))?;
+                    let frame = source_frame(pool_address)?;
                     let frames = vec![frame; range.count as usize];
                     map_frames(at, &frames)?;
                 }
@@ -904,7 +947,15 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
             }
         };
     }
-    // SAFETY: the title passes `n` page numbers.
+    if let Err(reason) = title_span(pages as usize, n, std::mem::size_of::<usize>()) {
+        eprintln!("XMEM-MAP pages={pages:p} n={n} refused: {reason} -> null");
+        return std::ptr::null_mut();
+    }
+    let Some(map_bytes) = n.checked_mul(PAGE) else {
+        eprintln!("XMEM-MAP n={n} byte span overflows -> null");
+        return std::ptr::null_mut();
+    };
+    // SAFETY: title_span checked `n` readable page numbers.
     let frames = unsafe { std::slice::from_raw_parts(pages, n) };
     let numbers: Vec<PageNumber> = frames
         .iter()
@@ -930,10 +981,16 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     while index < n {
         let Some((section, first_frame)) = map.pages.get(&frames[index]).cloned() else {
             if probe && !FIRST_FAIL.swap(true, Ordering::Relaxed) {
+                let Some(offset) = index.checked_mul(PAGE) else {
+                    return std::ptr::null_mut();
+                };
+                let Some(at_address) = (address as usize).checked_add(offset) else {
+                    return std::ptr::null_mut();
+                };
                 eprintln!(
                     "XMEM-MAP unknown frame={:#x} at={address:p} index={index} state={}",
                     frames[index],
-                    pool_state(address as usize + index * PAGE)
+                    pool_state(at_address)
                 );
             }
             return std::ptr::null_mut();
@@ -948,7 +1005,13 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
             }
             run += 1;
         }
-        let at = (address as usize + index * PAGE) as *mut c_void;
+        let Some(offset) = index.checked_mul(PAGE) else {
+            return std::ptr::null_mut();
+        };
+        let Some(at_address) = (address as usize).checked_add(offset) else {
+            return std::ptr::null_mut();
+        };
+        let at = at_address as *mut c_void;
         let map_view = || {
             // SAFETY: the title address and a section we own.
             unsafe {
@@ -1005,7 +1068,7 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     if !model_map(address as usize, &numbers) {
         return std::ptr::null_mut();
     }
-    super::resource_watch::on_mapped(address as usize as u64, (n * PAGE) as u64);
+    super::resource_watch::on_mapped(address as usize as u64, map_bytes as u64);
     address
 }
 
@@ -1667,6 +1730,38 @@ mod tests {
             "the budgeted pages return when the section cannot be created"
         );
     }
+    #[test]
+    fn a_free_count_that_overflows_the_span_is_refused() {
+        let _guard = setup();
+        let frame = 0usize;
+        assert_eq!(xmem_free_physical_pages(usize::MAX, &frame), 0);
+    }
+
+    #[test]
+    fn a_free_pointer_outside_the_readable_range_is_refused() {
+        let _guard = setup();
+        let page = 0x0000_7000_0000_0000usize;
+        assert_eq!(xmem_free_physical_pages(1, &page), 0);
+    }
+
+    #[test]
+    fn a_copy_batch_count_that_cannot_be_read_is_refused() {
+        let _guard = setup();
+        let range = PageRange {
+            kind: 3,
+            start: 0,
+            count: 1,
+        };
+        let batch = PageBatch {
+            destination: 0x2000,
+            count: 1,
+            _pad: 0,
+            ranges: &range,
+        };
+        let error = copy_page_mappings(u32::MAX, &batch, 0, 0, 0).unwrap_err();
+        assert!(error.contains("refused"), "{error}");
+    }
+
     #[test]
     fn an_allocate_waits_for_an_in_flight_free() {
         let _guard = setup();
