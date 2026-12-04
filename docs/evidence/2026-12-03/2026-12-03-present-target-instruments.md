@@ -2307,11 +2307,61 @@ faked; the pass is the named gap.
 twin state machine (`15502e2`) still reports its syncs; the AV waits on the
 plane pass.
 
+## Run 166-179: the plane pass, compiled offline, and the AV it does not fix
+
+**The three reference shaders, offline.** dxc 1.9.0 accepted all three with no
+rejected construct: `corner` (vs_6_0), `plane_float` (ps_6_0) and `plane_uint`
+(ps_6_0) compile to DXIL without a warning. The same HLSL also compiles with
+fxc to SM 5.1 DXBC, the form the reference's `D3DCompile` produces; both
+containers carry the 68-byte `RTS0` root signature. Both are checked in under
+`crates/riptide-loader/assets/plane-pass/`; `RIPTIDE_PLANE_DXBC` selects DXBC.
+The 68-byte `RTS0` payload is not a standalone serialized root signature:
+`CreateRootSignature` on it returns `E_INVALIDARG` (0x80070057). The full
+container is the correct input.
+
+**The pass.** `record_plane_pass` mirrors the reference: the pixel shader's
+embedded `[RootSignature(DescriptorTable(SRV(t0), PS))]` root signature, a
+depth-always PSO with `SV_Depth`, one `Texture2DArray` SRV of the twin and one
+DSV of the depth per mip and slice, an empty RTV set, the mip's viewport and
+scissor, and `DrawInstanced(3,1,0,0)`. It is recorded at list close after a
+dispatch (`queue_written_plane_passes`/`run_plane_passes_at_close`), the point
+the reference copies `twins_to_depth`.
+
+**The DSV dimension is the device-removal bug.** A `TEXTURE2DARRAY` DSV with
+`ArraySize=1` on a one-slice `TEXTURE2D` resource removed the device
+(`DXGI_ERROR_INVALID_CALL`, 0x887A0001). Bisection: run 166 (full pass) and 167
+(no draw) both removed it; 168 (`stage=0`, no list commands) still removed it;
+174 with only the SRV created did not, with only the DSV did; 175 with a
+`TEXTURE2D` DSV did not. The pass now uses `TEXTURE2D` for a one-slice resource
+and `TEXTURE2DARRAY` for an array. Run 176 (39 draws) and run 179 (48 draws,
+presents=123) record the pass with no device removal.
+
+**The AV survives the pass.** Run 179 still faults at `+0x13360a3`: 48 plane
+passes ran, 315 twins, 316 UAVs, 312 syncs, no device removal, and the title
+still reads `1.0f` at the object. So the missing twin->depth copy was not the
+AV's cause, or the pass's timing does not reach the read; the pass is landed as
+its own slice and the AV is a separate wall.
+
+**The readback.** `RIPTIDE_PLANE_READBACK=1` creates two READBACK buffers,
+copies a 64x64 region of the depth and of the twin after the first pass, and
+compares the first written texel. Run 178 printed `found=0` (the first pass's
+region holds no written twin texel) and the title then crashed through its
+Breakpad handler; the probe perturbs the run. A standalone device test was
+written and removed: `SetGraphicsRootDescriptorTable` AVs inside the driver on
+the default adapter for this root signature (the call's target function
+matches the list vtable slot), so it is adapter-specific, not a loader fault.
+The readback proof is therefore not complete; it is named, not faked.
+
 ## Counters
 
-- presents=74
-- draws=223
-- SetPipelineState=249
+- pso=60676
+- removed=absent
+- presents=123
+- draws=370
+- SetPipelineState=437
 - translated=2671
 - native_refused=18
-- pso=60145
+- plane_passes=48
+- depth_twins=315
+- depth_twin_syncs=312
+- av=+0x13360a3
