@@ -1,3 +1,9 @@
+`	ext
+command: target\release\examples\run.exe --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-wall-33\cache --runner-hash A71CB6FDC6EE073448EB0202675E6459C599B8D6E939624AAF8119DCE1FCD7C4
+date: 2026-12-03
+host: Windows, NVIDIA RTX 5070, real D3D12 device (RIPTIDE_D3D12_REAL=1)
+result: 2679 of 2682 unique missing (Cs) containers translated and merged offline; 3 remain (2 bad record code 46, 1 GFX10 lane mask); console slot 57 still pending.
+```n
 # #499: the missing (Cs) containers and the AOT pack additions
 
 **Status:** the compute bind now works. 2679 of the 2682 unique missing

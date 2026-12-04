@@ -1,3 +1,9 @@
+`	ext
+command: target\release\examples\run.exe --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-wall-50\cache --runner-hash A71CB6FDC6EE073448EB0202675E6459C599B8D6E939624AAF8119DCE1FCD7C4
+date: 2026-12-03
+host: Windows, NVIDIA RTX 5070, real D3D12 device (RIPTIDE_D3D12_REAL=1)
+result: The host draw executes with real state, root views and DrawInstanced; run 50 ends at exit 3221225477 (0xC0000005), see Run 50 result.
+```n
 # The host draw executes: state, root views and DrawInstanced
 
 **Run 50, 2026-12-03.** Pack `%TEMP%\opencode\riptide-native-graphics-release.hsh`

@@ -1,3 +1,9 @@
+`	ext
+command: target\release\examples\run.exe --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-wall-59\cache --runner-hash A71CB6FDC6EE073448EB0202675E6459C599B8D6E939624AAF8119DCE1FCD7C4
+date: 2026-12-03
+host: Windows, NVIDIA RTX 5070, real D3D12 device (RIPTIDE_D3D12_REAL=1)
+result: Kind 24 (mesh) with no vertex shader creates mesh pipelines; runs 54-59 end at exit 3221225477 (0xC0000005), see Run 59 result.
+```n
 # Mesh pipelines: the stream names a mesh shader, not a vertex shader
 
 **Runs 54-59, 2026-12-03.** Pack work is under `%TEMP%\opencode`; the title's
