@@ -3021,6 +3021,32 @@ match; the table-begin point `0x538d477` is the correct class point, but in run
 reported `normals=29`, `skips=0`). The node/table class mismatch is named;
 stopping rather than guessing. The 0x89 baseline and the type-5 0x20/0x87
 design stay.
+## Run 250-251: the true baseline wall is +0x538d68e; the caller is the container table
+
+**Baseline.** Run 250 (dynamic env, no `RIPTIDE_AV_ENTRY`) does not install the
+dest-load hook, so the 0x89 size is not applied and the old `+0x13360a3` AV
+returns (`presents=119 draws=358`). Run 251 (`RIPTIDE_DYNAMIC_COPY_SIZE` +
+`RIPTIDE_AV_ENTRY`, all erase probes off) logs `COPY-SIZE size=0x89` and the
+true first wall is `+0x538d68e` (`presents=111 draws=334`). The probe's
+`+0x185048` is an artifact of the erase probes, not the baseline.
+
+**The caller.** The generic erase `0x538d410` is called only from the wrapper
+`0x538d330` (`0x538d367`/`0x538d3df`). The wrapper has no E8 caller and no
+absolute vtable slot in the title image; it is reached through the container's
+vtable. In run 247 the container is `0xe0fe730d8` (`vtable=0x101791c20`, a host
+pointer), and its `+0x18` table is the copy-resource object `0xdf983c440`
+(vtable `0x66314a8`), not a hash table. The type-5 registration path
+(`0x184f2f -> 0x185570` ctor -> `0x1856d0` -> object vt8 `0x186170`) builds and
+stores the copy resource; the container later erases that table as if it were
+a hash table. The first wrong object/class is the container's `+0x18` table
+field holding the copy-resource object (`0x66314a8`); the container expects a
+hash table. The container vtable is host (`0x101791c20`), so the construction
+may be HLE-visible, but the type-5 registration is the path that stores the
+copy resource. Stop patching the erase; the next trace is the loader/container
+construction at `0x101791c20` and the type-5 registration.
+
+**Status.** The 0x89 baseline and the type-5 0x20/0x87 design stay; the erase
+probes are off. #500 is draft.
 ## Counters
 
 - pso=60676
