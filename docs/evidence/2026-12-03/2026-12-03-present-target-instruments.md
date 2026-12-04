@@ -2630,6 +2630,50 @@ not a buffer length.
 effect/removal text. Runs: 204 post-merge presents=126 draws=379; 207 (0xee)
 presents=119 draws=355; 209 (0xde) presents=130 draws=391; 0xde/0xee end at the
 old `+0x13360a3`, and 204 ends at the separate `+0x515b037`.
+## Run 210-216: the copy block ends at the SBA page; the AV object is a separate page
+
+**The allocation.** The destination is in SBA page `0xdfa138000`; the page
+header at `dest & !0xfff` is `0x390800025fc0` (low 16 bits `0x5fc0`, flags
+`0x3908`). The AV object is in the next SBA page `0xdfa139000`; its header is
+`0x398800095fc0` (magic `0x5fc0`, flags `0x3988`). The two are separate 4 KiB
+SBA pages, not one block. The destination block ends at `0xdfa139000`, so its
+usable length is `0x8e0` bytes (`0x8e` float4s); the `0x1000`-byte default
+crosses the next page header and the independent object.
+
+**The dynamic hook.** `hle/copy_size.rs` (id `av-copy-size-page`, site
+`0x550e343`) reads the SBA page header, requires magic `0x5fc0`, and sets the
+copy object's size to `(0x1000 - (dest & 0xfff)) / 0x10` and count 1; it is
+enabled only by `RIPTIDE_DYNAMIC_COPY_SIZE`. The ctor sites `0x185535`/
+`0x185560` cannot see the destination (only the resource, whose `[+0x10]` is
+a format, not a length), so the hook is at the destination load where `dest`
+and the copy object are both live. Run 216: `COPY-SIZE applied ... size=0x8e
+old=0x100`, the old `+0x13360a3` AV is gone, and the first wall is the
+separate `+0x515b037`; `presents=122 draws=367`. Run 215 (inline page check)
+gave the same size and wall (`presents=130 draws=391`). The fixed deviation
+`av-copy-size-8e` stays off by default and now records the page remainder; it
+is the fallback, not the fix.
+
+**Overrun evidence.** The object-offset size `0xd2` (`0xd20`) crosses into the
+next page and the first fault moves to `+0x515acf5` (`info1=0x18`, read of
+`[0+0x18]`); `0xde` (`0xde0`) and `0xee` (`0xee0`) restore the old
+`+0x13360a3` AV. The destination redirect to the object's `+0x58`
+(`0xdf947f240`, a separate allocation, backing 63783 vs 63987) moved the wall
+to `+0x538d68e`, so the destination pointer is not the fix.
+
+**The object's init path.** The object at dest+0xd20 has vtable `0x658da80`;
+it is constructed by `0x185570` (called from `0x184f2f`), which zeroes
+`+0x10..+0x20` and `+0x50..` and sets `+0x30` to the copy object and `+0x58`
+to `0xdf947f240`. The caller then runs `0x1856d0`, which links the object into
+the container's list at `container+0xa0` (writes object `+0x10`/`+0x18` and
+`container+0xb0`). At the destination-load hook the object's `+0x10`/`+0x18`
+are still 0, and its `+0xa0` is the map/list sub-object (vtable `0x6631b10`).
+The fault insert is `0x515ae70 -> 0x515af00` on `container+0x18` with the
+static sentinel `0x6639ac0`; the list/tree is empty and the insert
+dereferences the sentinel or a null root. The under-copy does not leave it
+uninitialized: the object is in the next SBA page and the `0x8e` copy ends at
+`0xdfa139000` before that page header. The real fix is the object/list
+initialization (`0x1856d0`) or skipping the insert for an empty list, not the
+copy size.
 ## Counters
 
 - pso=60676

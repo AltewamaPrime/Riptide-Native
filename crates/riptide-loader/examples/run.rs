@@ -675,6 +675,8 @@ mod windows_impl {
                     let res30 = read_q(r14.wrapping_add(0x30));
                     let res28 = read_q(r14.wrapping_add(0x28));
                     let out0 = read_q(rbx);
+                    let out8 = read_q(rbx.wrapping_add(8));
+                    let out10 = read_q(rbx.wrapping_add(0x10));
                     let dest = read_q(rbx.wrapping_add(0x18));
                     let obj = dest.wrapping_add(0x8e0);
                     let dest_m10 = read_q(dest.wrapping_sub(0x10));
@@ -685,7 +687,7 @@ mod windows_impl {
                     let hits = AV_DEST_LOAD_HITS.fetch_add(1, Ordering::Relaxed) + 1;
                     if hits <= 8 || (dest >= 0xdf00_0000 && hits <= 256) {
                         eprintln!(
-                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} dest={dest:#x} dest-10={dest_m10:#x} dest-8={dest_m8:#x} obj={obj:#x} obj-10={obj_m10:#x} obj-8={obj_m8:#x} obj0={obj0:#x} tid={}",
+                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} out8={out8:#x} out10={out10:#x} dest={dest:#x} dest-10={dest_m10:#x} dest-8={dest_m8:#x} obj={obj:#x} obj-10={obj_m10:#x} obj-8={obj_m8:#x} obj0={obj0:#x} tid={}",
                             // SAFETY: reads the current thread id.
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
@@ -704,6 +706,46 @@ mod windows_impl {
                                 );
                             }
                         }
+                        if hits <= 2 {
+                            for (label, base) in [
+                                ("AV-DEST-BEFORE", dest.wrapping_sub(0x80)),
+                                ("AV-DEST-OBJ", dest),
+                            ] {
+                                let start = if label == "AV-DEST-OBJ" { 0xc00 } else { 0 };
+                                let end = if label == "AV-DEST-OBJ" { 0x1000 } else { 0x80 };
+                                for off in (start..end).step_by(8) {
+                                    let at = base.wrapping_add(off);
+                                    if readable_len(at, 8) != 8 {
+                                        break;
+                                    }
+                                    let value = read_q(at);
+                                    eprintln!(
+                                        "{label} +{off:#x} {value:#x} owner={}",
+                                        rsi_owner(value)
+                                    );
+                                }
+                            }
+                            for (name, addr) in [
+                                ("dest", dest),
+                                ("next", dest.wrapping_add(0x1000)),
+                                ("obj", dest.wrapping_add(0xd20)),
+                            ] {
+                                let page = addr & !0xfff;
+                                eprintln!(
+                                    "AV-PAGE {name} addr={addr:#x} page={page:#x} h0={:#x} h4={:#x} hff0={:#x}",
+                                    read_q(page),
+                                    read_q(page.wrapping_add(4)),
+                                    read_q(page.wrapping_add(0xff0))
+                                );
+                            }
+                        }
+                    }
+                    if std::env::var_os(riptide_loader::hle::copy_size::ENV).is_some()
+                        && readable_len(r14.wrapping_add(0x38), 8) == 8
+                    {
+                        // SAFETY: dest and r14 are the mapped title addresses
+                        // the hook received; readable_len checked the field.
+                        let _ = unsafe { riptide_loader::hle::copy_size::apply(dest, r14) };
                     }
                 }
                 if index == 2 {
@@ -911,6 +953,19 @@ mod windows_impl {
                                         rsi_owner(value as usize)
                                     );
                                 }
+                            }
+                            let rsp = (*context).Rsp as usize;
+                            for off in (0x60..0xa0).step_by(8) {
+                                let at = rsp.wrapping_add(off);
+                                if readable_len(at, 8) != 8 {
+                                    break;
+                                }
+                                // SAFETY: readable_len checked eight bytes.
+                                let value = *(at as *const u64);
+                                eprintln!(
+                                    "HASH-STACK rsp+{off:#x} {value:#x} owner={}",
+                                    rsi_owner(value as usize)
+                                );
                             }
                         }
                         if std::env::var_os("RIPTIDE_BREAKPOINT_TABLE").is_some() {

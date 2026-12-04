@@ -7,6 +7,7 @@
 
 pub mod acphal;
 pub(crate) mod bind_cache;
+pub mod copy_size;
 pub mod d3d12_xs;
 pub mod dsp;
 pub mod dstorage;
