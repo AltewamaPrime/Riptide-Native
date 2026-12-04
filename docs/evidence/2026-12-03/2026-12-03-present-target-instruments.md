@@ -2199,6 +2199,42 @@ fallbacks, 0 `E_INVALIDARG`; the non-fatal failures are gone.
 translated=2671 native_refused=18`; `removed=1`. The terminal is still
 `+0x2474606` (the UAV-on-depth removal).
 
+## Runs 156-158: the depth colour twin
+
+**The twin.** For a texture with `flags & 6 == 6` (depth + UAV) the loader
+creates the depth-plane colour twin in the depth family's typeless format (R32
+39 for console 19/44/39/40; R16 53 for 118-120/53) and, when the console format
+has a stencil plane (19, 44, 118-120), an R8 (60) stencil twin. Each twin is a
+DEFAULT-heap `CreateCommittedResource` with `ALLOW_UNORDERED_ACCESS`, the same
+width/height/depth/mips, initial state UNORDERED_ACCESS. The depth resource
+keeps its DSV/SRV. Twins are keyed by the resource wrapper and released with
+it. Counters: `BEHAVIOR depth_twins=... depth_twin_missing=... depth_twin_uavs=...`.
+`D3D12-TWIN create` names the console depth format, the twin formats and the
+host pointers; `D3D12-TWIN uav` names the title VA, twin and view format.
+
+**The plane choice.** A UAV view binds by its format family: R8 (60..64) to the
+stencil twin, R32 (39..43) to the R32 depth twin, R16 (53..59) to the R16 depth
+twin. The twin is a single-plane resource, so the host view's `PlaneSlice` is
+zeroed (a console stencil UAV names 1 on the depth-stencil texture). No
+compatible twin format is a named failure
+(`D3D12-TWIN no compatible colour format ...`) and is counted; the view is left
+null, not silently created.
+
+**Run 158a.** The device survives: no `D3D12: Removing Device.`, no
+`DEVICE-REMOVED-TRANSITION`, `removed=absent`. 315 depth+UAV resources made
+twins, 0 missing, 316 UAV views bound; the 2560x1440 console-19 depth binds its
+UAV (view 0x29) to the R32 twin and the 2560x1440 console-118 depth binds its
+stencil UAV (view 0x3e) to the R8 twin. Counters: `pso=60676 presents=133
+draws=400 SetPipelineState=483 translated=2671 native_refused=18`.
+
+**Next terminal.** `EXCEPTION first code=0xc0000005 rip=+0x13360a3`
+(`info0=0x0 info1=0xffffffffffffffff`) right after
+`D3D12-LIST SyncTopOfPipeX ... address=0x0 size=0xffffffffff00 -> UAV barrier`.
+The device and the UAV are no longer the wall; the next slice is the title's
+post-barrier use at `+0x13360a3`. The reference copies between a twin and its
+depth plane when either is used after the other; that copy is not implemented
+yet and is a suspect for the new AV.
+
 ## Counters
 
 - presents=74
