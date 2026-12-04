@@ -3,15 +3,15 @@
 - Status: plan complete, 2026-12-04. This document and its evidence are the only
   changes. The implementation is a later slice under claim #713.
 - Issue: #453. Claim: #713.
-- Base: `upstream/master` at `617ae77005fbf93c65525600e88f381eb0febb83`,
-  fetched 2026-12-04. The task named `d51c0fd`; upstream advanced to `617ae77`
-  before this branch was cut. `617ae77` contains `d51c0fd`.
-- Source: `crates/riptide-loader/src/hle/d3d12_xs.rs`, 572,932 bytes and 15,667
-  lines. Git blob `7d04227fcfbda097e5e34043120f91f1ff2ff0b6`, SHA-256
-  `45bb6baa5cd3e3faa59c20c6fd424f5727454e3bdb03a8a7ce4541e5304dd1e1`.
+- Base: `upstream/master` at `4a5296e82a1fd080b48a7ad5fe42b103cc49c8fd`,
+  fetched 2026-12-04. It contains the task's `d51c0fd`; the plan is refreshed
+  to this head.
+- Source: `crates/riptide-loader/src/hle/d3d12_xs.rs`, 581,825 bytes and 15,880
+  lines. Git blob `50aae3c6367c09f80a368ca1cb5af44dbfc962de`, SHA-256
+  `35468a390513fb97a21378949fdfc27e20a508b93e28319e659319ed9aeea42e`.
 - Evidence: `docs/evidence/2026-12-04/2026-12-04-d3d12-xs-split-plan.md`.
 
-**Goal:** Split the 15,667-line module along its device, queue, list, view and
+**Goal:** Split the 15,880-line module along its device, queue, list, view and
 resource seams so parallel loader edits stop colliding, while the console
 device vtable, object layouts, host calls and tests stay byte-for-byte
 equivalent in behaviour.
@@ -67,25 +67,25 @@ Measured on the base commit with the commands in section 1.4.
 | Fact | Value |
 | --- | --- |
 | Path | `crates/riptide-loader/src/hle/d3d12_xs.rs` |
-| Bytes | 572,932 |
-| Lines | 15,667 |
-| Git blob | `7d04227fcfbda097e5e34043120f91f1ff2ff0b6` |
-| SHA-256 | `45bb6baa5cd3e3faa59c20c6fd424f5727454e3bdb03a8a7ce4541e5304dd1e1` |
+| Bytes | 581,825 |
+| Lines | 15,880 |
+| Git blob | `50aae3c6367c09f80a368ca1cb5af44dbfc962de` |
+| SHA-256 | `35468a390513fb97a21378949fdfc27e20a508b93e28319e659319ed9aeea42e` |
 | Top-level items | 709 |
-| Loader lib tests | 232 |
-| `hle::d3d12_xs` tests | 88 (73 in `tests`, 15 in `allocator_callback_tests`) |
-| Loader targets | 236 tests: 232 lib, 3 `static_tls`, 1 `examples/run`, 0 doc |
+| Loader lib tests | 235 |
+| `hle::d3d12_xs` tests | 91 (76 in `tests`, 15 in `allocator_callback_tests`) |
+| Loader targets | 239 tests: 235 lib, 3 `static_tls`, 1 `examples/run`, 0 doc |
 
 Issue #453 still says 14,416 lines. That number is stale; the measured base
-has 15,667 lines.
+has 15,880 lines.
 
 ### 1.2 Current sections
 
 These are the file's existing functional sections, in source order. The file
 has nine explicit `// ---- ...` headers at 517 (host COM calls), 870 (console
 device table), 6232 (console fence), 6493 (console command allocator), 7536
-(console command list), 9749 (descriptor heaps), 10436 (first GPU resource),
-12010 (console frame pacing) and 12441 (console root-signature flags). The
+(console command list), 9766 (descriptor heaps), 10453 (first GPU resource),
+12027 (console frame pacing) and 12458 (console root-signature flags). The
 table below groups them into functional sections. Sections 4, 6, 7, 15, 18,
 20 and 21 mix owners; Appendix A resolves every item.
 
@@ -95,7 +95,7 @@ table below groups them into functional sections. Sections 4, 6, 7, 15, 18,
 | 2 | Virtual-memory ABI | 55-104 | 4 | `device.rs` |
 | 3 | COM GUIDs and feature constants | 106-231 | 21 | `common.rs` |
 | 4 | Device object and instrumentation | 233-515 | 26 | `device.rs` 9, `diagnostics.rs` 8, `view.rs` 4, `resource.rs` 3, `facade` 2 |
-| 5 | PC vtable slot map | 517-656 | 1 | `common.rs` |
+| 5 | PC slot map | 517-656 | 1 | `common.rs` |
 | 6 | Host COM, debug layer, DXGI | 658-1321 | 57 | `device.rs` 48, `common.rs` 9 |
 | 7 | Device methods and resource creation | 1323-1615 | 11 | `device.rs` 9, `resource.rs` 2 |
 | 8 | Root signature and pipelines | 1617-3121 | 48 | `device.rs` |
@@ -107,13 +107,13 @@ table below groups them into functional sections. Sections 4, 6, 7, 15, 18,
 | 14 | Fence | 6232-6491 | 25 | `queue.rs` 21, `common.rs` 4 |
 | 15 | Allocator and host-call diagnostics | 6493-7174 | 52 | `diagnostics.rs` 28, `queue.rs` 22, `common.rs` 1, `device.rs` 1 |
 | 16 | Command signature and queue creation | 7176-7534 | 12 | `queue.rs` |
-| 17 | Command list | 7536-9747 | 125 | `list.rs` |
-| 18 | Descriptor heaps | 9749-10434 | 50 | `view.rs` 48, `common.rs` 2 |
-| 19 | Resources | 10436-12008 | 92 | `resource.rs` |
-| 20 | Frame pacing | 12010-12269 | 26 | `device.rs` 25, `facade` 1 |
-| 21 | Device vtable, creation, root-signature export | 12271-12580 | 20 | `device.rs` 9, `common.rs` 7, `facade` 4 |
-| 22 | `module()` | 12582-12600 | 1 | `facade` |
-| 23 | Tests | 12602-15667 | 2 | `tests.rs`, `allocator_callback_tests.rs` |
+| 17 | Command list | 7536-9764 | 125 | `list.rs` |
+| 18 | Descriptor heaps | 9766-10451 | 50 | `view.rs` 48, `common.rs` 2 |
+| 19 | Resources | 10453-12025 | 92 | `resource.rs` |
+| 20 | Frame pacing | 12027-12286 | 26 | `device.rs` 25, `facade` 1 |
+| 21 | Device vtable, creation, root-signature export | 12458-12597 | 20 | `device.rs` 9, `common.rs` 7, `facade` 4 |
+| 22 | `module()` | 12599-12617 | 1 | `facade` |
+| 23 | Tests | 12619-15880 | 2 | `tests.rs`, `allocator_callback_tests.rs` |
 
 ### 1.3 Top-level item totals
 
@@ -142,18 +142,20 @@ file sizes will be larger.
 | Destination | Items | Item-span lines |
 | --- | --- | --- |
 | `device.rs` | 154 | 2,614 |
-| `list.rs` | 125 | 2,128 |
+| `list.rs` | 125 | 2,145 |
 | `queue.rs` | 117 | 2,163 |
 | `resource.rs` | 106 | 1,956 |
 | `view.rs` | 95 | 2,031 |
 | `common.rs` | 52 | 405 |
 | `diagnostics.rs` | 36 | 390 |
 | `facade` | 22 | 350 |
-| `tests.rs` | 1 module | 2,456 |
+| `tests.rs` | 1 module | 2,652 |
 | `allocator_callback_tests.rs` | 1 module | 609 |
 | **Total** | **709** | |
 
 No item is unassigned. Appendix A names every item and its destination.
+The total remains 709 at this base because the three new hostile-probe helpers
+are nested inside `mod tests`; every top-level line coordinate was regenerated.
 
 ### 1.4 Measurement
 
@@ -171,10 +173,10 @@ git hash-object $f
 Output:
 
 ```text
-572932
-15667
-7d04227fcfbda097e5e34043120f91f1ff2ff0b6
-45bb6baa5cd3e3faa59c20c6fd424f5727454e3bdb03a8a7ce4541e5304dd1e1
+581825
+15880
+50aae3c6367c09f80a368ca1cb5af44dbfc962de
+35468a390513fb97a21378949fdfc27e20a508b93e28319e659319ed9aeea42e
 ```
 
 The top-level inventory was produced by a temporary `syn` 2.0.119 +
@@ -206,9 +208,9 @@ cargo test --color never -p riptide-loader --lib -- --list |
 Output:
 
 ```text
-232
-88
-96f182bd5d09daa6509f440f4ff185d7319fc07209e19f6617eec92256b7df2f
+235
+91
+8590beea4c00049642f26783b24a738bc9da39730c3afb63115a48bb92e30b06
 ```
 
 The full suite:
@@ -220,8 +222,8 @@ cargo test --color never -p riptide-loader
 Output, filtered to the targets:
 
 ```text
-running 232 tests
-test result: ok. 232 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+running 235 tests
+test result: ok. 235 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 running 3 tests
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 running 1 test
@@ -248,7 +250,7 @@ needed and the public module path does not change.
 | `d3d12_xs/list.rs` | 125 | Command list object, table, recording calls, clear/barrier/write/wait helpers, list creation. |
 | `d3d12_xs/view.rs` | 95 | Descriptor heaps, view creation, CBV uploads, placed views, `LastView`. |
 | `d3d12_xs/resource.rs` | 106 | `ResourceObject`, registry, committed/placed creation, heap properties, allocation info, page-pool registration, `LastPlaced`. |
-| `d3d12_xs/tests.rs` | 1 module | Existing `tests` module body, 73 tests, names unchanged. |
+| `d3d12_xs/tests.rs` | 1 module | Existing `tests` module body, 76 tests, names unchanged. |
 | `d3d12_xs/allocator_callback_tests.rs` | 1 module | Existing `allocator_callback_tests` module body, 15 tests, names unchanged. |
 | `d3d12_xs/test_support.rs` | 1 helper module | `#[cfg(test)]` only: `fake_call()` for the call-order trace. No tests. |
 
@@ -368,15 +370,15 @@ end, so no slice ever needs a behaviour change to compile.
 
 | Slice | Move | Test count | Fake-host trace |
 | --- | --- | --- | --- |
-| 0 | Test-only `fake_call` trace | 236 total, 88 `d3d12_xs` | establishes the baseline |
-| 1 | `common.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 2 | `diagnostics.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 3 | `device.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 4 | `resource.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 5 | `view.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 6 | `queue.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 7 | `list.rs` | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
-| 8 | Test files and facade cleanup | 236 total, 88 `d3d12_xs` | identical to Slice 0 |
+| 0 | Test-only `fake_call` trace | 239 total, 91 `d3d12_xs` | establishes the baseline |
+| 1 | `common.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 2 | `diagnostics.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 3 | `device.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 4 | `resource.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 5 | `view.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 6 | `queue.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 7 | `list.rs` | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
+| 8 | Test files and facade cleanup | 239 total, 91 `d3d12_xs` | identical to Slice 0 |
 
 ### Slice 0: test-only call-order trace
 
@@ -387,12 +389,12 @@ module), later the two test module files.
 **Work:**
 - Add `fake_call(label: &'static str)` that prints `FAKECALL <label>` when
   `RIPTIDE_FAKE_CALL_TRACE` is set.
-- Add one call at the top of each of the 26 test host callbacks listed in
+- Add one call at the top of each of the 29 test host callbacks listed in
   Appendix B. `call_queue_slot` is a naked trampoline, not a host callback, and
   is excluded. Labels are the ones in that table.
 - Do not add, remove or rename a test, and do not change an assertion.
 
-**Invariant:** 236 tests still pass; 88 `d3d12_xs` tests, same names. The new
+**Invariant:** 239 tests still pass; 91 `d3d12_xs` tests, same names. The new
 trace becomes the baseline for every later slice. A test-only commit is
 expected; no production line changes.
 
@@ -406,14 +408,14 @@ stops if the trace cannot be captured reproducibly.
 **Move:** status constants (`48-53`), `Guid` and all IIDs (`106-231`),
 the `pc` module and host COM helpers (`519-714`),
 `iid_text`/`iid_bytes` (`872`, `979`), `HostDeviceRemovedReason` (`6548`),
-`HeapRecord` (`9797-9817`), `describe_caller` (`7662-7664`), `query_mbi`
-(`10417-10434`), title pointer/span constants and functions (`12502-12532`),
+`HeapRecord` (`9814-9834`), `describe_caller` (`7662-7664`), `query_mbi`
+(`10434-10451`), title pointer/span constants and functions (`12519-12549`),
 and fence/queue host function types (`5001`, `6275-6279`).
 
 **Also:** create `common.rs`, add `mod common;`, add explicit facade imports,
 add `pub use common::pc;`.
 
-**Invariant:** full suite 236; 88 `d3d12_xs`; trace identical; no vtable or
+**Invariant:** full suite 239; 91 `d3d12_xs`; trace identical; no vtable or
 layout change. `common.rs` has no `use crate::hle::d3d12_xs::{device,...}`
 line.
 
@@ -431,7 +433,7 @@ to the base.
 (`6565-6591`), `HostCallRecord` and the host-call ring (`6593-6749`), and the
 fence oracle (`6773-6929`).
 
-**Invariant:** full suite 236; trace identical; no change to
+**Invariant:** full suite 239; trace identical; no change to
 `record_host_call` labels, `HOST_CALLS` bound (1024) or the probe environment
 variables. `diagnostics.rs` imports `common` only.
 
@@ -445,13 +447,13 @@ variables. `diagnostics.rs` imports `common` only.
 (`233-259`), `real_device_enabled`/debug layer (`716-868`), DXGI
 (`882-1321`), device methods and `missing_device!` (`1323-1489`), root
 signature/PSO/stream (`1617-3121`), `device_missing_unknown` (`4564-4578`),
-`get_device_removed_reason` (`6751-6771`), frame pacing (`12010-12259`), and
-root signature flags/serialization (`12441-12500`, `12534-12580`).
+`get_device_removed_reason` (`6751-6771`), frame pacing (`12029-12276`), and
+root signature flags/serialization (`12460-12517`, `12551-12597`).
 
 **Leave in facade:** `device_vtable`, `device`, `create_device_with`,
 `create_device`, `runner_at`, `dump_behavior`.
 
-**Invariant:** full suite 236; trace identical; the 160-slot table is built
+**Invariant:** full suite 239; trace identical; the 160-slot table is built
 from the same function addresses; every `offset_of!` assertion still compiles;
 `RIPTIDE_VTABLE_DUMP=1` slot lines are unchanged after address normalization.
 
@@ -465,9 +467,9 @@ unchanged.
 **Move:** `LastPlaced`/`note_placed` (`330-370`), `create_committed_resource`
 and `create_query_heap` (`1491-1615`), page-pool registration (`4580-4645`),
 heap properties and allocation info (`4647-4874`), and the resource block
-(`10436-12008`).
+(`10455-12025`).
 
-**Invariant:** full suite 236; trace identical; host call order for committed
+**Invariant:** full suite 239; trace identical; host call order for committed
 and placed resources unchanged; the offset assertions in `ResourceObject` and
 `ResourceDesc` still compile; `resource_at` results in tests unchanged.
 
@@ -478,11 +480,11 @@ and placed resources unchanged; the offset assertions in `ResourceObject` and
 ### Slice 5: `view.rs`
 
 **Move:** `LastView`/`NULL_DESCRIPTORS`/`note_view` (`319-328`, `372-379`),
-the view block (`3123-4562`), and descriptor heaps (`9749-10415`).
-`HeapRecord` (`9797-9817`) and `query_mbi` (`10417-10434`) were already
+the view block (`3123-4562`), and descriptor heaps (`9768-10432`).
+`HeapRecord` (`9814-9834`) and `query_mbi` (`10434-10451`) were already
 moved to `common` in Slice 1; do not move them again.
 
-**Invariant:** full suite 236; trace identical; CBV/UAV/SRV/RTV/DSV host call
+**Invariant:** full suite 239; trace identical; CBV/UAV/SRV/RTV/DSV host call
 order unchanged; heap registry and `HeapRecord` behaviour unchanged. The
 `query_mbi` helper comes from `common`, not from this module.
 
@@ -500,7 +502,7 @@ signature and queue creation (`7176-7534`). `get_device_removed_reason`
 (`6751-6771`) is already in `device`; the host-call bracket and fence oracle
 (`6550-6929`) are already in `diagnostics`. Do not move them again.
 
-**Invariant:** full suite 236; trace identical; present, submit, fence and
+**Invariant:** full suite 239; trace identical; present, submit, fence and
 allocator host call order unchanged; `PRESENT_STATE` remains a
 `thread_local!` in this module.
 
@@ -510,10 +512,10 @@ allocator host call order unchanged; `PRESENT_STATE` remains a
 
 ### Slice 7: `list.rs`
 
-**Move:** the command list block (`7536-9747`). `describe_caller` was already
+**Move:** the command list block (`7538-9764`). `describe_caller` was already
 moved to `common` in Slice 1; do not move it again.
 
-**Invariant:** full suite 236; trace identical; every list slot function,
+**Invariant:** full suite 239; trace identical; every list slot function,
 `ListObject` layout and stream counter is unchanged; the `queue` <-> `list`
 cycle is the only new import cycle and compiles without an indirection.
 
@@ -523,16 +525,16 @@ cycle is the only new import cycle and compiles without an indirection.
 
 ### Slice 8: test modules and facade cleanup
 
-**Move:** `mod tests` body (`12602-15057`) to `d3d12_xs/tests.rs` and
-`mod allocator_callback_tests` body (`15059-15667`) to
+**Move:** `mod tests` body (`12619-15270`) to `d3d12_xs/tests.rs` and
+`mod allocator_callback_tests` body (`15272-15880`) to
 `d3d12_xs/allocator_callback_tests.rs`. Replace the facade's temporary
 glob imports with the explicit set the facade needs for `module()`, the
 vtable builder and `dump_behavior()`. Add the test imports from each seam.
 
 **Invariant:** test paths are still `hle::d3d12_xs::tests::*` and
 `hle::d3d12_xs::allocator_callback_tests::*` because the module names and
-parent do not change. 88 tests, same names, same order; trace identical; the
-test-name list hash is unchanged (`96f182...`); full suite 236.
+parent do not change. 91 tests, same names, same order; trace identical; the
+test-name list hash is unchanged (`8590be...`); full suite 239.
 
 **Commit:** `refactor(loader): move the d3d12_xs tests beside the facade`
 
@@ -544,35 +546,35 @@ test-name list hash is unchanged (`96f182...`); full suite 236.
 
 The fake-host harness is in the two test modules of the current file:
 
-- `#[cfg(test)] mod tests` at base lines 12602-15057, 73 tests.
-- `#[cfg(test)] mod allocator_callback_tests` at 15059-15667, 15 tests.
+- `#[cfg(test)] mod tests` at base lines 12619-15270, 76 tests.
+- `#[cfg(test)] mod allocator_callback_tests` at 15272-15880, 15 tests.
 - Both build local `FakeHost` structs and install `extern "system" fn` shims
   into host vtable storage, or call the production entry points with those
   shims. There is no global fake-host recorder today; the assertions inspect
   the arguments each shim received.
 
-The test modules contain 27 `extern "system" fn` items. Twenty-five are the
-non-unsafe host shims; `host_get` is an unsafe DXGI output callback installed at
-host slot 8; `call_queue_slot` is an unsafe naked trampoline that tail-calls a
-vtable slot, not a host callback. The trace instruments the 26 host callbacks
-and excludes the trampoline. Appendix B lists them with base lines and the
+The test modules contain 30 `extern "system" fn` items. Twenty-eight are the
+non-unsafe host shims (including the three `hostile_*` helpers); `host_get` is
+an unsafe DXGI output callback installed at host slot 8; `call_queue_slot` is
+an unsafe naked trampoline that tail-calls a vtable slot, not a host callback.
+The trace instruments the 29 host callbacks and excludes the trampoline. Appendix B lists them with base lines and the
 unique trace label each one gets. Slice 0 adds `fake_call("<label>")` as the
 first statement of each. The call order is then observable without changing any
 assertion or test name.
 
 The trace is exhaustive for the fake host: a host call can only enter through
-one of these 26 function pointers. The slice 0 check counts all 27 extern
-functions, subtracts the one trampoline, and requires 26, so a new shim cannot
+one of these 29 function pointers. The slice 0 check counts all 30 extern
+functions, subtracts the one trampoline, and requires 29, so a new shim cannot
 be silently missed:
 
 ```powershell
-$testStart = 12602
+$testStart = 12619
 $testLines = Get-Content crates/riptide-loader/src/hle/d3d12_xs.rs |
   Select-Object -Skip ($testStart - 1)
 $externs = ($testLines | Select-String 'extern "system" fn ').Count
 $trampolines = ($testLines | Select-String 'fn call_queue_slot').Count
 $shims = $externs - $trampolines
-if ($shims -ne 26) {
+if ($shims -ne 29) {
   throw "fake-host shim count changed: $shims (externs=$externs trampolines=$trampolines)"
 }
 ```
@@ -608,7 +610,7 @@ if ($LASTEXITCODE -ne 0) { throw 'fake-host call order changed' }
 Pass criteria:
 
 - The diff is empty.
-- The trace ends with 88 `test ... ok` lines and no `FAILED`.
+- The trace ends with 91 `test ... ok` lines and no `FAILED`.
 - The trace hash is recorded in the slice evidence.
 
 `--test-threads=1` makes the order deterministic. The labels are static
@@ -630,14 +632,14 @@ Required result after every slice:
 
 | Target | Count |
 | --- | --- |
-| Loader lib | 232 passed, 0 failed, 0 ignored |
+| Loader lib | 235 passed, 0 failed, 0 ignored |
 | `tests/static_tls.rs` | 3 passed |
 | `examples/run.rs` | 1 passed |
 | Doc-tests | 0 |
-| Total across targets | 236 |
-| `hle::d3d12_xs` | 88, names and order unchanged |
+| Total across targets | 239 |
+| `hle::d3d12_xs` | 91, names and order unchanged |
 
-The 232-name lib list hash is `96f182bd...`; a slice that changes a test name
+The 235-name lib list hash is `8590beea...`; a slice that changes a test name
 or count fails this check before the trace is compared.
 
 ### 4.4 Vtable and ABI checks
@@ -783,8 +785,8 @@ full suite, because the facade vtable links all seams at runtime.
 ## 8. Acceptance for the follow-up implementation
 
 - All eight slices land as separate commits with an `Evidence:` line.
-- `cargo test -p riptide-loader` passes 236 tests after every slice.
-- The 88 `hle::d3d12_xs` tests keep their names and order.
+- `cargo test -p riptide-loader` passes 239 tests after every slice.
+- The 91 `hle::d3d12_xs` tests keep their names and order.
 - The fake-host trace is identical to the Slice 0 baseline after every slice.
 - `cargo fmt --all -- --check` and
   `cargo clippy -p riptide-loader --all-targets -- -D warnings` pass.
@@ -995,151 +997,155 @@ functions and helpers.
 | 7784-8096 | extern-fn | list_release@7784-7809, list_parent_device@7811-7822, list_get_type@7824-7830, list_close@7832-7878, list_reset@7884-8009, list_draw@8011-8024, list_draw_indexed@8026-8039, list_dispatch@8041-8081, list_copy@8083-8096 | `list.rs` |
 | 8098-8112 | type | HostSetPipelineState@8098, HostDispatch@8099, HostSetDescriptorHeaps@8100, HostSetComputeRootSignature@8101, HostSetComputeRootDescriptorTable@8102, HostSetGraphicsRootSignature@8103, HostSetGraphicsRootDescriptorTable@8104, HostSetComputeRoot32BitConstant@8105, HostSetComputeRoot32BitConstants@8106-8107, HostSetGraphicsRoot32BitConstants@8108-8109, HostRSSetViewports@8110, HostRSSetScissorRects@8111, HostOMSetBlendFactor@8112 | `list.rs` |
 | 8114-8164 | fn | list_native@8114-8127, set_translated_b0@8130-8164 | `list.rs` |
-| 8166-8254 | extern-fn | list_pipeline@8166-8254 | `list.rs` |
-| 8256-8280 | fn | descriptor_heap_parts@8259-8280 | `list.rs` |
-| 8282-8686 | extern-fn | list_heaps@8282-8357, list_compute_root@8359-8401, list_compute_table@8403-8445, list_compute_constant@8447-8482, list_compute_constants@8484-8537, list_graphics_root@8539-8575, list_graphics_table@8577-8613, list_viewports@8615-8637, list_scissors@8639-8662, list_blend@8664-8686 | `list.rs` |
-| 8688-8716 | macro | missing_list@8688-8704, macro_rules@8706, macro_rules@8707, macro_rules@8708, macro_rules@8709, macro_rules@8710, macro_rules@8711, macro_rules@8712-8715, macro_rules@8716 | `list.rs` |
-| 8718-8727 | struct | Barrier@8721-8727 | `list.rs` |
-| 8729-8737 | const | _@8729, UAV_BARRIER@8731-8737 | `list.rs` |
-| 8739-8741 | type | HostIASetPrimitiveTopology@8739, HostOMSetStencilRef@8740, HostResourceBarrier@8741 | `list.rs` |
-| 8743-8752 | fn | host_topology@8746-8752 | `list.rs` |
-| 8754-8816 | extern-fn | list_topology@8754-8790, list_stencil@8792-8816 | `list.rs` |
-| 8818-8831 | fn | emit_uav_barrier@8818-8831 | `list.rs` |
-| 8833-8854 | extern-fn | list_barrier_group@8833-8854 | `list.rs` |
-| 8856-8874 | fn | list_sync@8856-8874 | `list.rs` |
-| 8876-8912 | extern-fn | list_sync_top@8876-8893, list_sync_bottom@8895-8912 | `list.rs` |
-| 8914-8915 | type | HostClearRenderTargetView@8914-8915 | `list.rs` |
-| 8917-8924 | struct | ClearRect@8919-8924 | `list.rs` |
-| 8926-8929 | const | _@8926, D3D12_RESOURCE_STATE_COMMON@8928, D3D12_RESOURCE_STATE_RENDER_TARGET@8929 | `list.rs` |
-| 8931-9085 | extern-fn | list_clear_rtv@8935-9085 | `list.rs` |
-| 9087-9116 | fn | record_write@9087-9116 | `list.rs` |
-| 9118-9156 | extern-fn | list_write32@9118-9136, list_write64@9138-9156 | `list.rs` |
-| 9158-9239 | fn | readable@9158-9176, read_value@9178-9191, wait_met@9193-9212, record_wait@9214-9239 | `list.rs` |
-| 9241-9277 | extern-fn | list_wait_value@9241-9258, list_wait_value64@9260-9277 | `list.rs` |
-| 9279-9334 | fn | apply_writes@9279-9307, check_waits@9309-9334 | `list.rs` |
-| 9336-9356 | extern-fn | list_ignored_state@9339-9356 | `list.rs` |
-| 9358-9405 | fn | list_probe_slot@9361-9405 | `list.rs` |
-| 9407-9503 | extern-fn | list_probe_44@9407-9417, list_probe_126@9418-9428, list_probe_47@9429-9439, list_probe_48@9440-9450, list_probe_50@9451-9461, list_probe_70@9462-9472, list_probe_75@9473-9483, list_missing_unknown@9485-9503 | `list.rs` |
-| 9505-9569 | fn | list_vtable@9505-9569 | `list.rs` |
-| 9571-9747 | extern-fn | create_command_list_x@9571-9747 | `list.rs` |
-| 9751-9761 | struct | DescriptorHeapDesc@9756-9761 | `view.rs` |
-| 9763-9763 | const | _@9763 | `view.rs` |
-| 9765-9773 | struct | DescriptorHeapPlacement@9770-9773 | `view.rs` |
-| 9775-9777 | const | _@9775, DESCRIPTOR_HEAP_SHADER_VISIBLE@9777 | `view.rs` |
-| 9779-9795 | struct | DescriptorHeapObject@9784-9795 | `view.rs` |
-| 9797-9817 | struct | HeapRecord@9802-9817 | `common.rs` |
-| 9819-9819 | static | HEAP_REGISTRY@9819 | `view.rs` |
-| 9821-9847 | fn | heap_registry@9821-9823, register_heap@9825-9830, unregister_heap@9832-9837, heap_for_handle@9839-9847 | `view.rs` |
-| 9849-9851 | static | RTV_RESOURCES@9851 | `view.rs` |
-| 9852-9854 | fn | rtv_resources@9852-9854 | `view.rs` |
-| 9856-9859 | static | RTV_WORDS@9859 | `view.rs` |
-| 9860-9862 | fn | rtv_words@9860-9862 | `view.rs` |
-| 9864-9870 | struct | ScratchRtv@9864-9870 | `view.rs` |
-| 9872-9872 | impl | ScratchRtv@9872 | `view.rs` |
-| 9874-9874 | static | SCRATCH_RTV@9874 | `view.rs` |
-| 9876-9939 | fn | scratch_rtv@9879-9939 | `view.rs` |
-| 9941-9943 | static | RTV_STATES@9943 | `view.rs` |
-| 9944-9946 | fn | rtv_states@9944-9946 | `view.rs` |
-| 9948-9949 | const | _@9948, _@9949 | `view.rs` |
-| 9951-9951 | struct | DescriptorHeapVTable@9951 | `view.rs` |
-| 9953-9953 | impl | DescriptorHeapVTable@9953 | `view.rs` |
-| 9955-9960 | static | DESCRIPTOR_HEAP_VTABLE@9955, DESCRIPTOR_HEAPS@9956, DESCRIPTOR_HEAP_CAPPED@9957, DESCRIPTOR_CPU_HANDLES@9958, DESCRIPTOR_GPU_HANDLES@9959, DESCRIPTOR_INCREMENT_LOGGED@9960 | `view.rs` |
-| 9962-9969 | type | HostCreateDescriptorHeap@9962-9967, HostDescriptorIncrement@9968, HostHeapHandle@9969 | `view.rs` |
-| 9971-9979 | fn | descriptor_kind_name@9971-9979 | `view.rs` |
-| 9981-10109 | extern-fn | heap_query@9981-9994, heap_add_ref@9996-10002, heap_release@10004-10021, heap_parent_device@10023-10034, heap_desc@10036-10042, heap_cpu_start@10044-10064, heap_gpu_start@10066-10096, heap_missing_unknown@10098-10109 | `view.rs` |
-| 10111-10123 | fn | heap_vtable@10111-10123 | `view.rs` |
-| 10125-10158 | extern-fn | get_descriptor_handle_increment_size@10128-10158 | `view.rs` |
-| 10160-10163 | const | HOST_VIEW_HEAP_CAP@10163 | `view.rs` |
-| 10165-10172 | fn | descriptor_host_count@10165-10172 | `view.rs` |
-| 10174-10415 | extern-fn | create_descriptor_heap@10178-10415 | `view.rs` |
-| 10417-10434 | fn | query_mbi@10417-10434 | `common.rs` |
-| 10438-10457 | struct | ResourceDesc@10443-10457 | `resource.rs` |
-| 10459-10464 | const | _@10459, _@10460, _@10461, _@10462, _@10463, _@10464 | `resource.rs` |
-| 10466-10475 | struct | ResourceDesc1@10472-10475 | `resource.rs` |
-| 10477-10477 | const | _@10477 | `resource.rs` |
-| 10479-10489 | enum | ResourceClass@10480-10489 | `resource.rs` |
-| 10491-10513 | fn | resource_class@10491-10513 | `resource.rs` |
-| 10515-10519 | const | TARGET_STAND_INS@10519 | `resource.rs` |
-| 10521-10563 | fn | target_stand_in@10521-10526, depth_stand_in@10531-10533, is_target@10537-10539, is_depth_resource@10544-10546, host_view_format@10551-10563 | `resource.rs` |
-| 10565-10570 | const | MAX_VIEW_WORDS@10570 | `resource.rs` |
-| 10572-10810 | fn | host_view_width@10572-10619, console_view_width@10623-10625, widen_view_desc@10632-10656, texture_bytes@10660-10686, console_bytes_per_texel@10688-10694, target_allocation_note@10698-10712, log_target_allocation@10717-10732, host_resource_desc@10734-10778, placed_resource_desc@10786-10799, legacy_state@10801-10810 | `resource.rs` |
-| 10812-10826 | struct | ResourceAllocationInfo@10814-10817, AllocationInfo1@10822-10826 | `resource.rs` |
-| 10827-10827 | const | _@10827 | `resource.rs` |
-| 10829-10838 | struct | HeapProperties@10832-10838 | `resource.rs` |
-| 10840-10842 | const | _@10840, D3D12_HEAP_TYPE_DEFAULT@10841, D3D12_HEAP_FLAG_NONE@10842 | `resource.rs` |
-| 10844-10852 | struct | QueryHeapDesc@10848-10852 | `resource.rs` |
-| 10854-10854 | const | _@10854 | `resource.rs` |
-| 10856-10925 | type | HostCreateCommittedResource@10856-10865, HostCreateQueryHeap@10869-10874, HostCreateCommittedResource3@10878-10890, HostQueryInterface@10892-10893, HostAllocationInfo@10894-10900, HostOpenExistingHeap@10901-10902, HostOpenExistingHeap1@10903-10909, HostCreatePlacedResource@10910-10919, HostResourceGpuAddress@10920, HostResourceMap@10921-10922, HostResourceUnmap@10923, HostResourceHeapProperties@10924-10925 | `resource.rs` |
-| 10927-10939 | struct | ResourceObject@10930-10939 | `resource.rs` |
-| 10941-10942 | const | _@10941, _@10942 | `resource.rs` |
-| 10944-10948 | static | RESOURCE_REGISTRY@10948 | `resource.rs` |
-| 10950-11020 | fn | resource_registry@10950-10952, register_resource@10954-10962, unregister_resource@10964-10969, resource_at@10971-10989, resource_containing@10995-11020 | `resource.rs` |
-| 11022-11022 | struct | ResourceVTable@11022 | `resource.rs` |
-| 11024-11024 | impl | ResourceVTable@11024 | `resource.rs` |
-| 11026-11032 | static | RESOURCE_VTABLE@11026, RESOURCE_MBI_LOGGED@11027, RESOURCES_PLACED@11028, RESOURCES_GPU_LOCAL@11029, RESOURCES_REFUSED@11030, RESOURCE_BYTES@11031, DEBUG_COPIES@11032 | `resource.rs` |
-| 11034-11055 | extern-fn | resource_query@11034-11047, resource_add_ref@11049-11055 | `resource.rs` |
-| 11057-11057 | static | RETIRED_HOST_RESOURCES@11057 | `resource.rs` |
-| 11059-11068 | fn | retire_host_resource@11064-11068 | `resource.rs` |
-| 11070-11210 | extern-fn | resource_release@11070-11092, resource_parent_device@11094-11105, resource_map@11107-11133, resource_unmap@11135-11153, resource_desc@11155-11161, resource_gpu_address@11163-11176, resource_heap_properties@11178-11197, resource_missing_unknown@11199-11210 | `resource.rs` |
-| 11212-11441 | fn | resource_vtable@11212-11226, refuse_placement@11228-11247, refuse_backing@11249-11268, finish_resource@11270-11298, create_gpu_local_resource@11303-11441 | `resource.rs` |
-| 11443-11443 | static | COMMITTED3_FALLBACKS@11443 | `resource.rs` |
-| 11445-11597 | extern-fn | create_committed_resource3@11459-11597 | `resource.rs` |
-| 11599-11994 | fn | pool_probe_enabled@11601-11603, pool_end_deviation@11610-11618, xmem_committed@11620-11625, log_placement_probe@11628-11639, create_placed_resource_impl@11646-11994 | `resource.rs` |
-| 11996-12008 | extern-fn | create_placed_resource_x@11998-12008 | `resource.rs` |
-| 12012-12014 | const | FRAME_ORIGIN@12012, FRAME_TOKEN_ON_TIMEOUT@12013, FRAME_DEFAULT_US@12014 | `device.rs` |
-| 12016-12021 | struct | FrameClock@12016-12021 | `device.rs` |
-| 12023-12034 | static | FRAME_CLOCK@12023, FRAME_LAST@12024, FRAME_OFFSET_US@12025, FRAME_SCHEDULES_LOGGED@12026, FRAME_WAITS@12027, FRAME_LIST_LOGGED@12028, FRAME_BASE_LISTS@12030, FRAME_BASE_CALLS@12031, FRAME_BASE_DRAWS@12032, FRAME_BASE_DISPATCHES@12033, FRAME_BASE_COPIES@12034 | `device.rs` |
-| 12036-12108 | fn | frame_interval_from_us@12036-12041, frame_slot@12043-12045, frame_last@12047-12049, next_frame_tick@12054-12074, log_frame_stream@12079-12103, frame_count@12106-12108 | `device.rs` |
-| 12110-12259 | extern-fn | set_frame_interval@12113-12141, schedule_frame_event@12146-12173, wait_frame_event@12178-12234, get_frame_statistics@12238-12259 | `device.rs` |
-| 12261-12430 | fn | runner_at@12261-12269, device_vtable@12271-12343, device@12345-12354, create_device_with@12356-12430 | `facade` |
-| 12432-12439 | extern-fn | create_device@12432-12439 | `facade` |
-| 12443-12446 | const | CONSOLE_ROOT_SIGNATURE_FLAGS@12446 | `device.rs` |
-| 12448-12450 | static | ROOT_SIG_LOGGED@12448, ROOT_SIG_CONSOLE_FLAGS@12449, PSO_CALLS@12450 | `device.rs` |
-| 12452-12455 | fn | mask_root_signature_flags@12453-12455 | `device.rs` |
-| 12457-12458 | type | HostSerializeVersionedRootSignature@12457-12458 | `device.rs` |
-| 12460-12500 | fn | host_serialize_versioned_root_signature@12460-12488, desc_readable@12490-12500 | `device.rs` |
-| 12502-12509 | const | USER_LIMIT@12504, TITLE_POINTER_NULL@12506, TITLE_POINTER_OUTSIDE_USER_RANGE@12507, TITLE_POINTER_UNREADABLE@12508, TITLE_SPAN_OVERFLOW@12509 | `common.rs` |
-| 12511-12532 | fn | title_pointer@12514-12525, title_span@12529-12532 | `common.rs` |
-| 12534-12580 | extern-fn | serialize_versioned_root_signature@12538-12580 | `device.rs` |
-| 12582-12600 | fn | module@12582-12600 | `facade` |
-| 12602-15057 | mod | tests@12603-15057 | `tests.rs` |
-| 15059-15667 | mod | allocator_callback_tests@15060-15667 | `allocator_callback_tests.rs` |
+| 8166-8266 | extern-fn | list_pipeline@8166-8266 | `list.rs` |
+| 8268-8292 | fn | descriptor_heap_parts@8271-8292 | `list.rs` |
+| 8294-8698 | extern-fn | list_heaps@8294-8369, list_compute_root@8371-8413, list_compute_table@8415-8457, list_compute_constant@8459-8494, list_compute_constants@8496-8549, list_graphics_root@8551-8587, list_graphics_table@8589-8625, list_viewports@8627-8649, list_scissors@8651-8674, list_blend@8676-8698 | `list.rs` |
+| 8700-8728 | macro | missing_list@8700-8716, macro_rules@8718, macro_rules@8719, macro_rules@8720, macro_rules@8721, macro_rules@8722, macro_rules@8723, macro_rules@8724-8727, macro_rules@8728 | `list.rs` |
+| 8730-8739 | struct | Barrier@8733-8739 | `list.rs` |
+| 8741-8749 | const | _@8741, UAV_BARRIER@8743-8749 | `list.rs` |
+| 8751-8753 | type | HostIASetPrimitiveTopology@8751, HostOMSetStencilRef@8752, HostResourceBarrier@8753 | `list.rs` |
+| 8755-8764 | fn | host_topology@8758-8764 | `list.rs` |
+| 8766-8828 | extern-fn | list_topology@8766-8802, list_stencil@8804-8828 | `list.rs` |
+| 8830-8843 | fn | emit_uav_barrier@8830-8843 | `list.rs` |
+| 8845-8866 | extern-fn | list_barrier_group@8845-8866 | `list.rs` |
+| 8868-8886 | fn | list_sync@8868-8886 | `list.rs` |
+| 8888-8924 | extern-fn | list_sync_top@8888-8905, list_sync_bottom@8907-8924 | `list.rs` |
+| 8926-8927 | type | HostClearRenderTargetView@8926-8927 | `list.rs` |
+| 8929-8936 | struct | ClearRect@8931-8936 | `list.rs` |
+| 8938-8941 | const | _@8938, D3D12_RESOURCE_STATE_COMMON@8940, D3D12_RESOURCE_STATE_RENDER_TARGET@8941 | `list.rs` |
+| 8943-9097 | extern-fn | list_clear_rtv@8947-9097 | `list.rs` |
+| 9099-9128 | fn | record_write@9099-9128 | `list.rs` |
+| 9130-9168 | extern-fn | list_write32@9130-9148, list_write64@9150-9168 | `list.rs` |
+| 9170-9251 | fn | readable@9170-9188, read_value@9190-9203, wait_met@9205-9224, record_wait@9226-9251 | `list.rs` |
+| 9253-9289 | extern-fn | list_wait_value@9253-9270, list_wait_value64@9272-9289 | `list.rs` |
+| 9291-9346 | fn | apply_writes@9291-9319, check_waits@9321-9346 | `list.rs` |
+| 9348-9368 | extern-fn | list_ignored_state@9351-9368 | `list.rs` |
+| 9370-9422 | fn | list_probe_slot@9373-9422 | `list.rs` |
+| 9424-9520 | extern-fn | list_probe_44@9424-9434, list_probe_126@9435-9445, list_probe_47@9446-9456, list_probe_48@9457-9467, list_probe_50@9468-9478, list_probe_70@9479-9489, list_probe_75@9490-9500, list_missing_unknown@9502-9520 | `list.rs` |
+| 9522-9586 | fn | list_vtable@9522-9586 | `list.rs` |
+| 9588-9764 | extern-fn | create_command_list_x@9588-9764 | `list.rs` |
+| 9768-9778 | struct | DescriptorHeapDesc@9773-9778 | `view.rs` |
+| 9780-9780 | const | _@9780 | `view.rs` |
+| 9782-9790 | struct | DescriptorHeapPlacement@9787-9790 | `view.rs` |
+| 9792-9794 | const | _@9792, DESCRIPTOR_HEAP_SHADER_VISIBLE@9794 | `view.rs` |
+| 9796-9812 | struct | DescriptorHeapObject@9801-9812 | `view.rs` |
+| 9814-9834 | struct | HeapRecord@9819-9834 | `common.rs` |
+| 9836-9836 | static | HEAP_REGISTRY@9836 | `view.rs` |
+| 9838-9864 | fn | heap_registry@9838-9840, register_heap@9842-9847, unregister_heap@9849-9854, heap_for_handle@9856-9864 | `view.rs` |
+| 9866-9868 | static | RTV_RESOURCES@9868 | `view.rs` |
+| 9869-9871 | fn | rtv_resources@9869-9871 | `view.rs` |
+| 9873-9876 | static | RTV_WORDS@9876 | `view.rs` |
+| 9877-9879 | fn | rtv_words@9877-9879 | `view.rs` |
+| 9881-9887 | struct | ScratchRtv@9881-9887 | `view.rs` |
+| 9889-9889 | impl | ScratchRtv@9889 | `view.rs` |
+| 9891-9891 | static | SCRATCH_RTV@9891 | `view.rs` |
+| 9893-9956 | fn | scratch_rtv@9896-9956 | `view.rs` |
+| 9958-9960 | static | RTV_STATES@9960 | `view.rs` |
+| 9961-9963 | fn | rtv_states@9961-9963 | `view.rs` |
+| 9965-9966 | const | _@9965, _@9966 | `view.rs` |
+| 9968-9968 | struct | DescriptorHeapVTable@9968 | `view.rs` |
+| 9970-9970 | impl | DescriptorHeapVTable@9970 | `view.rs` |
+| 9972-9977 | static | DESCRIPTOR_HEAP_VTABLE@9972, DESCRIPTOR_HEAPS@9973, DESCRIPTOR_HEAP_CAPPED@9974, DESCRIPTOR_CPU_HANDLES@9975, DESCRIPTOR_GPU_HANDLES@9976, DESCRIPTOR_INCREMENT_LOGGED@9977 | `view.rs` |
+| 9979-9986 | type | HostCreateDescriptorHeap@9979-9984, HostDescriptorIncrement@9985, HostHeapHandle@9986 | `view.rs` |
+| 9988-9996 | fn | descriptor_kind_name@9988-9996 | `view.rs` |
+| 9998-10126 | extern-fn | heap_query@9998-10011, heap_add_ref@10013-10019, heap_release@10021-10038, heap_parent_device@10040-10051, heap_desc@10053-10059, heap_cpu_start@10061-10081, heap_gpu_start@10083-10113, heap_missing_unknown@10115-10126 | `view.rs` |
+| 10128-10140 | fn | heap_vtable@10128-10140 | `view.rs` |
+| 10142-10175 | extern-fn | get_descriptor_handle_increment_size@10145-10175 | `view.rs` |
+| 10177-10180 | const | HOST_VIEW_HEAP_CAP@10180 | `view.rs` |
+| 10182-10189 | fn | descriptor_host_count@10182-10189 | `view.rs` |
+| 10191-10432 | extern-fn | create_descriptor_heap@10195-10432 | `view.rs` |
+| 10434-10451 | fn | query_mbi@10434-10451 | `common.rs` |
+| 10455-10474 | struct | ResourceDesc@10460-10474 | `resource.rs` |
+| 10476-10481 | const | _@10476, _@10477, _@10478, _@10479, _@10480, _@10481 | `resource.rs` |
+| 10483-10492 | struct | ResourceDesc1@10489-10492 | `resource.rs` |
+| 10494-10494 | const | _@10494 | `resource.rs` |
+| 10496-10506 | enum | ResourceClass@10497-10506 | `resource.rs` |
+| 10508-10530 | fn | resource_class@10508-10530 | `resource.rs` |
+| 10532-10536 | const | TARGET_STAND_INS@10536 | `resource.rs` |
+| 10538-10580 | fn | target_stand_in@10538-10543, depth_stand_in@10548-10550, is_target@10554-10556, is_depth_resource@10561-10563, host_view_format@10568-10580 | `resource.rs` |
+| 10582-10587 | const | MAX_VIEW_WORDS@10587 | `resource.rs` |
+| 10589-10827 | fn | host_view_width@10589-10636, console_view_width@10640-10642, widen_view_desc@10649-10673, texture_bytes@10677-10703, console_bytes_per_texel@10705-10711, target_allocation_note@10715-10729, log_target_allocation@10734-10749, host_resource_desc@10751-10795, placed_resource_desc@10803-10816, legacy_state@10818-10827 | `resource.rs` |
+| 10829-10843 | struct | ResourceAllocationInfo@10831-10834, AllocationInfo1@10839-10843 | `resource.rs` |
+| 10844-10844 | const | _@10844 | `resource.rs` |
+| 10846-10855 | struct | HeapProperties@10849-10855 | `resource.rs` |
+| 10857-10859 | const | _@10857, D3D12_HEAP_TYPE_DEFAULT@10858, D3D12_HEAP_FLAG_NONE@10859 | `resource.rs` |
+| 10861-10869 | struct | QueryHeapDesc@10865-10869 | `resource.rs` |
+| 10871-10871 | const | _@10871 | `resource.rs` |
+| 10873-10942 | type | HostCreateCommittedResource@10873-10882, HostCreateQueryHeap@10886-10891, HostCreateCommittedResource3@10895-10907, HostQueryInterface@10909-10910, HostAllocationInfo@10911-10917, HostOpenExistingHeap@10918-10919, HostOpenExistingHeap1@10920-10926, HostCreatePlacedResource@10927-10936, HostResourceGpuAddress@10937, HostResourceMap@10938-10939, HostResourceUnmap@10940, HostResourceHeapProperties@10941-10942 | `resource.rs` |
+| 10944-10956 | struct | ResourceObject@10947-10956 | `resource.rs` |
+| 10958-10959 | const | _@10958, _@10959 | `resource.rs` |
+| 10961-10965 | static | RESOURCE_REGISTRY@10965 | `resource.rs` |
+| 10967-11037 | fn | resource_registry@10967-10969, register_resource@10971-10979, unregister_resource@10981-10986, resource_at@10988-11006, resource_containing@11012-11037 | `resource.rs` |
+| 11039-11039 | struct | ResourceVTable@11039 | `resource.rs` |
+| 11041-11041 | impl | ResourceVTable@11041 | `resource.rs` |
+| 11043-11049 | static | RESOURCE_VTABLE@11043, RESOURCE_MBI_LOGGED@11044, RESOURCES_PLACED@11045, RESOURCES_GPU_LOCAL@11046, RESOURCES_REFUSED@11047, RESOURCE_BYTES@11048, DEBUG_COPIES@11049 | `resource.rs` |
+| 11051-11072 | extern-fn | resource_query@11051-11064, resource_add_ref@11066-11072 | `resource.rs` |
+| 11074-11074 | static | RETIRED_HOST_RESOURCES@11074 | `resource.rs` |
+| 11076-11085 | fn | retire_host_resource@11081-11085 | `resource.rs` |
+| 11087-11227 | extern-fn | resource_release@11087-11109, resource_parent_device@11111-11122, resource_map@11124-11150, resource_unmap@11152-11170, resource_desc@11172-11178, resource_gpu_address@11180-11193, resource_heap_properties@11195-11214, resource_missing_unknown@11216-11227 | `resource.rs` |
+| 11229-11458 | fn | resource_vtable@11229-11243, refuse_placement@11245-11264, refuse_backing@11266-11285, finish_resource@11287-11315, create_gpu_local_resource@11320-11458 | `resource.rs` |
+| 11460-11460 | static | COMMITTED3_FALLBACKS@11460 | `resource.rs` |
+| 11462-11614 | extern-fn | create_committed_resource3@11476-11614 | `resource.rs` |
+| 11616-12011 | fn | pool_probe_enabled@11618-11620, pool_end_deviation@11627-11635, xmem_committed@11637-11642, log_placement_probe@11645-11656, create_placed_resource_impl@11663-12011 | `resource.rs` |
+| 12013-12025 | extern-fn | create_placed_resource_x@12015-12025 | `resource.rs` |
+| 12029-12031 | const | FRAME_ORIGIN@12029, FRAME_TOKEN_ON_TIMEOUT@12030, FRAME_DEFAULT_US@12031 | `device.rs` |
+| 12033-12038 | struct | FrameClock@12033-12038 | `device.rs` |
+| 12040-12051 | static | FRAME_CLOCK@12040, FRAME_LAST@12041, FRAME_OFFSET_US@12042, FRAME_SCHEDULES_LOGGED@12043, FRAME_WAITS@12044, FRAME_LIST_LOGGED@12045, FRAME_BASE_LISTS@12047, FRAME_BASE_CALLS@12048, FRAME_BASE_DRAWS@12049, FRAME_BASE_DISPATCHES@12050, FRAME_BASE_COPIES@12051 | `device.rs` |
+| 12053-12125 | fn | frame_interval_from_us@12053-12058, frame_slot@12060-12062, frame_last@12064-12066, next_frame_tick@12071-12091, log_frame_stream@12096-12120, frame_count@12123-12125 | `device.rs` |
+| 12127-12276 | extern-fn | set_frame_interval@12130-12158, schedule_frame_event@12163-12190, wait_frame_event@12195-12251, get_frame_statistics@12255-12276 | `device.rs` |
+| 12278-12447 | fn | runner_at@12278-12286, device_vtable@12288-12360, device@12362-12371, create_device_with@12373-12447 | `facade` |
+| 12449-12456 | extern-fn | create_device@12449-12456 | `facade` |
+| 12460-12463 | const | CONSOLE_ROOT_SIGNATURE_FLAGS@12463 | `device.rs` |
+| 12465-12467 | static | ROOT_SIG_LOGGED@12465, ROOT_SIG_CONSOLE_FLAGS@12466, PSO_CALLS@12467 | `device.rs` |
+| 12469-12472 | fn | mask_root_signature_flags@12470-12472 | `device.rs` |
+| 12474-12475 | type | HostSerializeVersionedRootSignature@12474-12475 | `device.rs` |
+| 12477-12517 | fn | host_serialize_versioned_root_signature@12477-12505, desc_readable@12507-12517 | `device.rs` |
+| 12519-12526 | const | USER_LIMIT@12521, TITLE_POINTER_NULL@12523, TITLE_POINTER_OUTSIDE_USER_RANGE@12524, TITLE_POINTER_UNREADABLE@12525, TITLE_SPAN_OVERFLOW@12526 | `common.rs` |
+| 12528-12549 | fn | title_pointer@12531-12542, title_span@12546-12549 | `common.rs` |
+| 12551-12597 | extern-fn | serialize_versioned_root_signature@12555-12597 | `device.rs` |
+| 12599-12617 | fn | module@12599-12617 | `facade` |
+| 12619-15270 | mod | tests@12620-15270 | `tests.rs` |
+| 15272-15880 | mod | allocator_callback_tests@15273-15880 | `allocator_callback_tests.rs` |
 
 ## Appendix B: fake-host functions to instrument in Slice 0
 
-These are the 26 test host callbacks. Each gets one `fake_call("<label>")` at
+These are the 29 test host callbacks. Each gets one `fake_call("<label>")` at
 entry. `host_get` is the unsafe DXGI output callback installed at host slot 8;
-`call_queue_slot` is a naked trampoline, not a host callback, and is excluded.
-The labels are fixed so a moved function does not change the trace.
+the three `hostile_*` functions are the new probe helpers; `call_queue_slot` is
+a naked trampoline, not a host callback, and is excluded. The labels are fixed
+so a moved function does not change the trace.
 
-| Base line | Test host fn | Enclosing test | Trace label |
+| Base line | Test host fn | Location | Trace label |
 | --- | --- | --- | --- |
-| 12750 | `signature_test_host_create` | `command_signature_slot_refuses_bad_records_before_checking_for_a_host` | `signature.host_create` |
-| 13067 | `fake_queue_frequency` | `the_console_queue_description_is_the_documented_layout` | `queue_desc.frequency` |
-| 13074 | `fake_queue_signal` | `the_console_queue_description_is_the_documented_layout` | `queue_desc.signal` |
-| 13184 | `fake_queue_execute` | `console_queue_slot_18_writes_the_host_timestamp_frequency` | `slot18.execute` |
-| 13253 | `fake_topology` | `a_submit_runs_only_closed_known_lists` | `submit.topology` |
-| 13258 | `fake_stencil` | `a_submit_runs_only_closed_known_lists` | `submit.stencil` |
-| 13263 | `fake_barrier` | `a_submit_runs_only_closed_known_lists` | `submit.barrier` |
-| 13340 | `fake_clear` | `a_met_wait_passes_and_an_unmet_wait_is_named` | `wait.clear` |
-| 13353 | `fake_transition` | `a_met_wait_passes_and_an_unmet_wait_is_named` | `wait.transition` |
-| 13635 | `fake_allocation` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.allocation` |
-| 13653 | `fake_cbv` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.cbv` |
-| 13667 | `fake_uav` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.uav` |
-| 14174 | `fake_release` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.release` |
-| 14177 | `fake_gpu_address` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.gpu_address` |
-| 14180 | `fake_qi` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.qi` |
-| 14198 | `fake_create3` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.create` |
-| 14345 | `fake_gpu_address` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.gpu_address` |
-| 14348 | `fake_absent` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.absent` |
-| 14357 | `fake_create` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.create` |
-| 14479 | `fake_gpu_address` | `create_committed_resource_forwards_and_wraps_the_host_resource` | `commit.gpu_address` |
-| 14482 | `fake_create` | `create_committed_resource_forwards_and_wraps_the_host_resource` | `commit.create` |
-| 14590 | `fake_create` | `create_query_heap_forwards_the_host_object` | `query_heap.create` |
-| 14757 | `fake_allocation` | `allocation_for_a_format_86_target_is_computed_from_the_stand_in` | `format86.allocation` |
-| 14820 | `fake_rtv` | `a_format_86_target_view_carries_the_stand_in` | `format86.rtv` |
-| 14946 | `host_get` | `console_output_slot_21_maps_to_host_display_modes` | `dxgi_output.host_get` |
-| 15106 | `fake_removed` | `the_bracket_names_the_call_that_flips_the_reason` | `bracket.removed` |
+| 12767 | `signature_test_host_create` | `command_signature_slot_refuses_bad_records_before_checking_for_a_host` | `signature.host_create` |
+| 13084 | `fake_queue_frequency` | `the_console_queue_description_is_the_documented_layout` | `queue_desc.frequency` |
+| 13091 | `fake_queue_signal` | `the_console_queue_description_is_the_documented_layout` | `queue_desc.signal` |
+| 13201 | `fake_queue_execute` | `console_queue_slot_18_writes_the_host_timestamp_frequency` | `slot18.execute` |
+| 13270 | `fake_topology` | `a_submit_runs_only_closed_known_lists` | `submit.topology` |
+| 13275 | `fake_stencil` | `a_submit_runs_only_closed_known_lists` | `submit.stencil` |
+| 13280 | `fake_barrier` | `a_submit_runs_only_closed_known_lists` | `submit.barrier` |
+| 13357 | `fake_clear` | `a_met_wait_passes_and_an_unmet_wait_is_named` | `wait.clear` |
+| 13370 | `fake_transition` | `a_met_wait_passes_and_an_unmet_wait_is_named` | `wait.transition` |
+| 13652 | `fake_allocation` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.allocation` |
+| 13670 | `fake_cbv` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.cbv` |
+| 13684 | `fake_uav` | `a_placed_view_copy_writes_only_the_32_byte_slot` | `placed_view.uav` |
+| 14191 | `fake_release` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.release` |
+| 14194 | `fake_gpu_address` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.gpu_address` |
+| 14197 | `fake_qi` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.qi` |
+| 14215 | `fake_create3` | `console_slot_127_calls_create_committed_resource3_in_order` | `create3.create` |
+| 14362 | `fake_gpu_address` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.gpu_address` |
+| 14365 | `fake_absent` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.absent` |
+| 14374 | `fake_create` | `console_slot_127_falls_back_to_committed_resource_in_common` | `fallback.create` |
+| 14496 | `fake_gpu_address` | `create_committed_resource_forwards_and_wraps_the_host_resource` | `commit.gpu_address` |
+| 14499 | `fake_create` | `create_committed_resource_forwards_and_wraps_the_host_resource` | `commit.create` |
+| 14607 | `fake_create` | `create_query_heap_forwards_the_host_object` | `query_heap.create` |
+| 14774 | `fake_allocation` | `allocation_for_a_format_86_target_is_computed_from_the_stand_in` | `format86.allocation` |
+| 14837 | `fake_rtv` | `a_format_86_target_view_carries_the_stand_in` | `format86.rtv` |
+| 14963 | `host_get` | `console_output_slot_21_maps_to_host_display_modes` | `dxgi_output.host_get` |
+| 15079 | `hostile_heaps_host` | `mod tests` | `hostile.heaps` |
+| 15087 | `hostile_pipeline_host` | `mod tests` | `hostile.pipeline` |
+| 15092 | `hostile_probe_host` | `mod tests` | `hostile.probe` |
+| 15319 | `fake_removed` | `the_bracket_names_the_call_that_flips_the_reason` | `bracket.removed` |
 
 
 ## Appendix C: baseline commands
