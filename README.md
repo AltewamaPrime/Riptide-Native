@@ -35,9 +35,12 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 236** · **Closed issues: 395**
+**Merged PRs: 239** · **Closed issues: 397**
 
 **Merged PRs**
+- [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
+- [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
+- [#689 feat(loader): select the XMem LowMemory profile and report usage (#578)](https://github.com/Nixitov/Riptide-Native/pull/689)
 - [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
 - [#685 research(verify): census root-signature versions and kinds (#562)](https://github.com/Nixitov/Riptide-Native/pull/685)
 - [#683 fix(ci): retry the dashboard commit after concurrent merges (#681)](https://github.com/Nixitov/Riptide-Native/pull/683)
@@ -45,12 +48,11 @@ starts from zero at N0.
 - [#680 fix(ci): make the DXIL validator gate network-free (#671)](https://github.com/Nixitov/Riptide-Native/pull/680)
 - [#678 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/pull/678)
 - [#675 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/pull/675)
-- [#674 fix(loader): check title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/pull/674)
-- [#670 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/pull/670)
-- [#664 fix(loader): bound HLE wide and narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/pull/664)
-- _... and 226 more._
+- _... and 229 more._
 
 **Closed issues**
+- [#696 \[claim\] Require PSNR for non-exact capture reports (#695)](https://github.com/Nixitov/Riptide-Native/issues/696)
+- [#695 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/issues/695)
 - [#684 \[claim\] census pack root-signature versions (#562)](https://github.com/Nixitov/Riptide-Native/issues/684)
 - [#681 \[claim\] retry the dashboard commit after concurrent master pushes](https://github.com/Nixitov/Riptide-Native/issues/681)
 - [#679 \[claim\] make dxil-validate CI gate network-free (#671)](https://github.com/Nixitov/Riptide-Native/issues/679)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#677 \[claim\] Validate capture-reference pixel count (#676)](https://github.com/Nixitov/Riptide-Native/issues/677)
 - [#676 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/issues/676)
 - [#673 \[claim\] validate title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/issues/673)
-- [#657 \[claim\] Preserve phi inputs after writer reachability pruning (#655)](https://github.com/Nixitov/Riptide-Native/issues/657)
-- [#655 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/issues/655)
-- _... and 385 more._
+- _... and 387 more._
 <!-- dashboard:end -->
 
 ## The pipeline
