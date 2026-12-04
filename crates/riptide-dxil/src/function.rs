@@ -293,6 +293,12 @@ impl FunctionBody {
     }
 }
 
+fn block_target(body: &FunctionBody, block: u32) -> Result<u32, Error> {
+    (block < body.block_count)
+        .then_some(block)
+        .ok_or(Error::BadRecord)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode(
     cursor: &mut Cursor,
@@ -313,9 +319,9 @@ fn decode(
             return Ok((Op::Terminator, Some(Term::Ret(value)), None));
         }
         FUNC_BR => {
-            let then_block = cursor.next()? as u32;
+            let then_block = block_target(body, cursor.next()? as u32)?;
             let term = if cursor.remaining() > 0 {
-                let else_block = cursor.next()? as u32;
+                let else_block = block_target(body, cursor.next()? as u32)?;
                 let cond = cursor.plain()?;
                 Term::CondBr {
                     cond,
@@ -333,11 +339,11 @@ fn decode(
         FUNC_SWITCH => {
             let _cond_ty = cursor.next()? as u32;
             let cond = cursor.plain()?;
-            let default = cursor.next()? as u32;
+            let default = block_target(body, cursor.next()? as u32)?;
             let mut cases = Vec::new();
             while cursor.remaining() > 0 {
                 let value = cursor.next()? as u32;
-                let block = cursor.next()? as u32;
+                let block = block_target(body, cursor.next()? as u32)?;
                 cases.push((value, block));
             }
             return Ok((
@@ -411,7 +417,7 @@ fn decode(
             let mut incoming = Vec::new();
             while cursor.remaining() > 0 {
                 let value = cursor.signed_value()?;
-                let block = cursor.next()? as u32;
+                let block = block_target(body, cursor.next()? as u32)?;
                 incoming.push((value, block));
             }
             return Ok((Op::Phi(incoming), None, Some(ty)));
@@ -914,6 +920,28 @@ mod tests {
         assert_eq!(indices, &[0]);
         assert_eq!(body.insts[0].value, Some(5));
         assert_eq!(body.insts[0].ty, Some(TyId(6)));
+    }
+
+    #[test]
+    fn rejects_out_of_range_branch_and_phi_targets() {
+        for (code, operands) in [
+            (FUNC_BR, vec![value(1)]),
+            (FUNC_PHI, vec![value(2), value(0), value(1)]),
+        ] {
+            let block = Block {
+                id: FUNCTION_BLOCK,
+                records: vec![
+                    record(FUNC_DECLAREBLOCKS, vec![value(1)]),
+                    record(code, operands),
+                ],
+                children: Vec::new(),
+            };
+            let mut table = types();
+            assert_eq!(
+                FunctionBody::parse(&block, &[], 0, &mut table),
+                Err(Error::BadRecord)
+            );
+        }
     }
 
     #[test]
