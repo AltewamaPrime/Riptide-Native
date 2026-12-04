@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 220** · **Closed issues: 373**
+**Merged PRs: 221** · **Closed issues: 373**
 
 **Merged PRs**
+- [#624 chore(ci): gate the workspace docs with warnings denied (#575)](https://github.com/Nixitov/Riptide-Native/pull/624)
 - [#662 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/pull/662)
 - [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
 - [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#640 test(tools): run offline DXIL validator gates on both hosts](https://github.com/Nixitov/Riptide-Native/pull/640)
 - [#637 fix(dxbc): list parts in standalone root-signature containers](https://github.com/Nixitov/Riptide-Native/pull/637)
 - [#633 fix(verify): keep intrinsic example paths in one TSV field](https://github.com/Nixitov/Riptide-Native/pull/633)
-- [#626 test(tools): cover the PE decoders with synthetic fixtures (#573)](https://github.com/Nixitov/Riptide-Native/pull/626)
-- _... and 210 more._
+- _... and 211 more._
 
 **Closed issues**
 - [#647 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/issues/647)
