@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 239** · **Closed issues: 397**
+**Merged PRs: 240** · **Closed issues: 398**
 
 **Merged PRs**
+- [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
 - [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
 - [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
 - [#689 feat(loader): select the XMem LowMemory profile and report usage (#578)](https://github.com/Nixitov/Riptide-Native/pull/689)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#682 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/pull/682)
 - [#680 fix(ci): make the DXIL validator gate network-free (#671)](https://github.com/Nixitov/Riptide-Native/pull/680)
 - [#678 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/pull/678)
-- [#675 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/pull/675)
-- _... and 229 more._
+- _... and 230 more._
 
 **Closed issues**
+- [#554 research: why the title's main returns at Game Init / Frame 0](https://github.com/Nixitov/Riptide-Native/issues/554)
 - [#696 \[claim\] Require PSNR for non-exact capture reports (#695)](https://github.com/Nixitov/Riptide-Native/issues/696)
 - [#695 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/issues/695)
 - [#684 \[claim\] census pack root-signature versions (#562)](https://github.com/Nixitov/Riptide-Native/issues/684)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#656 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/issues/656)
 - [#677 \[claim\] Validate capture-reference pixel count (#676)](https://github.com/Nixitov/Riptide-Native/issues/677)
 - [#676 fix(tools): check changed-pixel counts against image dimensions](https://github.com/Nixitov/Riptide-Native/issues/676)
-- [#673 \[claim\] validate title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/issues/673)
-- _... and 387 more._
+- _... and 388 more._
 <!-- dashboard:end -->
 
 ## The pipeline
