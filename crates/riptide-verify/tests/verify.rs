@@ -574,6 +574,159 @@ fn writer_with_psv0(
     )
 }
 
+enum EntryPoint<'a> {
+    Unnamed,
+    Named(&'a str),
+    NoFunction(&'a str),
+    Declaration(&'a str),
+    Library,
+}
+
+fn writer_module(stage: &str, stage_kind: u32, entry_points: &[EntryPoint<'_>]) -> Vec<u8> {
+    let mut module = Module::default();
+    let void = module.void();
+    let main_ty = module.func_ty(void, vec![]);
+    module.ptr(main_ty); // The entry-point metadata references a function pointer.
+    let main = module.function("main", main_ty, None, true);
+    let block = module.new_block();
+    module.terminate(block, Term::Ret);
+
+    let stage = module.md_str(stage);
+    let six = module.i32(6);
+    let zero = module.i32(0);
+    let one = module.i32(1);
+    let six = module.md_value(six);
+    let zero = module.md_value(zero);
+    let one = module.md_value(one);
+    let model = module.md_node(vec![Some(stage), Some(six), Some(zero)]);
+    module.named_md("dx.shaderModel", vec![model]);
+    let version = module.md_node(vec![Some(one), Some(zero)]);
+    module.named_md("dx.version", vec![version]);
+    module.named_md("dx.valver", vec![version]);
+
+    let entries = entry_points
+        .iter()
+        .map(|entry| match entry {
+            EntryPoint::Unnamed => {
+                let function = module.md_value(main);
+                module.md_node(vec![Some(function)])
+            }
+            EntryPoint::Named(name) => {
+                let function = module.md_value(main);
+                let name = module.md_str(name);
+                module.md_node(vec![Some(function), Some(name)])
+            }
+            EntryPoint::NoFunction(name) => {
+                let name = module.md_str(name);
+                module.md_node(vec![None, Some(name)])
+            }
+            EntryPoint::Declaration(name) => {
+                let declaration = module.function(name, main_ty, None, false);
+                let function = module.md_value(declaration);
+                let name = module.md_str(name);
+                module.md_node(vec![Some(function), Some(name)])
+            }
+            EntryPoint::Library => {
+                let name = module.md_str("");
+                module.md_node(vec![None, Some(name)])
+            }
+        })
+        .collect::<Vec<_>>();
+    if !entries.is_empty() {
+        module.named_md("dx.entryPoints", entries);
+    }
+
+    let bitcode = module.write(Target::host());
+    let version = (stage_kind << 16) | 0x60;
+    if stage_kind == 5 {
+        let psv = Psv0::build_compute([1, 1, 1], RuntimeVersion::V0, "main")
+            .unwrap()
+            .to_bytes();
+        repack_program(&bitcode, version, 0x100, Some(&psv))
+    } else {
+        without_psv0(&repack_program(&bitcode, version, 0x100, None))
+    }
+}
+
+fn writer_compute(entry_points: &[EntryPoint<'_>]) -> Vec<u8> {
+    writer_module("cs", 5, entry_points)
+}
+
+#[test]
+fn requires_a_named_entry_point_to_resolve_to_a_defined_function() {
+    let defined = writer_compute(&[EntryPoint::Named("main")]);
+    assert_eq!(verify(&defined).unwrap().module.entry_points, ["main"]);
+
+    let missing = writer_compute(&[EntryPoint::Named("missing")]);
+    let errors = verify(&missing).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("missing"), "{errors:?}");
+    assert!(errors[0].message.contains("entry 0"), "{errors:?}");
+
+    let checked = run_verify(&missing, &[]);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    let stderr = std::str::from_utf8(&checked.stderr).unwrap();
+    assert!(stderr.starts_with("EntryPointMissing: "), "{stderr}");
+}
+
+#[test]
+fn requires_the_entry_function_operand_to_resolve() {
+    let no_function = writer_compute(&[EntryPoint::NoFunction("main")]);
+    let errors = verify(&no_function).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("main"), "{errors:?}");
+
+    let declaration = writer_compute(&[EntryPoint::Declaration("ghost")]);
+    let errors = verify(&declaration).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("ghost"), "{errors:?}");
+}
+
+#[test]
+fn names_an_entry_point_node_without_a_readable_name() {
+    let malformed = writer_compute(&[EntryPoint::Unnamed]);
+    let errors = verify(&malformed).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("entry 0"), "{errors:?}");
+    assert!(errors[0].message.contains("name"), "{errors:?}");
+}
+
+#[test]
+fn accepts_a_module_without_entry_point_metadata() {
+    let no_metadata = writer_compute(&[]);
+    let report = verify(&no_metadata).unwrap();
+    assert!(report.module.entry_points.is_empty());
+}
+
+#[test]
+fn accepts_the_dxc_library_global_entry() {
+    let empty = writer_module("lib", 6, &[EntryPoint::Library]);
+    assert!(verify(&empty).unwrap().module.entry_points.is_empty());
+
+    let with_shader = writer_module("lib", 6, &[EntryPoint::Library, EntryPoint::Named("main")]);
+    assert_eq!(verify(&with_shader).unwrap().module.entry_points, ["main"]);
+
+    let missing = writer_module(
+        "lib",
+        6,
+        &[EntryPoint::Library, EntryPoint::Named("missing")],
+    );
+    let errors = verify(&missing).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("entry 1"), "{errors:?}");
+
+    let wrong_stage = writer_compute(&[EntryPoint::Library]);
+    let errors = verify(&wrong_stage).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::EntryPointMissing);
+    assert!(errors[0].message.contains("entry 0"), "{errors:?}");
+}
+
 fn graphics_psv0(stage_kind: u8, version: RuntimeVersion) -> Vec<u8> {
     let psv = Psv0::build_compute([1, 1, 1], version, "main")
         .unwrap()
