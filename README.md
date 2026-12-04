@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 257** · **Closed issues: 433**
+**Merged PRs: 258** · **Closed issues: 434**
 
 **Merged PRs**
+- [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
 - [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
 - [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
 - [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#727 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/pull/727)
 - [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
 - [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
-- [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
-- _... and 247 more._
+- _... and 248 more._
 
 **Closed issues**
+- [#778 \[claim\] classify CPP-THROW separately in triage (#749)](https://github.com/Nixitov/Riptide-Native/issues/778)
 - [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
 - [#776 \[claim\] GPU draw through a shader-visible descriptor table (#757)](https://github.com/Nixitov/Riptide-Native/issues/776)
 - [#732 \[claim\] fresh-device bisect of the depth-UAV rejection (#448)](https://github.com/Nixitov/Riptide-Native/issues/732)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#589 fix(loader): validate title array counts before HLE slicing](https://github.com/Nixitov/Riptide-Native/issues/589)
 - [#563 research: specify the CBV upload lifetime and submission-refresh contract](https://github.com/Nixitov/Riptide-Native/issues/563)
 - [#558 research: derive the full console view-descriptor width and field table](https://github.com/Nixitov/Riptide-Native/issues/558)
-- [#562 research: census pack root-signature versions and close the 1.2/root-desc audit gap](https://github.com/Nixitov/Riptide-Native/issues/562)
-- _... and 423 more._
+- _... and 424 more._
 <!-- dashboard:end -->
 
 ## The pipeline
