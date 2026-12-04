@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 249** · **Closed issues: 416**
+**Merged PRs: 250** · **Closed issues: 417**
 
 **Merged PRs**
+- [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
 - [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
 - [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
 - [#715 docs(loader): plan the d3d12_xs seam split (#453)](https://github.com/Nixitov/Riptide-Native/pull/715)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
 - [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
 - [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
-- [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
-- _... and 239 more._
+- _... and 240 more._
 
 **Closed issues**
+- [#719 \[claim\] Reject blank text in synthetic memory rows (#718)](https://github.com/Nixitov/Riptide-Native/issues/719)
 - [#718 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/issues/718)
 - [#717 \[claim\] Check target-zero PSO blend state (#716)](https://github.com/Nixitov/Riptide-Native/issues/717)
 - [#716 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/issues/716)
 - [#709 \[claim\] direct hostile-pointer coverage for loader probes (#521)](https://github.com/Nixitov/Riptide-Native/issues/709)
 - [#712 \[claim\] Clarify near-threshold PSNR failure text (#711)](https://github.com/Nixitov/Riptide-Native/issues/712)
 - [#711 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/issues/711)
-- [#521 test(loader): direct hostile-pointer coverage and named refusal logging for list_heaps/list_pipeline/list_probe_slot](https://github.com/Nixitov/Riptide-Native/issues/521)
 - [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
 - [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
 - [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
-- _... and 406 more._
+- _... and 407 more._
 <!-- dashboard:end -->
 
 ## The pipeline
