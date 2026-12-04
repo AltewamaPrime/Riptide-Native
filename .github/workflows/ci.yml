@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       # The strict check fails on a stale index, a missing entry, a broken index
       # link, or a broken relative link inside an evidence entry (#464).
@@ -42,6 +43,12 @@ jobs:
       - name: Self-test DXIL validator gates
         shell: pwsh
         run: ./tools/dxil-validate.tests.ps1
+
+      # New and modified entries meet the strict contract; unchanged legacy notes
+      # are not rewritten (#566).
+      - name: Check changed evidence entries
+        shell: pwsh
+        run: ./tools/evidence-check.ps1 -Changed origin/master -Strict
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
