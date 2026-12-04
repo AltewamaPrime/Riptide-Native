@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 269** · **Closed issues: 443**
+**Merged PRs: 270** · **Closed issues: 455**
 
 **Merged PRs**
+- [#805 test(tools): add offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/pull/805)
 - [#803 test(tools): gate tool self-test coverage (#742)](https://github.com/Nixitov/Riptide-Native/pull/803)
 - [#801 test(tools): exercise Windows DXIL archive extraction (#743)](https://github.com/Nixitov/Riptide-Native/pull/801)
 - [#800 test(tools): harden schema-drift parser (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/800)
@@ -47,21 +48,20 @@ starts from zero at N0.
 - [#793 fix(tools): keep run-wall repeat labels without markers](https://github.com/Nixitov/Riptide-Native/pull/793)
 - [#791 fix(tools): fail run-wall invalid captures closed](https://github.com/Nixitov/Riptide-Native/pull/791)
 - [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
-- [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
-- _... and 259 more._
+- _... and 260 more._
 
 **Closed issues**
-- [#799 \[claim\] Windows DXIL archive extraction self-test (#743)](https://github.com/Nixitov/Riptide-Native/issues/799)
-- [#795 \[claim\] schema-drift test for Python/Rust constants (#738)](https://github.com/Nixitov/Riptide-Native/issues/795)
-- [#797 \[claim\] wall-lookup evidence path self-test (#745)](https://github.com/Nixitov/Riptide-Native/issues/797)
-- [#747 fix(tools): correct run-bounded lock diagnostics and add an offline test](https://github.com/Nixitov/Riptide-Native/issues/747)
-- [#790 \[claim\] run-wall invalid captures fail closed (#739)](https://github.com/Nixitov/Riptide-Native/issues/790)
-- [#786 \[claim\] run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/issues/786)
-- [#788 \[claim\] journal and NEXT backfill (#751)](https://github.com/Nixitov/Riptide-Native/issues/788)
-- [#784 \[claim\] console slot call-site scan (#750)](https://github.com/Nixitov/Riptide-Native/issues/784)
-- [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
-- [#778 \[claim\] classify CPP-THROW separately in triage (#749)](https://github.com/Nixitov/Riptide-Native/issues/778)
-- _... and 433 more._
+- [#583 research: add a host probe for DXBC version/size/PSV0 mutations](https://github.com/Nixitov/Riptide-Native/issues/583)
+- [#738 test(tools): schema-drift check for N5/N6 Python constants](https://github.com/Nixitov/Riptide-Native/issues/738)
+- [#739 fix(tools): fail run-wall --repeat when every capture is invalid](https://github.com/Nixitov/Riptide-Native/issues/739)
+- [#742 test(tools): gate tool self-test coverage](https://github.com/Nixitov/Riptide-Native/issues/742)
+- [#743 test(tools): exercise the Windows DXIL archive extraction path](https://github.com/Nixitov/Riptide-Native/issues/743)
+- [#745 test(tools): validate wall-signature evidence paths and a negative case](https://github.com/Nixitov/Riptide-Native/issues/745)
+- [#748 test(verify): check graphics-stage PSV0 resources, not only compute](https://github.com/Nixitov/Riptide-Native/issues/748)
+- [#750 research: scan every console slot call site and diff it against the loader vtable](https://github.com/Nixitov/Riptide-Native/issues/750)
+- [#751 research: backfill journal and NEXT with runs 139-144 and 2026-12-04](https://github.com/Nixitov/Riptide-Native/issues/751)
+- [#757 test(render): draw through a shader-visible descriptor table on GPU](https://github.com/Nixitov/Riptide-Native/issues/757)
+- _... and 445 more._
 <!-- dashboard:end -->
 
 ## The pipeline
