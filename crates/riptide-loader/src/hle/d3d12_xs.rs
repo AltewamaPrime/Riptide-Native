@@ -12349,8 +12349,15 @@ fn set_translated_b0(
     label: &str,
     graphics: bool,
 ) -> u64 {
-    let dwords = match native.binding.dwords() {
-        Ok(dwords) => dwords,
+    let dwords = match native.binding.dwords_for_bind() {
+        Ok(crate::hle::native_bind::BindDwords::Ready(dwords)) => dwords,
+        Ok(crate::hle::native_bind::BindDwords::Deferred) => {
+            // The title binds root parameters in separate calls (slot 0, then
+            // slot 1). A declaration may name a parameter the next call binds;
+            // wait for it instead of failing this intermediate bind.
+            eprintln!("NATIVE-BIND {label} b0 deferred: a declared root is not bound yet");
+            return S_OK as u32 as u64;
+        }
         Err(error) => {
             eprintln!("NATIVE-BIND {label} {error} -> E_NOTIMPL");
             return E_NOTIMPL as u32 as u64;

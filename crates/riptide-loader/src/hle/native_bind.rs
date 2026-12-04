@@ -576,6 +576,29 @@ impl BindingState {
         }
         Ok(merged)
     }
+
+    /// The `b0` upload decision for one bind.
+    ///
+    /// The title binds root parameters in separate calls (a descriptor table at
+    /// slot 0, then another at slot 1). A declaration may name a parameter that
+    /// a later call binds. `dwords` stays strict for callers that need a
+    /// complete set; the bind path waits for the call that completes it.
+    pub fn dwords_for_bind(&self) -> Result<BindDwords, RootMapError> {
+        match self.dwords() {
+            Ok(dwords) => Ok(BindDwords::Ready(dwords)),
+            Err(RootMapError::MissingTitle { .. }) => Ok(BindDwords::Deferred),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// What a bind can do with the current `b0` state.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindDwords {
+    /// Every declaration resolves; upload these dwords.
+    Ready(Vec<u32>),
+    /// A declaration names a root parameter this call has not bound yet.
+    Deferred,
 }
 
 #[cfg(test)]
@@ -683,6 +706,63 @@ mod tests {
         );
         assert_eq!(samplers[0].register_space, 0);
         assert_eq!(samplers[0].shader_register, 0);
+    }
+
+    fn state_for(host: HostShader) -> BindingState {
+        BindingState::new(Arc::new(TranslatedPipeline {
+            host,
+            vs: None,
+            ms: None,
+            root: 0,
+            dsv_format: 0,
+            rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            src_blend: 0,
+            dest_blend: 0,
+            blend_op: 0,
+            src_blend_alpha: 0,
+            dest_blend_alpha: 0,
+            blend_op_alpha: 0,
+            alpha_to_coverage: false,
+            depth_enable: false,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
+            input_layout: Vec::new(),
+            first_container: [0; 32],
+        }))
+    }
+
+    #[test]
+    fn a_bind_before_a_declared_table_defers_until_the_table_is_bound() {
+        // The title binds root tables in separate calls (slot 0, then slot 1).
+        // The declaration at index 5 reads the slot 1 table; the first bind
+        // cannot build b0 yet and must not fail the bind.
+        let mut host = host();
+        host.user_data = vec![UserData {
+            index: 5,
+            slot: 1,
+            root: RootType::Table,
+            dword: 0,
+        }];
+        let mut state = state_for(host);
+        state.set_heap_start(0x1000);
+        state.record_table(0, 0x1000).unwrap();
+
+        assert_eq!(
+            state.dwords_for_bind(),
+            Ok(BindDwords::Deferred),
+            "the declared slot 1 table is not bound yet"
+        );
+
+        state.record_table(1, 0x1060).unwrap();
+        let BindDwords::Ready(dwords) = state.dwords_for_bind().unwrap() else {
+            panic!("slot 1 is bound, so b0 must be ready");
+        };
+        assert_eq!(dwords[5], 0x60, "the slot 1 table offset");
     }
 
     #[test]
