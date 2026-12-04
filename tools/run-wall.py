@@ -280,7 +280,8 @@ def repeat_runs(args, parser):
             text = (run_out / COMBINED_LOG).read_text(encoding="utf-8", errors="replace")
         except OSError:
             text = ""
-        lines, counters, markers = analyse(text)
+        crash_texts = crash_log_texts(run_out)
+        lines, counters, markers = analyse(text, crash_texts)
         if markers:
             marker_runs += 1
         removal = next(
@@ -289,21 +290,23 @@ def repeat_runs(args, parser):
              and re.search(r"\bfirst=true\b", line)),
             None,
         )
+        match = (
+            re.search(r"\blabel=([^\s]+)", removal)
+            if removal is not None else None
+        )
         valid = result.returncode == 0 and bool(text.strip())
         if not valid:
             invalid += 1
             outcome = "invalid capture"
+        elif match:
+            labeled += 1
+            outcome = match.group(1)
+        elif removal is not None:
+            outcome = "transition (label absent)"
         elif not markers:
             outcome = "no marker observed"
-        elif removal is None:
-            outcome = "no transition observed"
         else:
-            match = re.search(r"\blabel=([^\s]+)", removal)
-            if match:
-                labeled += 1
-                outcome = match.group(1)
-            else:
-                outcome = "transition (label absent)"
+            outcome = "no transition observed"
         if "presents" in counters:
             presents[counters["presents"]] += 1
         outcomes.append(f"- run {number}: {outcome}")

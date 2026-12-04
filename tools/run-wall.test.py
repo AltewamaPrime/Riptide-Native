@@ -309,7 +309,6 @@ class RunWallTest(unittest.TestCase):
         cwd = self.root / "work"
         cwd.mkdir()
         log = (
-            "Game State: Game Init, Frame 0\n"
             "DEVICE-REMOVED first=true label=Device.G reason=0x1\n"
             "DEVICE-REMOVED first=false label=Device.H reason=0x1\n"
             "counters presents=9\n"
@@ -322,6 +321,7 @@ class RunWallTest(unittest.TestCase):
             ),
             "--repeat", "5",
             "--cwd", str(cwd / ".." / cwd.name),
+            "--allow-empty",
             wall_timeout="7.25",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -350,6 +350,42 @@ class RunWallTest(unittest.TestCase):
         self.assertIn("- presents=0: 5/5 run(s)", report)
         for number in range(1, 6):
             self.assertIn(f"- run {number}: no transition observed", report)
+
+    def test_repeat_without_marker_still_counts_transition_labels(self):
+        out = self.root / "repeat-no-marker-label"
+        log = "DEVICE-REMOVED first=true label=Device.G reason=0x1\n"
+        result = self._invoke(
+            out,
+            self._script("import sys; sys.stderr.write(" + repr(log) + ")"),
+            "--repeat", "2",
+        )
+
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no marker", result.stdout + result.stderr)
+        report = self._report(out)
+        self.assertIn("2/2 with a first DEVICE-REMOVED-TRANSITION label", report)
+        for number in range(1, 3):
+            self.assertIn(f"- run {number}: Device.G", report)
+
+    def test_repeat_reads_markers_from_crash_logs(self):
+        out = self.root / "repeat-crash-marker"
+        code = (
+            "import pathlib, sys\n"
+            "out = pathlib.Path(sys.argv[1])\n"
+            "sys.stderr.write('probe\\n')\n"
+            "sys.stderr.flush()\n"
+            "for run in out.glob('run-*'):\n"
+            "    path = run / 'cache' / 'temp' / 'run.crash.log'\n"
+            "    path.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    path.write_text('Game State: Game Init\\n')\n"
+        )
+        result = self._invoke(
+            out, [sys.executable, "-c", code, str(out)], "--repeat", "2"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = self._report(out)
+        self.assertIn("- invalid captures: 0/2", report)
 
     def test_repeat_empty_captures_fail_with_invalid_count(self):
         out = self.root / "repeat-empty"
