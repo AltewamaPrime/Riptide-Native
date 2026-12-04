@@ -3889,6 +3889,37 @@ the erase wall remains the first blocker.
 No game data in the repo; the packs are in temp. Class-erase off, skip off,
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 294-295: the erase still follows the 18 Cs misses; they are wave64-only
+
+**First failure before the erase.** The first substantive failure in run 294 is
+the 18 compute misses at lines 109870..119072:
+`SHADER-PREPARE native console shader: native container <key> ... (Cs) is not in
+the pack ... -> E_FAIL` (18 occurrences, 18 unique). The `+0x538d68e` erase is
+at line 304287, about 185k lines later. So the erase is **still cleanup after a
+failed load** (the Cs shader translation), not a normal path yet.
+
+**The 18 Cs are present in the dump, but irreducible.** `missing-cs.py` on the
+run-291 log + dump reports 18 unique Cs, `dumps_present=18/0`; the manifest is
+`stream-cs-294.tsv`. `native_pack --merge-manifest` reports
+`merged=0 failed=18 mismatch=0 duplicate=0`: every container fails
+`GFX10 code at 0x0: no wave32 lowering for this wave64 program is not
+supported`. The pack is unchanged (661,000,726 bytes, SHA256
+`5D1E425F3799364AB93408B15C3946ADBDBD89AD8E484B97B31DDF2BA2353947`).
+
+The 18 keys: `07622d15.`, `097b53b1.`, `1f261857.`, `36ba054c.`,
+`467fc260.`, `677f62ce.`, `6dbe84ec.`, `75a29b6f.`, `86302638.`,
+`9c3c8843.`, `b6f46ee7.`, `cb3aa84d.`, `dea6eef3.`, `e0b94b1b.`,
+`eaa1c052.`, `f36d09c8.`, `fe13881d.`, `fe2c797e.`.
+
+**Re-run.** The pack is byte-identical to the run-294 pack, so the result is
+unchanged: Cs misses 18, `Device.CreateStream failed` 0, `presents=114
+draws=343`, first wall `+0x538d68e`. The next single variable is **wave64
+lowering support in the translator** (these Cs are wave64 programs), not a pack
+merge.
+
+No game data in the repo; packs are in temp. Class-erase off, skip off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
