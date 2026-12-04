@@ -165,6 +165,18 @@ const IID_ID3D12_RESOURCE: Guid = Guid {
     data3: 0x4059,
     data4: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad],
 };
+const IID_ID3D12_ROOT_SIGNATURE: Guid = Guid {
+    data1: 0xc54a_6b66,
+    data2: 0x72df,
+    data3: 0x4ee8,
+    data4: [0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14],
+};
+const IID_ID3D12_PIPELINE_STATE: Guid = Guid {
+    data1: 0x765a_30f3,
+    data2: 0xf624,
+    data3: 0x4c6f,
+    data4: [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45],
+};
 const IID_ID3D12_QUERY_HEAP: Guid = Guid {
     data1: 0x0d96_58ae,
     data2: 0xed45,
@@ -452,6 +464,18 @@ pub fn dump_behavior() {
     let (twins, missing, uavs, syncs) = depth_twin_counters();
     eprintln!(
         "BEHAVIOR depth_twins={twins} depth_twin_missing={missing} depth_twin_uavs={uavs} depth_twin_syncs={syncs}"
+    );
+    eprintln!(
+        "BEHAVIOR plane_passes={} plane_pass_skipped={}",
+        PLANE_PASSES.load(Ordering::Relaxed),
+        PLANE_PASS_SKIPPED.load(Ordering::Relaxed)
+    );
+    eprintln!(
+        "BEHAVIOR twin_views registered={} lookups={} hits={} zero_list={}",
+        TWIN_VIEWS_REGISTERED.load(Ordering::Relaxed),
+        TWIN_VIEW_LOOKUPS.load(Ordering::Relaxed),
+        TWIN_VIEW_HITS.load(Ordering::Relaxed),
+        TWIN_VIEW_ZERO_LIST.load(Ordering::Relaxed)
     );
     eprintln!(
         "BEHAVIOR vtable device={:p} heap={:p} resource={:p} list={:p} queue={:p} fence={:p} allocator={:p}",
@@ -4139,6 +4163,77 @@ fn mirror_bound_table(
     // CBV); mirror the shader window and name the declared count.
     let declared = root_range_count(this, slot, label);
     let range = declared.clamp(4, 32);
+    // Queue the depth-plane pass for any twin UAV this table binds. The
+    // reference's `twin_use` sees the bind; the loader maps the host
+    // descriptor handle recorded when the UAV was made.
+    let list = CURRENT_LIST.with(|cell| cell.get());
+    if list != 0 {
+        // One-shot diagnostic: does the bound heap hold twin views, and where?
+        static BIND_DIAG: AtomicU64 = AtomicU64::new(0);
+        if BIND_DIAG.load(Ordering::Relaxed) < 6 {
+            let views = twin_views()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !views.is_empty() {
+                let stride = u64::from(record.stride.max(1));
+                let span = u64::from(record.logical_count).saturating_mul(stride);
+                let mut count = 0;
+                let mut min_handle = u64::MAX;
+                for &handle in views.keys() {
+                    if handle >= record.start && handle < record.start.saturating_add(span) {
+                        count += 1;
+                        min_handle = min_handle.min(handle);
+                    }
+                }
+                if count > 0 {
+                    BIND_DIAG.fetch_add(1, Ordering::Relaxed);
+                    eprintln!(
+                        "D3D12-TWIN bind diag {label} slot={slot} start={:#x} host_start={:#x} offset={:#x} range={range} stride={stride} span={span:#x} twin_in_heap={count} min_twin={min_handle:#x} cell_of_min={:#x}",
+                        record.start,
+                        record.host_start,
+                        *offset,
+                        (min_handle.saturating_sub(record.start)).saturating_sub(*offset) / stride
+                    );
+                }
+            }
+        }
+        let stride = u64::from(record.stride.max(1));
+        for cell in 0..range {
+            let title_handle = record
+                .start
+                .saturating_add(*offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let host_handle = record
+                .host_start
+                .saturating_add(*offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let request = {
+                let views = twin_views()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                views
+                    .get(&title_handle)
+                    .or_else(|| views.get(&host_handle))
+                    .copied()
+            };
+            TWIN_VIEW_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+            if let Some(request) = request {
+                TWIN_VIEW_HITS.fetch_add(1, Ordering::Relaxed);
+                if queue_plane_request(list, request, label) {
+                    eprintln!(
+                        "D3D12-TWIN plane queued {label} slot={slot} cell={cell} title_handle={title_handle:#x} host_handle={host_handle:#x} depth={:#x}",
+                        request.depth
+                    );
+                }
+            }
+        }
+    } else if !twin_views()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_empty()
+    {
+        TWIN_VIEW_ZERO_LIST.fetch_add(1, Ordering::Relaxed);
+    }
     let cached = mirrored_this_frame(record, *offset, range);
     let (mirrored, skipped) = if cached {
         (0, Vec::new())
@@ -5950,6 +6045,26 @@ extern "system" fn create_unordered_access_view(
             "D3D12-TWIN uav count={count} title_va={title_va:#x} twin={host_resource:p} twin_fmt={resource_host_format:#x} view_fmt={view_format:#x}"
         );
         twin_use(resource, true, true);
+        // A UAV of the depth-plane twin is what the plane pass reads. Record
+        // the descriptor handle so a bound table can name it.
+        if let Some(t) = twin
+            && !resource.is_null()
+            && host_resource as usize == t.depth
+        {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            let depth = unsafe { (*resource).host } as usize;
+            // SAFETY: as above.
+            let desc = unsafe { (*resource).desc };
+            register_twin_view_both(
+                host_handle,
+                handle,
+                PlaneRequest {
+                    depth,
+                    plane: t.depth,
+                    desc,
+                },
+            );
+        }
     }
     if !has_twin
         && !resource.is_null()
@@ -6334,7 +6449,7 @@ extern "system" fn copy_descriptors_simple(
     else {
         return E_INVALIDARG as u32 as u64;
     };
-    let Some((src_host, _src_record)) =
+    let Some((src_host, src_record)) =
         descriptor_copy_handle("CopyDescriptorsSimple src", src as u64)
     else {
         return E_INVALIDARG as u32 as u64;
@@ -6345,6 +6460,15 @@ extern "system" fn copy_descriptors_simple(
     // SAFETY: the host device and the mapped CPU handles; the host copies the
     // `count` descriptors of `kind`.
     unsafe { call(host, count, dst_host, src_host, kind as u32) };
+    propagate_twin_views(
+        src as u64,
+        dst as u64,
+        src_host,
+        dst_host,
+        u64::from(count),
+        u64::from(src_record.stride.max(1)),
+        u64::from(dst_record.stride.max(1)),
+    );
     watch_descriptor_write(
         "CopyDescriptorsSimple",
         dst as u64,
@@ -8330,6 +8454,7 @@ fn present_copy_and_readback(
             std::thread::sleep(Duration::from_micros(200));
             completed = get(pipeline.fence);
         }
+        log_plane_probe();
         let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
             let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
             let range = ReadRange {
@@ -10469,6 +10594,15 @@ extern "system" fn list_close(this: *mut ListObject) -> i32 {
         note_missing("List.Close");
         return E_NOTIMPL;
     }
+    // The reference records the twin->depth pass when the list closes, before
+    // the host list is closed (`twins_to_depth`/`pass_plane`). Do the same.
+    queue_written_plane_passes(this);
+    run_plane_passes_at_close(this);
+    CURRENT_LIST.with(|cell| {
+        if cell.get() == this as usize {
+            cell.set(0);
+        }
+    });
     let close = unsafe { host_method::<HostListClose>(host, pc::list::CLOSE) };
     // SAFETY: a host command list.
     let hr = unsafe { close(host) };
@@ -10616,6 +10750,7 @@ extern "system" fn list_reset(
         eprintln!("D3D12-LIST reset failed kind={list_kind} hr={hr:#x}");
     } else {
         clear_native(this);
+        note_current_list(this);
         list_trace()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -12491,6 +12626,7 @@ extern "system" fn list_dispatch(
     let call = unsafe { host_method::<HostDispatch>(host, pc::list::DISPATCH) };
     // SAFETY: a live host list, the bound compute PSO and the three counts.
     unsafe { call(host, x as u32, y as u32, z as u32) };
+    PLANE_TWIN_WRITTEN.store(true, Ordering::Relaxed);
     S_OK as u32 as u64
 }
 
@@ -14294,6 +14430,7 @@ extern "system" fn create_command_list_x(
         root_views: [0; 8],
     });
     let pointer = Box::into_raw(list);
+    note_current_list(pointer);
     list_objects()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -15846,11 +15983,1160 @@ fn twin_use(resource: *mut ResourceObject, colour: bool, write: bool) -> bool {
     if copy {
         let count = DEPTH_TWIN_SYNCS.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!(
-            "D3D12-TWIN sync count={count} colour={colour} write={write} -> copy {} (the reference records this at list close; the depth-plane pass is not recorded yet, named limitation)",
+            "D3D12-TWIN sync count={count} colour={colour} write={write} -> copy {} at list close",
             if colour { "depth->twin" } else { "twin->depth" }
         );
     }
+    if colour && write {
+        // SAFETY: `resource` is a live wrapper (the map key above).
+        let format = unsafe { (*resource).desc.format };
+        if has_stencil_plane(format) {
+            eprintln!(
+                "D3D12-TWIN UAV view console_depth={format:#x} (the pass is queued when its descriptor table binds)"
+            );
+        }
+    }
     copy
+}
+
+// ---- depth-plane pass -----------------------------------------------------
+//
+// The reference draws a depth plane's colour twin into the plane with a
+// full-screen triangle whose pixel shader returns the twin's texel as
+// `SV_Depth` (`victory-gpu/src/host.rs`: `PLANE_CORNERS`, `PLANE_FLOATS`,
+// `PLANE_STEPS` and `record_plane_pass`). The loader has no runtime HLSL
+// compiler, so the three shaders are compiled offline with dxc and checked in
+// as DXIL containers; this pass is exactly the reference's, AOT.
+
+const PLANE_PASS_VS: &[u8] = include_bytes!("../../assets/plane-pass/corner.dxil");
+const PLANE_PASS_PS_FLOATS: &[u8] = include_bytes!("../../assets/plane-pass/plane_float.dxil");
+const PLANE_PASS_PS_STEPS: &[u8] = include_bytes!("../../assets/plane-pass/plane_uint.dxil");
+const PLANE_PASS_VS_DXBC: &[u8] = include_bytes!("../../assets/plane-pass/corner.dxbc");
+const PLANE_PASS_PS_FLOATS_DXBC: &[u8] = include_bytes!("../../assets/plane-pass/plane_float.dxbc");
+const PLANE_PASS_PS_STEPS_DXBC: &[u8] = include_bytes!("../../assets/plane-pass/plane_uint.dxbc");
+
+/// The shader containers to use. The reference compiles the same HLSL with
+/// `D3DCompile` to SM 5.1 DXBC; dxc produces SM 6.0 DXIL. `RIPTIDE_PLANE_DXBC`
+/// selects the DXBC assets for a driver that rejects the DXIL version.
+fn plane_use_dxbc() -> bool {
+    std::env::var_os("RIPTIDE_PLANE_DXBC").is_some()
+}
+
+/// The vertex shader of the plane pass (a full-screen triangle from
+/// `SV_VertexID`).
+fn plane_pass_vs() -> &'static [u8] {
+    if plane_use_dxbc() {
+        PLANE_PASS_VS_DXBC
+    } else {
+        PLANE_PASS_VS
+    }
+}
+
+/// The pixel shader of the plane pass: the float twin (`PLANE_FLOATS`) or the
+/// 16-bit step twin (`PLANE_STEPS`).
+fn plane_pass_ps(steps: bool) -> &'static [u8] {
+    match (plane_use_dxbc(), steps) {
+        (true, true) => PLANE_PASS_PS_STEPS_DXBC,
+        (true, false) => PLANE_PASS_PS_FLOATS_DXBC,
+        (false, true) => PLANE_PASS_PS_STEPS,
+        (false, false) => PLANE_PASS_PS_FLOATS,
+    }
+}
+
+/// The depth-stencil format the pass writes for a console depth format, as the
+/// reference maps it: 19 -> 20, 44 -> 45, and the 16-bit depth-with-stencil
+/// family hosts as 45/46/47. `None`: the format has no depth plane the pass can
+/// write.
+fn plane_dsv_format(console_format: u32) -> Option<u32> {
+    match pc_format(console_format) {
+        19 => Some(20),
+        44 => Some(45),
+        45..=47 => Some(pc_format(console_format)),
+        _ => None,
+    }
+}
+
+/// Whether the pass reads the twin as 16-bit steps (`PLANE_STEPS`) rather than
+/// floats (`PLANE_FLOATS`): the R16 twin family.
+fn plane_steps(console_format: u32) -> bool {
+    depth_twin_format(console_format) == Some(53)
+}
+
+/// A queued plane pass: the depth resource, its plane twin and the console
+/// description, taken when the twin is used as unordered access in a list.
+#[derive(Clone, Copy)]
+struct PlaneRequest {
+    depth: usize,
+    plane: usize,
+    desc: ResourceDesc,
+}
+
+static PLANE_REQUESTS: OnceLock<Mutex<HashMap<usize, Vec<PlaneRequest>>>> = OnceLock::new();
+
+fn plane_requests() -> &'static Mutex<HashMap<usize, Vec<PlaneRequest>>> {
+    PLANE_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Host UAV descriptors of a depth-plane twin, keyed by the host descriptor
+/// handle the view was written to. A bound descriptor table names the cell, so
+/// the pass can be queued for the list that binds it (the reference's
+/// `twin_use`).
+static TWIN_VIEWS: OnceLock<Mutex<HashMap<u64, PlaneRequest>>> = OnceLock::new();
+
+fn twin_views() -> &'static Mutex<HashMap<u64, PlaneRequest>> {
+    TWIN_VIEWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_twin_view(host_handle: u64, request: PlaneRequest) {
+    if host_handle == 0 {
+        return;
+    }
+    twin_views()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(host_handle, request);
+}
+
+/// Register a depth-plane twin UAV under both the host descriptor handle and
+/// the title's own descriptor handle (the handle the title binds is its shadow
+/// address, which the mirror turns into the host handle).
+fn register_twin_view_both(host_handle: u64, title_handle: u64, request: PlaneRequest) {
+    register_twin_view(host_handle, request);
+    if title_handle != 0 && title_handle != host_handle {
+        register_twin_view(title_handle, request);
+    }
+    let registered = TWIN_VIEWS_REGISTERED.fetch_add(1, Ordering::Relaxed) + 1;
+    if registered <= 4 {
+        let heap = heap_for_handle(title_handle);
+        eprintln!(
+            "D3D12-TWIN view registered host_handle={host_handle:#x} title_handle={title_handle:#x} heap={:?} depth={:#x}",
+            heap.map(|record| (record.start, record.host_start, record.stride)),
+            request.depth
+        );
+    }
+}
+
+static TWIN_VIEWS_REGISTERED: AtomicU64 = AtomicU64::new(0);
+static TWIN_VIEW_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+static TWIN_VIEW_HITS: AtomicU64 = AtomicU64::new(0);
+static TWIN_VIEW_ZERO_LIST: AtomicU64 = AtomicU64::new(0);
+static TWIN_VIEW_COPIES: AtomicU64 = AtomicU64::new(0);
+
+/// The title copies a UAV descriptor into the heap ring it binds
+/// (`CopyDescriptorsSimple`). Carry the twin-view mapping along the copy so the
+/// bind of the destination cell names the twin.
+fn propagate_twin_views(
+    src_title: u64,
+    dst_title: u64,
+    src_host: u64,
+    dst_host: u64,
+    count: u64,
+    src_stride: u64,
+    dst_stride: u64,
+) {
+    if count == 0 || src_stride == 0 || dst_stride == 0 {
+        return;
+    }
+    let mut moved = Vec::new();
+    {
+        let views = twin_views()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for (&key, &request) in views.iter() {
+            let index = if key >= src_title
+                && key < src_title.saturating_add(count.saturating_mul(src_stride))
+            {
+                (key - src_title) / src_stride
+            } else if key >= src_host
+                && key < src_host.saturating_add(count.saturating_mul(src_stride))
+            {
+                (key - src_host) / src_stride
+            } else {
+                continue;
+            };
+            moved.push((
+                dst_host.saturating_add(index.saturating_mul(dst_stride)),
+                dst_title.saturating_add(index.saturating_mul(dst_stride)),
+                request,
+            ));
+        }
+    }
+    for (host_handle, title_handle, request) in moved {
+        register_twin_view_both(host_handle, title_handle, request);
+        TWIN_VIEW_COPIES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn queue_plane_request(list: usize, request: PlaneRequest, reason: &'static str) -> bool {
+    if list == 0 {
+        return false;
+    }
+    let mut map = plane_requests()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let bucket = map.entry(list).or_default();
+    if bucket.iter().any(|queued| queued.depth == request.depth) {
+        return false;
+    }
+    bucket.push(request);
+    let _ = reason;
+    true
+}
+
+thread_local! {
+    /// The list this thread is recording. Set when a host list is made or
+    /// reset, cleared at close. A UAV view of a depth twin is made while its
+    /// list records, so this names the list the pass belongs to.
+    static CURRENT_LIST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn note_current_list(this: *mut ListObject) {
+    CURRENT_LIST.with(|cell| cell.set(this as usize));
+}
+
+/// Host views the plane pass makes: a texture-array SRV of the twin and a
+/// texture-array DSV of the depth plane, one per mip and slice.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PlaneSrvDesc {
+    format: u32,
+    view_dimension: u32,
+    shader4_component_mapping: u32,
+    _pad: u32,
+    most_detailed_mip: u32,
+    mip_levels: u32,
+    first_array_slice: u32,
+    array_size: u32,
+    plane_slice: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PlaneDsvDesc {
+    format: u32,
+    view_dimension: u32,
+    mip_slice: u32,
+    first_array_slice: u32,
+    array_size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PlaneViewport {
+    top_left_x: f32,
+    top_left_y: f32,
+    width: f32,
+    height: f32,
+    min_depth: f32,
+    max_depth: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PlaneRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+const PLANE_VIEWS: u32 = 256;
+const PLANE_DESCRIPTOR_HEAP_CBV_SRV_UAV: u32 = 1;
+const PLANE_DESCRIPTOR_HEAP_DSV: u32 = 2;
+const PLANE_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE: u32 = 1;
+const PLANE_SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;
+const PLANE_DSV_DIMENSION_TEXTURE2DARRAY: u32 = 4;
+const PLANE_DEFAULT_SHADER_4_COMPONENT_MAPPING: u32 = 0x1688;
+const PLANE_SRV_FORMAT_R32_FLOAT: u32 = 41;
+const PLANE_SRV_FORMAT_R16_UINT: u32 = 57;
+const PLANE_STATE_UNORDERED_ACCESS: u32 = 0x8;
+const PLANE_STATE_DEPTH_WRITE: u32 = 0x10;
+const PLANE_STATE_PIXEL_SHADER_RESOURCE: u32 = 0x80;
+const PLANE_STATE_SHADER_RESOURCE: u32 = 0xc0;
+const PLANE_FILL_MODE_SOLID: u32 = 3;
+const PLANE_CULL_MODE_NONE: u32 = 1;
+const PLANE_DEPTH_WRITE_MASK_ALL: u32 = 1;
+const PLANE_COMPARISON_FUNC_ALWAYS: u32 = 8;
+const PLANE_STENCIL_OP_KEEP: u32 = 1;
+const PLANE_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE: u32 = 3;
+const PLANE_PRIMITIVE_TOPOLOGY_TRIANGLELIST: u32 = 4;
+
+/// The pass's descriptor heaps (SRVs shader-visible, DSVs not) and the slot
+/// ring shared by both. Made once per device.
+#[derive(Clone, Copy)]
+struct PlanePass {
+    device: usize,
+    srv_heap: *mut c_void,
+    srv_cpu: u64,
+    srv_gpu: u64,
+    srv_step: u32,
+    dsv_heap: *mut c_void,
+    dsv_cpu: u64,
+    dsv_step: u32,
+}
+
+static PLANE_PASS: OnceLock<Mutex<Option<PlanePass>>> = OnceLock::new();
+// SAFETY: D3D12 objects are free-threaded; the heap pointers are only read
+// under the mutex.
+unsafe impl Send for PlanePass {}
+unsafe impl Sync for PlanePass {}
+static PLANE_PIPELINES: OnceLock<Mutex<HashMap<(bool, u32), (usize, usize)>>> = OnceLock::new();
+static PLANE_VIEW_NEXT: AtomicU32 = AtomicU32::new(0);
+static PLANE_PASSES: AtomicU64 = AtomicU64::new(0);
+static PLANE_PASS_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// A dispatch ran since the last pass: a depth twin may have been written.
+static PLANE_TWIN_WRITTEN: AtomicBool = AtomicBool::new(false);
+
+/// Fill this list's bucket with the stencil-format twins whose UAV views the
+/// title made, when a dispatch has run since the last pass. The reference
+/// records the pass for a twin its list wrote; the loader's views are not tied
+/// to one dispatch, so a dispatch since the last pass stands for the write.
+fn queue_written_plane_passes(this: *mut ListObject) {
+    if this.is_null() {
+        return;
+    }
+    if std::env::var_os("RIPTIDE_PLANE_OFF").is_some() {
+        return;
+    }
+    // A compute list cannot take the draw; keep the flag for the next direct
+    // list rather than dropping the pass.
+    if unsafe { (*this).kind } != 0 {
+        return;
+    }
+    let forced = std::env::var_os("RIPTIDE_PLANE_PASS_ALL").is_some();
+    let written = PLANE_TWIN_WRITTEN.swap(false, Ordering::Relaxed);
+    if !forced && !written {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let requests: Vec<PlaneRequest> = {
+        let views = twin_views()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut out = Vec::new();
+        for request in views.values() {
+            if !has_stencil_plane(request.desc.format) {
+                continue;
+            }
+            if seen.insert(request.depth) {
+                out.push(*request);
+            }
+        }
+        out
+    };
+    if requests.is_empty() {
+        return;
+    }
+    let mut map = plane_requests()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let bucket = map.entry(this as usize).or_default();
+    for request in requests {
+        if !bucket.iter().any(|queued| queued.depth == request.depth) {
+            bucket.push(request);
+        }
+    }
+}
+
+fn plane_states() -> &'static Mutex<HashMap<usize, u32>> {
+    static STATES: OnceLock<Mutex<HashMap<usize, u32>>> = OnceLock::new();
+    STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn plane_lookup_state(map: &HashMap<usize, u32>, key: usize, default: u32) -> u32 {
+    *map.get(&key).unwrap_or(&default)
+}
+
+fn plane_pass_for(device: *mut c_void) -> Option<PlanePass> {
+    if device.is_null() {
+        return None;
+    }
+    let slot = PLANE_PASS.get_or_init(|| Mutex::new(None));
+    {
+        let guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(pass) = *guard
+            && pass.device == device as usize
+        {
+            return Some(pass);
+        }
+    }
+    // SAFETY: the host device lives for the process.
+    let create = unsafe {
+        host_method::<HostCreateDescriptorHeap>(device, pc::device::CREATE_DESCRIPTOR_HEAP)
+    };
+    let mut srv_heap: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device and our out pointer.
+    let hr = unsafe {
+        create(
+            device,
+            &DescriptorHeapDesc {
+                kind: PLANE_DESCRIPTOR_HEAP_CBV_SRV_UAV,
+                count: PLANE_VIEWS,
+                flags: PLANE_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                nodes: 0,
+            },
+            &IID_ID3D12_DESCRIPTOR_HEAP,
+            &mut srv_heap,
+        )
+    };
+    if hr < 0 || srv_heap.is_null() {
+        eprintln!("D3D12-TWIN plane pass SRV heap create failed hr={hr:#x} (no pass)");
+        return None;
+    }
+    let mut dsv_heap: *mut c_void = std::ptr::null_mut();
+    // SAFETY: as above; a DSV heap need not be shader-visible.
+    let hr = unsafe {
+        create(
+            device,
+            &DescriptorHeapDesc {
+                kind: PLANE_DESCRIPTOR_HEAP_DSV,
+                count: PLANE_VIEWS,
+                flags: 0,
+                nodes: 0,
+            },
+            &IID_ID3D12_DESCRIPTOR_HEAP,
+            &mut dsv_heap,
+        )
+    };
+    if hr < 0 || dsv_heap.is_null() {
+        eprintln!("D3D12-TWIN plane pass DSV heap create failed hr={hr:#x} (no pass)");
+        // SAFETY: a heap we made.
+        unsafe { host_release(srv_heap) };
+        return None;
+    }
+    let handle = |heap: *mut c_void, slot: usize| {
+        let get = unsafe { host_method::<HostHeapHandle>(heap, slot) };
+        let mut value = 0u64;
+        // SAFETY: a live heap and our out value.
+        unsafe { get(heap, &mut value) };
+        value
+    };
+    let srv_cpu = handle(srv_heap, pc::heap::GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START);
+    let srv_gpu = handle(srv_heap, pc::heap::GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START);
+    let dsv_cpu = handle(dsv_heap, pc::heap::GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START);
+    // SAFETY: the host device and the descriptor-heap types.
+    let increment = unsafe {
+        host_method::<HostDescriptorIncrement>(
+            device,
+            pc::device::GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE,
+        )
+    };
+    let srv_step = unsafe { increment(device, PLANE_DESCRIPTOR_HEAP_CBV_SRV_UAV) };
+    let dsv_step = unsafe { increment(device, PLANE_DESCRIPTOR_HEAP_DSV) };
+    let pass = PlanePass {
+        device: device as usize,
+        srv_heap,
+        srv_cpu,
+        srv_gpu,
+        srv_step,
+        dsv_heap,
+        dsv_cpu,
+        dsv_step,
+    };
+    let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    *guard = Some(pass);
+    eprintln!(
+        "D3D12-TWIN plane pass heaps srv={srv_heap:p} dsv={dsv_heap:p} step={srv_step}/{dsv_step} cpu={srv_cpu:#x}/{dsv_cpu:#x} gpu={srv_gpu:#x}"
+    );
+    Some(pass)
+}
+
+fn plane_default_blend() -> HostRenderTargetBlendDesc {
+    HostRenderTargetBlendDesc {
+        blend_enable: 0,
+        logic_op_enable: 0,
+        src_blend: 1,  // D3D12_BLEND_ONE
+        dest_blend: 0, // D3D12_BLEND_ZERO
+        blend_op: 1,   // D3D12_BLEND_OP_ADD
+        src_blend_alpha: 1,
+        dest_blend_alpha: 0,
+        blend_op_alpha: 1,
+        logic_op: 0, // D3D12_LOGIC_OP_NOOP
+        write_mask: 0xf,
+        _pad: [0; 3],
+    }
+}
+
+fn plane_pipeline_for(
+    device: *mut c_void,
+    steps: bool,
+    dsv_format: u32,
+) -> Option<(*mut c_void, *mut c_void)> {
+    let cache = PLANE_PIPELINES.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(&(root, pipeline)) = guard.get(&(steps, dsv_format)) {
+            return Some((root as *mut c_void, pipeline as *mut c_void));
+        }
+    }
+    let ps = plane_pass_ps(steps);
+    let create_root = unsafe {
+        host_method::<HostCreateRootSignature>(device, pc::device::CREATE_ROOT_SIGNATURE)
+    };
+    let mut root: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the pixel shader carries the serialized root signature in its
+    // RTS0 part; the host reads it from the container (the reference passes the
+    // same blob).
+    let hr = unsafe {
+        create_root(
+            device,
+            0,
+            ps.as_ptr().cast(),
+            ps.len(),
+            &IID_ID3D12_ROOT_SIGNATURE,
+            &mut root,
+        )
+    };
+    if hr < 0 || root.is_null() {
+        eprintln!(
+            "D3D12-TWIN plane pass root signature failed hr={hr:#x} steps={steps} dsv={dsv_format}"
+        );
+        return None;
+    }
+    let vs = plane_pass_vs();
+    let bytecode = |bytes: &[u8]| ComputeShaderBytecode {
+        code: bytes.as_ptr().cast(),
+        size: bytes.len(),
+    };
+    let stencil = HostStencilOpDesc {
+        stencil_fail_op: PLANE_STENCIL_OP_KEEP,
+        stencil_depth_fail_op: PLANE_STENCIL_OP_KEEP,
+        stencil_pass_op: PLANE_STENCIL_OP_KEEP,
+        stencil_func: PLANE_COMPARISON_FUNC_ALWAYS,
+    };
+    let desc = HostGraphicsPipelineDesc {
+        root_signature: root,
+        vs: bytecode(vs),
+        ps: bytecode(ps),
+        ds: ComputeShaderBytecode {
+            code: std::ptr::null(),
+            size: 0,
+        },
+        hs: ComputeShaderBytecode {
+            code: std::ptr::null(),
+            size: 0,
+        },
+        gs: ComputeShaderBytecode {
+            code: std::ptr::null(),
+            size: 0,
+        },
+        stream_output: HostStreamOutputDesc {
+            so_declaration: std::ptr::null(),
+            num_entries: 0,
+            _pad: 0,
+            buffer_strides: std::ptr::null(),
+            num_strides: 0,
+            rasterized_stream: 0,
+        },
+        blend: HostBlendDesc {
+            alpha_to_coverage_enable: 0,
+            independent_blend_enable: 0,
+            render_target: [plane_default_blend(); 8],
+        },
+        sample_mask: u32::MAX,
+        rasterizer: HostRasterizerDesc {
+            fill_mode: PLANE_FILL_MODE_SOLID,
+            cull_mode: PLANE_CULL_MODE_NONE,
+            front_counter_clockwise: 0,
+            depth_bias: 0,
+            depth_bias_clamp: 0.0,
+            slope_scaled_depth_bias: 0.0,
+            depth_clip_enable: 1,
+            multisample_enable: 0,
+            antialiased_line_enable: 0,
+            forced_sample_count: 0,
+            conservative_raster: 0,
+        },
+        depth_stencil: HostDepthStencilDesc {
+            depth_enable: 1,
+            depth_write_mask: PLANE_DEPTH_WRITE_MASK_ALL,
+            depth_func: PLANE_COMPARISON_FUNC_ALWAYS,
+            stencil_enable: 0,
+            stencil_read_mask: 0xff,
+            stencil_write_mask: 0xff,
+            _pad: [0; 2],
+            front_face: stencil,
+            back_face: stencil,
+        },
+        input_layout: HostInputLayoutDesc {
+            elements: std::ptr::null(),
+            count: 0,
+            _pad: 0,
+        },
+        strip_cut: 0,
+        topology: PLANE_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+        num_render_targets: 0,
+        rtv_formats: [0; 8],
+        dsv_format,
+        sample_desc: HostSampleDesc {
+            count: 1,
+            quality: 0,
+        },
+        node_mask: 0,
+        cached_pso: ComputeCachedState {
+            blob: std::ptr::null(),
+            size: 0,
+        },
+        flags: 0,
+    };
+    let create = unsafe {
+        host_method::<HostCreateGraphicsPipelineState>(
+            device,
+            pc::device::CREATE_GRAPHICS_PIPELINE_STATE,
+        )
+    };
+    let mut pipeline: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the device, the description and the embedded shader bytes live
+    // through the call.
+    let hr = unsafe { create(device, &desc, &IID_ID3D12_PIPELINE_STATE, &mut pipeline) };
+    if hr < 0 || pipeline.is_null() {
+        eprintln!(
+            "D3D12-TWIN plane pass pipeline failed hr={hr:#x} steps={steps} dsv={dsv_format}"
+        );
+        return None;
+    }
+    let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+    guard.insert((steps, dsv_format), (root as usize, pipeline as usize));
+    eprintln!(
+        "D3D12-TWIN plane pass pipeline steps={steps} dsv={dsv_format} root={root:p} pso={pipeline:p}"
+    );
+    Some((root, pipeline))
+}
+
+/// Record the reference's pass: one full-screen triangle per mip and slice of
+/// `depth`, its pixel shader writing `plane`'s texel as `SV_Depth`.
+fn record_plane_pass(
+    list: *mut c_void,
+    device: *mut c_void,
+    depth: *mut c_void,
+    plane: *mut c_void,
+    desc: &ResourceDesc,
+) -> bool {
+    let Some(pass) = plane_pass_for(device) else {
+        return false;
+    };
+    let Some(dsv_format) = plane_dsv_format(desc.format) else {
+        return false;
+    };
+    let steps = plane_steps(desc.format);
+    let Some((root, pipeline)) = plane_pipeline_for(device, steps, dsv_format) else {
+        return false;
+    };
+    if std::env::var_os("RIPTIDE_PLANE_PSO_ONLY").is_some() {
+        return true;
+    }
+    // SAFETY: host device and list methods at their PC slots.
+    let create_srv =
+        unsafe { host_method::<HostCreateView>(device, pc::device::CREATE_SHADER_RESOURCE_VIEW) };
+    let create_dsv =
+        unsafe { host_method::<HostCreateView>(device, pc::device::CREATE_DEPTH_STENCIL_VIEW) };
+    let set_heaps =
+        unsafe { host_method::<HostSetDescriptorHeaps>(list, pc::list::SET_DESCRIPTOR_HEAPS) };
+    let set_root = unsafe {
+        host_method::<HostSetGraphicsRootSignature>(list, pc::list::SET_GRAPHICS_ROOT_SIGNATURE)
+    };
+    let set_pso =
+        unsafe { host_method::<HostSetPipelineState>(list, pc::list::SET_PIPELINE_STATE) };
+    let set_table = unsafe {
+        host_method::<HostSetGraphicsRootDescriptorTable>(
+            list,
+            pc::list::SET_GRAPHICS_ROOT_DESCRIPTOR_TABLE,
+        )
+    };
+    let set_targets =
+        unsafe { host_method::<HostOMSetRenderTargets>(list, pc::list::OM_SET_RENDER_TARGETS) };
+    let set_viewports =
+        unsafe { host_method::<HostRSSetViewports>(list, pc::list::RS_SET_VIEWPORTS) };
+    let set_scissors =
+        unsafe { host_method::<HostRSSetScissorRects>(list, pc::list::RS_SET_SCISSOR_RECTS) };
+    let set_topology = unsafe {
+        host_method::<HostIASetPrimitiveTopology>(list, pc::list::IA_SET_PRIMITIVE_TOPOLOGY)
+    };
+    let draw = unsafe { host_method::<HostDrawInstanced>(list, pc::list::DRAW_INSTANCED) };
+    let slices = u32::from(desc.depth_or_array_size.max(1));
+    let mips = u32::from(desc.mip_levels.max(1));
+    let srv_format = if steps {
+        PLANE_SRV_FORMAT_R16_UINT
+    } else {
+        PLANE_SRV_FORMAT_R32_FLOAT
+    };
+    let heaps = [pass.srv_heap];
+    for slice in 0..slices {
+        for mip in 0..mips {
+            let slot = PLANE_VIEW_NEXT.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+            let srv_cpu = pass.srv_cpu + u64::from(slot) * u64::from(pass.srv_step);
+            let srv_gpu = pass.srv_gpu + u64::from(slot) * u64::from(pass.srv_step);
+            let dsv_cpu = pass.dsv_cpu + u64::from(slot) * u64::from(pass.dsv_step);
+            let srv = PlaneSrvDesc {
+                format: srv_format,
+                view_dimension: PLANE_SRV_DIMENSION_TEXTURE2DARRAY,
+                shader4_component_mapping: PLANE_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                _pad: 0,
+                most_detailed_mip: mip,
+                mip_levels: 1,
+                first_array_slice: slice,
+                array_size: 1,
+                plane_slice: 0,
+            };
+            let dsv = PlaneDsvDesc {
+                format: dsv_format,
+                // A single-slice texture takes a TEXTURE2D depth view; an
+                // array takes one TEXTURE2DARRAY slice.
+                view_dimension: if desc.depth_or_array_size <= 1 {
+                    3 // D3D12_DSV_DIMENSION_TEXTURE2D
+                } else {
+                    PLANE_DSV_DIMENSION_TEXTURE2DARRAY
+                },
+                mip_slice: mip,
+                first_array_slice: slice,
+                array_size: 1,
+            };
+            let width = ((desc.width >> mip).max(1)) as u32;
+            let height = ((desc.height >> mip).max(1)) as u32;
+            let dsv_handle = HostCpuDescriptorHandle { ptr: dsv_cpu };
+            let viewport = PlaneViewport {
+                top_left_x: 0.0,
+                top_left_y: 0.0,
+                width: width as f32,
+                height: height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            let scissor = PlaneRect {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            };
+            // SAFETY: a live list, a slot of our heaps, the live depth/plane
+            // resources and the pass's objects (which live for the process).
+            unsafe {
+                create_srv(device, plane, (&raw const srv).cast(), srv_cpu);
+                create_dsv(device, depth, (&raw const dsv).cast(), dsv_cpu);
+                set_heaps(list, 1, heaps.as_ptr());
+                set_root(list, root);
+                set_pso(list, pipeline);
+                set_table(list, 0, srv_gpu);
+                set_targets(list, 0, std::ptr::null(), 0, &dsv_handle);
+                set_viewports(list, 1, (&raw const viewport).cast());
+                set_scissors(list, 1, (&raw const scissor).cast());
+                set_topology(list, PLANE_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                draw(list, 3, 1, 0, 0);
+            }
+            PLANE_PASSES.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    true
+}
+
+/// Move a resource between the states the pass needs, skipping a no-op.
+fn plane_transition(list: *mut c_void, resource: *mut c_void, before: u32, after: u32) {
+    if resource.is_null() || before == after {
+        return;
+    }
+    let barrier = Barrier {
+        kind: 0,
+        flags: 0,
+        first: resource,
+        second: 0xffff_ffff | (u64::from(before) << 32),
+        last: u64::from(after),
+    };
+    // SAFETY: a live list and one transition barrier.
+    let call = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
+    unsafe { call(list, 1, &barrier) };
+}
+
+/// A one-texel readback of the depth plane and its twin, recorded on the first
+/// pass and read at present. `RIPTIDE_PLANE_READBACK=1` arms it; the probe runs
+/// on the title's own device, the one the pass records into.
+#[derive(Clone, Copy)]
+struct PlaneProbe {
+    depth: usize,
+    twin: usize,
+    depth_format: u32,
+    twin_format: u32,
+    steps: bool,
+}
+
+/// The probe copies a 64x64 region; the row pitch is wide enough for 64
+/// D32_FLOAT_S8X24 texels (64 * 8 bytes).
+const PLANE_PROBE_SIDE: u32 = 64;
+const PLANE_PROBE_PITCH: u32 = 512;
+
+static PLANE_PROBE: OnceLock<Mutex<Option<PlaneProbe>>> = OnceLock::new();
+static PLANE_PROBE_READY: AtomicBool = AtomicBool::new(false);
+
+fn plane_probe_slot() -> &'static Mutex<Option<PlaneProbe>> {
+    PLANE_PROBE.get_or_init(|| Mutex::new(None))
+}
+
+/// Create the two READBACK buffers once; `(probe, created_now)`.
+fn ensure_plane_probe(device: *mut c_void) -> Option<(PlaneProbe, bool)> {
+    let mut slot = plane_probe_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(probe) = *slot {
+        return Some((probe, false));
+    }
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(device, pc::device::CREATE_COMMITTED_RESOURCE)
+    };
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_READBACK,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let desc = ResourceDesc {
+        dimension: 1,
+        width: (PLANE_PROBE_PITCH as u64) * (PLANE_PROBE_SIDE as u64),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        layout: 1,
+        ..ResourceDesc::default()
+    };
+    let mut depth: *mut c_void = std::ptr::null_mut();
+    // SAFETY: the host device, a READBACK heap and our out pointer.
+    let hr = unsafe {
+        create(
+            device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut depth,
+        )
+    };
+    if hr < 0 || depth.is_null() {
+        eprintln!("D3D12-TWIN plane probe depth readback create failed hr={hr:#x}");
+        return None;
+    }
+    let mut twin: *mut c_void = std::ptr::null_mut();
+    // SAFETY: as above.
+    let hr = unsafe {
+        create(
+            device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut twin,
+        )
+    };
+    if hr < 0 || twin.is_null() {
+        eprintln!("D3D12-TWIN plane probe twin readback create failed hr={hr:#x}");
+        // SAFETY: a resource we made.
+        unsafe { host_release(depth) };
+        return None;
+    }
+    let probe = PlaneProbe {
+        depth: depth as usize,
+        twin: twin as usize,
+        depth_format: 0,
+        twin_format: 0,
+        steps: false,
+    };
+    *slot = Some(probe);
+    eprintln!("D3D12-TWIN plane probe readbacks depth={depth:p} twin={twin:p}");
+    Some((probe, true))
+}
+
+fn plane_copy_texel(list: *mut c_void, source: *mut c_void, format: u32, readback: *mut c_void) {
+    let copy = unsafe { host_method::<HostCopyTextureRegion>(list, pc::list::COPY_TEXTURE_REGION) };
+    let source_location = TextureCopyLocation {
+        resource: source,
+        kind: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        _pad: 0,
+        placed: PlacedFootprint::default(),
+    };
+    let destination = TextureCopyLocation {
+        resource: readback,
+        kind: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        _pad: 0,
+        placed: PlacedFootprint {
+            offset: 0,
+            footprint: SubresourceFootprint {
+                format,
+                width: PLANE_PROBE_SIDE,
+                height: PLANE_PROBE_SIDE,
+                depth: 1,
+                row_pitch: PLANE_PROBE_PITCH,
+            },
+        },
+    };
+    let region = Box3 {
+        left: 0,
+        top: 0,
+        front: 0,
+        right: PLANE_PROBE_SIDE,
+        bottom: PLANE_PROBE_SIDE,
+        back: 1,
+    };
+    // SAFETY: a live list, a COPY_SOURCE texture, a COPY_DEST READBACK buffer
+    // and the region the footprint describes.
+    unsafe { copy(list, &destination, 0, 0, 0, &source_location, &region) };
+}
+
+/// Record the one-texel readback of the first pass; the caller has put `depth`
+/// and `twin` in COPY_SOURCE.
+fn record_plane_probe(
+    list: *mut c_void,
+    device: *mut c_void,
+    depth: *mut c_void,
+    twin: *mut c_void,
+    dsv_format: u32,
+    steps: bool,
+) {
+    let Some((mut probe, fresh)) = ensure_plane_probe(device) else {
+        return;
+    };
+    if !fresh {
+        return;
+    }
+    let twin_format = if steps {
+        PLANE_SRV_FORMAT_R16_UINT
+    } else {
+        PLANE_SRV_FORMAT_R32_FLOAT
+    };
+    probe.depth_format = dsv_format;
+    probe.twin_format = twin_format;
+    probe.steps = steps;
+    plane_copy_texel(list, depth, dsv_format, probe.depth as *mut c_void);
+    plane_copy_texel(list, twin, twin_format, probe.twin as *mut c_void);
+    let mut slot = plane_probe_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    *slot = Some(probe);
+    PLANE_PROBE_READY.store(true, Ordering::Relaxed);
+}
+
+/// Map the probe once and report the depth texel against the twin texel.
+fn log_plane_probe() {
+    if !PLANE_PROBE_READY.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let probe = {
+        let mut slot = plane_probe_slot()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        slot.take()
+    };
+    let Some(probe) = probe else {
+        return;
+    };
+    let map = |resource: *mut c_void| -> Option<*mut c_void> {
+        let call = unsafe { host_method::<HostResourceMap>(resource, pc::resource::MAP) };
+        let mut pointer: *mut c_void = std::ptr::null_mut();
+        // SAFETY: a live READBACK buffer and our out pointer.
+        let hr = unsafe { call(resource, 0, std::ptr::null(), &mut pointer) };
+        (hr >= 0 && !pointer.is_null()).then_some(pointer)
+    };
+    let unmap = |resource: *mut c_void| {
+        let call = unsafe { host_method::<HostResourceUnmap>(resource, pc::resource::UNMAP) };
+        // SAFETY: the same live READBACK buffer, subresource 0.
+        unsafe { call(resource, 0, std::ptr::null()) };
+    };
+    let Some(depth_pointer) = map(probe.depth as *mut c_void) else {
+        eprintln!("D3D12-TWIN plane probe depth map failed");
+        return;
+    };
+    let Some(twin_pointer) = map(probe.twin as *mut c_void) else {
+        eprintln!("D3D12-TWIN plane probe twin map failed");
+        return;
+    };
+    let twin_bpp = if probe.steps { 2u32 } else { 4u32 };
+    let mut found = 0u32;
+    let mut matched = 0u32;
+    let mut reported = false;
+    for y in 0..PLANE_PROBE_SIDE {
+        for x in 0..PLANE_PROBE_SIDE {
+            let twin_offset = (y * PLANE_PROBE_PITCH + x * twin_bpp) as usize;
+            let depth_offset = (y * PLANE_PROBE_PITCH + x * 8) as usize;
+            // SAFETY: the map covers the copied region; both offsets are inside.
+            let (twin_raw, twin_value) = if probe.steps {
+                let raw = unsafe {
+                    std::ptr::read_unaligned(
+                        (twin_pointer as *const u8).add(twin_offset).cast::<u16>(),
+                    )
+                };
+                (u32::from(raw), f32::from(raw) / 65535.0)
+            } else {
+                let raw = unsafe {
+                    std::ptr::read_unaligned(
+                        (twin_pointer as *const u8).add(twin_offset).cast::<f32>(),
+                    )
+                };
+                (raw.to_bits(), raw)
+            };
+            // A texel the title wrote: neither a clear value nor a NaN.
+            if twin_raw == 0 || !twin_value.is_finite() {
+                continue;
+            }
+            let depth = unsafe {
+                std::ptr::read_unaligned(
+                    (depth_pointer as *const u8).add(depth_offset).cast::<f32>(),
+                )
+            };
+            found += 1;
+            if (depth - twin_value).abs() < 0.01 {
+                matched += 1;
+            }
+            if !reported {
+                reported = true;
+                eprintln!(
+                    "D3D12-TWIN plane readback first x={x} y={y} depth={depth} twin={twin_value} steps={} depth_fmt={} twin_fmt={}",
+                    probe.steps, probe.depth_format, probe.twin_format
+                );
+            }
+        }
+    }
+    unmap(probe.depth as *mut c_void);
+    unmap(probe.twin as *mut c_void);
+    eprintln!(
+        "D3D12-TWIN plane readback found={found} matched={matched} steps={} depth_fmt={} twin_fmt={}",
+        probe.steps, probe.depth_format, probe.twin_format
+    );
+}
+
+/// At list close: record the plane pass for every twin this list wrote as
+/// unordered access. A compute list cannot take a draw, so it is named and the
+/// pass is skipped rather than recorded into an invalid list.
+fn run_plane_passes_at_close(this: *mut ListObject) {
+    let requests = {
+        let mut map = plane_requests()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        map.remove(&(this as usize)).unwrap_or_default()
+    };
+    if requests.is_empty() {
+        return;
+    }
+    let kind = unsafe { (*this).kind };
+    if kind != 0 {
+        let skipped = PLANE_PASS_SKIPPED.fetch_add(requests.len() as u64, Ordering::Relaxed) + 1;
+        eprintln!(
+            "D3D12-TWIN plane pass skipped kind={kind} ({}) requests={} skipped_total={skipped} (a graphics draw cannot be recorded on this list; named)",
+            queue_kind_name(kind),
+            requests.len()
+        );
+        return;
+    }
+    // SAFETY: checked non-null by the caller.
+    let list = unsafe { (*this).host };
+    let device = unsafe { (*this).device };
+    if list.is_null() || device.is_null() {
+        return;
+    }
+    // SAFETY: the device wrapper lives with the list.
+    let device_host = unsafe { (*device).host };
+    if device_host.is_null() {
+        return;
+    }
+    for request in requests {
+        let depth = request.depth as *mut c_void;
+        let plane = request.plane as *mut c_void;
+        let host = host_resource_desc(&request.desc);
+        eprintln!(
+            "D3D12-TWIN plane request console_fmt={:#x} host_fmt={:#x} dim={} {}x{}x{} mips{} dsv={:?} steps={} depth={:#x} plane={:#x}",
+            request.desc.format,
+            host.format,
+            request.desc.dimension,
+            request.desc.width,
+            request.desc.height,
+            request.desc.depth_or_array_size,
+            request.desc.mip_levels,
+            plane_dsv_format(request.desc.format),
+            plane_steps(request.desc.format),
+            request.depth,
+            request.plane
+        );
+        let mut states = plane_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let depth_before = plane_lookup_state(
+            &states,
+            request.depth,
+            0, /* D3D12_RESOURCE_STATE_COMMON */
+        );
+        let plane_before = plane_lookup_state(&states, request.plane, PLANE_STATE_UNORDERED_ACCESS);
+        drop(states);
+        plane_transition(list, depth, depth_before, PLANE_STATE_DEPTH_WRITE);
+        plane_transition(list, plane, plane_before, PLANE_STATE_PIXEL_SHADER_RESOURCE);
+        let recorded = record_plane_pass(list, device_host, depth, plane, &request.desc);
+        if recorded {
+            let readback = std::env::var_os("RIPTIDE_PLANE_READBACK").is_some();
+            if readback {
+                plane_transition(
+                    list,
+                    depth,
+                    PLANE_STATE_DEPTH_WRITE,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                );
+                plane_transition(
+                    list,
+                    plane,
+                    PLANE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                );
+                record_plane_probe(
+                    list,
+                    device_host,
+                    depth,
+                    plane,
+                    plane_dsv_format(request.desc.format).unwrap_or(0),
+                    plane_steps(request.desc.format),
+                );
+                plane_transition(
+                    list,
+                    depth,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    PLANE_STATE_SHADER_RESOURCE,
+                );
+                plane_transition(
+                    list,
+                    plane,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    PLANE_STATE_UNORDERED_ACCESS,
+                );
+            } else {
+                plane_transition(
+                    list,
+                    depth,
+                    PLANE_STATE_DEPTH_WRITE,
+                    PLANE_STATE_SHADER_RESOURCE,
+                );
+                plane_transition(
+                    list,
+                    plane,
+                    PLANE_STATE_PIXEL_SHADER_RESOURCE,
+                    PLANE_STATE_UNORDERED_ACCESS,
+                );
+            }
+        } else {
+            plane_transition(list, depth, PLANE_STATE_DEPTH_WRITE, depth_before);
+            plane_transition(list, plane, PLANE_STATE_PIXEL_SHADER_RESOURCE, plane_before);
+        }
+        let mut states = plane_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if recorded {
+            states.insert(request.depth, PLANE_STATE_SHADER_RESOURCE);
+            states.insert(request.plane, PLANE_STATE_UNORDERED_ACCESS);
+        }
+    }
+    let (passes, skipped) = (
+        PLANE_PASSES.load(Ordering::Relaxed),
+        PLANE_PASS_SKIPPED.load(Ordering::Relaxed),
+    );
+    eprintln!("D3D12-TWIN plane pass close passes={passes} skipped={skipped}");
 }
 
 fn register_resource(pointer: *mut ResourceObject) {
@@ -19271,6 +20557,47 @@ mod tests {
         assert_eq!(legacy_state_for_heap(2, 0xffff_ffff), 0x800);
         assert_eq!(legacy_state_for_heap(3, 0xffff_ffff), 0x400);
         assert_eq!(legacy_state_for_heap(1, 0xffff_ffff), 0);
+    }
+
+    #[test]
+    fn plane_pass_assets_are_dxbc_with_dxil_and_root_signature() {
+        for (name, bytes, wants_root) in [
+            ("corner", plane_pass_vs(), false),
+            ("plane_float", plane_pass_ps(false), true),
+            ("plane_uint", plane_pass_ps(true), true),
+        ] {
+            assert!(
+                bytes.len() > 4 && &bytes[..4] == b"DXBC",
+                "{name}: the checked-in blob is a DXBC container"
+            );
+            assert!(
+                bytes.windows(4).any(|window| window == b"DXIL"),
+                "{name}: the checked-in blob carries a DXIL part"
+            );
+            if wants_root {
+                assert!(
+                    bytes.windows(4).any(|window| window == b"RTS0"),
+                    "{name}: the checked-in blob carries the embedded root signature"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plane_pass_picks_the_depth_stencil_format_and_twin_kind() {
+        assert_eq!(plane_dsv_format(19), Some(20), "R24G8 -> D24_UNORM_S8");
+        assert_eq!(plane_dsv_format(44), Some(45), "R32G8X24 -> D32_FLOAT_S8");
+        assert_eq!(plane_dsv_format(118), Some(45), "118 hosts as 45");
+        assert_eq!(plane_dsv_format(119), Some(46));
+        assert_eq!(plane_dsv_format(120), Some(47));
+        assert_eq!(
+            plane_dsv_format(53),
+            None,
+            "R16 typeless has no stencil plane: the reference copies, it does not pass"
+        );
+        assert!(!plane_steps(19), "an R32 twin holds floats");
+        assert!(plane_steps(118), "an R16 twin holds 16-bit steps");
+        assert!(has_stencil_plane(19));
     }
 
     #[test]
