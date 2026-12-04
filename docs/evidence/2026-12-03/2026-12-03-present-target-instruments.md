@@ -2000,8 +2000,9 @@ C++ throw/terminate, not an HLE `E_NOTIMPL`.
 **Condition (corrected, runs 143w/143x).** The thunk `0x5f3fcc0` is
 `xmem.dll!XMemVirtualAlloc`, not host `VirtualAlloc`. The XMem trace has no
 `size=0x260000` request: `0x193e1f9 test byte [rsi+0x45],4; je 0x193e230`
-takes the throw path because the context byte at `+0x45` is 0x01 (bit 2
-clear). The title never attempts the mirror allocation; the throw helper
+takes the throw path because the flag byte at `+0x45` (the descriptor byte
+`+0xd`) has bit 2 clear; it carries the validator-mandated bit 1 and not
+bit 0 (e.g. 0x02). The title never attempts the mirror allocation; the throw helper
 `0x193e243 -> 0x2474690` -> `0x4fac3c0` -> `0x2219620` terminates. The
 condition is the missing CPU-mirror flag `[rsi+0x45] & 4`, not a failed
 VirtualAlloc.
@@ -2014,8 +2015,9 @@ flags 0x300004 resource is expected (the allocation query succeeded; TileHeap
 177/6236 MB, not OOM). The missing state is the CPU-visible mirror flag on
 the resource context, which the HLE GPU-local heap mapping does not set.
 The VirtualAlloc fallback is implemented and tested (and now bound:
-`hle=55 host=460`), but it is not the gate for this resource; the next fix
-is the resource/heap CPU-page property.
+`hle=55 host=460`), but it is not the gate for this resource. Run 143y
+shows the flag is opt-in and clear for this resource by construction; the
+next fix is the title dimension>1 heap backing (see below), not the flag.
 
 **Run 143u counters.** `pso=60667 presents=172 draws=517
 SetPipelineState=633 translated=2671 native_refused=18`; black 172/172
@@ -2027,6 +2029,44 @@ run still terminates at `0x2219650` with no `VIRTUALALLOC-LARGE-FALLBACK`
 and no `size=0x260000` XMem request. `pso=60676 presents=102 draws=307
 SetPipelineState=355 translated=2671 native_refused=18`; black 102/102
 `nonzero=0`. The next terminal is the `[rsi+0x45] & 4` CPU-mirror flag gate.
+
+## Run 143y: the flag is opt-in; the dimension>1 heap returns 0
+
+**The heap query is a probe, not the flag source.** The three startup
+`GetCustomHeapProperties` calls (`D3D12-HEAP ... from=+0x2478713`,
+`+0x2478737`, `+0x247875e`) all write the same stack buffer
+`out=0xe476bff330` at `[rsp+0xd0]`; `0x2478783` overwrites that buffer with
+`vmovaps` before any read. The returned `cpu_pages=3` is discarded, so it
+cannot set `+0x45`/`+0xd` bit 2. This rules out the heap-query mapping.
+
+**Where the flag lives and who sets it.** The validator `0x2478140` reads the
+internal descriptor byte `+0xd`: bit 1 must be set, bit 0 must be clear, and
+bit 2 is the CPU mirror. The constructor `0x501f4a0` always stores `0` at
+`+0xd`; callers OR in the class bits. The engine sets the mirror only for its
+own resources (`0xcc3cb9 or byte [r15+0xd], 6`); the game-resource builder
+does not. So this resource is expected to carry `+0xd & 4 == 0` on console as
+well; the flag is a per-resource opt-in, not a heap property or the external
+`flags` (0x300004) copied through.
+
+**The terminal, restated.** `0x193e243 call 0x2474690` with `r8=0x260000`,
+`r9=0x10000`, `dl=[rsi+0x10]&3=3` (>1) takes `0x24746c5 -> 0x24746d0`.
+`0x24746d0` calls `0x4fc99c0(cl, dl=0)`, which returns a heap object from the
+title's region table at `0xaad45b0`; `0x4fac3c0` then calls that object's
+allocator at `[obj]`. The allocator returned 0: `test rax,rax; setne cl` and
+`test rdi,rdi` reach `0x4fac3f1` only for `rax==0, size!=0`, and
+`0x5970([obj+0x18])&1` then raises at `0x2219620`. The dim<=1 path is the
+same dispatch with `dl=2`.
+
+**The table.** `0xaad45b0` is BSS; `0x1e1cf60` fills entries at `+8..+0x48`
+(9 per class) by reserving each region with `XMemVirtualAlloc` (`0x5f3fcc0`,
+`0x20003000`/`0x22004`) and storing the heap object at
+`[rbx+table+8]=r12`. The failing `dl=0` entry is the dimension>1 heap, so the
+next fix is the XMem region/heap backing for that slot, not forcing
+`[rsi+0x45] & 4`.
+
+**Run 143y counters.** `pso=60676 presents=102 draws=307
+SetPipelineState=355 translated=2671 native_refused=18`; black 102/102
+`nonzero=0`; same `0x2219650`.
 
 ## Counters
 
