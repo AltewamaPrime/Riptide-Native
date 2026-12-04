@@ -8817,8 +8817,22 @@ extern "system" fn queue_present_x(
                     });
                 } else {
                     // SAFETY: the host device/queue and the title's plane outlive the call.
+                    let source = if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some()
+                    {
+                        let offscreen =
+                            LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                        if offscreen.is_null() { plane } else { offscreen }
+                    } else {
+                        plane
+                    };
+                    if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some() {
+                        eprintln!(
+                            "PRESENT-SOURCE frame={frame} plane={plane:p} offscreen={:#x} source={source:p}",
+                            LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed)
+                        );
+                    }
                     if let Err(error) =
-                        present_copy_and_readback(device, host, state, plane, &desc)
+                        present_copy_and_readback(device, host, state, source, &desc)
                     {
                         eprintln!(
                             "D3D12-PRESENT image copy failed: {error} (named; present continues)"

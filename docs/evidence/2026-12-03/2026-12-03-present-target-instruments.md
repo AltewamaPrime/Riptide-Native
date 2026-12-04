@@ -3090,6 +3090,34 @@ optional for the resource/copy object. The root cause remains the
 table/node class mismatch (the copy resource stored where a hash table is
 expected), not the erase itself. Stop skipping; the next wall with the probe is
 `+0x13360a3`. The 0x89 baseline and the type-5 0x20/0x87 design stay.
+## Run 256-257: the offscreen has content; presenting it yields a non-zero image
+
+**Named limitation (erase).** The copy resource is stored where a hash table
+is expected; the erase is required, so skipping it breaks the copy object's
+lifecycle and restores `+0x13360a3`. The run survives ~114 frames before the
+AV. The erase probes are off; the 0x89 dynamic and type-5 0x20/0x87 designs
+stay.
+
+**Offscreen readback (run 256).** With `RIPTIDE_READBACK_OFFSCREEN`, the last
+offscreen target `0x1e52bf6b790` is non-zero: `nonzero=4147200` bytes,
+`first_rgba=[0,0,0,255]`, `covered=[0,0,0,0]`,
+`uncovered=[0,0,0,255]`. The presented plane is zero
+(`D3D12-PRESENT image nonzero=0`). The UI draws target the two planes
+(`0x1e12247e4c0`/`0x1e11f50d0a0`) and each is cleared to `[0,0,0,0]`; the
+offscreen is a separate RT (`OMSetRenderTargets resource=0x1e52bf6b790`), not
+the plane. The first zero/bypass is the plane clear plus the present copy
+using the UI plane instead of the offscreen; the UI draw's source is not the
+offscreen scene.
+
+**Present the offscreen (run 257).** `RIPTIDE_PRESENT_OFFSCREEN` sets the
+present copy source to `LAST_OFFSCREEN_TARGET`: `PRESENT-SOURCE source=<offscreen>`;
+`D3D12-PRESENT image nonzero=4147200 equal=true hash=0xa374632a16076d25` before
+the AV (`+0x538d68e`, frame 109, `presents=108 draws=325`). That is a
+non-zero presented image (the offscreen), i.e. the first non-zero present.
+The offscreen is opaque black (`RGB=0`, `A=255`), so the next fix is the scene
+color/UI composite (make the offscreen color non-zero or composite the UI
+scene onto it), not the present source. Exact fix tested: source =
+`LAST_OFFSCREEN_TARGET` at the present copy (env-gated).
 ## Counters
 
 - pso=60676
