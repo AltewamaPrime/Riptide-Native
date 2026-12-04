@@ -3537,6 +3537,48 @@ destructor/release slot of `0x6632ee0` is not proven, and a guessed virtual call
 is unsafe. The 46 skips are **not** re-enabled. The slot-85 copy and the 0x89
 dynamic baseline stay; present-offscreen stays env-gated; #500 is draft.
 
+## Run 278-279: slot 0x70 is 0x538d040; the class-matched destructor is disproven in this form
+
+**Slot 0x70.** `CALLER-OBJECT object=0xdf9473020 vtable=0x663bde0
+slot70=0x538d040` (prologue `41 56 56 57 55 53 48 83`, not a thunk). The object
+is the manager at container+8 (`0xdf94730d8 + 8`); its vtable is title data
+`0x663bde0`, whose slot 0x70 is `0x538d040`. `0x538d040` is the outer tree-map
+erase: it walks the tree, calls `0x538d220`, and `0x538d220` calls the wrapper
+`0x538d330` (frame 6 `+0x538d17d` is the return from that call). It is not
+`0x538d330` directly.
+
+**Resource vtables.** `0x66314a8`: no slot in `0x538d3xx`; slot 0 `0x5e57250`
+is the scalar deleting destructor (`call 0x1336710`; when `edx != 0`, free via
+the allocator `[rax+0x60]`), slot 1 `0x183f60`, slot 2 `0x7d50f0`, ..., slot
+0x70 `0x20fdec0`. `0x6632ee0`: no slot in `0x538d3xx`; slot 0 `0x5e57400` is
+its scalar deleting destructor (`call 0x5390160`, same allocator free), slot 1
+null. The class-matched release is slot 0 with the convention
+`(rcx = object, edx = delete flag)`.
+
+**Decision.** The manager, its vtable `0x663bde0`, and the copy-resource class
+`0x66314a8` (constructor `0x1854d0`) are title data; the loader returns the
+D3D12 resource and the title wraps it. The generic tree-map erase (slot 0x70
+`0x538d040`) is correct for the manager; the found table `0xdf9ff0c80` is a
+heterogeneous node whose `begin0` is a runtime-initialized title address
+(`0x67e2900`; the static zero page is not its runtime content), not one of the
+resource vtables. The class is title-side, not an HLE interface/vtable bug.
+
+**Class-matched erase experiment.** `RIPTIDE_CLASS_ERASE` (off by default)
+takes `node = [container+0x20]`, `node_class = [node+0x10]`, and when the class
+matches the three resource vtables calls the class slot-0 scalar deleting
+destructor `(node, 1)` and takes the not-found path. Run 279 faults at
+`+0x515b4ab` inside the `0x5e57250` destructor chain
+(`+0x5e57274 <- +0x515ac02 <- +0x515ae98 <- +0x515b0f5 <- +0x515b407 <-
++0x515b4ab`), before the `CLASS-ERASE-DESTROY` log; presents drop to 55 from
+122. The container's `+0x20` node is not the object to destroy, and the
+destructor's inner erase faults. The form is disproven; it stays off, the skip
+stays off, and the baseline still faults at the generic erase on `0xdf9ff0c80`.
+
+**Next evidence.** A runtime dump of the found table's class and node at the
+class point `0x538d477` (`begin = [rbx+0x18]`, `class = [begin]`), plus the
+allocator free path, before any destructor call. Slot 85, `0x89`/`0x20`/`0x87`,
+and the present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

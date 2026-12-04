@@ -60,12 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 20] = [
+    const HOOK_RVAS: [usize; 21] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30, 0x538d410, 0x538d330,
+        0x515af30, 0x538d410, 0x538d330, 0x182bd9,
     ];
-    const HOOK_NAMES: [&str; 20] = [
+    const HOOK_NAMES: [&str; 21] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -86,8 +86,10 @@ mod windows_impl {
         "insert-guard",
         "header-restore",
         "resource-erase",
+        "caller-object",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 20] = [
+    static HOOK_ADDRESS: [AtomicUsize; 21] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -109,7 +111,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 20] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 21] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -141,6 +144,9 @@ mod windows_impl {
     static PRESERVE_10: AtomicUsize = AtomicUsize::new(0);
     static PRESERVE_18: AtomicUsize = AtomicUsize::new(0);
     static RESOURCE_ERASE_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static CLASS_ERASE_DESTROYS: AtomicUsize = AtomicUsize::new(0);
+    static CLASS_ERASE_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
@@ -179,6 +185,9 @@ mod windows_impl {
         // payload; preserving it is the proven narrow fix and is on by default
         // (opt out with RIPTIDE_NO_PRESERVE_HEADER).
         let preserve = std::env::var_os("RIPTIDE_NO_PRESERVE_HEADER").is_none();
+        let caller_object = std::env::var_os("RIPTIDE_CALLER_OBJECT").is_some();
+        let class_erase = std::env::var_os("RIPTIDE_CLASS_ERASE").is_some();
+        CLASS_ERASE_ENABLED.store(class_erase, Ordering::Release);
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -202,7 +211,10 @@ mod windows_impl {
             if index == 18 && !(preserve || skip_resource) {
                 continue;
             }
-            if index == 19 && !skip_resource {
+            if index == 19 && !(skip_resource || class_erase) {
+                continue;
+            }
+            if index == 20 && !caller_object {
                 continue;
             }
             let address = base + rva;
@@ -1360,6 +1372,63 @@ mod windows_impl {
                             rsi_owner(table_class)
                         );
                     }
+                    // Class-matched erase: the wrapper's container carries the
+                    // resource/copy node at +0x20; when that node's class is one
+                    // of the title resource vtables, call its slot-0 scalar
+                    // deleting destructor and take the not-found path instead of
+                    // the generic hash unlink.
+                    if CLASS_ERASE_ENABLED.load(Ordering::Acquire) && base != 0 {
+                        let node = read(container.wrapping_add(0x20));
+                        let node_class = if node != 0 {
+                            read(node.wrapping_add(0x10))
+                        } else {
+                            0
+                        };
+                        let matched = node != 0
+                            && [0x6632ee0usize, 0x66314a8, 0x66314b0, 0x6631250]
+                                .iter()
+                                .any(|rva| node_class == base + rva);
+                        if matched {
+                            let destructor = read(node_class);
+                            if destructor != 0 && readable_len(destructor, 1) == 1 {
+                                type Destructor =
+                                    unsafe extern "system" fn(
+                                        *mut std::ffi::c_void,
+                                        u32,
+                                    )
+                                        -> *mut std::ffi::c_void;
+                                // SAFETY: the title's slot-0 scalar deleting
+                                // destructor, called on the live resource node.
+                                let destroy: Destructor =
+                                    unsafe { std::mem::transmute(destructor) };
+                                unsafe { destroy(node as *mut std::ffi::c_void, 1) };
+                                if readable_len(out, 0x18) == 0x18 {
+                                    // SAFETY: the wrapper's out record is on the
+                                    // caller stack.
+                                    unsafe {
+                                        std::ptr::write_unaligned(out as *mut usize, 0);
+                                        std::ptr::write_unaligned(
+                                            out.wrapping_add(8) as *mut usize,
+                                            0,
+                                        );
+                                        std::ptr::write_unaligned(
+                                            out.wrapping_add(0x10) as *mut usize,
+                                            0,
+                                        );
+                                    }
+                                }
+                                // SAFETY: the wrapper's not-found path returns
+                                // zero.
+                                unsafe { (*context).Rax = 0 };
+                                HOOK_REDIRECT.store(base + 0x538d3bc, Ordering::Release);
+                                let destroys =
+                                    CLASS_ERASE_DESTROYS.fetch_add(1, Ordering::Relaxed) + 1;
+                                eprintln!(
+                                    "CLASS-ERASE-DESTROY container={container:#x} node={node:#x} node_class={node_class:#x} destructor={destructor:#x} destroys={destroys}"
+                                );
+                            }
+                        }
+                    }
                     let skip_env = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
                     let original_ok = HOOK_ORIGINAL[index].load(Ordering::Acquire) == 0x41;
                     if is_resource && skip_env && original_ok && base != 0 {
@@ -1384,6 +1453,66 @@ mod windows_impl {
                     } else if checks <= 8 {
                         eprintln!(
                             "RESOURCE-ERASE-CHECK container={container:#x} table_class={table_class:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
+                        );
+                    }
+                }
+                if index == 20 {
+                    static DUMPED: AtomicUsize = AtomicUsize::new(0);
+                    if DUMPED.fetch_add(1, Ordering::Relaxed) < 16 {
+                        // SAFETY: the context the system passes.
+                        let object = unsafe { (*context).Rcx as usize };
+                        let vtable = unsafe { (*context).Rax as usize };
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let base = riptide_loader::boot::main_base().unwrap_or(0);
+                        let slot70 = read(vtable.wrapping_add(0x70));
+                        let describe_at = |address: usize| {
+                            module_at(address)
+                                .map(|(base, name)| {
+                                    format!("{name}+{:#x}", address.wrapping_sub(base))
+                                })
+                                .unwrap_or_else(|| riptide_loader::boot::describe(address))
+                        };
+                        let mut bytes = [0u8; 8];
+                        if readable_len(slot70, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe {
+                                std::ptr::copy_nonoverlapping(
+                                    slot70 as *const u8,
+                                    bytes.as_mut_ptr(),
+                                    8,
+                                )
+                            };
+                        }
+                        let thunk = if slot70 == base + 0x538d330 {
+                            "direct 0x538d330".to_string()
+                        } else if bytes[0] == 0xe9 {
+                            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+                            let target = (slot70 as i64 + 5 + i64::from(rel)) as usize;
+                            format!("jmp {target:#x} {}", describe_at(target))
+                        } else if bytes[0] == 0xff && bytes[1] == 0x25 {
+                            let rel = i32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]);
+                            let at = (slot70 as i64 + 6 + i64::from(rel)) as usize;
+                            let target = read(at);
+                            format!("jmp [{at:#x}]={target:#x} {}", describe_at(target))
+                        } else {
+                            format!("{bytes:02x?}")
+                        };
+                        eprintln!(
+                            "CALLER-OBJECT object={object:#x} {} vtable={vtable:#x} {} slot70={slot70:#x} {} thunk={thunk} o8={:#x} o10={:#x} o18={:#x} o20={:#x}",
+                            describe_at(object),
+                            describe_at(vtable),
+                            describe_at(slot70),
+                            read(object.wrapping_add(8)),
+                            read(object.wrapping_add(0x10)),
+                            read(object.wrapping_add(0x18)),
+                            read(object.wrapping_add(0x20)),
                         );
                     }
                 }
