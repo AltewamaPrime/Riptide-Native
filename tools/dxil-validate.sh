@@ -4,7 +4,7 @@ umask 077
 
 version=v1.10.2611
 archive=dxc_2026_11_26.zip
-expected=c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113
+expected=${RIPTIDE_DXC_SHA256:-c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113}
 url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/$version/$archive"
 
 fail() { printf 'dxil-validate: %s\n' "$*" >&2; exit 2; }
