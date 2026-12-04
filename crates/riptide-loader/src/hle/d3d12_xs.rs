@@ -15578,9 +15578,31 @@ extern "system" fn resource_gpu_address(this: *mut ResourceObject) -> u64 {
     static LOGGED: OnceLock<()> = OnceLock::new();
     LOGGED.get_or_init(|| {
         eprintln!(
-            "D3D12-RESOURCE gpu_address title_va={title:#x} host_gpu={gpu:#x} (the title VA is the placement key; shaders use the host GPU address)"
+            "D3D12-RESOURCE gpu_address title_va={title:#x} host_gpu={gpu:#x} (the getter translates the console VA to a CPU pointer; other callers keep the host GPU VA)"
         );
     });
+    // The title's 0x4fd2980 calls slot 11 only to translate a console GPU VA
+    // to a CPU pointer (0x4fd2940). Other callers use the result as a GPU VA
+    // and must keep the host address. Return the console placement address
+    // only to that getter call site, and only when it has one.
+    if title != 0 {
+        let mut frames = [std::ptr::null_mut(); 1];
+        // SAFETY: one frame into our own stack; the array has room for it.
+        let captured = unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(
+                1,
+                1,
+                frames.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        let caller = if captured == 0 { 0 } else { frames[0] as usize };
+        if let Some(base) = crate::boot::main_base()
+            && caller == base + 0x4fd2995
+        {
+            return title;
+        }
+    }
     gpu
 }
 
@@ -19288,6 +19310,24 @@ mod tests {
         );
         unregister_resource(&mut *committed);
         unregister_resource(&mut *placed);
+    }
+
+    #[test]
+    fn a_non_getter_caller_keeps_the_host_gpu_address() {
+        // Only the title's 0x4fd2980 call site translates the address to a
+        // CPU pointer. Every other caller (descriptor/PSO paths) keeps the
+        // host GPU VA; returning the console VA there breaks host creation.
+        let mut resource = ResourceObject {
+            vtable: resource_vtable().0.as_ptr(),
+            bits: 0,
+            refs: AtomicU32::new(1),
+            desc: ResourceDesc::default(),
+            host: std::ptr::null_mut(),
+            device: std::ptr::null_mut(),
+            title_address: 0xd1ee_10000,
+            gpu_address: 0x377c_cf000,
+        };
+        assert_eq!(resource_gpu_address(&mut resource), 0x377c_cf000);
     }
 
     #[test]
