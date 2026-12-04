@@ -254,6 +254,19 @@ mod tests {
     }
 
     #[test]
+    fn an_out_of_range_user_data_index_fails_without_panicking() {
+        let host = host_shader(vec![data(u32::MAX, 0, RootType::Table, 0)]);
+        assert_eq!(host.user_data_dwords(), 64);
+        assert_eq!(
+            map_user_data(&host, &[Some(TitleRoot::Table { offset: 0 })]),
+            Err(RootMapError::OutOfRange {
+                index: u32::MAX,
+                len: 64
+            })
+        );
+    }
+
+    #[test]
     fn a_mismatched_title_binding_fails_by_name() {
         let host = host_shader(vec![data(4, 0, RootType::Table, 0)]);
         let error = map_user_data(&host, &[Some(TitleRoot::Constants(vec![0]))]).unwrap_err();
