@@ -1790,7 +1790,6 @@ mod tests {
         assert_ne!(frame, 0);
         assert_eq!(xmem_free_physical_pages(1, &frame), 1);
         worker.join().unwrap();
->>>>>>> upstream/master
     }
 }
 
