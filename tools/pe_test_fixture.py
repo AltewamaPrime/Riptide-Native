@@ -6,8 +6,12 @@ from pathlib import Path
 from struct import pack_into
 
 
-def write_pe_fixture(directory: Path) -> Path:
-    """Write two export names, one import, and a small .text/.pdata pair."""
+def write_pe_fixture(directory: Path, exports: bool = True) -> Path:
+    """Write two export names, one import, and a small .text/.pdata pair.
+
+    With exports=False the export directory entry is left zeroed, so the image
+    has no export table; every other byte stays the same.
+    """
     file_alignment = 0x200
     section_rva = 0x1000
     text_rva = 0x2000
@@ -41,6 +45,8 @@ def write_pe_fixture(directory: Path) -> Path:
     )
     directories = optional + 112
     pack_into("<IIII", image, directories, section_rva, 0x70, section_rva + 0x80, 40)
+    if not exports:
+        pack_into("<II", image, directories, 0, 0)
     pack_into("<II", image, directories + 12 * 8, section_rva + 0xC0, 16)  # IAT
 
     def section(index, name, virtual_size, virtual_address, characteristics):
