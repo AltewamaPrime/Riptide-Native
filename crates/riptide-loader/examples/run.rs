@@ -60,12 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 21] = [
+    const HOOK_RVAS: [usize; 22] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30, 0x538d410, 0x538d330, 0x182bd9,
+        0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477,
     ];
-    const HOOK_NAMES: [&str; 21] = [
+    const HOOK_NAMES: [&str; 22] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -87,8 +87,10 @@ mod windows_impl {
         "header-restore",
         "resource-erase",
         "caller-object",
+        "class-point",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 21] = [
+    static HOOK_ADDRESS: [AtomicUsize; 22] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -111,7 +113,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 21] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 22] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -188,6 +191,7 @@ mod windows_impl {
         let caller_object = std::env::var_os("RIPTIDE_CALLER_OBJECT").is_some();
         let class_erase = std::env::var_os("RIPTIDE_CLASS_ERASE").is_some();
         CLASS_ERASE_ENABLED.store(class_erase, Ordering::Release);
+        let class_point = std::env::var_os("RIPTIDE_CLASS_POINT").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -215,6 +219,9 @@ mod windows_impl {
                 continue;
             }
             if index == 20 && !caller_object {
+                continue;
+            }
+            if index == 21 && !class_point {
                 continue;
             }
             let address = base + rva;
@@ -319,7 +326,16 @@ mod windows_impl {
             let relative = skip as i32 - (position as i32 + 6);
             code[position + 2..position + 6].copy_from_slice(&relative.to_le_bytes());
         }
-        // skip: counter, RAX=0, jmp qword ptr [rip+0] to the epilogue.
+        // class-matched erase: `object = begin` (RAX), `class = [begin]` (RCX),
+        // `destructor = [class]` (slot 0). Call `destructor(object, 1)` so the
+        // resource's scalar deleting destructor runs instead of the generic
+        // tree unlink.
+        code.extend_from_slice(&[0x49, 0x89, 0xc0]); // mov r8, rax (object)
+        code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
+        code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
+        code.extend_from_slice(&[0xba, 0x01, 0x00, 0x00, 0x00]); // mov edx, 1
+        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        // class-erase counter, RAX=0, jmp qword ptr [rip+0] to the epilogue.
         code.extend_from_slice(&[0x48, 0xb8]);
         code.extend_from_slice(&skip_counter.to_le_bytes());
         code.extend_from_slice(&[0x48, 0xff, 0x00]);
@@ -1516,6 +1532,57 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 21 {
+                    static DUMPED: AtomicUsize = AtomicUsize::new(0);
+                    // SAFETY: the context the system passes.
+                    let rbx = unsafe { (*context).Rbx as usize };
+                    let read = |address: usize| -> usize {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
+                        }
+                    };
+                    let out = |off: usize| read(rbx.wrapping_add(off));
+                    let begin = out(0x18);
+                    let end = out(0x20);
+                    let bucket = out(0x10);
+                    let class = if begin != 0 { read(begin) } else { 0 };
+                    let base = riptide_loader::boot::main_base().unwrap_or(0);
+                    let interesting =
+                        base != 0 && class >= base && class < base.wrapping_add(0x0b10_0000);
+                    let n = DUMPED.fetch_add(1, Ordering::Relaxed);
+                    if interesting && n < 32 {
+                        let rsi = unsafe { (*context).Rsi as usize };
+                        let rdx = unsafe { (*context).Rdx as usize };
+                        let node = if begin != 0 && rsi >= begin && rsi < end {
+                            rsi
+                        } else {
+                            out(0x28)
+                        };
+                        let node10 = if node != 0 {
+                            read(node.wrapping_add(0x10))
+                        } else {
+                            0
+                        };
+                        let node_800 = node.wrapping_sub(0x800);
+                        let node_360 = node.wrapping_sub(0x360);
+                        let class0 = read(class);
+                        let class8 = read(class.wrapping_add(8));
+                        eprintln!(
+                            "CLASS-POINT begin={begin:#x} end={end:#x} bucket={bucket:#x} class={class:#x} class0={class0:#x} {} class8={class8:#x} node={node:#x} node10={node10:#x} node-800={node_800:#x} at-800={:#x} node-360={node_360:#x} at-360={:#x} node+800={:#x} at+800={:#x} key_rdx={rdx:#x} out={:02x?}",
+                            module_at(class0)
+                                .map(|(b, name)| format!("{name}+{:#x}", class0.wrapping_sub(b)))
+                                .unwrap_or_else(|| riptide_loader::boot::describe(class0)),
+                            read(node_800),
+                            read(node_360),
+                            node.wrapping_add(0x800),
+                            read(node.wrapping_add(0x800)),
+                            (0..8).map(|i| out(i * 8)).collect::<Vec<_>>(),
+                        );
+                    }
+                }
                 if index == 2 {
                     // SAFETY: the context the system passes.
                     let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
@@ -1722,18 +1789,26 @@ mod windows_impl {
                         let erase_out = (*context).Rbx as usize;
                         let erase_node = (*context).Rsi as usize;
                         let erase_begin = read(erase_out.wrapping_add(0x18));
+                        let erase_class = read(erase_begin);
+                        let erase_n800 = erase_node.wrapping_sub(0x800);
+                        let erase_n360 = erase_node.wrapping_sub(0x360);
                         eprintln!(
-                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} rax={:#x} rbp={:#x} r9={:#x}",
+                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} class={erase_class:#x} class0={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} node-800={erase_n800:#x} at-800={:#x} node-360={erase_n360:#x} at-360={:#x} node+800={:#x} at+800={:#x} rax={:#x} rbp={:#x} r9={:#x}",
                             read(erase_node),
                             read(erase_node.wrapping_add(8)),
                             read(erase_node.wrapping_add(0x10)),
                             erase_begin,
                             read(erase_out.wrapping_add(0x20)),
                             read(erase_out.wrapping_add(0x10)),
+                            read(erase_class),
                             read(erase_begin),
                             read(erase_begin.wrapping_add(8)),
                             read(erase_begin.wrapping_add(0x10)),
                             read(erase_begin.wrapping_add(0x18)),
+                            read(erase_n800),
+                            read(erase_n360),
+                            erase_node.wrapping_add(0x800),
+                            read(erase_node.wrapping_add(0x800)),
                             (*context).Rax,
                             (*context).Rbp,
                             (*context).R9

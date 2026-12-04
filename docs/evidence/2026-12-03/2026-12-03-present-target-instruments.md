@@ -3579,6 +3579,52 @@ class point `0x538d477` (`begin = [rbx+0x18]`, `class = [begin]`), plus the
 allocator free path, before any destructor call. Slot 85, `0x89`/`0x20`/`0x87`,
 and the present-offscreen gate stay; #500 is draft.
 
+## Run 278-283: the class point, the resource graph, and the corrected destructor test
+
+**Slot 0x70.** `CALLER-OBJECT object=0xdf9473020` (container `0xdf94730d8 + 8`),
+vtable `0x663bde0`, `[vtable+0x70]=0x538d040` (prologue, not a thunk). The
+chain is `0x538d040` (tree-map erase) -> `0x538d220` -> wrapper `0x538d330` ->
+generic erase `0x538d410`; frame 6 `+0x538d17d` is the return from the
+`0x538d220` call inside `0x538d040`.
+
+**Class point `0x538d477`.** The hook dumps `begin=[rbx+0x18]`,
+`end=[rbx+0x20]`, `bucket=[rbx+0x10]`, `class=[begin]`, `class0=[class]`,
+`class8`, the found node and the `+-0x800`/`+-0x360` graph. The manager's own
+tree: `begin=0xdf947e460 class=0x7ffea9727dc0` (title `0x6747dc0`),
+`class0=0x7ffea71ca460` (title `0x41ea460`), `node-360` sometimes the manager
+`0xdf9473020`; `node+800=0`. The INT3 class-point hook destabilised the run
+(`presents=75`, exit `0x80000003`), so the trampoline is the usable probe.
+
+**Fault graph.** Run 280 faults on a tree table (`begin=0xdf9ff0c80
+class=0x7ffea97c2900`, `node-800` a pointer, `node+800=0`); run 282 faults on
+the resource table: `node=0x7f983cc40 begin=0x7f983c440 class=0x7ffea97c14a8`
+(title `0x66314a8`), `class0=0x7ffea8fe7250` (title `0x5e57250`),
+`begin8=0x700000001 begin10=0 begin18=0x200000000`,
+`node-800=begin`, `at-800=class`, `node+800=end 0x7f983d440`
+(`at+800=0x2030f983d440`, tagged), key `rdx=begin`. So the resource table **embeds**
+the class vtable at `begin`; the node is at `begin+0x800` and `node+0x800` is
+the table end, not the resource. The class release slot is `0x5e57250`
+(class A) / `0x5e57400` (class B); the scalar deleting destructor calls
+`0x1336710`, then frees through `[allocator + 0x60]` when `edx != 0`.
+
+**Corrected destructor test.** The trampoline at `0x538d477` now takes the
+matched class and calls `[class]` slot 0 with `(begin, 1)` (the resource object,
+not `container+0x20`), then the not-found epilogue. Run 283:
+`RESOURCE-ERASE-TRAMPOLINE counters skips=16 normals=104001`,
+`presents=121 draws=364`; the first fault is the **old `+0x13360a3`**. The
+resource destructor ran 16 times but the old AV returns, so the class-matched
+destructor does not remove it. The form is a negative result and stays off by
+default (`RIPTIDE_RESOURCE_ERASE_TRAMPOLINE`); skip stays off.
+
+**Manager destruction.** The manager `0xdf9473020` and its tree are in the
+recursive teardown frames. If the manager is being destroyed, per-node unlink
+is optional for the manager's arena, but destroying the resource at the tree
+erase restores `+0x13360a3`, so the resource is still referenced by the copy
+path. The next evidence is the `+0x13360a3` copy object (`[rsi]=1.0f`) and
+whether the class-matched free releases an object the copy path still uses.
+Slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
