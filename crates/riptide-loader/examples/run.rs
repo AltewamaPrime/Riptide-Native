@@ -335,15 +335,26 @@ mod windows_impl {
         let last_addr = (&CLASS_ERASE_LAST as *const AtomicUsize) as usize;
         code.extend_from_slice(&[0x48, 0xa3]); // mov [CLASS_ERASE_LAST], rax
         code.extend_from_slice(&last_addr.to_le_bytes());
-        code.extend_from_slice(&[0x49, 0x89, 0xc0]); // mov r8, rax (object)
-        code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
-        code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
         if free_after {
+            code.extend_from_slice(&[0x49, 0x89, 0xc0]); // mov r8, rax (object)
+            code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
+            code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
             code.extend_from_slice(&[0xba, 0x01, 0x00, 0x00, 0x00]); // mov edx, 1: free
+            code.extend_from_slice(&[0xff, 0xd0]); // call rax
         } else {
-            code.extend_from_slice(&[0x31, 0xd2]); // xor edx, edx: defer the free
+            // Defer the whole destructor: queue the owner (RAX) and let the
+            // present path run the slot-0 destructor after the copy completes.
+            let helper =
+                riptide_loader::hle::d3d12_xs::defer_destroy as extern "system" fn(usize) as usize;
+            code.extend_from_slice(&[0x50]); // push rax (object)
+            code.extend_from_slice(&[0x51]); // push rcx (class)
+            code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx, rax
+            code.extend_from_slice(&[0x48, 0xb8]); // mov rax, helper
+            code.extend_from_slice(&(helper as u64).to_le_bytes());
+            code.extend_from_slice(&[0xff, 0xd0]); // call rax
+            code.extend_from_slice(&[0x59]); // pop rcx (class)
+            code.extend_from_slice(&[0x58]); // pop rax (object)
         }
-        code.extend_from_slice(&[0xff, 0xd0]); // call rax
         // class-erase counter, RAX=0, jmp qword ptr [rip+0] to the epilogue.
         code.extend_from_slice(&[0x48, 0xb8]);
         code.extend_from_slice(&skip_counter.to_le_bytes());

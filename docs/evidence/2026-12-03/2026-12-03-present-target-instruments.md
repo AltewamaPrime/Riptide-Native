@@ -3689,6 +3689,38 @@ gone but leaks; it is a diagnostic, not the fix. The class-erase stays off by
 default; skip stays off; slot 85, `0x89`/`0x20`/`0x87`, and the
 present-offscreen gate stay; #500 is draft.
 
+## Run 284-286: the defer-wall is the allocator assert; next-present is too early
+
+**RPF read-only trace.** The mounted/opened archives are `appdata0.rpf`,
+`common.rpf`, `movies.rpf`, `shaders.rpf`, `anim.rpf`, `data.rpf`,
+`levels.rpf`, `navmeshes.rpf` (`DStorage file opened G:\appdata0.rpf` etc.).
+The searched key `appdata0.rpf` is present; there is no missing, case, or
+normalization gap. The breakpoint at `+0x1884a` is **not** an RPF lookup: it is
+the allocator's free-list invariant, `cmp dword [rax], eax; je 0x1884b; int3`
+after `call 0x55aa4a0` (a block-size helper), inside the heap `0x18800` code
+(`[rdi+0x1238]`/`[rdi+0x1240]`, `[r14-0x10]`). The handler's
+`appdata0.rpf`/`data0.rpf` strings are its own scan of the heap object, not the
+lookup key. The title raises the assert deliberately; it is the allocator
+invariant, not a mount gap or a real AV.
+
+**Lifetime read-only trace.** The post-copy completion is **not** the next
+present: the deferred-destructor experiment (run 286) queues the owners at the
+class erase (`DEFER-DESTROY object=0xdf97bdbe0 / 0xdf9811110 / 0xdf9813130 /
+0xdf9814140`, vtable `0x66314a8`, destructor `0x5e57250`) and drains them at the
+next present. The free is too early: the first fault is an execute AV at
+`0xdf981414e00` (`info0=0x8`) on the just-freed object, `presents=55 draws=163`
+(vs 122 under the plain defer). The copy/owner is still used after the present,
+so the completion point is later: the command-list execution/submit or a fence
+signal, not the present.
+
+**Decision.** The reference/deferred-free fix is not proven. The owner is the
+resource object (class `0x66314a8`, refcount `+8`, Release candidate slot 3
+`0x183930`), and the queue must be drained after the command list executes, not
+at the next present. The current defer (and the next-present queue) are
+diagnostics; the missing piece is the submit/fence completion hook. The
+class-erase stays off by default; skip stays off; slot 85, `0x89`/`0x20`/`0x87`,
+and the present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

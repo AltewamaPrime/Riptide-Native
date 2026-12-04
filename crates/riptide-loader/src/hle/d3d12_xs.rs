@@ -8181,6 +8181,59 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Objects whose class-matched destructor was deferred by the erase
+/// trampoline. The copy that still references them runs before the next
+/// present; the queue is drained there, after the copy, so the owner is
+/// destroyed and freed once and only once.
+static DEFERRED_DESTROY: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
+/// Queue a title object for the post-copy destructor. Called from the erase
+/// trampoline in place of the immediate scalar deleting destructor.
+pub extern "system" fn defer_destroy(object: usize) {
+    if object == 0 {
+        return;
+    }
+    let queue = DEFERRED_DESTROY.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut queue) = queue.lock()
+        && queue.len() < 256
+    {
+        queue.push(object);
+    }
+}
+
+/// Run the queued class slot-0 scalar deleting destructors. The copy that
+/// needed the object has completed by the time the present path calls this.
+fn flush_deferred_destroy() {
+    let Some(queue) = DEFERRED_DESTROY.get() else {
+        return;
+    };
+    let Ok(mut queue) = queue.lock() else {
+        return;
+    };
+    for object in queue.drain(..) {
+        if object < 0x1000 {
+            continue;
+        }
+        // SAFETY: the queued object is a live title resource-class object.
+        let vtable = unsafe { *(object as *const usize) };
+        if vtable < 0x1000 {
+            continue;
+        }
+        // SAFETY: the class vtable is live and its slot 0 is the scalar
+        // deleting destructor.
+        let destructor = unsafe { *(vtable as *const usize) };
+        if destructor < 0x1000 {
+            continue;
+        }
+        type Destructor = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
+        // SAFETY: the title's slot-0 scalar deleting destructor, called once
+        // after the copy completed.
+        let destroy: Destructor = unsafe { std::mem::transmute(destructor) };
+        unsafe { destroy(object as *mut c_void, 1) };
+        eprintln!("DEFER-DESTROY object={object:#x} vtable={vtable:#x} destructor={destructor:#x}");
+    }
+}
+
 /// Copies the title's presented plane into the swapchain's current back buffer,
 /// reads both back and logs the byte equality and PSNR. Returns an error by
 /// name; the caller still presents so a copy failure does not fake a frame.
@@ -8192,6 +8245,9 @@ fn present_copy_and_readback(
     plane_desc: &ResourceDesc,
 ) -> Result<(), String> {
     unsafe {
+        // The previous frame's class-erase deferred its destructors here: the
+        // copy that referenced those owners has completed by now.
+        flush_deferred_destroy();
         let width = u32::try_from(plane_desc.width).map_err(|_| "plane width too large")?;
         let height = plane_desc.height;
         let bytes = (width as usize)
