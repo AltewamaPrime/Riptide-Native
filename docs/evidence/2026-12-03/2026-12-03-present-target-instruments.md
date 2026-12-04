@@ -3824,6 +3824,42 @@ container dumps. The next step is a dump-only capture with
 skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 291-292: the stream Vs containers captured and merged offline
+
+**Tool.** `tools/missing-cs.py` `GRAPHICS_PREPARE_RE` now matches the log's
+mixed-case stage (`(?i:VS|PS|MS)`); the focused test
+`test_graphics_stage_is_case_insensitive` (Vs) passes with the suite (4 tests,
+OK). Kept separate from the pack merge.
+
+**Dump-only capture.** Run 291 with `RIPTIDE_SHADER_DUMP=<temp>/stream-vs-dump-291`
+(no other change) wrote 11,298 containers and 115,490 `SHADER-GRAPHICS` lines;
+`Device.CreateStream failed` 59, `presents=144 draws=433`. The dump hook does
+cover `CreateStream`: `stream_pipeline` calls `note_graphics_shader(first_label,
+first_container)` and `note_graphics_shader("Ps", ps)` before translation, so
+the 146a omission was only the missing `RIPTIDE_SHADER_DUMP` env, not a hook
+gap. The dump lives outside the repo.
+
+**Inventory.** `missing-cs.py --graphics` reports 5,900 unique dumped graphics
+keys (1,034 Vs, 3,297 Ps, 1,569 Ms), all dumps present, 35 missing lines. The
+291 log's unique missing Vs set is 33; the 33 are all in the dump, and the
+manifest was filtered to those 33 Vs keys (the dump itself is all graphics; the
+`RIPTIDE_SHADER_DUMP_HASH` filter is single-prefix, so the bound is the
+manifest).
+
+**Merge.** `native_pack --merge-manifest <temp>/riptide-native-wave32-gfx143-stream.hsh
+<existing> <filtered.tsv>` reports `merged=33 failed=0 mismatch=0 duplicate=0`,
+pack `660,317,567` bytes (temp, not the repo).
+
+**Re-run 292 (new pack).** `unique Vs misses=0`; the five/named and the full
+291 Vs set are in the pack. `Device.CreateStream` still fails **50** times,
+now on the **Ps** stage (48 `D3D12-PSO graphics PS ... (Ps) is not in the
+pack`) and **Ms** (2); `presents=115 draws=346`; the first wall is
+`+0x538d68e` (the erase), not `+0x13360a3`. So the stream Vs fix is complete;
+the next wall is the stream Ps/Ms keys, then the erase wall.
+
+Class-erase off, skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen
+gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
