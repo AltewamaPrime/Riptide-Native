@@ -15278,6 +15278,12 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     if host.sample_count == 1 {
         host.sample_quality = 0;
     }
+    // The console record's reserved words are padding in the host description.
+    // `_pad1` at offset 52 also overlaps the host `D3D12_RESOURCE_DESC1`
+    // SamplerFeedbackMipRegion width (`MipRegion` starts at 52); a nonzero
+    // value is rejected for a buffer.
+    host._pad0 = 0;
+    host._pad1 = 0;
     host.format = pc_format(desc.format);
     if is_target(desc) {
         host.format = target_stand_in(host.format).unwrap_or(host.format);
@@ -15327,6 +15333,30 @@ fn legacy_state(layout: u32) -> u32 {
         );
     }
     0
+}
+
+const D3D12_BARRIER_LAYOUT_COPY_SOURCE: u32 = 7;
+const D3D12_BARRIER_LAYOUT_COPY_DEST: u32 = 8;
+
+/// The host initial barrier layout for a committed resource. UPLOAD and
+/// READBACK heaps cannot start COMMON: UPLOAD is a read state (the same
+/// `COPY_SOURCE` value `0x800` the upload path uses) and READBACK is
+/// `COPY_DEST`. A default heap keeps `COMMON`.
+fn host_initial_layout(heap_type: u32) -> u32 {
+    match heap_type {
+        D3D12_HEAP_TYPE_UPLOAD => D3D12_BARRIER_LAYOUT_COPY_SOURCE,
+        D3D12_HEAP_TYPE_READBACK => D3D12_BARRIER_LAYOUT_COPY_DEST,
+        _ => 0,
+    }
+}
+
+/// The legacy (`CreateCommittedResource`) initial state for the same heaps.
+fn legacy_state_for_heap(heap_type: u32, layout: u32) -> u32 {
+    match heap_type {
+        D3D12_HEAP_TYPE_UPLOAD => D3D12_RESOURCE_STATE_GENERIC_READ,
+        D3D12_HEAP_TYPE_READBACK => D3D12_RESOURCE_STATE_COPY_DEST,
+        _ => legacy_state(layout),
+    }
 }
 
 #[repr(C)]
@@ -15648,6 +15678,29 @@ extern "system" fn resource_map(
     oracle_after_call(host, "Resource.Map");
     // SAFETY: checked non-null; the out pointer was written by the host.
     let ptr = unsafe { *out };
+    if hr == 0x887a0005u32 as i32 {
+        let device = unsafe { (*this).device };
+        let host_device = if device.is_null() {
+            std::ptr::null_mut()
+        } else {
+            // SAFETY: checked non-null; the device lives for the call.
+            unsafe { (*device).host }
+        };
+        let reason = device_reason(host_device);
+        let (title, desc, gpu) =
+            unsafe { ((*this).title_address, (*this).desc, (*this).gpu_address) };
+        eprintln!(
+            "D3D12-RESOURCE map DEVICE_REMOVED title={title:#x} gpu={gpu:#x} dim={} {}x{}x{} mips{} fmt{} flags={:#x} host={host:p} reason={reason:#010x} ({})",
+            desc.dimension,
+            desc.width,
+            desc.height,
+            desc.depth_or_array_size,
+            desc.mip_levels,
+            desc.format,
+            desc.flags,
+            device_removed_reason_name(reason)
+        );
+    }
     eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
     hr
 }
@@ -16058,6 +16111,8 @@ extern "system" fn create_committed_resource3(
     }
     // SAFETY: checked non-null; the console description is copied out.
     let requested = unsafe { *desc };
+    // SAFETY: checked non-null at the top.
+    let heap_desc = unsafe { *heap };
     let host_desc = host_resource_desc(&requested);
     // The console `create_committed3` description is the 56-byte form in the
     // translator; its mip region is not read. The host form is 72 bytes.
@@ -16071,8 +16126,14 @@ extern "system" fn create_committed_resource3(
     let mut device10: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host device, the Device10 IID and our out pointer.
     let qi = unsafe { query(device.host, &IID_ID3D12_DEVICE10, &mut device10) };
-    let used_device10 = qi >= 0 && !device10.is_null();
+    // The reference's `create_committed3` forwards to the legacy committed
+    // call. Device10 is used for default-heap resources; UPLOAD/READBACK heaps
+    // use the legacy method, whose initial state maps their read/COPY_DEST
+    // barrier layout.
+    let used_device10 =
+        qi >= 0 && !device10.is_null() && heap_desc.heap_type == D3D12_HEAP_TYPE_DEFAULT;
     let mut host_resource: *mut c_void = std::ptr::null_mut();
+    let host_layout = host_initial_layout(heap_desc.heap_type);
     probe_device_removed(device.host, "Device.CreateCommittedResource3.before");
     let hr = if used_device10 {
         let create = unsafe {
@@ -16084,9 +16145,7 @@ extern "system" fn create_committed_resource3(
         // SAFETY: the Device10 host interface, the console's heap, description
         // and arguments; the host writes the resource pointer.
         // The reference's `create_committed3` forwards to the committed
-        // resource call with the initial layout forced to COMMON; the title's
-        // barrier layouts are then reached through the tracked transitions.
-        let host_layout = 0u32; // D3D12_BARRIER_LAYOUT_COMMON
+        // resource call; UPLOAD/READBACK heaps start at their required layout.
         let hr = unsafe {
             create(
                 device10,
@@ -16124,7 +16183,7 @@ extern "system" fn create_committed_resource3(
                 heap,
                 heap_flags,
                 &host_desc,
-                legacy_state(layout),
+                legacy_state_for_heap(heap_desc.heap_type, layout),
                 clear,
                 iid,
                 &mut host_resource,
@@ -16137,12 +16196,13 @@ extern "system" fn create_committed_resource3(
         // SAFETY: `heap` is checked non-null at the top.
         let heap_desc = unsafe { *heap };
         eprintln!(
-            "D3D12-RESOURCE CreateCommittedResource3 host create failed hr={hr:#x} host={host_resource:p} device10={used_device10} heap_type={} cpu={} pool={} node={}/{} heap_flags={heap_flags:#x} clear_null={} desc=dim{} {}x{}x{} mips{} fmt{} s{} q{} align={} layout{:#x} flags={:#x} host_fmt={} host_flags={:#x} desc_layout={:#x} from={}",
+            "D3D12-RESOURCE CreateCommittedResource3 host create failed hr={hr:#x} host={host_resource:p} device10={used_device10} heap_type={} cpu={} pool={} node={}/{} heap_flags={heap_flags:#x} initial={host_layout:#x} protected_null={} castable={castable_count} clear_null={} desc=dim{} {}x{}x{} mips{} fmt{} s{} q{} align={} layout{:#x} flags={:#x} host_fmt={} host_flags={:#x} desc_layout={:#x} from={}",
             heap_desc.heap_type,
             heap_desc.cpu_page_property,
             heap_desc.memory_pool_preference,
             heap_desc.creation_node_mask,
             heap_desc.visible_node_mask,
+            protected.is_null(),
             clear.is_null(),
             requested.dimension,
             requested.width,
@@ -18828,6 +18888,39 @@ mod tests {
             host_resource_desc(&texture).layout,
             0,
             "a texture is UNKNOWN"
+        );
+    }
+
+    #[test]
+    fn upload_and_readback_heaps_get_their_required_initial_state() {
+        // UPLOAD cannot start COMMON; the upload path uses the 0x800
+        // COPY_SOURCE state, whose barrier layout is COPY_SOURCE (7).
+        assert_eq!(host_initial_layout(2), 7, "upload -> COPY_SOURCE");
+        assert_eq!(host_initial_layout(3), 8, "readback -> COPY_DEST");
+        assert_eq!(host_initial_layout(1), 0, "default -> COMMON");
+        assert_eq!(legacy_state_for_heap(2, 0xffff_ffff), 0x800);
+        assert_eq!(legacy_state_for_heap(3, 0xffff_ffff), 0x400);
+        assert_eq!(legacy_state_for_heap(1, 0xffff_ffff), 0);
+    }
+
+    #[test]
+    fn host_descriptions_clear_the_console_reserved_words() {
+        let console = ResourceDesc {
+            dimension: 1,
+            width: 768,
+            height: 1,
+            mip_levels: 1,
+            format: 0,
+            sample_count: 1,
+            _pad0: 0xDEAD_BEEF,
+            _pad1: 0x0BAD_F00D,
+            ..ResourceDesc::default()
+        };
+        let host = host_resource_desc(&console);
+        assert_eq!(host._pad0, 0, "the host reserved word at 4 is cleared");
+        assert_eq!(
+            host._pad1, 0,
+            "the host SamplerFeedbackMipRegion width overlaps _pad1 and must be zero for a buffer"
         );
     }
 
