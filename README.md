@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 228** · **Closed issues: 385**
+**Merged PRs: 230** · **Closed issues: 387**
 
 **Merged PRs**
+- [#675 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/pull/675)
+- [#674 fix(loader): check title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/pull/674)
 - [#670 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/pull/670)
 - [#664 fix(loader): bound HLE wide and narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/pull/664)
 - [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
@@ -46,11 +48,11 @@ starts from zero at N0.
 - [#668 fix(loader): serialize XMem physical free with allocation (#520)](https://github.com/Nixitov/Riptide-Native/pull/668)
 - [#663 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/pull/663)
 - [#624 chore(ci): gate the workspace docs with warnings denied (#575)](https://github.com/Nixitov/Riptide-Native/pull/624)
-- [#662 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/pull/662)
-- [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
-- _... and 218 more._
+- _... and 220 more._
 
 **Closed issues**
+- [#657 \[claim\] Preserve phi inputs after writer reachability pruning (#655)](https://github.com/Nixitov/Riptide-Native/issues/657)
+- [#655 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/issues/655)
 - [#661 \[claim\] bound HLE wide/narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/issues/661)
 - [#646 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/issues/646)
 - [#520 bug(loader): xmem free model/backing lock gap allows a concurrent allocate](https://github.com/Nixitov/Riptide-Native/issues/520)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#653 \[claim\] N5 summary percentile and histogram agreement (#651)](https://github.com/Nixitov/Riptide-Native/issues/653)
 - [#651 test(tools): check N5 summary percentiles against histogram ranks](https://github.com/Nixitov/Riptide-Native/issues/651)
 - [#616 \[claim\] Name texture layout validation failures (#595)](https://github.com/Nixitov/Riptide-Native/issues/616)
-- [#595 refactor(texture): split Error::Invalid into named failures](https://github.com/Nixitov/Riptide-Native/issues/595)
-- [#659 \[claim\] nightly dashboard refreshes STATUS counters (#648)](https://github.com/Nixitov/Riptide-Native/issues/659)
-- _... and 375 more._
+- _... and 377 more._
 <!-- dashboard:end -->
 
 ## The pipeline
