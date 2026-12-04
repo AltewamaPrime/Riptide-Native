@@ -73,7 +73,10 @@ $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('evidence-check-selftest-' 
 $good = Join-Path $temp 'good'
 $bad = Join-Path $temp 'bad'
 $compat = Join-Path $temp 'compat'
-New-Item -ItemType Directory -Path $good, $bad, $compat -Force | Out-Null
+$hostCase = Join-Path $temp 'host'
+$mismatchCase = Join-Path $temp 'mismatch'
+$matchCase = Join-Path $temp 'match'
+New-Item -ItemType Directory -Path $good, $bad, $compat, $hostCase, $mismatchCase, $matchCase -Force | Out-Null
 
 $valid = @'
 # Evidence 2026-12-02
@@ -119,6 +122,47 @@ ok
 ```
 '@
 
+$missingHost = @'
+# Evidence 2026-12-04
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+
+result: pass
+
+```text
+ok
+```
+'@
+
+$dateMismatch = @'
+# Foo 2026-12-03
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+host: self-test
+
+result: pass
+
+```text
+ok
+```
+'@
+
+$dateMatch = @'
+# Foo 2026-12-04
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+host: self-test
+
+result: pass
+
+```text
+ok
+```
+'@
+
 $readme = @'
 # Evidence directory
 
@@ -143,6 +187,13 @@ try {
     Set-Content -LiteralPath (Join-Path $bad 'missing-result.md') -Value $missingResult -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $bad 'missing-date.md') -Value $missingDate -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $compat 'inline.md') -Value $inlineCompat -Encoding UTF8
+    $hostDate = Join-Path $hostCase '2026-12-04'
+    $mismatchDate = Join-Path $mismatchCase '2026-12-04'
+    $matchDate = Join-Path $matchCase '2026-12-04'
+    New-Item -ItemType Directory -Path $hostDate, $mismatchDate, $matchDate -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $hostDate 'no-host.md') -Value $missingHost -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $mismatchDate 'date-mismatch.md') -Value $dateMismatch -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $matchDate 'date-match.md') -Value $dateMatch -Encoding UTF8
 
     $defaultGood = Invoke-Checker -ScanPath $good
     Assert-Code -Result $defaultGood -Expected 0 -Label 'default/good'
@@ -163,6 +214,26 @@ try {
     Assert-Contains -Text $strictBad.Output -Needle 'missing-command.md: missing command' -Label 'strict/bad'
     Assert-Contains -Text $strictBad.Output -Needle 'missing-result.md: missing result' -Label 'strict/bad'
     Assert-Contains -Text $strictBad.Output -Needle 'missing-date.md: missing date' -Label 'strict/bad'
+
+    $strictMissingHost = Invoke-Checker -ScanPath $hostCase -Strict
+    Assert-Code -Result $strictMissingHost -Expected 1 -Label 'strict/missing-host'
+    Assert-Contains -Text $strictMissingHost.Output -Needle '2026-12-04/no-host.md: missing host' -Label 'strict/missing-host'
+
+    $defaultMissingHost = Invoke-Checker -ScanPath $hostCase
+    Assert-Code -Result $defaultMissingHost -Expected 0 -Label 'default/missing-host'
+    Assert-Contains -Text $defaultMissingHost.Output -Needle '0 missing' -Label 'default/missing-host'
+
+    $strictDateMismatch = Invoke-Checker -ScanPath $mismatchCase -Strict
+    Assert-Code -Result $strictDateMismatch -Expected 1 -Label 'strict/date-mismatch'
+    Assert-Contains -Text $strictDateMismatch.Output -Needle '2026-12-04/date-mismatch.md: date mismatch' -Label 'strict/date-mismatch'
+
+    $defaultDateMismatch = Invoke-Checker -ScanPath $mismatchCase
+    Assert-Code -Result $defaultDateMismatch -Expected 0 -Label 'default/date-mismatch'
+    Assert-Contains -Text $defaultDateMismatch.Output -Needle '0 missing' -Label 'default/date-mismatch'
+
+    $strictDateMatch = Invoke-Checker -ScanPath $matchCase -Strict
+    Assert-Code -Result $strictDateMatch -Expected 0 -Label 'strict/date-match'
+    Assert-Contains -Text $strictDateMatch.Output -Needle '0 missing' -Label 'strict/date-match'
 
     $compatDefault = Invoke-Checker -ScanPath $compat
     Assert-Code -Result $compatDefault -Expected 0 -Label 'default/compat-inline'
@@ -228,6 +299,9 @@ This note predates the metadata contract.
     Write-Output 'PASS inline command passes compatibility and fails strict'
     Write-Output 'PASS README.md and INDEX.md are skipped'
     Write-Output 'PASS missing command, result and date are named and exit 1'
+    Write-Output 'PASS strict requires host and compatibility mode does not'
+    Write-Output 'PASS strict rejects a path and heading date mismatch by name'
+    Write-Output 'PASS strict accepts matching path and heading dates'
     Write-Output 'PASS missing directory exits 2'
     Write-Output 'PASS -Changed skips unchanged legacy notes'
     Write-Output 'PASS -Changed fails added and modified invalid entries'
