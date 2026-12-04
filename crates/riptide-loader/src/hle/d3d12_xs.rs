@@ -13787,8 +13787,8 @@ mod tests {
     }
 
     #[test]
-    fn constant_upload_refresh_copies_the_title_bytes_and_zeroes_the_tail() {
-        let source = [0x5Au8; 16];
+    fn constant_upload_refresh_reuses_the_same_upload_across_two_submits() {
+        let mut source = [0x5Au8; 16];
         let mut upload_bytes = [0xFFu8; 32];
         let upload = ConstantUpload {
             title: source.as_ptr() as u64,
@@ -13801,6 +13801,12 @@ mod tests {
         };
         assert!(refresh_constant_upload(&upload));
         assert_eq!(&upload_bytes[..16], &[0x5Au8; 16]);
+        assert_eq!(&upload_bytes[16..], &[0u8; 16]);
+
+        // The same persistent upload is refreshed again at the next submit.
+        source.fill(0xA5);
+        assert!(refresh_constant_upload(&upload));
+        assert_eq!(&upload_bytes[..16], &[0xA5u8; 16]);
         assert_eq!(&upload_bytes[16..], &[0u8; 16]);
     }
 
