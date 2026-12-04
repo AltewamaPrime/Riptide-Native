@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 273** · **Closed issues: 463**
+**Merged PRs: 274** · **Closed issues: 464**
 
 **Merged PRs**
+- [#821 fix(tools): reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/pull/821)
 - [#819 docs(evidence): retire the slot-57 register block as not needed (#556)](https://github.com/Nixitov/Riptide-Native/pull/819)
 - [#809 docs(evidence): retire the console RTAS SRV width row (#754)](https://github.com/Nixitov/Riptide-Native/pull/809)
 - [#807 refactor(ci): move the dashboard push retry into a tested script](https://github.com/Nixitov/Riptide-Native/pull/807)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#800 test(tools): harden schema-drift parser (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/800)
 - [#798 test(tools): validate wall-lookup evidence paths (#745)](https://github.com/Nixitov/Riptide-Native/pull/798)
 - [#796 test(tools): schema drift check for Python/Rust constants (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/796)
-- [#787 fix(tools): correct run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/pull/787)
-- _... and 263 more._
+- _... and 264 more._
 
 **Closed issues**
+- [#812 fix(tools): reject an out-of-range bounding box in capture reports](https://github.com/Nixitov/Riptide-Native/issues/812)
 - [#818 \[claim\] decode or retire the slot-57 register block (#556)](https://github.com/Nixitov/Riptide-Native/issues/818)
 - [#808 \[claim\] resolve or retire the console RTAS SRV width (#754)](https://github.com/Nixitov/Riptide-Native/issues/808)
 - [#754 research: resolve the console RTAS SRV record width or mark it dead](https://github.com/Nixitov/Riptide-Native/issues/754)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#746 test(tools): add an offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/issues/746)
 - [#738 test(tools): schema-drift check for N5/N6 Python constants](https://github.com/Nixitov/Riptide-Native/issues/738)
 - [#739 fix(tools): fail run-wall --repeat when every capture is invalid](https://github.com/Nixitov/Riptide-Native/issues/739)
-- [#742 test(tools): gate tool self-test coverage](https://github.com/Nixitov/Riptide-Native/issues/742)
-- _... and 453 more._
+- _... and 454 more._
 <!-- dashboard:end -->
 
 ## The pipeline
