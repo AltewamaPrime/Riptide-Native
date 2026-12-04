@@ -17,7 +17,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use riptide_mem::{AddressSpace, MAX_ADDRESS, PAGE_SIZE, PageNumber};
+use riptide_mem::{AddressSpace, MAX_ADDRESS, MemoryBudget, MemoryUsage, PAGE_SIZE, PageNumber};
 
 use super::d3d12_xs::title_span;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -105,11 +105,56 @@ fn physical_ops() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
+fn budget_from(profile: Option<&str>) -> MemoryBudget {
+    match profile.map(str::to_ascii_lowercase).as_deref() {
+        Some("low-memory" | "low_memory") => MemoryBudget::low_memory(),
+        Some("default") | None => MemoryBudget::default_profile(),
+        Some(other) => {
+            eprintln!("MEM-PROFILE unknown={other} using Default");
+            MemoryBudget::default_profile()
+        }
+    }
+}
+
+fn log_profile(usage: MemoryUsage) {
+    eprintln!(
+        "MEM-PROFILE profile={} physical_pages_cap={} physical_pages_in_use={} alias_pages_cap={} staging_bytes_cap={} shader_directory_entries_cap={}",
+        usage.profile.name(),
+        usage.physical_pages.cap,
+        usage.physical_pages.in_use,
+        usage.alias_pages.cap,
+        usage.staging_bytes.cap,
+        usage.shader_directory_entries.cap,
+    );
+}
+
 fn space() -> std::sync::MutexGuard<'static, AddressSpace> {
     SPACE
-        .get_or_init(|| Mutex::new(AddressSpace::new()))
+        .get_or_init(|| {
+            let budget = budget_from(std::env::var("RIPTIDE_XMEM_PROFILE").ok().as_deref());
+            let space = AddressSpace::with_budget(budget);
+            log_profile(space.usage());
+            Mutex::new(space)
+        })
         .lock()
         .unwrap_or_else(|error| error.into_inner())
+}
+
+fn page_bytes(pages: u64) -> usize {
+    usize::try_from(pages.saturating_mul(PAGE as u64)).unwrap_or(usize::MAX)
+}
+
+fn working_set(usage: MemoryUsage) -> WorkingSet {
+    let limit = page_bytes(usage.physical_pages.cap);
+    let used = page_bytes(usage.physical_pages.in_use);
+    WorkingSet {
+        title_limit: limit.min((10usize << 30) + (3usize << 29)),
+        title_used: used,
+        gpu_optimal_limit: limit.min(10usize << 30),
+        gpu_optimal_used: used,
+        physical_pages: u32::try_from(usage.physical_pages.in_use).unwrap_or(u32::MAX),
+        ..WorkingSet::default()
+    }
 }
 
 /// The state of the page containing `address`, for the resource policy. The
@@ -1354,24 +1399,43 @@ extern "system" fn xmem_get_working_set_statistics(_which: u32, out: *mut Workin
     if out.is_null() {
         return 0;
     }
-    // Provisional: the title budgets from these numbers. Real process counters
-    // and the N1 low-memory profile replace them before any performance claim.
-    let stats = WorkingSet {
-        title_limit: (10usize << 30) + (3usize << 29),
-        gpu_optimal_limit: 10usize << 30,
-        ..WorkingSet::default()
-    };
+    let stats = working_set(space().usage());
     // SAFETY: checked non-null; the title passes room for the structure.
     unsafe { out.write(stats) };
     1
 }
 
+const TWO_MIB: usize = 2 << 20;
+
+fn transfer_rounded(size: usize) -> Option<usize> {
+    if size == 0 {
+        return Some(0);
+    }
+    let rounded = size.checked_add(TWO_MIB - 1)? / TWO_MIB * TWO_MIB;
+    Some(rounded)
+}
+
 extern "system" fn xmem_transfer_memory(kind: u32, size: usize) -> i32 {
-    // 0 is title-to-system. No tools memory is available, so only a zero-size
-    // request succeeds; the translator's budget accounting arrives with N1.
-    if kind != 0 || size != 0 {
+    // 0 is title-to-system; there is no tools memory. Round to 2 MiB and keep
+    // the hand-back inside the physical span the title actually owns.
+    if kind != 0 {
         return 0;
     }
+    let Some(rounded) = transfer_rounded(size) else {
+        eprintln!("XMEM-TRANSFER kind=0 size={size} rounds past usize -> 0");
+        return 0;
+    };
+    if rounded == 0 {
+        return 1;
+    }
+    let usage = space().usage();
+    let used = usage.physical_pages.in_use.saturating_mul(PAGE as u64);
+    let cap = usage.physical_pages.cap.saturating_mul(PAGE as u64);
+    if rounded as u64 > used.min(cap) {
+        eprintln!("XMEM-TRANSFER kind=0 size={size} rounded={rounded} used={used} cap={cap} -> 0");
+        return 0;
+    }
+    eprintln!("XMEM-TRANSFER kind=0 size={size} rounded={rounded} used={used} cap={cap} -> 1");
     1
 }
 
@@ -1654,9 +1718,73 @@ mod tests {
 
     #[test]
     fn only_a_zero_size_title_to_system_transfer_succeeds() {
+        let _guard = setup();
         assert_eq!(xmem_transfer_memory(0, 0), 1);
         assert_eq!(xmem_transfer_memory(2, 0), 0);
         assert_eq!(xmem_transfer_memory(0, 4096), 0);
+    }
+
+    #[test]
+    fn profile_selection_and_stats_use_the_budget_caps() {
+        let mut low = AddressSpace::with_budget(budget_from(Some("low-memory")));
+        low.allocate_physical(1).expect("one low-memory page");
+        let low = working_set(low.usage());
+        assert_eq!(low.title_limit, 7 << 30);
+        assert_eq!(low.gpu_optimal_limit, 7 << 30);
+        assert_eq!(low.physical_pages, 1);
+        assert_eq!(low.title_used, PAGE);
+        assert_eq!(low.gpu_optimal_used, PAGE);
+
+        let default = working_set(AddressSpace::with_budget(budget_from(None)).usage());
+        assert_eq!(default.title_limit, (10 << 30) + (3 << 29));
+        assert_eq!(default.gpu_optimal_limit, 10 << 30);
+        assert_eq!(default.title_used, 0);
+    }
+
+    #[test]
+    fn profile_names_select_default_or_low_memory() {
+        assert_eq!(
+            AddressSpace::with_budget(budget_from(Some("low-memory")))
+                .usage()
+                .profile
+                .name(),
+            "LowMemory"
+        );
+        assert_eq!(
+            AddressSpace::with_budget(budget_from(Some("LOW_MEMORY")))
+                .usage()
+                .profile
+                .name(),
+            "LowMemory"
+        );
+        assert_eq!(
+            AddressSpace::with_budget(budget_from(Some("default")))
+                .usage()
+                .profile
+                .name(),
+            "Default"
+        );
+        assert_eq!(
+            AddressSpace::with_budget(budget_from(None))
+                .usage()
+                .profile
+                .name(),
+            "Default"
+        );
+    }
+
+    #[test]
+    fn a_transfer_rounds_to_two_mib_and_stays_within_the_used_span() {
+        let _guard = setup();
+        let mut frames = vec![0usize; 32];
+        let mut count = frames.len();
+        assert_eq!(
+            xmem_allocate_physical_pages(0, &mut count, frames.as_mut_ptr()),
+            1
+        );
+        assert_eq!(xmem_transfer_memory(0, 4096), 1);
+        assert_eq!(xmem_transfer_memory(0, 64 << 20), 0);
+        assert_eq!(xmem_free_physical_pages(count, frames.as_ptr()), 1);
     }
 
     #[test]
