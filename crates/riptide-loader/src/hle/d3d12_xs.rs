@@ -3316,6 +3316,8 @@ fn stream_pipeline(
                 blend.render_target[0].blend_op_alpha,
                 blend.alpha_to_coverage_enable,
                 depth.depth_enable,
+                depth.depth_write_mask,
+                depth.depth_func,
                 topology as u32,
                 rasterizer.fill_mode,
                 rasterizer.cull_mode,
@@ -3851,6 +3853,8 @@ extern "system" fn create_compute_pipeline_state_x(
                     0,
                     false,
                     false,
+                    0,
+                    0,
                     0,
                     0,
                     0,
@@ -11461,6 +11465,36 @@ fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_b
             .as_ref()
             .map(|vs| vs.root_srvs.clone()),
         native.binding.pipeline.host.root_srvs
+    );
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let pipeline = &native.binding.pipeline;
+    eprintln!(
+        "OFFSCREEN-PSO-STATE vs={vs_len} ps={ps_len} target={target:#x} title={title:#x} rtv={} dsv={} viewport={viewport:?} scissor={scissor:?} topology={} blend={} src={} dst={} op={} src_a={} dst_a={} op_a={} a2c={} write_mask={} depth={} depth_write={} depth_func={} fill={} cull={} front_ccw={} depth_clip={} layout={:?}",
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        LAST_TOPOLOGY.load(Ordering::Relaxed),
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.blend_op,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.blend_op_alpha,
+        pipeline.alpha_to_coverage,
+        pipeline.write_mask,
+        pipeline.depth_enable,
+        pipeline.depth_write_mask,
+        pipeline.depth_func,
+        pipeline.fill_mode,
+        pipeline.cull_mode,
+        pipeline.front_ccw,
+        pipeline.depth_clip,
+        pipeline.input_layout
     );
 }
 

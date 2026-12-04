@@ -3329,6 +3329,63 @@ risk, not the cause: `sample (0) * COLOR = 0` regardless.
 not null cell 3 (not selected). The UI samples a **fully black scene texture**
 (`0xd5cd70000`); the colour pass/AV wall leaves it zero. No constants were
 forced; present-offscreen stays env-gated; #500 is draft.
+## Run 268-269: rtv=28 is a format; the scene is a coverage mask, not 33 MB of zero
+
+**Correction.** `0xd5cd70000` is not 33 MB of zero. With
+`RIPTIDE_PRESENT_OFFSCREEN=1` the readback of `0xd5cd70000` is
+`nonzero=4,147,200 hash=0xa374632a16076d25` (half the pixels carry one nonzero
+byte; the earlier channel dump was RGB 0 / A 255). The all-zero image
+(`nonzero=0 hash=0x7f2c361deb0f2325`) is the default present **plane**, a
+title-0 resource, not the scene. `rtv=28` is the RTV **format**
+(R8G8B8A8_UNORM), not a descriptor slot.
+
+**The 3-vertex passes, per PSO (`OFFSCREEN-PSO-STATE`).**
+
+- `vs=3035 ps=1983 target=0xd5cd70000 rtv=28 dsv=20 viewport=[0,0,3840,2160,0,1]
+  scissor=[0,0,3840,2160] topology=4 blend=false src=2 dst=1 op=1
+  write_mask=15 depth=false depth_write=0 depth_func=8 fill=3 cull=1
+  front_ccw=true depth_clip=false layout=[]`.
+- `vs=2619 ps=2873 target=0xd5cd70000 rtv=28 dsv=20` same viewport/scissor/
+  topology/blend/write mask/depth, `cull=3 depth_clip=true`
+  `layout=[POSITION 0, COLOR 12, TEXCOORD 16]`.
+- `vs=4481 ps=3237 target=0x... title=0x0 rtv=28 dsv=0` same viewport/scissor/
+  topology, `blend=true src=2 dst=6` (`ONE`/`INV_SRC_ALPHA`), `depth=false
+  depth_write=0 depth_func=8`, `layout` with TEXCOORD at 16.
+- `vs=4305/5441 ps=3032 target=0x... title=0x1062120000 rtv=28 dsv=20`
+  `blend=true src=5 dst=6` (`SRC_ALPHA`/`INV_SRC_ALPHA`), depth off.
+
+So the offscreen (dsv=20) 3-vertex passes bind the RTV whose resource is
+`0xd5cd70000`; the UI (dsv=0) pass binds a title-0 target (the plane).
+
+**Writes to 0xd5cd70000.** `OFFSCREEN-PRODUCER` reports `rtv_draws=2` on every
+`frame=2..96`, `clears=0`; it drops to 0 from frame 97. `ClearRenderTargetView`
+only clears the two title-0 plane buffers to `(0,0,0,0)`, never `0xd5cd70000`.
+No `ResolveSubresource` (the method is an unimplemented stub and is not called)
+and no `CopyResource` to it is logged. So the scene is **written by the RTV
+draws**, not cleared, resolved, or copied.
+
+**What the passes write.** `vs=3035/ps=1983` outputs `TEXCOORD` (the VS derives
+it from `SV_VertexID`/`SV_InstanceID`; the layout is empty), a coverage/UV mask.
+`vs=2619/ps=2873` outputs `COLOR * tint`; `TINT-RESOLVE` shows the tint CBV
+title `0x1a53ff20` all zero (upload and title bytes), so it writes zero. Neither
+is discarded: depth is disabled (`depth_write=0 depth_func=8 ALWAYS`), blend is
+disabled, `write_mask=15`, and the viewport/scissor are the full 3840x2160.
+
+**The colour producer is a different pass.** `vs=4305/5441 ps=3032` writes
+`0x1062120000` (3840x2160, created from the committed title page,
+`created_total=6808`) with alpha blending. The UI pass samples the mask
+`0xd5cd70000` (descriptor cell 1) and blends `ONE/INV_SRC_ALPHA` onto the
+cleared plane; the colour target `0x1062120000` is never copied or resolved into
+that plane, so the visible plane stays black while the mask itself is nonzero.
+
+**Ordering.** The per-frame order is `ps=1983` (x2), `ps=2873` (both to
+`0xd5cd70000`), then `ps=3237` (UI, to the title-0 plane); the colour pass
+`ps=3032` runs in the same frame before present. The first `EXCEPTION`
+(`rip=game_scarlett_master.exe+0x538d68e`) is at the end of the run, after 109
+presents, so the scene and colour passes run **before** the AV, not after. Frame
+109's `0xd5cd70000` is the frozen mask (`nonzero=4,147,200`); it never held the
+game colour. `0x89`/`0x20`/`0x87` stay; present-offscreen is env-gated; #500 is
+draft.
 ## Counters
 
 - pso=60676
