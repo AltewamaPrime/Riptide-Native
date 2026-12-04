@@ -2727,6 +2727,41 @@ approval; do not apply it blindly.
 target); the call-site hook was removed. Run 221 with the 15-hook trace is
 stable: `COPY-SIZE applied ... size=0x8e old=0x100`, `presents=123 draws=370`,
 and the same `+0x515b037` wall.
+## Run 222-224: flags do not reorder the link; prelink does not fix the insert
+
+**Flag trace.** `0x1856d0` tests the registration flags only once, at
+`0x185789` (`bt ebx,8`, after the link). There is no flag branch before the
+object vt8 call at `0x185738`, so no flag value links before vt8. The creation
+site for our object is `0x1847d8` (`LINK-CREATE rcx=0xdf9480f40 rdx=0xa
+flags=0x1 caller=game_scarlett_master.exe+0x1847d8`); the other creation sites
+(`0x5b132d3`, `0x5b1337b`, `0x5b13440`) pass `0x500`. The flag is the fourth
+stack argument at `0x184eb0` (`[rsp+0x28]` at entry, `stack28=0x9200000001`)
+from the type-5 command; it is title-side and does not change the link order.
+The loader has no HLE resource/command property that sets it. In run 222 the
+`flags=0x1` object did link after vt8 returned (`LINK-object-link`,
+`contB0=object`) and the first wall moved to `+0x538d738`; in runs 221/224 vt8
+faulted before the link. The order is fixed; the insert result is
+heap/timing-dependent.
+
+**Prelink test (negative).** `RIPTIDE_PRELINK` at `0x185738` executes the
+`0x185761` link block before vt8: `PRELINK object=0xdfa139440
+head=0xdf9ae91d0 sentinel=0xdf9480fe0`, `obj10=head`, `obj18=sentinel`. The
+insert still faults at `+0x515b037` (`info1=0x11f21394d0`); run 224
+`presents=122 draws=367`. The container head is valid but the insert does not
+use it.
+
+**The sentinel.** The fault insert's bucket pointer is the static title-image
+sentinel `0x6639ac0` (the empty bucket array). The container list sentinel is
+a different heap object (`container+0xa0`, `0xdf9480fe0`). The insert expects
+the node (`object+0xA0`) to belong to the table it is given; the node is not
+in that table, so the bucket index is computed from a foreign node and the
+write faults. The container head being zero or the list sentinel does not
+satisfy the insert. A minimal fix would skip the insert when the node is
+outside the table (or register the node in that table), not reorder the
+container link.
+
+**Status.** The dynamic copy-size hook stays (page remainder `0x8e`). #500 is
+draft.
 ## Counters
 
 - pso=60676

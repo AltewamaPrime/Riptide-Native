@@ -60,11 +60,11 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 15] = [
+    const HOOK_RVAS: [usize; 17] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
-        0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170,
+        0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
     ];
-    const HOOK_NAMES: [&str; 15] = [
+    const HOOK_NAMES: [&str; 17] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -80,8 +80,12 @@ mod windows_impl {
         "gate-vt48",
         "gate-vt8",
         "object-vt8",
+        "object-create",
+        "prelink",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 15] = [
+    static HOOK_ADDRESS: [AtomicUsize; 17] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -98,7 +102,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 15] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 17] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -146,6 +152,7 @@ mod windows_impl {
         let phase_probe = std::env::var_os("RIPTIDE_PHASE_PROBE").is_some();
         let av_entry = std::env::var_os("RIPTIDE_AV_ENTRY").is_some();
         let link_trace = std::env::var_os("RIPTIDE_LINK_TRACE").is_some();
+        let prelink = std::env::var_os("RIPTIDE_PRELINK").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
                 continue;
@@ -156,7 +163,10 @@ mod windows_impl {
             if index == 4 && !av_entry {
                 continue;
             }
-            if index >= 5 && !link_trace {
+            if (5..=15).contains(&index) && !link_trace {
+                continue;
+            }
+            if index == 16 && !prelink {
                 continue;
             }
             let address = base + rva;
@@ -787,7 +797,7 @@ mod windows_impl {
                 }
                 if (5..=10).contains(&index) {
                     // SAFETY: the context the system passes.
-                    let (rcx, rdx, r8, r14, rsi, rbx) = unsafe {
+                    let (rcx, rdx, r8, r14, rsi, rbx, rsp) = unsafe {
                         (
                             (*context).Rcx as usize,
                             (*context).Rdx as usize,
@@ -795,6 +805,7 @@ mod windows_impl {
                             (*context).R14 as usize,
                             (*context).Rsi as usize,
                             (*context).Rbx as usize,
+                            (*context).Rsp as usize,
                         )
                     };
                     let (container, object, flags) = if index == 5 {
@@ -810,8 +821,14 @@ mod windows_impl {
                             0
                         }
                     };
+                    let caller = if readable_len(rsp, 8) == 8 {
+                        // SAFETY: checked readable; the return address is at rsp.
+                        unsafe { *(rsp as *const usize) }
+                    } else {
+                        0
+                    };
                     eprintln!(
-                        "LINK-{} container={container:#x} object={object:#x} flags={flags:#x} obj_vt={:#x} obj10={:#x} obj18={:#x} objA0={:#x} contA0={:#x} contB0={:#x} contC0={:#x} tid={}",
+                        "LINK-{} container={container:#x} object={object:#x} flags={flags:#x} obj_vt={:#x} obj10={:#x} obj18={:#x} objA0={:#x} contA0={:#x} contB0={:#x} contC0={:#x} caller={caller:#x} caller_desc={} tid={}",
                         HOOK_NAMES[index],
                         read(object),
                         read(object.wrapping_add(0x10)),
@@ -820,6 +837,7 @@ mod windows_impl {
                         read(container.wrapping_add(0xa0)),
                         read(container.wrapping_add(0xb0)),
                         read(container.wrapping_add(0xc0)),
+                        riptide_loader::boot::describe(caller),
                         // SAFETY: reads the current thread id.
                         unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                     );
@@ -853,6 +871,85 @@ mod windows_impl {
                         // SAFETY: reads the current thread id.
                         unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                     );
+                }
+                if index == 15 {
+                    // SAFETY: the context the system passes.
+                    let (rcx, rdx, r8, r9, rsp) = unsafe {
+                        (
+                            (*context).Rcx as usize,
+                            (*context).Rdx as usize,
+                            (*context).R8 as usize,
+                            (*context).R9 as usize,
+                            (*context).Rsp as usize,
+                        )
+                    };
+                    let read = |address: usize| -> u64 {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const u64) }
+                        } else {
+                            0
+                        }
+                    };
+                    let caller = read(rsp);
+                    let flags = read(rsp.wrapping_add(0x28)) as u32;
+                    if flags & 1 != 0 || flags == 0x500 {
+                        eprintln!(
+                            "LINK-CREATE rcx={rcx:#x} rdx={rdx:#x} r8={r8:#x} r9={r9:#x} caller={caller:#x} caller_desc={} flags={flags:#x} stack20={:#x} stack28={:#x} tid={}",
+                            riptide_loader::boot::describe(caller as usize),
+                            read(rsp.wrapping_add(0x20)),
+                            read(rsp.wrapping_add(0x28)),
+                            // SAFETY: reads the current thread id.
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 16 {
+                    // SAFETY: the context the system passes; the hook runs
+                    // before the object vt8 call at 0x185738.
+                    let (container, object) =
+                        unsafe { ((*context).R14 as usize, (*context).Rsi as usize) };
+                    let read = |address: usize| -> usize {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
+                        }
+                    };
+                    let head = read(container.wrapping_add(0xb0));
+                    let sentinel = container.wrapping_add(0xa0);
+                    if readable_len(container.wrapping_add(0xb0), 8) == 8
+                        && readable_len(object.wrapping_add(0x18), 8) == 8
+                    {
+                        // SAFETY: the title object and container are writable;
+                        // this is the 0x185761 link block executed before vt8.
+                        unsafe {
+                            std::ptr::write_unaligned(
+                                object.wrapping_add(0x10) as *mut usize,
+                                head,
+                            );
+                            std::ptr::write_unaligned(
+                                object.wrapping_add(0x18) as *mut usize,
+                                sentinel,
+                            );
+                            if head != 0 && readable_len(head.wrapping_add(0x18), 8) == 8 {
+                                std::ptr::write_unaligned(
+                                    head.wrapping_add(0x18) as *mut usize,
+                                    object,
+                                );
+                            }
+                            std::ptr::write_unaligned(
+                                container.wrapping_add(0xb0) as *mut usize,
+                                object,
+                            );
+                        }
+                        let obj10 = read(object.wrapping_add(0x10));
+                        let obj18 = read(object.wrapping_add(0x18));
+                        eprintln!(
+                            "PRELINK container={container:#x} object={object:#x} head={head:#x} sentinel={sentinel:#x} obj10={obj10:#x} obj18={obj18:#x}"
+                        );
+                    }
                 }
                 if index == 2 {
                     // SAFETY: the context the system passes.
