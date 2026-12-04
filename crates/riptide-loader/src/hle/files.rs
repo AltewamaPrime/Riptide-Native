@@ -19,17 +19,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
+use super::text::{MAX_TEXT_UNITS, wide_text};
 use super::{HleExport, HleModule};
-
-fn wide_text(name: *const u16) -> String {
-    let mut len = 0;
-    // SAFETY: the caller passes a NUL-terminated wide string.
-    while unsafe { *name.add(len) } != 0 {
-        len += 1;
-    }
-    // SAFETY: `len` counts the units before the NUL.
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, len) })
-}
 
 /// Logs a path once per API and string, with the caller.
 fn note(api: &'static str, path: &str) {
@@ -83,7 +74,10 @@ extern "system" fn create_file_w(
     template: *mut c_void,
 ) -> *mut c_void {
     if !name.is_null() {
-        let path = wide_text(name);
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if path.to_ascii_lowercase().ends_with(".dmp") {
             dump_backtrace("DUMP-WRITE");
         }
@@ -105,7 +99,11 @@ extern "system" fn create_file_w(
 
 extern "system" fn get_file_attributes_w(name: *const u16) -> u32 {
     if !name.is_null() {
-        note("GetFileAttributesW", &wide_text(name));
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return u32::MAX;
+        };
+        note("GetFileAttributesW", &path);
     }
     // SAFETY: the title's own argument, forwarded unchanged.
     unsafe { HostGetFileAttributesW(name) }
@@ -117,7 +115,11 @@ extern "system" fn get_file_attributes_ex_w(
     information: *mut c_void,
 ) -> i32 {
     if !name.is_null() {
-        note("GetFileAttributesExW", &wide_text(name));
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return 0;
+        };
+        note("GetFileAttributesExW", &path);
     }
     // SAFETY: the title's own arguments, forwarded unchanged.
     unsafe { HostGetFileAttributesExW(name, level, information) }
@@ -125,7 +127,11 @@ extern "system" fn get_file_attributes_ex_w(
 
 extern "system" fn find_first_file_w(name: *const u16, data: *mut c_void) -> *mut c_void {
     if !name.is_null() {
-        note("FindFirstFileW", &wide_text(name));
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
+        note("FindFirstFileW", &path);
     }
     // SAFETY: the title's own arguments, forwarded unchanged.
     unsafe { HostFindFirstFileW(name, data.cast()) }
@@ -133,7 +139,11 @@ extern "system" fn find_first_file_w(name: *const u16, data: *mut c_void) -> *mu
 
 extern "system" fn create_directory_w(name: *const u16, security: *const c_void) -> i32 {
     if !name.is_null() {
-        note("CreateDirectoryW", &wide_text(name));
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return 0;
+        };
+        note("CreateDirectoryW", &path);
     }
     // SAFETY: the title's own arguments, forwarded unchanged.
     unsafe { HostCreateDirectoryW(name, security.cast()) }
@@ -141,7 +151,11 @@ extern "system" fn create_directory_w(name: *const u16, security: *const c_void)
 
 extern "system" fn delete_file_w(name: *const u16) -> i32 {
     if !name.is_null() {
-        note("DeleteFileW", &wide_text(name));
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(path) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return 0;
+        };
+        note("DeleteFileW", &path);
     }
     // SAFETY: the title's own argument, forwarded unchanged.
     unsafe { HostDeleteFileW(name) }
@@ -149,18 +163,19 @@ extern "system" fn delete_file_w(name: *const u16) -> i32 {
 
 extern "system" fn move_file_ex_w(from: *const u16, to: *const u16, flags: u32) -> i32 {
     if !from.is_null() {
-        note(
-            "MoveFileExW",
-            &format!(
-                "{} -> {}",
-                wide_text(from),
-                if to.is_null() {
-                    String::new()
-                } else {
-                    wide_text(to)
-                }
-            ),
-        );
+        // SAFETY: checked non-null; the helper caps each NUL walk.
+        let Some(from_text) = (unsafe { wide_text(from, MAX_TEXT_UNITS) }) else {
+            return 0;
+        };
+        let to_text = if to.is_null() {
+            String::new()
+        } else {
+            let Some(text) = (unsafe { wide_text(to, MAX_TEXT_UNITS) }) else {
+                return 0;
+            };
+            text
+        };
+        note("MoveFileExW", &format!("{from_text} -> {to_text}"));
     }
     // SAFETY: the title's own arguments, forwarded unchanged.
     unsafe { HostMoveFileExW(from, to, flags) }

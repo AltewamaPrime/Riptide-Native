@@ -11,11 +11,15 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::text::{MAX_TEXT_UNITS, wide_text};
+
 use windows_sys::Win32::Foundation::SetLastError;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 
 /// `ERROR_WINHTTP_NAME_NOT_RESOLVED` from `winhttp.h`.
 const ERROR_WINHTTP_NAME_NOT_RESOLVED: u32 = 12_007;
+/// `ERROR_INVALID_PARAMETER` from `winerror.h`.
+const ERROR_INVALID_PARAMETER: u32 = 87;
 const BLOCKED_HOST: &str = "submit.backtrace.io";
 
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
@@ -27,20 +31,6 @@ type HostConnect = unsafe extern "system" fn(*mut c_void, *const u16, u16, u32) 
 pub fn refuses(host: &str) -> bool {
     host.trim_end_matches('.')
         .eq_ignore_ascii_case(BLOCKED_HOST)
-}
-
-fn wide_text(text: *const u16) -> String {
-    if text.is_null() {
-        return String::new();
-    }
-    let mut len = 0;
-    // SAFETY: WinHTTP passes a NUL-terminated wide server name; cap the walk so
-    // a malformed host cannot run away.
-    while len < 1024 && unsafe { *text.add(len) } != 0 {
-        len += 1;
-    }
-    // SAFETY: `len` units before the NUL (or the cap).
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) })
 }
 
 fn host_connect() -> Option<HostConnect> {
@@ -75,7 +65,13 @@ pub extern "system" fn connect(
     port: u16,
     reserved: u32,
 ) -> *mut c_void {
-    let host = wide_text(server);
+    // SAFETY: the title passes a server name; the helper caps the NUL walk.
+    let Some(host) = (unsafe { wide_text(server, MAX_TEXT_UNITS) }) else {
+        // A null handle is the failure shape this call already returns.
+        // SAFETY: a plain thread-local error write.
+        unsafe { SetLastError(ERROR_INVALID_PARAMETER) };
+        return std::ptr::null_mut();
+    };
     if refuses(&host) {
         let count = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!(
@@ -125,6 +121,8 @@ mod tests {
         // A non-blocked host would be forwarded; only assert the matcher here so
         // the test never needs the host DLL.
         let host: Vec<u16> = "example.com\0".encode_utf16().collect();
-        assert!(!refuses(&wide_text(host.as_ptr())));
+        assert!(!refuses(
+            &unsafe { wide_text(host.as_ptr(), MAX_TEXT_UNITS) }.unwrap()
+        ));
     }
 }
