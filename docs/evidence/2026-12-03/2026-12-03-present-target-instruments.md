@@ -3238,6 +3238,45 @@ makes the sample black first.
 The tint CBV title `0x28ecff20` zero is the offscreen `ps-2873` tint, not the
 UI texture. Present-offscreen stays env-gated; the 0x89 baseline and type-5
 0x20/0x87 design stay. #500 is draft.
+## Run 262-263: the UI table's four cells; the scene SRV is cell 3 with a null GPU
+
+The UI table `0xb5dea0` declares one range and is mirrored as **four cells**
+(`DESC-TABLE-RANGE graphics table slot=0 declared=1 cells=4`). The `total=16`
+in the mirror log is cumulative across the four tables (`0xb3dea0`,
+`0xb5ef00`, `0xb5dea0`, `0xb7dea0`), not 16 cells in one table.
+
+The four cells at `0xb5dea0`:
+
+- `+0x00`: buffer, title `0x10c4de20`, dim 1 width 128, four 1.0 floats.
+- `+0x20`: buffer, title `0xd5cb90000`, dim 1 width 460800 flags 0x4, zero.
+- `+0x40`: buffer, title `0x10c4de20`, four 1.0 floats.
+- `+0x60`: **Texture2D**, dim 3 3840×2160 format 28 flags 0x300005,
+  `title_va=0x0`, `gpu=0`, `readable=false` - the scene SRV, but with no
+  GPU/resource.
+
+The PS reads `b0[8]=0xb5dea0`, so its heap index is the table base = cell 0
+(the buffer); it does not select cell 3. The scene Texture2D is present at
+cell 3 but has a null GPU.
+
+The loader's `mirror_bound_table` uses `range=declared.clamp(4,32)=4` and
+`mirror_table_range` copies all four cells from the title heap; no cell is
+skipped, dropped, shifted, or overwritten. The 16 total is cumulative over
+tables. The title's CopyDescriptors range is the four-cell window; the loader
+mirrors it faithfully.
+
+`CreatePlacedSRVX 0x10c4de20` is `PLACED-SMALL-BUFFER width=128 view0=0x27
+view1=1 view2=0x1688`; view1=1 is the buffer view, and the HLE creates the
+128-byte buffer. This is title-intended, not a Texture2D misdecode. The UI PS
+3237 declares Texture2D and TEXCOORD/COLOR and matches the UI draw; the PSO
+choice is not the first offender.
+
+**The first offender is the descriptor content:** cell 3 is the scene
+Texture2D with GPU 0/unreadable, while the shader's `t0` selects cell 0 (the
+128-byte buffer). The table copy, HLE buffer decode, and PSO choice are not the
+first offender. The fix direction is to translate/register the scene cell's
+GPU to title `0xd5cd70000` (and ensure the shader reads that cell, or copy the
+scene descriptor to the selected cell), not to force constants. Present-
+offscreen stays env-gated; #500 is draft.
 ## Counters
 
 - pso=60676
