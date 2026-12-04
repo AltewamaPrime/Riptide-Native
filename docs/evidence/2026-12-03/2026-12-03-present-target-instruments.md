@@ -2449,6 +2449,54 @@ copy variant whose descriptor `+0x18` points at the object, overwriting the
 vtable. The plane pass stays as is (it matches `twins_to_depth` at
 `host.rs:7775`); the depth readback `found=0` remains separate.
 
+## Run 196+: the copy is the type-5 command, and the deviation proposal
+
+**The dispatcher.** `0x1836d0` reads the command type `[rdx]`. Type 3 takes
+`0x1836e5` -> `0x183b70`, a resource cache/creation handler that hashes the
+descriptor (`[rdx]`, `[rdx+4]`, bytes `[rdx+8..0xb]`, `[rdx+0x10]`,
+`[rdx+0x18]`, `[rdx+0x20]`) and builds a 0x48-byte object with vtable
+`0x6631ef0`. Type 5 is the branch at `0x18374e`: it reads the resource
+`[rdx+8]`, sets `r15/rbx`, and calls `0x1851d0` at `0x183767`. So the copy
+variant is the **type-5 command**; the dispatcher's type 3 is a different
+resource-cache command. The `[+0x28]` element type 3 seen on the object is the
+element/record type, set by the title's command builder, not the dispatcher
+opcode.
+
+**The descriptor.** `0x1851d0` receives `rdi=[rdx+8]` (the resource). On a cache
+miss it allocates 0x48 bytes with the allocator type `3` (`0x1852b6`) and calls
+the copy ctor `0x1854d0`: vtable `0x66314b0`, `[+0x30]=rdi` (resource),
+`[+0x38]/[+0x3c]` = `0x100`/`1` (or `0x185fc0`'s size when `[rdi+0x10]` is
+nonzero), `[+0x40]` the float. The copy destination is the descriptor element
+`+0x18`.
+
+**Any HLE result?** No. The dispatcher's condition is the title command type
+`[rdx]`; the resource pointer `[rdx+8]` is the title's command record. The copy
+handler's cache keys (`0x185400`/`0x185450`) read title resource fields, not an
+HLE return. This is unconditional title content (a type-5 command in the render
+stream). No mapping is changed.
+
+**Named-deviation proposal only (not applied).** Two binary patch options on a
+copy of the title image, both requiring approval:
+
+- **A: dispatcher branch, narrow.** Site `0x18374e`, bytes
+  `c5 fa 10 94 24 b0 00 00 00` -> `e9 d0 ff ff ff` (`jmp 0x183723`, the
+  post-command return). Effect: the dispatcher's type-5 command is ignored and
+  no copy object is built. Risk: only the `0x1836d0` path is covered; the
+  `0x456...` type-5 paths still call `0x1851d0`, and every dispatcher type-5
+  command loses its upload.
+- **B: handler entry, complete.** Site `0x1851d0`, bytes
+  `41 57 41` -> `31 c0 c3` (`xor eax,eax; ret`). Effect: every caller gets
+  null, the copy ctor never runs, and the object's vtable is not overwritten.
+  Risk: callers that store the result without a null check (the `0x456...`
+  sites) may fault elsewhere; all type-5 uploads are skipped.
+
+Focused test for either: run the patched copy, confirm `+0x13360a3` is gone,
+confirm `0x1854d0` is never entered/the copy destination is unchanged, and
+compare the present/draw counters and a resource-content read against the
+unpatched run; for B also assert the `0x456...` callers handle null. Not
+applied; the unpatched run is unchanged. The plane pass and the depth readback
+`found=0` stay separate.
+
 ## Counters
 
 - pso=60676
