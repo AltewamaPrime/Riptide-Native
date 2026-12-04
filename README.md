@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 287** · **Closed issues: 490**
+**Merged PRs: 288** · **Closed issues: 491**
 
 **Merged PRs**
+- [#863 fix(tools): report dashboard items past the first page (#854)](https://github.com/Nixitov/Riptide-Native/pull/863)
 - [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
 - [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
 - [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#841 fix(verify): require named DXIL entry points to resolve](https://github.com/Nixitov/Riptide-Native/pull/841)
 - [#842 fix(tools): keep claims -Json output pure (#817)](https://github.com/Nixitov/Riptide-Native/pull/842)
 - [#838 fix(pack): reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/pull/838)
-- [#836 fix(tools): page the claim listing past 30 issues (#817)](https://github.com/Nixitov/Riptide-Native/pull/836)
-- _... and 277 more._
+- _... and 278 more._
 
 **Closed issues**
+- [#854 fix(tools): stop the dashboard under-reporting when limit exceeds one page](https://github.com/Nixitov/Riptide-Native/issues/854)
 - [#860 \[claim\] verify arbitrary containers never panic (#852)](https://github.com/Nixitov/Riptide-Native/issues/860)
 - [#852 test(verify): add a deterministic no-panic pass over arbitrary containers](https://github.com/Nixitov/Riptide-Native/issues/852)
 - [#858 \[claim\] name pe_census load errors (#850)](https://github.com/Nixitov/Riptide-Native/issues/858)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#847 \[claim\] strict evidence host and date match (#810)](https://github.com/Nixitov/Riptide-Native/issues/847)
 - [#810 fix(evidence): require host and a matching date in strict evidence checks](https://github.com/Nixitov/Riptide-Native/issues/810)
 - [#845 \[claim\] cover ordinal-only PE imports in the fixture (#834)](https://github.com/Nixitov/Riptide-Native/issues/845)
-- [#834 fix(tools): cover the ordinal-only import path in the synthetic PE fixture](https://github.com/Nixitov/Riptide-Native/issues/834)
-- _... and 480 more._
+- _... and 481 more._
 <!-- dashboard:end -->
 
 ## The pipeline
