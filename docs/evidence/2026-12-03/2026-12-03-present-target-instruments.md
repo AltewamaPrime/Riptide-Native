@@ -4106,6 +4106,58 @@ No game data in the repo; the dump and packs are in temp. Class-erase off,
 skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 298: the descriptor size path is title-side; the insert writes a hash node
+
+**The size path.** The copy ctor `0x1854d0` checks the source resource's
+`[+0x10]` (format). When it is zero it writes the default
+`[+0x38]/[+0x3c] = 0x100000001` (`0x100` float4s, count 1). When it is
+nonzero it calls `0x185fc0`, stores the returned `eax` into `[+0x38]` and
+`[+0x3c]`, and that is the `0x185fc0` size path. The callee `0x185fc0` is the
+title's **texture-size calculator**: it reads `[+0x1c]` (mip count), `[+0x20]`
+(the mip array), `[+0x14]` (a flag), `[+0x10]` (the format) and `[+0x28]` (a
+float), returns `0x40` when the mip count is below 2, and for format 2 takes
+the texture branch at `0x18611a`. It is not a loader size function and it has
+no loader call.
+
+**The actual copy.** Run 298's copy is `src_title=0x19e0000 182452224x1`
+(format 0, dimension 1 buffer) to `dst_title=0xdcb788000 256x1` (format 2,
+dimension 3, mips 1). `AV-DEST-LOAD #1 ... out0=0x100000100` is the default
+`{count 1, size 0x100}` path, so the source format is zero (the buffer) and the
+`0x185fc0` texture path is **not** taken for this copy. The loader descriptors
+are the title's own (buffer source, 256x1 format-2 destination); no wrong
+format/dimension is present. The 256x1 texture has mips 1, so the size
+calculator would return `0x40`, not `0x185fc0`.
+
+**The handle.** `0x360700185fc0 = (0x3607 << 32) | 0x185fc0` is a map value
+`{0x3607, size 0x185fc0}` for a mipmapped texture, not the 256x1 copy. I could
+not match `0x185fc0` to a logged `D3D12-RESOURCE request` size (the nearest
+buffers are `0x180000`/`0x1c2000`); it is a title-computed texture size, not a
+loader field echoed into the map. So the descriptor size/format path is
+title-side, not a loader format/dimension/size error.
+
+**The insert.** `0x515ae70/0x515af00` writes the node header: `n0` low nibble
+and `n8` low nibble take the bitmap slot/bucket bits, the high bits come from
+the existing links (`mov [rsi], rcx` / `mov [rsi+8], r11`, then the mirrored
+writes at `[r10-0x10]`/`[r10-8]`), and `[rsi+0x10] = rbx` writes the value
+when the metadata is >= 3. It writes a **hash node** (`n0`/`n8` header plus
+value at `+0x10`), not a value node. The map is homogeneous, so the generic
+tree erase is the correct operation on it; the heterogeneous-map title
+limitation is rejected.
+
+**Decision.** The size/format path is title-side and correct for the copy
+(buffer ? 256x1 texture); the insert writes a hash node, so there is no
+title-side value-node limitation. The remaining fault is the hash node's
+low-nibble/bitmap invariant (the erase's `meta + node_index - 1` index), and
+the exact resource behind `0x360700185fc0` is still unnamed. No loader format
+fix is justified, no erase patch/skip, and no named deviation is added (there
+is no removal condition supported by this evidence yet). The next single
+variable is the exact mipmapped resource behind `0x360700185fc0` and its
+low-nibble/bitmap state, not the loader's copy descriptors.
+
+No game data in the repo; the dump and packs are in temp. Class-erase off,
+skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
