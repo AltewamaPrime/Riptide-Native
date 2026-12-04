@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 266** · **Closed issues: 441**
+**Merged PRs: 267** · **Closed issues: 441**
 
 **Merged PRs**
+- [#800 test(tools): harden schema-drift parser (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/800)
 - [#798 test(tools): validate wall-lookup evidence paths (#745)](https://github.com/Nixitov/Riptide-Native/pull/798)
 - [#796 test(tools): schema drift check for Python/Rust constants (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/796)
 - [#787 fix(tools): correct run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/pull/787)
@@ -47,11 +48,10 @@ starts from zero at N0.
 - [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
 - [#783 fix(tools): keep DEVICE runtime calls in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/783)
 - [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
-- [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
-- _... and 256 more._
+- _... and 257 more._
 
 **Closed issues**
-- [#795 \[claim\] schema-drift test for Python/Rust constants (#738)](https://github.com/Nixitov/Riptide-Native/issues/795)
+- [#797 \[claim\] wall-lookup evidence path self-test (#745)](https://github.com/Nixitov/Riptide-Native/issues/797)
 - [#747 fix(tools): correct run-bounded lock diagnostics and add an offline test](https://github.com/Nixitov/Riptide-Native/issues/747)
 - [#790 \[claim\] run-wall invalid captures fail closed (#739)](https://github.com/Nixitov/Riptide-Native/issues/790)
 - [#786 \[claim\] run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/issues/786)
