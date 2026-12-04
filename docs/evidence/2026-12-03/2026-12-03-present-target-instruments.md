@@ -2276,6 +2276,37 @@ is not in the depth plane the title reads, so the title reads the clear `1.0f`
 and dereferences it. The state machine, counters and named sync are landed; the
 plane pass is the next slice.
 
+## Run 160: the AV object is depth data, and the plane-pass asset gap
+
+**Causality.** `AV-DUMP rsi=0xdfa139440` over 0x100 bytes is all `1.0f`:
+`rsi+0`/`+0x10`/... = `0x3f8000003f800000`, `rsi+8`/`+0x18`/... = `0x3f800000`,
+every value `owner=unmapped`. There is no vtable or code pointer anywhere; it is
+a float array of the depth clear value. It is not a title object, so the AV is
+the title using GPU depth/clear data as a pointer. The host twins of the 0x13
+resource are `0x24bec6929d0` / `0x24cc72236e0` (and `0x24cdd010640` for the 0x76
+stencil), not `0xdfa139440` (a title VA). The value the UAV writes to the twin
+is not in the depth plane the title reads, so the missing twin->depth copy is
+the cause, not a corrupted title object.
+
+**The plane-pass asset gap.** The reference pass is not a prebuilt DXIL/PSO: it
+is HLSL compiled at runtime by the system compiler, in
+`public-v082/crates/victory-gpu/src/host.rs`: `PLANE_CORNERS` (an
+`SV_VertexID` full-screen triangle), `PLANE_STEPS` (`Texture2DArray<uint>` as
+`SV_Depth`, step x 1/65535) and `PLANE_FLOATS` (`Texture2DArray<float>` as
+`SV_Depth`), with
+`DescriptorTable(SRV(t0), visibility = SHADER_VISIBILITY_PIXEL)`.
+`record_plane_pass` makes an SRV of the twin per mip/slice, a DSV of the depth
+plane, sets the PSO (depth test always, no stencil), and draws
+`DrawInstanced(3, 1, 0, 0)` at list close. The loader has no runtime HLSL
+compiler (`D3DCompile`/DXC); `shader.rs` only parses/emits DXIL. Porting the pass
+therefore needs a runtime compiler plus PSO/root-signature/descriptor-heap
+creation and list-close command injection, none of which exist. The depth is not
+faked; the pass is the named gap.
+
+**Run 160b.** Same wall: the AV at `+0x13360a3`, `[rsi]` = `1.0f` data. The
+twin state machine (`15502e2`) still reports its syncs; the AV waits on the
+plane pass.
+
 ## Counters
 
 - presents=74
