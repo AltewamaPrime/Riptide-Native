@@ -8202,15 +8202,20 @@ extern "system" fn list_pipeline(
             usize,
             std::sync::Arc<crate::hle::native_bind::TranslatedPipeline>,
         )> = Vec::new();
-        if title_pointer(pso, 128).is_ok() {
-            for index in 0..16 {
-                // SAFETY: `desc_readable` checked the 16 words read here.
-                let word = unsafe { std::ptr::read_unaligned((pso as *const usize).add(index)) };
-                if let Some(pipeline) = crate::hle::native_bind::pipeline(word as *mut c_void) {
-                    hits.push((index, word, pipeline));
+        let pointer_refusal = match title_pointer(pso, 128) {
+            Ok(_) => {
+                for index in 0..16 {
+                    // SAFETY: `title_pointer` checked the 16 words read here.
+                    let word =
+                        unsafe { std::ptr::read_unaligned((pso as *const usize).add(index)) };
+                    if let Some(pipeline) = crate::hle::native_bind::pipeline(word as *mut c_void) {
+                        hits.push((index, word, pipeline));
+                    }
                 }
+                None
             }
-        }
+            Err(reason) => Some(reason),
+        };
         if hits.len() == 1 {
             let (index, word, pipeline) = hits.pop().expect("one hit");
             eprintln!(
@@ -8221,11 +8226,18 @@ extern "system" fn list_pipeline(
             (word, pipeline)
         } else {
             clear_native(this);
-            eprintln!(
-                "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline and has {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
-                hits.len(),
-                describe_caller()
-            );
+            match pointer_refusal {
+                Some(reason) => eprintln!(
+                    "D3D12-LIST SetPipelineState pso={pso:#x} refused: {reason}; {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
+                    hits.len(),
+                    describe_caller()
+                ),
+                None => eprintln!(
+                    "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline and has {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
+                    hits.len(),
+                    describe_caller()
+                ),
+            }
             return E_NOTIMPL as u32 as u64;
         }
     };
@@ -9381,7 +9393,12 @@ fn list_probe_slot(
     // one `register_pso` fills). A flag or foreign pointer never reaches a read.
     const PROBE_BYTES: usize = 64;
     for (name, value) in [("a", a), ("b", b)] {
-        if title_pointer(value, PROBE_BYTES).is_err() {
+        if let Err(reason) = title_pointer(value, PROBE_BYTES) {
+            // A null argument is an absent value, not a hostile pointer; keep
+            // the old silent skip for it and name every other refusal.
+            if value != 0 {
+                eprintln!("D3D12-LIST probe slot={slot} arg={name}={value:#x} refused: {reason}");
+            }
             continue;
         }
         let mut first = [0usize; 8];
@@ -15053,6 +15070,202 @@ mod tests {
         unregister_heap(shadow.as_ptr() as u64, host_slots.as_ptr() as u64);
         rtv_resources().lock().unwrap().remove(&handle);
         rtv_states().lock().unwrap().remove(&resource);
+    }
+
+    static HOSTILE_HEAPS_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HOSTILE_PIPELINE_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HOSTILE_PROBE_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "system" fn hostile_heaps_host(
+        _this: *mut c_void,
+        _count: u32,
+        _heaps: *const *mut c_void,
+    ) {
+        HOSTILE_HEAPS_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "system" fn hostile_pipeline_host(_this: *mut c_void, _pso: *mut c_void) {
+        HOSTILE_PIPELINE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[allow(clippy::too_many_arguments)] // every list vtable call has this shape
+    extern "system" fn hostile_probe_host(
+        _this: *mut c_void,
+        _a: usize,
+        _b: usize,
+        _c: usize,
+        _d: usize,
+        _e: usize,
+        _f: usize,
+    ) -> u64 {
+        HOSTILE_PROBE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    /// The test harness captures `stderr`, so run the test once in a child with
+    /// `--nocapture` and return the log there. The child sees the marker and
+    /// runs the body; the parent asserts the captured text.
+    fn probe_log(test: &str, child: &str) -> Option<String> {
+        if std::env::var(child).as_deref() == Ok("child") {
+            return None;
+        }
+        let filter = format!("hle::d3d12_xs::tests::{test}");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &filter, "--nocapture"])
+            .env(child, "child")
+            .output()
+            .expect("run the probe test in a child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{test} child failed:\n{stdout}\n{stderr}"
+        );
+        assert!(
+            stdout.contains("test result: ok. 1 passed;"),
+            "{test}: {stdout}"
+        );
+        Some(stderr.into_owned())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_heaps_refuses_a_hostile_pointer_by_name_without_a_host_call() {
+        const TEST: &str = "list_heaps_refuses_a_hostile_pointer_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_HEAPS_HOSTILE_CHILD") else {
+            let mut host_table = [0usize; pc::list::SET_DESCRIPTOR_HEAPS + 1];
+            host_table[pc::list::SET_DESCRIPTOR_HEAPS] = hostile_heaps_host as *const () as usize;
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_HEAPS_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_heaps(&mut list, 1, 1, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_HEAPS_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused heap array must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call = unsafe {
+                host_method::<HostSetDescriptorHeaps>(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    pc::list::SET_DESCRIPTOR_HEAPS,
+                )
+            };
+            unsafe {
+                call(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    0,
+                    std::ptr::null(),
+                )
+            };
+            assert_eq!(HOSTILE_HEAPS_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with(
+                    "D3D12-LIST SetDescriptorHeaps heaps=0x1 count=1 refused: title pointer is outside the user range",
+                ) && line.ends_with(" -> E_NOTIMPL")
+            }),
+            "{stderr}"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_pipeline_refuses_a_hostile_pointer_by_name_without_a_host_call() {
+        const TEST: &str = "list_pipeline_refuses_a_hostile_pointer_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_PIPELINE_HOSTILE_CHILD") else {
+            let mut host_table = [0usize; pc::list::SET_PIPELINE_STATE + 1];
+            host_table[pc::list::SET_PIPELINE_STATE] = hostile_pipeline_host as *const () as usize;
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_PIPELINE_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_pipeline(&mut list, 1, 0, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_PIPELINE_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused pipeline pointer must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call = unsafe {
+                host_method::<HostSetPipelineState>(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    pc::list::SET_PIPELINE_STATE,
+                )
+            };
+            unsafe {
+                call(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(HOSTILE_PIPELINE_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with(
+                    "D3D12-LIST SetPipelineState pso=0x1 refused: title pointer is outside the user range; 0 host PSO fields in its first 16 words from=",
+                ) && line.ends_with(" -> E_NOTIMPL")
+            }),
+            "{stderr}"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_probe_slot_refuses_hostile_pointers_by_name_without_a_host_call() {
+        const TEST: &str = "list_probe_slot_refuses_hostile_pointers_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_PROBE_HOSTILE_CHILD") else {
+            let host_table = [hostile_probe_host as *const () as usize; 160];
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_PROBE_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_probe_slot(&mut list, 47, 1, usize::MAX, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_PROBE_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused probe argument must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call: unsafe extern "system" fn(
+                *mut c_void,
+                usize,
+                usize,
+                usize,
+                usize,
+                usize,
+                usize,
+            ) -> u64 = unsafe { std::mem::transmute(host_table[0]) };
+            unsafe { call(std::ptr::from_mut(&mut host_list).cast(), 0, 0, 0, 0, 0, 0) };
+            assert_eq!(HOSTILE_PROBE_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.contains(
+                "D3D12-LIST probe slot=47 arg=a=0x1 refused: title pointer is outside the user range"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(
+                "D3D12-LIST probe slot=47 arg=b=0xffffffffffffffff refused: title pointer is outside the user range"
+            ),
+            "{stderr}"
+        );
     }
 }
 
