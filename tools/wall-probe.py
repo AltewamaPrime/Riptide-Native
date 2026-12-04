@@ -44,6 +44,16 @@ def hle_modules(hle_dir: str):
     return modules
 
 
+def require_reference_dir(ref_dir: str) -> bool:
+    if not os.path.isdir(ref_dir):
+        print(f"reference directory not found: {ref_dir}", file=sys.stderr)
+        return False
+    if not any(os.path.isfile(path) for path in glob.glob(os.path.join(ref_dir, "*.rs"))):
+        print(f"no reference modules found under {ref_dir}", file=sys.stderr)
+        return False
+    return True
+
+
 def ref_exports(ref_dir: str):
     out = {}
     if not ref_dir:
@@ -219,7 +229,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, help="user-supplied title PE")
     parser.add_argument("--hle", default=os.path.join("crates", "riptide-loader", "src", "hle"))
-    parser.add_argument("--ref", default="", help="reference victory-hle/src/modules (optional)")
+    parser.add_argument("--ref", default=None, help="reference victory-hle/src/modules (optional)")
     parser.add_argument("--boot", action="store_true", help="also report direct-call reachability")
     parser.add_argument("--top", type=int, default=25)
     args = parser.parse_args()
@@ -228,6 +238,8 @@ def main() -> int:
     modules = hle_modules(args.hle)
     if not modules:
         print(f"no HLE modules found under {args.hle}", file=sys.stderr)
+        return 2
+    if args.ref is not None and not require_reference_dir(args.ref):
         return 2
     console_modules = {f: value for f, value in modules.items() if f not in HOST_SHIM_FILES}
     console_dlls = {dll for dlls, _names in console_modules.values() for dll in dlls}
