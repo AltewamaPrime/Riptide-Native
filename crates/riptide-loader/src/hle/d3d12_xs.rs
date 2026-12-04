@@ -2780,8 +2780,10 @@ fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
 
 /// Console device slot 86 (`0x2b0`): the written pipeline stream. The title
 /// passes `StreamDesc { size, stream }`; the stream is the reference's
-/// subobject format (kinds 8/10/11/12/15 ...). Dump it under
-/// `RIPTIDE_PSO86_DUMP`; refuse for now so the title's path is unchanged.
+/// subobject format (kinds 8/10/11/12/15 ...). Build the host graphics PSO
+/// from the stream; a shader that is not in the translation pack fails by
+/// name instead of returning a placeholder pipeline. Dump the stream under
+/// `RIPTIDE_PSO86_DUMP`.
 extern "system" fn create_stream(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -2822,7 +2824,11 @@ extern "system" fn create_stream(
                 describe_caller()
             );
         }
-        note_missing_hr("Device.CreateStream", status);
+        record_call("Device.CreateStream", status as i64, String::new());
+        eprintln!(
+            "D3D12-STREAM Device.CreateStream failed hr={status:#x} (stream shader not in the pack)"
+        );
+        tracing::error!(method = "Device.CreateStream", hr = status, "D3D12-STREAM");
     }
     status
 }
