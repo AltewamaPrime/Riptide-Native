@@ -20,16 +20,17 @@ SINGLE_MAP = {
 }
 
 
-def run_trace(calls):
+def run_trace(calls, include_run=True):
     run = {
         "schema": 1,
         "layer": "synthetic",
         "date": "test",
     }
+    records = [run, *calls] if include_run else list(calls)
     with tempfile.TemporaryDirectory() as directory:
         trace_path = Path(directory) / "trace.jsonl"
         trace_path.write_text(
-            "\n".join(json.dumps(record) for record in [run, *calls]) + "\n",
+            "\n".join(json.dumps(record) for record in records) + "\n",
             encoding="utf-8",
         )
         return subprocess.run(
@@ -138,6 +139,22 @@ class AnalyzeXmemTraceTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("count: 1 frame0: 0", result.stdout)
         self.assertIn("nonzero entries: 1 zero/unmap entries: 2", result.stdout)
+
+    def test_run_only_reports_zero_calls_without_a_frame_range(self):
+        result = run_trace([])
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("calls: 0 frames: none\n", result.stdout)
+        self.assertIn("frame 0 calls: 0\n", result.stdout)
+        self.assertNotRegex(result.stdout, r"frames: \d+ \.\. \d+")
+
+    def test_missing_run_record_is_a_named_error(self):
+        result = run_trace([SINGLE_MAP], include_run=False)
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("missing run record", result.stderr)
+        self.assertNotIn("AttributeError", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
