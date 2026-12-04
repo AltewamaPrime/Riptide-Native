@@ -2588,6 +2588,11 @@ byte-checked (refuses on mismatch and logs), and has a table test
 (`the_av_copy_size_deviation_is_well_formed_and_off_by_default`). The plane pass
 and the depth readback stay separate.
 
+**Post-merge confirmation (run 204).** After merging origin/master, the same run
+with RIPTIDE_PATCH_AV_COPY_SIZE=1 logs IMAGE-PATCH applied, loses the old
++0x13360a3 wall, hits the same separate +0x515b037 bucket insert, and records
+presents=126 draws=379. The deviation's site is unchanged by the merge.
+
 ## Counters
 
 - pso=60676
