@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 286** · **Closed issues: 488**
+**Merged PRs: 287** · **Closed issues: 490**
 
 **Merged PRs**
+- [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
 - [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
 - [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
 - [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#842 fix(tools): keep claims -Json output pure (#817)](https://github.com/Nixitov/Riptide-Native/pull/842)
 - [#838 fix(pack): reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/pull/838)
 - [#836 fix(tools): page the claim listing past 30 issues (#817)](https://github.com/Nixitov/Riptide-Native/pull/836)
-- [#829 fix(tools): summarize an empty XMem trace without crashing](https://github.com/Nixitov/Riptide-Native/pull/829)
-- _... and 276 more._
+- _... and 277 more._
 
 **Closed issues**
+- [#860 \[claim\] verify arbitrary containers never panic (#852)](https://github.com/Nixitov/Riptide-Native/issues/860)
+- [#852 test(verify): add a deterministic no-panic pass over arbitrary containers](https://github.com/Nixitov/Riptide-Native/issues/852)
 - [#858 \[claim\] name pe_census load errors (#850)](https://github.com/Nixitov/Riptide-Native/issues/858)
 - [#850 fix(tools): fail cleanly on an unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/issues/850)
 - [#849 \[claim\] index the metadata command block (#811)](https://github.com/Nixitov/Riptide-Native/issues/849)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#810 fix(evidence): require host and a matching date in strict evidence checks](https://github.com/Nixitov/Riptide-Native/issues/810)
 - [#845 \[claim\] cover ordinal-only PE imports in the fixture (#834)](https://github.com/Nixitov/Riptide-Native/issues/845)
 - [#834 fix(tools): cover the ordinal-only import path in the synthetic PE fixture](https://github.com/Nixitov/Riptide-Native/issues/834)
-- [#843 \[claim\] restrict progress tests values (#833)](https://github.com/Nixitov/Riptide-Native/issues/843)
-- [#833 fix(progress): accept only an integer or the exact "not measured" tests value](https://github.com/Nixitov/Riptide-Native/issues/833)
-- _... and 478 more._
+- _... and 480 more._
 <!-- dashboard:end -->
 
 ## The pipeline
