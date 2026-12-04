@@ -2235,6 +2235,47 @@ post-barrier use at `+0x13360a3`. The reference copies between a twin and its
 depth plane when either is used after the other; that copy is not implemented
 yet and is a suspect for the new AV.
 
+## Runs 159: the twin side state and the +0x13360a3 AV
+
+**The AV is a data-as-pointer fault, not the barrier.** The faulting instruction
+at `+0x13360a3` is `call qword ptr [rax + 0xb0]`; the captured context has
+`rsi=0xdfa139440`, `rax=[rsi]=0x3f8000003f800000` (two `1.0f`), `r15=0x393b5fef10`,
+`rdi=0xdf9480f40`. The object's first qword is a float pair, not a vtable, so the
+title calls a method through data. The access violation is a read
+(`info0=0`) at `0xffffffffffffffff` (`info1`), i.e. the vtable slot load faults;
+it is not the barrier address. The function `0x1335a20..0x13361ed` is the
+title's container/target pass; the `jne 0x133609a` at `0x1335c46` is
+`r15 != [rsi+0x50]+0x18`.
+
+**The barrier mapping.** `SyncTopOfPipeX flags=0xc280 control=0x20000
+address=0x0 size=0xffffffffff00` maps to a global UAV barrier
+(`kind=2`, null resource), because the loader's `list_sync` always emits
+`UAV_BARRIER`. With `address=0` that is the right shape: the host UAV barrier
+names no resource, and the console `size` is a cache-range sentinel, not a host
+size or a pointer the title expects back. A resource-named sync (address != 0)
+would need a resource barrier; none appears.
+
+**Twin side state (reference `TwinUse`).** `twin_transition` tracks
+`behind[0]` (depth stale) / `behind[1]` (twin stale) and `writing`, matching the
+reference: a depth write marks the twin behind, a twin write sets `writing`
+(the depth is copied when the list closes), and a use of a behind side needs a
+copy from the other. `twin_use` is hooked at the SRV (depth read), DSV (depth
+write) and UAV (twin write) view creation. Test
+`twin_use_tracks_which_side_is_ahead`; counters
+`BEHAVIOR depth_twins=... depth_twin_syncs=...`.
+
+**Run 159a.** 6+ `D3D12-TWIN sync ... -> copy depth->twin` lines; the device
+still survives (`removed=absent`), presents=139, draws=418, SetPipelineState=497.
+The AV at `+0x13360a3` persists with the same `[rsi]=1.0f`.
+
+**Named limitation.** The copy itself is not recorded: the reference's
+`twin_copy` / `pass_plane` needs a prebuilt plane-pass PSO and shader
+(`record_plane_pass`: an SRV of the R32/R16 twin and a DSV of the depth plane)
+that the loader does not have. Without it, a value the UAV writes to the twin
+is not in the depth plane the title reads, so the title reads the clear `1.0f`
+and dereferences it. The state machine, counters and named sync are landed; the
+plane pass is the next slice.
+
 ## Counters
 
 - presents=74
