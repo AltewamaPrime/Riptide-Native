@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 258** · **Closed issues: 434**
+**Merged PRs: 259** · **Closed issues: 435**
 
 **Merged PRs**
+- [#783 fix(tools): keep DEVICE runtime calls in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/783)
 - [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
 - [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
 - [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
 - [#727 fix(tools): keep XMem trace summaries when no pages map](https://github.com/Nixitov/Riptide-Native/pull/727)
 - [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
-- [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
-- _... and 248 more._
+- _... and 249 more._
 
 **Closed issues**
+- [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
 - [#778 \[claim\] classify CPP-THROW separately in triage (#749)](https://github.com/Nixitov/Riptide-Native/issues/778)
 - [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
 - [#776 \[claim\] GPU draw through a shader-visible descriptor table (#757)](https://github.com/Nixitov/Riptide-Native/issues/776)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
 - [#589 fix(loader): validate title array counts before HLE slicing](https://github.com/Nixitov/Riptide-Native/issues/589)
 - [#563 research: specify the CBV upload lifetime and submission-refresh contract](https://github.com/Nixitov/Riptide-Native/issues/563)
-- [#558 research: derive the full console view-descriptor width and field table](https://github.com/Nixitov/Riptide-Native/issues/558)
-- _... and 424 more._
+- _... and 425 more._
 <!-- dashboard:end -->
 
 ## The pipeline
