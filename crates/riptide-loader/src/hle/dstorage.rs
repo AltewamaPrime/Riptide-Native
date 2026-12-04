@@ -18,6 +18,7 @@ use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, GENERIC_READ, INVALID_HAN
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, OPEN_EXISTING};
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
+use super::text::{MAX_TEXT_UNITS, wide_text};
 use super::xasync::{E_ABORT, E_PENDING};
 use super::{HleExport, HleModule};
 
@@ -308,16 +309,6 @@ fn file_vtable() -> &'static FileVTable {
     })
 }
 
-fn wide_text(name: *const u16) -> String {
-    let mut len = 0;
-    // SAFETY: the title passes a NUL-terminated name.
-    while unsafe { *name.add(len) } != 0 {
-        len += 1;
-    }
-    // SAFETY: `len` units before the NUL.
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, len) })
-}
-
 fn from_win32(error: &std::io::Error) -> i32 {
     error.raw_os_error().map_or(E_INVALIDARG, |e| {
         0x8007_0000u32.wrapping_add(e as u32 & 0xffff) as i32
@@ -339,7 +330,11 @@ extern "system" fn open_file(
     }
     // SAFETY: checked non-null; the caller owns the out slot.
     unsafe { out.write(std::ptr::null_mut()) };
-    let name = wide_text(path);
+    // SAFETY: checked non-null; the helper caps the NUL walk.
+    let Some(name) = (unsafe { wide_text(path, MAX_TEXT_UNITS) }) else {
+        note_missing("OpenFile");
+        return E_INVALIDARG;
+    };
     // SAFETY: the title's NUL-terminated path and standard open flags.
     let handle = unsafe {
         CreateFileW(
@@ -1708,5 +1703,13 @@ mod tests {
         assert_eq!(bad, [0xa5; 4]);
         enqueue_status(&queue, &status, 2);
         assert_eq!(result(&status, 2), 0x8000_4004_u32 as i32);
+    }
+    #[test]
+    fn open_file_refuses_an_unterminated_path() {
+        let path = vec![u16::from(b'x'); MAX_TEXT_UNITS];
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let hr = open_file(std::ptr::null(), path.as_ptr(), std::ptr::null(), &mut out);
+        assert_eq!(hr, E_INVALIDARG);
+        assert!(out.is_null());
     }
 }
