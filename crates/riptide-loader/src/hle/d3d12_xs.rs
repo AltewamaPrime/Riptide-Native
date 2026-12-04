@@ -6881,6 +6881,42 @@ extern "system" fn get_custom_heap_properties(
 /// implementation: `(out, this, visible, count, descs) -> out`. The host method
 /// is the same PC slot, but its argument order is `(this, out, visible, count,
 /// descs)`; the two orders are not interchangeable.
+/// The console tiled allocation for a console description, computed by the
+/// same `riptide_texture` layout the XG computer uses. `None` when the layout
+/// library does not know the description.
+fn console_allocation(desc: &ResourceDesc) -> Option<(u64, u64)> {
+    let converted = crate::hle::xg::ResourceDesc {
+        dimension: desc.dimension,
+        alignment: desc.alignment,
+        width: desc.width,
+        height: desc.height,
+        depth_or_array: desc.depth_or_array_size,
+        mips: desc.mip_levels,
+        format: desc.format,
+        samples: desc.sample_count.max(1),
+        quality: desc.sample_quality,
+        layout: desc.layout,
+        flags: desc.flags,
+    };
+    crate::hle::xg::console_allocation(&converted)
+}
+
+/// The allocation answer the title receives. The console title reserves this in
+/// its own pool, so a single console description answers with the console-tiled
+/// size; the host size is only for the host resource. A description the layout
+/// library cannot place keeps the host answer unchanged.
+fn title_allocation_info(
+    console: &[ResourceDesc],
+    host: ResourceAllocationInfo,
+) -> ResourceAllocationInfo {
+    if console.len() == 1
+        && let Some((size, alignment)) = console_allocation(&console[0])
+    {
+        return ResourceAllocationInfo { size, alignment };
+    }
+    host
+}
+
 extern "system" fn get_resource_allocation_info(
     out: *mut ResourceAllocationInfo,
     this: *mut DeviceObject,
@@ -6918,23 +6954,68 @@ extern "system" fn get_resource_allocation_info(
     let allocation = unsafe {
         host_method::<HostAllocationInfo>(device.host, pc::device::GET_RESOURCE_ALLOCATION_INFO)
     };
-    let mut info = ResourceAllocationInfo::default();
+    let mut host_info = ResourceAllocationInfo::default();
     // SAFETY: the host device, its out struct, the visible mask, the count and
     // the translated host descriptions.
-    unsafe { allocation(device.host, &mut info, visible, host_count, host_descs_ptr) };
+    unsafe {
+        allocation(
+            device.host,
+            &mut host_info,
+            visible,
+            host_count,
+            host_descs_ptr,
+        )
+    };
+    // The title reserves its own console pool from this answer, so a console
+    // description answers with the console-tiled size; the host size is only
+    // for the host resource that `CreateResourceX` makes separately.
+    let info = title_allocation_info(&console_descs, host_info);
     // SAFETY: checked non-null at the top.
     unsafe { out.write(info) };
     let caller = crate::thunks::caller();
     eprintln!(
-        "D3D12-ALLOC size={} alignment={} visible={visible} count={host_count} from={}",
+        "D3D12-ALLOC size={} alignment={} host_size={} visible={visible} count={host_count} from={}",
         info.size,
         info.alignment,
+        host_info.size,
         crate::boot::describe(caller)
     );
     for (console, host) in console_descs.iter().zip(host_descs.iter()) {
-        log_target_allocation(console, host, info.size);
+        log_target_allocation(console, host, host_info.size);
     }
-    if info.size == 0 || info.size == u64::MAX {
+    if std::env::var_os("RIPTIDE_ALLOC_TRACE").is_some() {
+        for (index, (console, host)) in console_descs.iter().zip(host_descs.iter()).enumerate() {
+            eprintln!(
+                "D3D12-ALLOC-DESC index={index} console=dim{} {}x{}x{} mips{} fmt{} layout{:#x} flags{:#x} host=dim{} {}x{}x{} mips{} fmt{} layout{:#x} size={} align={}",
+                console.dimension,
+                console.width,
+                console.height,
+                console.depth_or_array_size,
+                console.mip_levels,
+                console.format,
+                console.layout,
+                console.flags,
+                host.dimension,
+                host.width,
+                host.height,
+                host.depth_or_array_size,
+                host.mip_levels,
+                host.format,
+                host.layout,
+                host_info.size,
+                host_info.alignment
+            );
+        }
+        for console in console_descs.iter() {
+            if let Some((size, align)) = console_allocation(console) {
+                eprintln!(
+                    "D3D12-ALLOC-CONSOLE size={size} align={align} host_size={}",
+                    host_info.size
+                );
+            }
+        }
+    }
+    if host_info.size == 0 || host_info.size == u64::MAX {
         for (index, desc) in host_descs.iter().enumerate() {
             eprintln!(
                 "D3D12-ALLOC refused index={index} dimension={} width={} height={} depth={} mips={} format={} sample={} quality={} layout={:#x} flags={:#x}",
@@ -7004,8 +7085,31 @@ extern "system" fn get_resource_allocation_info2(
         // SAFETY: the host device, one translated description and our out
         // struct.
         unsafe { allocation(device.host, &mut info, visible, 1, &host_desc) };
+        let answer = title_allocation_info(std::slice::from_ref(&desc.desc), info);
         log_target_allocation(&desc.desc, &host_desc, info.size);
-        if info.size == 0 || info.size == u64::MAX || info.alignment == 0 {
+        if std::env::var_os("RIPTIDE_ALLOC_TRACE").is_some() {
+            eprintln!(
+                "D3D12-ALLOC2-DESC index={index} console=dim{} {}x{}x{} mips{} fmt{} layout{:#x} flags{:#x} host=dim{} {}x{}x{} mips{} fmt{} layout{:#x} size={} align={}",
+                desc.desc.dimension,
+                desc.desc.width,
+                desc.desc.height,
+                desc.desc.depth_or_array_size,
+                desc.desc.mip_levels,
+                desc.desc.format,
+                desc.desc.layout,
+                desc.desc.flags,
+                host_desc.dimension,
+                host_desc.width,
+                host_desc.height,
+                host_desc.depth_or_array_size,
+                host_desc.mip_levels,
+                host_desc.format,
+                host_desc.layout,
+                info.size,
+                info.alignment
+            );
+        }
+        if answer.size == 0 || answer.size == u64::MAX || answer.alignment == 0 {
             if !each.is_null() {
                 // SAFETY: the title passes room for `count` entries.
                 unsafe {
@@ -7022,19 +7126,19 @@ extern "system" fn get_resource_allocation_info2(
             };
             break;
         }
-        let offset = total.size.next_multiple_of(info.alignment);
+        let offset = total.size.next_multiple_of(answer.alignment);
         if !each.is_null() {
             // SAFETY: the title passes room for `count` entries.
             unsafe {
                 each.add(index).write(AllocationInfo1 {
                     offset,
-                    alignment: info.alignment,
-                    size: info.size,
+                    alignment: answer.alignment,
+                    size: answer.size,
                 })
             };
         }
-        total.size = offset + info.size;
-        total.alignment = total.alignment.max(info.alignment);
+        total.size = offset + answer.size;
+        total.alignment = total.alignment.max(answer.alignment);
     }
     // SAFETY: checked non-null at the top.
     unsafe { out.write(total) };
@@ -18342,6 +18446,49 @@ mod tests {
     }
 
     #[test]
+    fn the_allocation_answer_uses_the_console_size_for_a_console_target() {
+        let console = ResourceDesc {
+            dimension: 3,
+            width: 960,
+            height: 540,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 42,
+            sample_count: 1,
+            layout: 0x102,
+            flags: 0x300004,
+            ..ResourceDesc::default()
+        };
+        let host = ResourceAllocationInfo {
+            size: 2_490_368,
+            alignment: 65_536,
+        };
+        let answer = title_allocation_info(&[console], host);
+        assert_eq!((answer.size, answer.alignment), (2_088_960, 256));
+        // The host size is still the one the host resource is created with.
+        assert_eq!(host.size, 2_490_368);
+    }
+
+    #[test]
+    fn a_description_without_a_console_layout_keeps_the_host_answer() {
+        let console = ResourceDesc {
+            dimension: 3,
+            width: 16,
+            height: 16,
+            mip_levels: 1,
+            format: 42,
+            layout: 2,
+            ..ResourceDesc::default()
+        };
+        let host = ResourceAllocationInfo {
+            size: 4096,
+            alignment: 0x1000,
+        };
+        let answer = title_allocation_info(&[console], host);
+        assert_eq!((answer.size, answer.alignment), (4096, 0x1000));
+    }
+
+    #[test]
     fn allocation_info2_packs_each_resource_and_total() {
         let (mut device, _host) = fake_device();
         let first = ResourceDesc1 {
@@ -19430,7 +19577,10 @@ mod tests {
         let result = get_resource_allocation_info(&mut out, &mut device, 1, 1, &desc);
         assert_eq!(result, &mut out as *mut ResourceAllocationInfo);
         assert_eq!(SEEN_FORMAT.load(Ordering::Relaxed), 28);
-        assert_eq!(out.size, 2560 * 1440 * 4);
+        // The title reserves its own console pool from the answer, so it gets
+        // the console-tiled size, not the stand-in's host size.
+        assert_eq!(out.size, 7_864_320);
+        assert_eq!(out.alignment, 0x10000);
         // The console format is two bytes a texel; the difference is recorded.
         assert_eq!(console_bytes_per_texel(86), Some(2));
         assert_eq!(
