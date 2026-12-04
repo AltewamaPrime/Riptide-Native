@@ -64,7 +64,7 @@ ALLOWLIST = {
     ),
 }
 
-# These three assert path or tool behaviour that differs on Windows. They are
+# These two assert path or tool behaviour that differs on Windows. They are
 # executed and named here; Linux CI runs the same loop and fails on a real
 # regression. Each reason matches the failure seen on the Windows host.
 KNOWN_WINDOWS_FAILURES = {
@@ -74,10 +74,6 @@ KNOWN_WINDOWS_FAILURES = {
     "tls-boundary-check.test.py": (
         "Its fixtures call objdump, which is not on this Windows host; Linux CI "
         "installs it."
-    ),
-    "visual-regressions.test.py": (
-        "Asserts POSIX absolute paths such as /absolute.png are rejected; "
-        "Windows path rules differ."
     ),
 }
 
