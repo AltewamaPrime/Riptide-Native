@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 276** · **Closed issues: 468**
+**Merged PRs: 277** · **Closed issues: 471**
 
 **Merged PRs**
+- [#829 fix(tools): summarize an empty XMem trace without crashing](https://github.com/Nixitov/Riptide-Native/pull/829)
 - [#827 fix(tools): name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/pull/827)
 - [#823 fix(tools): fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/pull/823)
 - [#821 fix(tools): reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/pull/821)
@@ -47,10 +48,12 @@ starts from zero at N0.
 - [#805 test(tools): add offline capture-report end-to-end fixture](https://github.com/Nixitov/Riptide-Native/pull/805)
 - [#803 test(tools): gate tool self-test coverage (#742)](https://github.com/Nixitov/Riptide-Native/pull/803)
 - [#801 test(tools): exercise Windows DXIL archive extraction (#743)](https://github.com/Nixitov/Riptide-Native/pull/801)
-- [#800 test(tools): harden schema-drift parser (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/800)
-- _... and 266 more._
+- _... and 267 more._
 
 **Closed issues**
+- [#828 \[claim\] handle empty XMem trace summaries (#815)](https://github.com/Nixitov/Riptide-Native/issues/828)
+- [#815 fix(tools): summarize an XMem trace with no calls or run record](https://github.com/Nixitov/Riptide-Native/issues/815)
+- [#826 \[claim\] name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/issues/826)
 - [#816 fix(tools): name the no-export and bad-ordinal paths in pe_exports](https://github.com/Nixitov/Riptide-Native/issues/816)
 - [#822 \[claim\] fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/issues/822)
 - [#813 fix(tools): fail closed on a missing reference directory in the surface tools](https://github.com/Nixitov/Riptide-Native/issues/813)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#812 fix(tools): reject an out-of-range bounding box in capture reports](https://github.com/Nixitov/Riptide-Native/issues/812)
 - [#818 \[claim\] decode or retire the slot-57 register block (#556)](https://github.com/Nixitov/Riptide-Native/issues/818)
 - [#808 \[claim\] resolve or retire the console RTAS SRV width (#754)](https://github.com/Nixitov/Riptide-Native/issues/808)
-- [#754 research: resolve the console RTAS SRV record width or mark it dead](https://github.com/Nixitov/Riptide-Native/issues/754)
-- [#806 \[claim\] tested dashboard commit retry script (#744)](https://github.com/Nixitov/Riptide-Native/issues/806)
-- [#804 \[claim\] offline capture-report end-to-end fixture (#746)](https://github.com/Nixitov/Riptide-Native/issues/804)
-- _... and 458 more._
+- _... and 461 more._
 <!-- dashboard:end -->
 
 ## The pipeline
