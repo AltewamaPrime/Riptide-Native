@@ -6861,7 +6861,8 @@ extern "system" fn get_custom_heap_properties(
         visible_nodes: nodes,
     };
     eprintln!(
-        "D3D12-HEAP nodes={nodes} kind={kind} -> kind={} cpu_pages={} pool={} creation_nodes={} visible_nodes={}",
+        "D3D12-HEAP nodes={nodes} kind={kind} out={out:p} from={} -> kind={} cpu_pages={} pool={} creation_nodes={} visible_nodes={}",
+        describe_caller(),
         properties.kind,
         properties.cpu_pages,
         properties.pool,
