@@ -2980,6 +2980,25 @@ class check would have to run after the generic erase's out record is filled,
 or at the caller that builds that record. The probe stays env-gated/off; the
 named limitation `resource-container-class-mismatch` remains. The 0x89
 baseline and the type-5 0x20/0x87 design stay.
+## Run 249: the class point is 0x538d477; the trampoline runs real erases but no resource skip
+
+The out record is filled by the `call 0x515b130` at `0x538d46f`; on return at
+`0x538d477` the class is available as `begin = [rbx+0x18]`, `class = [begin]`.
+The trampoline at `0x538d477` (5-byte E9, 125-byte page at `0x7ff8afc10000`)
+checks that class against `0x66314a8`/`0x66314b0`/`0x6631250`; on a match it
+increments the skip counter and returns null through the function epilogue
+`0x538d529`. The normal path executes the original `mov [rbx+0x30],r12;
+mov eax,[rsi+8]` and resumes at `0x538d47e`.
+
+Run 249 (`RIPTIDE_RESOURCE_ERASE_TRAMPOLINE` + preserve + dynamic) installs the
+trampoline and reports `skips=0 normals=29`: real erases ran through the normal
+path, no resource class matched at this point. The first AV is `+0x185048`
+(`info1=0x9`), `presents=absent draws=0`. The class point is exact, but the
+observed early erases do not carry the resource class at `[begin]`; the
+resource erase is not reached before `+0x185048`, or its class appears at a
+different point. The trampoline is env-gated/off and not a stable fix yet;
+stop here rather than guessing. The 0x89 baseline and the type-5 0x20/0x87
+design stay.
 ## Counters
 
 - pso=60676

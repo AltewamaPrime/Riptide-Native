@@ -142,6 +142,8 @@ mod windows_impl {
     static PRESERVE_18: AtomicUsize = AtomicUsize::new(0);
     static RESOURCE_ERASE_CHECKS: AtomicUsize = AtomicUsize::new(0);
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -230,6 +232,121 @@ mod windows_impl {
             HOOK_NAMES.join(","),
             base + HOOK_RVAS[0],
             base + HOOK_RVAS[1]
+        );
+    }
+
+    fn install_resource_erase_trampoline(base: usize) {
+        if std::env::var_os("RIPTIDE_RESOURCE_ERASE_TRAMPOLINE").is_none() {
+            return;
+        }
+        let site = base + 0x538d477;
+        let original = [0x4c, 0x89, 0x63, 0x30, 0x8b];
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "RESOURCE-ERASE-TRAMPOLINE refused site={site:#x} found={} want=4c8963308b",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut page = 0usize;
+        for delta in [0x2000_0000usize, 0x3000_0000, 0x4000_0000, 0x1000_0000] {
+            let candidate = base.wrapping_add(delta);
+            // SAFETY: requests a private RWX page near the title.
+            let p = unsafe {
+                windows_sys::Win32::System::Memory::VirtualAlloc(
+                    candidate as *const _,
+                    0x1000,
+                    windows_sys::Win32::System::Memory::MEM_COMMIT
+                        | windows_sys::Win32::System::Memory::MEM_RESERVE,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                page = p as usize;
+                break;
+            }
+        }
+        if page == 0 {
+            eprintln!("RESOURCE-ERASE-TRAMPOLINE refused: no page near {base:#x}");
+            return;
+        }
+        let skip_counter = (&TRAMPOLINE_SKIPS as *const AtomicUsize) as usize;
+        let normal_counter = (&TRAMPOLINE_NORMALS as *const AtomicUsize) as usize;
+        let epilogue = base + 0x538d529;
+        let resume = base + 0x538d47e;
+        let mut code: Vec<u8> = Vec::new();
+        // mov rax,[rbx+0x18] (begin); mov rcx,[rax] (class)
+        code.extend_from_slice(&[0x48, 0x8b, 0x43, 0x18, 0x48, 0x8b, 0x08]);
+        let mut je_positions = Vec::new();
+        for vtable in [0x66314a8usize, 0x66314b0, 0x6631250] {
+            code.extend_from_slice(&[0x48, 0xba]);
+            code.extend_from_slice(&(base + vtable).to_le_bytes());
+            code.extend_from_slice(&[0x48, 0x39, 0xd1]);
+            je_positions.push(code.len());
+            code.extend_from_slice(&[0x0f, 0x84, 0, 0, 0, 0]);
+        }
+        // normal: counter, original mov [rbx+0x30],r12; mov eax,[rsi+8]
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&normal_counter.to_le_bytes());
+        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]);
+        code.extend_from_slice(&[0x4c, 0x89, 0x63, 0x30, 0x8b, 0x46, 0x08]);
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&resume.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xe0]);
+        let skip = code.len();
+        for position in je_positions {
+            let relative = skip as i32 - (position as i32 + 6);
+            code[position + 2..position + 6].copy_from_slice(&relative.to_le_bytes());
+        }
+        // skip: counter, return null via the function epilogue
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&skip_counter.to_le_bytes());
+        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]);
+        code.extend_from_slice(&[0x31, 0xc0]);
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&epilogue.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xe0]);
+        // SAFETY: the page is RWX and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        let relative = page as i64 - (site as i64 + 5);
+        if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
+            eprintln!(
+                "RESOURCE-ERASE-TRAMPOLINE refused: trampoline {page:#x} is out of rel32 range"
+            );
+            return;
+        }
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make it writable for the 5-byte jmp.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                5,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("RESOURCE-ERASE-TRAMPOLINE refused: VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the 5 bytes are writable and the trampoline page is mapped.
+        unsafe {
+            *(site as *mut u8) = 0xe9;
+            std::ptr::copy_nonoverlapping(
+                (relative as i32).to_le_bytes().as_ptr(),
+                (site + 1) as *mut u8,
+                4,
+            );
+            windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
+        }
+        eprintln!(
+            "RESOURCE-ERASE-TRAMPOLINE installed site={site:#x} trampoline={page:#x} bytes={} skips={skip_counter:#x} normals={normal_counter:#x}",
+            code.len()
         );
     }
 
@@ -1380,6 +1497,11 @@ mod windows_impl {
                     "EXCEPTION first code={code:#010x} rip={at:#x} {} info0={info0:#x} info1={info1:#x}",
                     riptide_loader::boot::describe(at)
                 );
+                eprintln!(
+                    "RESOURCE-ERASE-TRAMPOLINE counters skips={} normals={}",
+                    TRAMPOLINE_SKIPS.load(Ordering::Relaxed),
+                    TRAMPOLINE_NORMALS.load(Ordering::Relaxed)
+                );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };
                 if !context.is_null() {
@@ -1838,6 +1960,7 @@ mod windows_impl {
         }
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
+        install_resource_erase_trampoline(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
         let deviations = unsafe { riptide_loader::hle::image_patch::apply(main.base()) };
