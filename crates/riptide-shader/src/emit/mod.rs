@@ -154,7 +154,7 @@ thread_local! {
 }
 
 /// `VICTORY_EARLY_DEPTH=1`: a pixel program whose console code tests depth and
-/// stencil before it runs ([`DEPTH_BEFORE_SHADER`]) gets D3D12's early
+/// stencil before it runs (`DEPTH_BEFORE_SHADER`) gets D3D12's early
 /// depth-stencil test too (DXIL shader flag ForceEarlyDepthStencil). Without
 /// it the host tests after the program wherever the program writes to
 /// unordered views or discards, and its writes to unordered views land for
