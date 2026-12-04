@@ -4158,6 +4158,55 @@ No game data in the repo; the dump and packs are in temp. Class-erase off,
 skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 298: the map bitmap says index 54 is free; the fault node is a pointer-map node
+
+**The size path is not 0x185fc0.** `0x185fc0` is the title's mip-size helper:
+the copy ctor `0x1854d0` calls it only when the source format `[+0x10]` is
+nonzero, and it returns `table[mip]` from the 18-entry table at RVA
+`0x6631460`, whose values are `0x10..0x100` (16/32/64/128/256). The helper's
+return is at most `0x100`; it cannot produce `0x185fc0`. So the map value
+`0x360700185fc0 = (0x3607 << 32) | 0x185fc0` is **not** a copy size and not the
+helper's return. Its high 32 `0x3607` is not a logged
+`D3D12-RESOURCE` VA/GPU VA/`created_total`, and its low 32 `0x185fc0` is not a
+logged resource size. It is a title-computed descriptor, not a logged loader
+resource or stand-in; the exact resource behind it is still unnamed.
+
+**The bitmap/bucket.** The bucket at `0xdf9ff1010` starts
+`0x5555575f, 0x3d555555, 0x5513d551, 0x3d55442d, 0x5513d550, ...`. For node
+index 54 (`0x36`): word `3`, bit `12`, state `(0x3d55442d >> 12) & 3 = 0`.
+The bitmap says the node is **free**. The node at `0xdf9ff0fe0` is
+`n0=0x7ffeb84e01b7` (low nibble `0x7`), `n8=0x00ffffffffffffff` (low nibble
+`0xf`), so the erase's metadata is `((n8 & 0xf) << 4) | (n0 & 0xf) = 0xf7`
+(247) and its index is `247 + 54 - 1 = 300`, word 18 of a 16-word bucket.
+
+**The insert encoding.** The insert `0x515ae70/0x515af00` writes the node
+header: `n0` and `n8` low nibbles take the 2-bit bitmap state/slot
+(`r11d = state` or `state + 3`, 0..5) with the high bits from the existing
+links (mirrored at `[r10-0x10]`/`[r10-8]`), and `[+0x10] = rbx` (the value)
+when the metadata is >= 3. It never writes `0x7`/`0xf`. So the fault node was
+**not** produced by this hash insert; its `n0`/`n8` are full pointers.
+
+**The invariant.** A valid hash node's `n0`/`n8` low nibbles must encode the
+2-bit bitmap state (0..3) that matches the bucket; the manager tree's 104,031
+normal erases satisfy it. The fault node's low nibbles are pointer bits
+(`0x7`/`0xf`) while the bitmap says state `0`, so the node is not a hash node.
+The `0x67e2900` child is a **pointer map** (`{next, prev, value}`), and the
+generic hash erase `0x538d410` is reading it as a hash bitmap.
+
+**Decision.** The map did not grow beyond its encoding (77 entries, index 54,
+8-bit capacity), so the duplicate/extra-loader-insert branch is not supported;
+the value is not a logged resource. The title-side limitation is: the manager
+tree's child table at `0xdf9ff0c80` is a `0x67e2900` pointer map, and the
+generic hash erase applies the 2-bit bitmap formula to it. No erase
+patch/skip. A minimal removable deviation would be a class dispatch at the
+child-table erase (named, not applied) or a loader guard that does not attach
+the pointer-map child (no site found). The exact resource behind
+`0x360700185fc0` remains unnamed.
+
+No game data in the repo; the dump and packs are in temp. Class-erase off,
+skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
