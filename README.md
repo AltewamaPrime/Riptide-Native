@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 225** · **Closed issues: 378**
+**Merged PRs: 226** · **Closed issues: 380**
 
 **Merged PRs**
+- [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
 - [#631 chore(ci): enforce the evidence contract on changed entries (#566)](https://github.com/Nixitov/Riptide-Native/pull/631)
 - [#669 refactor(texture): name layout validation errors](https://github.com/Nixitov/Riptide-Native/pull/669)
 - [#668 fix(loader): serialize XMem physical free with allocation (#520)](https://github.com/Nixitov/Riptide-Native/pull/668)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#660 chore(ci): refresh STATUS counters in the nightly dashboard (#648)](https://github.com/Nixitov/Riptide-Native/pull/660)
 - [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
 - [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
-- [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
-- _... and 215 more._
+- _... and 216 more._
 
 **Closed issues**
+- [#653 \[claim\] N5 summary percentile and histogram agreement (#651)](https://github.com/Nixitov/Riptide-Native/issues/653)
+- [#651 test(tools): check N5 summary percentiles against histogram ranks](https://github.com/Nixitov/Riptide-Native/issues/651)
 - [#616 \[claim\] Name texture layout validation failures (#595)](https://github.com/Nixitov/Riptide-Native/issues/616)
 - [#595 refactor(texture): split Error::Invalid into named failures](https://github.com/Nixitov/Riptide-Native/issues/595)
 - [#659 \[claim\] nightly dashboard refreshes STATUS counters (#648)](https://github.com/Nixitov/Riptide-Native/issues/659)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#647 fix(render): keep alpha-only mask highlights distinct](https://github.com/Nixitov/Riptide-Native/issues/647)
 - [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
 - [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
-- [#511 research: map the drawn format-28 target to the presented texture (run 50)](https://github.com/Nixitov/Riptide-Native/issues/511)
-- [#512 \[claim\] offline wave 1: loader probes, xmem failure paths, evidence CI, present-target analysis](https://github.com/Nixitov/Riptide-Native/issues/512)
-- _... and 368 more._
+- _... and 370 more._
 <!-- dashboard:end -->
 
 ## The pipeline
