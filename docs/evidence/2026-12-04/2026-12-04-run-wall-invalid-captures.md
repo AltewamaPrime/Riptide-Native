@@ -1,7 +1,7 @@
 command: python tools/run-wall.test.py
 date: 2026-12-04
 host: Windows 11; Python 3.14.5; PowerShell 7.6.2; no GPU; no title
-result: run-wall now exits 1 with a named reason for an empty single capture and for repeated runs with invalid captures or no marker; the explicit permissive flag keeps the old exit 0; 18 self-tests pass.
+result: run-wall now exits 1 with a named reason for an empty single capture and for repeated runs with invalid captures or no marker; the explicit permissive flag keeps the old exit 0 and the per-run transition labels; 20 self-tests pass.
 title: run-wall invalid captures fail closed (#739, claim #790)
 
 # run-wall invalid captures fail closed (#739, claim #790)
@@ -18,16 +18,16 @@ python tools/run-wall.test.py
 ```
 
 ```text
-..................
+....................
 ----------------------------------------------------------------------
-Ran 18 tests in 7.730s
+Ran 20 tests in 8.640s
 
 OK
 ```
 
 Exit 0. The suite includes the existing real-log shape test
-(`test_run_214_real_log_shapes_are_not_absent`) and the two existing repeated
-report tests.
+(`test_run_214_real_log_shapes_are_not_absent`), the repeated report label and
+presents tests, and marker reads from a crash log.
 
 ## Empty single run
 
@@ -120,6 +120,12 @@ run-wall: no marker in 3 run(s); report=C:\Users\Usuario\AppData\Local\Temp\run-
 
 Exit 1, while the report names each run `no marker observed` and keeps
 `- invalid captures: 0/3`.
+
+The marker check does not hide a transition label. Under `--allow-empty`, the
+documented synthetic repeat still reports `5/5 with a first
+DEVICE-REMOVED-TRANSITION label` and `- run N: Device.G`; the strict default
+fails the run by name but keeps the same `2/2` label count in the report. The
+self-tests cover both paths.
 
 ## Evidence gates
 
