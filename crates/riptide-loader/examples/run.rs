@@ -167,6 +167,16 @@ mod windows_impl {
         Some((base, String::from_utf16_lossy(&buffer[..len as usize])))
     }
 
+    fn region_of(address: usize) -> (usize, usize, u32) {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+        // SAFETY: plain query of our own process address space.
+        if unsafe { VirtualQuery(address as *const _, &mut info, size) } == 0 {
+            return (0, 0, 0);
+        }
+        (info.AllocationBase as usize, info.RegionSize, info.Type)
+    }
+
     fn memory_kind(address: usize) -> String {
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
@@ -489,24 +499,27 @@ mod windows_impl {
                         let module = module_at(rip)
                             .map(|(base, name)| format!("{name}+{:#x}", rip - base))
                             .unwrap_or_else(|| "unknown".to_string());
-                        let rsp = unsafe { (*context).Rsp as usize };
-                        let mut frame = String::new();
-                        for index in 0..8usize {
-                            if readable_len(rsp + index * 8, 8) == 8 {
-                                // SAFETY: checked eight readable bytes.
-                                let value = unsafe { *((rsp + index * 8) as *const u64) } as usize;
-                                if value >= 0x10000 {
-                                    frame.push_str(&format!(
-                                        " [{index}]={value:#x} {};",
-                                        riptide_loader::boot::describe(value)
-                                    ));
-                                }
+                        let ctx = unsafe { &*context };
+                        let read_q = |address: usize| -> u64 {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const u64) }
+                            } else {
+                                0
                             }
-                        }
+                        };
+                        let r14 = read_q(ctx.R14 as usize);
+                        let r14_30 = read_q((ctx.R14 as usize).wrapping_add(0x30));
+                        let r14_38 = read_q((ctx.R14 as usize).wrapping_add(0x38));
+                        let r14_3c = read_q((ctx.R14 as usize).wrapping_add(0x3c));
+                        let r14_40 = read_q((ctx.R14 as usize).wrapping_add(0x40));
+                        let obj_28 = read_q(watched.wrapping_add(0x28));
+                        let arr = read_q((obj_28 as usize).wrapping_add(0x10));
+                        let elem0 = read_q(arr as usize);
+                        let elem18 = read_q((arr as usize).wrapping_add(0x18));
                         eprintln!(
-                            "AV-ENTRY-WRITE #{hits} watched={watched:#x} value_now={value:#x} next_rip={rip:#x} {module} code={code} rsp={rsp:#x} stack={frame} tid={}",
-                            // SAFETY: reads the current thread id.
-                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                            "AV-ENTRY-WRITE #{hits} watched={watched:#x} value_now={value:#x} next_rip={rip:#x} {module} rcx={:#x} rdx={:#x} r8={:#x} r14={r14:#x} rec30={r14_30:#x} rec38={r14_38:#x} rec3c={r14_3c:#x} rec40={r14_40:#x} obj28={obj_28:#x} arr={arr:#x} elem0={elem0:#x} elem18={elem18:#x} code={code}",
+                            ctx.Rcx, ctx.Rdx, ctx.R8,
                         );
                     }
                     // SAFETY: the context the system passes back. Keep the
@@ -563,8 +576,31 @@ mod windows_impl {
                             // L0=1, R/W0=01 (write), LEN0=11 (8 bytes).
                             (*context).Dr7 = 0x000D_0001;
                         }
+                        let read_entry = |address: usize| -> u64 {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const u64) }
+                            } else {
+                                0
+                            }
+                        };
+                        let obj28 = read_entry(rcx.wrapping_add(0x28));
+                        let obj30 = read_entry(rcx.wrapping_add(0x30));
+                        let arr = read_entry((obj28 as usize).wrapping_add(0x10));
+                        let elem0 = read_entry(arr as usize);
+                        let elem8 = read_entry((arr as usize).wrapping_add(8));
+                        let elem18 = read_entry((arr as usize).wrapping_add(0x18));
+                        let elem18_1 = read_entry((arr as usize).wrapping_add(0x38));
+                        let obj30_vt = read_entry(obj30 as usize);
+                        let obj30_10 = read_entry((obj30 as usize).wrapping_add(0x10));
+                        let obj30_18 = read_entry((obj30 as usize).wrapping_add(0x18));
+                        let obj30_28 = read_entry((obj30 as usize).wrapping_add(0x28));
+                        let obj30_30 = read_entry((obj30 as usize).wrapping_add(0x30));
+                        let obj_res = riptide_loader::hle::d3d12_xs::resource_at_title(rcx as u64);
+                        let obj30_res = riptide_loader::hle::d3d12_xs::resource_at_title(obj30);
+                        let (alloc, region, kind) = region_of(rcx);
                         eprintln!(
-                            "AV-ENTRY #{slot} rcx={rcx:#x} value={value:#x} desc={} dr0=armed tid={}",
+                            "AV-ENTRY #{slot} rcx={rcx:#x} value={value:#x} desc={} alloc={alloc:#x}+{region:#x} kind={kind:#x} obj_res={obj_res:?} obj30={obj30:#x} obj30_res={obj30_res:?} obj30_vt={obj30_vt:#x} obj30_10={obj30_10:#x} obj30_18={obj30_18:#x} obj30_28={obj30_28:#x} obj30_30={obj30_30:#x} obj28={obj28:#x} arr={arr:#x} elem0={elem0:#x} elem8={elem8:#x} elem18={elem18:#x} elem18_1={elem18_1:#x} dr0=armed tid={}",
                             riptide_loader::boot::describe(value as usize),
                             // SAFETY: reads the current thread id.
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },

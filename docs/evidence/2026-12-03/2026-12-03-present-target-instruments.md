@@ -2384,6 +2384,41 @@ independent of it. Stopping the shader work here: the next trigger is the
 title's `memcpy` at `+0x550e60f` overwriting a record another path treats as a
 vtable object, a title-side aliasing/initialization fault.
 
+## Run 190-196: the upload and the flag-selected variant
+
+**The upload.** `0x550e2d0` (pdata `0x550e2d0..0x550e6f8`) is the copy routine
+selected by the resource variant. Entry `r14=rcx` is the record, and the loop at
+`0x550e5f4` does `r8d=[r14+0x38]<<4`, `rcx=rbx`, `rdx=rsp+0x10e0`, `r9=0`,
+`call [rsp+0x38]` with `esi < [r14+0x3c]`. The source `rsp+0x10e0` is built by
+`0x13368f0` from the descriptor `rdi`: it writes `[rdi]` float4s
+(`0x13369f7 vmovups [rsi+rcx]`) whose channels come from `[rdx+4..]`. The 1.0
+values are the default/identity float4 array (`0x3f800000` per channel), so the
+copy initializes an array of `[r14+0x38]` float4s (a palette/transform block),
+`[r14+0x3c]` times. The hardware watch on the object catches
+`VCRUNTIME140!memcpy` (`0x1c531`, `vmovdqu8 %zmm1,(%rcx)`) with `rcx=0xdfa139440`
+(the object), `rdx=rsp+0x10e0`, return `0x550e613`.
+
+**The object is a variant.** The fault object `rsi` has vtable
+`0x658da80`; `0x186170` is its vtable slot 1 and calls `0x1335a20` when
+`[rsi+0x30] != 0`. The `[+0x30]` member is a **runtime-typed sub-object**: for
+entries 0/1 its vtable is `0x6631250` and `[+0x28]`'s element type is 2; for
+entry 2 (the fault) its vtable is `0x66314b0` (the copy class, whose slot 8 is
+`0x550e2d0`) and the element type is 3. `0x1335a20` calls `[r10+0x40]` on that
+sub-object with `rdx=r15`, which lands in `0x550e2d0`; the copy's descriptor
+element `+0x18` is the object itself. So the record is a flag-selected union
+(resource vs upload variant) and the upload variant's descriptor points its
+destination at the object, overwriting the vtable.
+
+**Not our object.** `0xdfa139440` is in a `MEM_PRIVATE` title allocation
+`0xdf6000000+0x212c7000`, and `resource_at_title` is `None` for both the object
+and its `[+0x30]` sub-object. The array elements are title vtables
+(`0x658db60`, `0x658dc68`), not host COM pointers or host GPU addresses. The
+wrong pointer is the title's variant descriptor `+0x18` (the branch selected by
+the `[+0x30]` vtable `0x66314b0` and the element type 3), not a host pointer the
+loader returned. The plane pass timing is unchanged (it matches
+`twins_to_depth` at `host.rs:7775`); the depth readback `found=0` stays a
+separate open item.
+
 ## Counters
 
 - pso=60676
