@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 254** · **Closed issues: 430**
+**Merged PRs: 256** · **Closed issues: 433**
 
 **Merged PRs**
+- [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
+- [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
 - [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
 - [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
 - [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
@@ -46,11 +48,12 @@ starts from zero at N0.
 - [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
 - [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
 - [#715 docs(loader): plan the d3d12_xs seam split (#453)](https://github.com/Nixitov/Riptide-Native/pull/715)
-- [#714 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/pull/714)
-- [#710 test(loader): cover hostile pointers on the list probes (#521)](https://github.com/Nixitov/Riptide-Native/pull/710)
-- _... and 244 more._
+- _... and 246 more._
 
 **Closed issues**
+- [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
+- [#776 \[claim\] GPU draw through a shader-visible descriptor table (#757)](https://github.com/Nixitov/Riptide-Native/issues/776)
+- [#732 \[claim\] fresh-device bisect of the depth-UAV rejection (#448)](https://github.com/Nixitov/Riptide-Native/issues/732)
 - [#730 \[claim\] host DXBC/PSV0 mutation probe (#583)](https://github.com/Nixitov/Riptide-Native/issues/730)
 - [#575 chore(ci): gate rustdoc with cargo doc --workspace --no-deps](https://github.com/Nixitov/Riptide-Native/issues/575)
 - [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#563 research: specify the CBV upload lifetime and submission-refresh contract](https://github.com/Nixitov/Riptide-Native/issues/563)
 - [#558 research: derive the full console view-descriptor width and field table](https://github.com/Nixitov/Riptide-Native/issues/558)
 - [#562 research: census pack root-signature versions and close the 1.2/root-desc audit gap](https://github.com/Nixitov/Riptide-Native/issues/562)
-- [#591 fix(loader): bound wide and narrow string walks in HLE entry points](https://github.com/Nixitov/Riptide-Native/issues/591)
-- [#648 chore(ci): refresh STATUS counters in the nightly dashboard job](https://github.com/Nixitov/Riptide-Native/issues/648)
-- [#726 \[claim\] Validate per-vertex PSO input step rates (#725)](https://github.com/Nixitov/Riptide-Native/issues/726)
-- _... and 420 more._
+- _... and 423 more._
 <!-- dashboard:end -->
 
 ## The pipeline
