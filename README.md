@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 224** · **Closed issues: 378**
+**Merged PRs: 225** · **Closed issues: 378**
 
 **Merged PRs**
+- [#631 chore(ci): enforce the evidence contract on changed entries (#566)](https://github.com/Nixitov/Riptide-Native/pull/631)
 - [#669 refactor(texture): name layout validation errors](https://github.com/Nixitov/Riptide-Native/pull/669)
 - [#668 fix(loader): serialize XMem physical free with allocation (#520)](https://github.com/Nixitov/Riptide-Native/pull/668)
 - [#663 fix(mem): preserve model mappings when range unmap fails](https://github.com/Nixitov/Riptide-Native/pull/663)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
 - [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
 - [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
-- [#641 fix(pack): count and cache failed blob checks](https://github.com/Nixitov/Riptide-Native/pull/641)
-- _... and 214 more._
+- _... and 215 more._
 
 **Closed issues**
 - [#616 \[claim\] Name texture layout validation failures (#595)](https://github.com/Nixitov/Riptide-Native/issues/616)
