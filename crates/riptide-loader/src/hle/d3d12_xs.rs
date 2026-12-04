@@ -5166,7 +5166,17 @@ fn execute_lists(
         );
         return E_INVALIDARG;
     }
-    // SAFETY: the title passes `count` list pointers.
+    if let Err(reason) = title_span(
+        lists as usize,
+        count as usize,
+        std::mem::size_of::<*mut c_void>(),
+    ) {
+        eprintln!(
+            "D3D12-QUEUE submit {label} lists={lists:p} count={count} refused: {reason} -> E_INVALIDARG"
+        );
+        return E_INVALIDARG;
+    }
+    // SAFETY: title_span checked `count` readable list pointers.
     let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) };
     let mut host_lists = Vec::with_capacity(pointers.len());
     let mut submitted = Vec::with_capacity(pointers.len());
@@ -8489,6 +8499,14 @@ extern "system" fn list_compute_constants(
     if host.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
+    if count > 0
+        && let Err(reason) = title_span(data, count, std::mem::size_of::<u32>())
+    {
+        eprintln!(
+            "D3D12-LIST SetComputeRoot32BitConstants data={data:#x} count={count} refused: {reason} -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
     let Some(native) = list_native(this)
         .filter(|native| native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs)
     else {
@@ -8510,11 +8528,7 @@ extern "system" fn list_compute_constants(
         };
         return S_OK as u32 as u64;
     };
-    if count > 0 && data == 0 {
-        eprintln!("NATIVE-BIND constants slot={slot} has no data -> E_NOTIMPL");
-        return E_NOTIMPL as u32 as u64;
-    }
-    // SAFETY: the title passes `count` dwords.
+    // SAFETY: title_span checked `count` readable dwords.
     let values = unsafe { std::slice::from_raw_parts(data as *const u32, count) };
     native
         .binding
@@ -8966,8 +8980,14 @@ extern "system" fn list_clear_rtv(
         return E_INVALIDARG as u32 as u64;
     }
     if count > 0 {
-        // SAFETY: the title passes `count` rectangles; the console and host
-        // layouts are both four i32s.
+        if let Err(reason) = title_span(rects, count as usize, std::mem::size_of::<ClearRect>()) {
+            eprintln!(
+                "D3D12-LIST ClearRenderTargetView handle={handle:#x} count={count} rects={rects:#x} refused: {reason} -> E_INVALIDARG"
+            );
+            return E_INVALIDARG as u32 as u64;
+        }
+        // SAFETY: title_span checked `count` readable rectangles; the console
+        // and host layouts are both four i32s.
         let rects = unsafe { std::slice::from_raw_parts(rects_ptr, count as usize) };
         for (index, rect) in rects.iter().enumerate() {
             if rect.right < rect.left || rect.bottom < rect.top {
@@ -12486,6 +12506,7 @@ const USER_LIMIT: usize = 0x0000_8000_0000_0000;
 const TITLE_POINTER_NULL: &str = "title pointer is null";
 const TITLE_POINTER_OUTSIDE_USER_RANGE: &str = "title pointer is outside the user range";
 const TITLE_POINTER_UNREADABLE: &str = "title pointer is not a readable committed range";
+const TITLE_SPAN_OVERFLOW: &str = "title array size overflows";
 
 /// Check a title-supplied pointer before a probe reads it (run 196: a probe can
 /// be hostile or stale). `Ok` carries the address; `Err` names why the pointer
@@ -12501,6 +12522,13 @@ fn title_pointer(address: usize, len: usize) -> Result<usize, &'static str> {
         return Err(TITLE_POINTER_UNREADABLE);
     }
     Ok(address)
+}
+
+/// Check a title-supplied array before any slice. `count * unit` is checked and
+/// the whole span must be readable; a too-large count fails before arithmetic.
+pub(crate) fn title_span(address: usize, count: usize, unit: usize) -> Result<usize, &'static str> {
+    let len = count.checked_mul(unit).ok_or(TITLE_SPAN_OVERFLOW)?;
+    title_pointer(address, len)
 }
 
 /// `d3d12_xs!D3D12SerializeVersionedRootSignature`: the description is the
@@ -14961,6 +14989,64 @@ mod tests {
         );
         assert_eq!(u32::from_le_bytes(mode[8..12].try_into().unwrap()), 0x78);
         assert!(CALLED.load(Ordering::Relaxed) >= 2);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn compute_constants_refuse_an_overflowing_span_before_the_host() {
+        let mut list = test_list(0x1000usize as *mut c_void);
+        let data = [0u32; 4];
+        assert_eq!(
+            list_compute_constants(&mut list, 0, usize::MAX, data.as_ptr() as usize, 0, 0, 0),
+            E_INVALIDARG as u32 as u64
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_clear_with_an_overflowing_rect_count_is_refused() {
+        let mut host_table = [0usize; 53];
+        let mut host_list = host_table.as_ptr();
+        let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+        let host_slots = [0u8; 64];
+        let shadow = [0u8; 64];
+        let record = HeapRecord {
+            start: shadow.as_ptr() as u64,
+            host_start: host_slots.as_ptr() as u64,
+            host_count: 2,
+            shadow_count: 2,
+            logical_count: 2,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        register_heap(record);
+        let handle = shadow.as_ptr() as u64 + 32;
+        let resource = 0x2000usize;
+        rtv_resources().lock().unwrap().insert(handle, resource);
+        let color = [0.25f32, 0.5, 0.75, 1.0];
+        let rects = [ClearRect {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        }];
+        let before = TEST_CLEARS.load(Ordering::Relaxed);
+        assert_eq!(
+            list_clear_rtv(
+                &mut list,
+                handle as usize,
+                color.as_ptr() as usize,
+                usize::MAX,
+                rects.as_ptr() as usize,
+                0,
+                0,
+            ),
+            E_INVALIDARG as u32 as u64
+        );
+        assert_eq!(TEST_CLEARS.load(Ordering::Relaxed), before);
+        unregister_heap(shadow.as_ptr() as u64, host_slots.as_ptr() as u64);
+        rtv_resources().lock().unwrap().remove(&handle);
+        rtv_states().lock().unwrap().remove(&resource);
     }
 }
 
