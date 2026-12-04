@@ -3787,6 +3787,43 @@ container `193a208b...`, and the other stream Vs), not the cleanup AV. The
 class-erase, skip, slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen gate
 stay as they are; #500 is draft.
 
+## Run 146a/288: the stream Vs keys are absent; the containers are not in the dumps
+
+**Pack check.** `lookup <pack> Vs <key>` for the five named keys
+(`193a208b...`, `f55eed6a...`, `8a2dcf7e...`, `2928bef7...`, `69f88741...`)
+returns `pipeline <key> (Vs) is not in the pack`. The key passed is the pack's
+derived `PipelineKey` (the same `native container <key>` the loader logs), so
+this is a genuine absence, not a stage/hash-input mismatch. The 146a log has
+**35 unique Vs miss keys** and **59** `Device.CreateStream failed` lines
+(`hr=0x80004001`).
+
+**Containers.** The run that reached the stream shaders (`riptide-wall-146a`)
+has no `SHADER-GRAPHICS stage=Vs blake3=... key=...` lines, i.e. it ran without
+`RIPTIDE_SHADER_DUMP`. The available dumps (`riptide-gfx-dump-138`,
+`riptide-gfx-dump-143s`) have no `SHADER-GRAPHICS` key for these stream Vs and
+their logs do not contain the keys. The stream bytes are live-only
+(`D3D12-PSO graphics stream failed hr=0x80004001 size=688 stream=0x633f9ff410
+readable=true`). So there are no source containers to run the offline
+`native_pack` front end on; the merge cannot be done from the current dumps.
+`missing-cs.py --graphics` also reports 0 because its `GRAPHICS_PREPARE_RE`
+expects `VS|PS|MS` while the log writes `Vs|Ps`; direct parsing is what gives
+the 35 keys.
+
+**Compute misses.** `missing-cs.py` reports 18 unique `Cs` misses, all
+`node_mask=0 flags=0`, inferred (no dumps). They are compute shaders, separate
+from the 35 Vs stream keys, and the run continues to 121 presents with them, so
+they are not the immediate `CreateStream` blocker.
+
+**Result.** No pack entry changed; `Device.CreateStream` still fails
+`0x80004001` (59 occurrences), `presents=121 draws=364`. The remaining
+irreducible stream keys are the 35 Vs keys (at least the five named) without
+container dumps. The next step is a dump-only capture with
+`RIPTIDE_SHADER_DUMP` to save the 35 containers, then
+`missing-cs.py --graphics` (stage-case fixed) plus
+`native_pack --merge-manifest`; no runtime translation. Class-erase off,
+skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
