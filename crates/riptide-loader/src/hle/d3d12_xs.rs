@@ -449,6 +449,8 @@ pub fn dump_behavior() {
         "BEHAVIOR null_descriptors={}",
         NULL_DESCRIPTORS.load(Ordering::Relaxed)
     );
+    let (twins, missing, uavs) = depth_twin_counters();
+    eprintln!("BEHAVIOR depth_twins={twins} depth_twin_missing={missing} depth_twin_uavs={uavs}");
     eprintln!(
         "BEHAVIOR vtable device={:p} heap={:p} resource={:p} list={:p} queue={:p} fence={:p} allocator={:p}",
         device_vtable().0.as_ptr(),
@@ -5849,18 +5851,13 @@ extern "system" fn create_unordered_access_view(
         note_missing("Device.CreateUnorderedAccessView");
         return E_INVALIDARG as u32 as u64;
     }
-    let Some(host_resource) = host_view_resource("Device.CreateUnorderedAccessView", resource)
+    let Some(host_depth_resource) =
+        host_view_resource("Device.CreateUnorderedAccessView", resource)
     else {
         return E_INVALIDARG as u32 as u64;
     };
     let Some(host_counter) = host_view_resource("Device.CreateUnorderedAccessView", counter) else {
         return E_INVALIDARG as u32 as u64;
-    };
-    // SAFETY: `host_view_resource` accepted the wrapper above.
-    let resource_host_format = if resource.is_null() {
-        0
-    } else {
-        host_resource_desc(unsafe { &(*resource).desc }).format
     };
     let Some((host_handle, record)) = view_handle("Device.CreateUnorderedAccessView", handle)
     else {
@@ -5872,7 +5869,75 @@ extern "system" fn create_unordered_access_view(
         host_handle,
         record,
     );
-    if !resource.is_null() && is_depth_resource(unsafe { &(*resource).desc }, resource_host_format)
+    // A depth+UAV resource carries its unordered access view on the colour
+    // twin (R8 for the stencil plane, R32/R16 for the depth plane); the depth
+    // resource keeps its DSV/SRV.
+    let view_format = if desc.is_null() {
+        0
+    } else {
+        // SAFETY: the view description starts with its format word.
+        unsafe { *(desc as *const u32) }
+    };
+    let twin = depth_twin(resource);
+    let has_twin = twin.is_some();
+    let mut twin_missing = false;
+    let (host_resource, resource_host_format) = match twin {
+        Some(t) => {
+            let plane = twin_plane_for(view_format);
+            if plane == 60 && t.stencil != 0 {
+                (t.stencil as *mut c_void, 60u32)
+            } else if plane == t.depth_format || !matches!(plane, 39 | 53 | 60) {
+                (t.depth as *mut c_void, t.depth_format)
+            } else {
+                twin_missing = true;
+                (t.depth as *mut c_void, t.depth_format)
+            }
+        }
+        None => {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            let format = if resource.is_null() {
+                0
+            } else {
+                host_resource_desc(unsafe { &(*resource).desc }).format
+            };
+            (host_depth_resource, format)
+        }
+    };
+    if twin_missing {
+        DEPTH_TWIN_MISSING.fetch_add(1, Ordering::Relaxed);
+        let title_va = if resource.is_null() {
+            0
+        } else {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            unsafe { (*resource).title_address }
+        };
+        eprintln!(
+            "D3D12-TWIN uav no twin plane for view format {view_format:#x} title_va={title_va:#x} (named failure); depth+UAV view stays null"
+        );
+        write_null_view(
+            "Device.CreateUnorderedAccessView",
+            record,
+            host_handle,
+            handle,
+        );
+        VIEWS_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        return 0;
+    }
+    if has_twin {
+        let count = DEPTH_TWIN_UAVS.fetch_add(1, Ordering::Relaxed) + 1;
+        let title_va = if resource.is_null() {
+            0
+        } else {
+            // SAFETY: `host_view_resource` accepted the wrapper above.
+            unsafe { (*resource).title_address }
+        };
+        eprintln!(
+            "D3D12-TWIN uav count={count} title_va={title_va:#x} twin={host_resource:p} twin_fmt={resource_host_format:#x} view_fmt={view_format:#x}"
+        );
+    }
+    if !has_twin
+        && !resource.is_null()
+        && is_depth_resource(unsafe { &(*resource).desc }, resource_host_format)
     {
         static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
@@ -5957,7 +6022,7 @@ extern "system" fn create_unordered_access_view(
         }
     }
     let title_format = source_words[0];
-    let (host_words, host_count) = match widen_view_desc(
+    let (mut host_words, host_count) = match widen_view_desc(
         "Device.CreateUnorderedAccessView",
         &source_words[..source_len],
         resource_host_format,
@@ -5977,9 +6042,15 @@ extern "system" fn create_unordered_access_view(
             return 0;
         }
     };
+    if has_twin && matches!(source_words.get(1).copied().unwrap_or(0), 4 | 5) && host_count > 3 {
+        // The twin is a single-plane resource. A console stencil UAV names
+        // PlaneSlice 1 on the depth-stencil texture; the stencil twin is its
+        // own R8 texture, so the plane slice is 0.
+        host_words[3] = 0;
+    }
     let host_desc = if desc.is_null() {
         desc
-    } else if host_words[0] != title_format || host_count != 6 {
+    } else if has_twin || host_words[0] != title_format || host_count != 6 {
         host_words.as_ptr().cast::<c_void>()
     } else {
         desc
@@ -15303,6 +15374,142 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     host
 }
 
+/// The typeless colour family of a console depth format for the depth-plane
+/// colour twin: R32 (39) for the 32-bit depth formats and R16 (53) for the
+/// 16-bit depth family. `None` when no host colour format shares the bits.
+fn depth_twin_format(console_format: u32) -> Option<u32> {
+    match console_format {
+        19 | 39 | 40 | 44 => Some(39),
+        53 | 118..=120 => Some(53),
+        _ => None,
+    }
+}
+
+/// Create the depth-plane colour twin for a resource the title asks both depth
+/// and unordered access for. The twin has the same shape in the depth family's
+/// typeless colour format and `ALLOW_UNORDERED_ACCESS`; the depth resource
+/// keeps its DSV/SRV. Returns the host resource and the twin format.
+/// Whether a console depth format has a stencil plane: the R32G8X24/R24G8
+/// typeless formats and the 16-bit depth-with-stencil family.
+fn has_stencil_plane(console_format: u32) -> bool {
+    matches!(console_format, 19 | 44 | 118..=120)
+}
+
+/// The typeless plane family a UAV view format names: R8 (60) for the stencil
+/// plane, R16 (53), R32 (39), or the format itself.
+fn twin_plane_for(view_format: u32) -> u32 {
+    match view_format {
+        60..=64 => 60,
+        53..=59 => 53,
+        39..=43 => 39,
+        other => other,
+    }
+}
+
+/// Create one twin resource in `format`, with `ALLOW_UNORDERED_ACCESS`.
+fn create_twin_resource(
+    device: &DeviceObject,
+    requested: &ResourceDesc,
+    format: u32,
+) -> Option<*mut c_void> {
+    let twin_desc = ResourceDesc {
+        dimension: requested.dimension,
+        alignment: 0,
+        width: requested.width,
+        height: requested.height,
+        depth_or_array_size: requested.depth_or_array_size,
+        mip_levels: requested.mip_levels,
+        format,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 0,
+        flags: 0x4, // D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+        ..ResourceDesc::default()
+    };
+    let properties = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_DEFAULT,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 1,
+        visible_node_mask: 1,
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            device.host,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut host: *mut c_void = std::ptr::null_mut();
+    // D3D12_RESOURCE_STATE_UNORDERED_ACCESS = 0x8.
+    let hr = unsafe {
+        create(
+            device.host,
+            &properties,
+            D3D12_HEAP_FLAG_NONE,
+            &twin_desc,
+            0x8,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut host,
+        )
+    };
+    if hr < 0 || host.is_null() {
+        DEPTH_TWIN_MISSING.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "D3D12-TWIN host create failed hr={hr:#x} console_depth={:#x} twin_fmt={format} {}x{}x{} (named failure)",
+            requested.format, requested.width, requested.height, requested.depth_or_array_size
+        );
+        return None;
+    }
+    Some(host)
+}
+
+/// Create the depth-plane and, when the format has one, stencil-plane colour
+/// twins for a resource the title asks both depth and unordered access for.
+fn create_depth_twin(this: *mut DeviceObject, requested: &ResourceDesc) -> Option<DepthTwin> {
+    if this.is_null()
+        || requested.dimension == 1
+        || requested.flags & 0x6 != 0x6
+        || requested.sample_count > 1
+    {
+        return None;
+    }
+    let Some(depth_format) = depth_twin_format(requested.format) else {
+        DEPTH_TWIN_MISSING.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "D3D12-TWIN no compatible colour format for console depth format {:#x} ({}x{}, flags {:#x}); depth+UAV stays on the depth resource (named failure)",
+            requested.format, requested.width, requested.height, requested.flags
+        );
+        return None;
+    };
+    // SAFETY: checked non-null; the device lives for the call.
+    let device = unsafe { &*this };
+    if device.host.is_null() {
+        return None;
+    }
+    let depth = create_twin_resource(device, requested, depth_format)?;
+    let stencil = if has_stencil_plane(requested.format) {
+        create_twin_resource(device, requested, 60).unwrap_or(std::ptr::null_mut())
+    } else {
+        std::ptr::null_mut()
+    };
+    let count = DEPTH_TWINS.fetch_add(1, Ordering::Relaxed) + 1;
+    eprintln!(
+        "D3D12-TWIN create count={count} console_depth={:#x} depth_fmt={depth_format} depth={depth:p} stencil={stencil:p} dim={} {}x{}x{} mips{} flags=0x4 (depth+UAV colour twins)",
+        requested.format,
+        requested.dimension,
+        requested.width,
+        requested.height,
+        requested.depth_or_array_size,
+        requested.mip_levels
+    );
+    Some(DepthTwin {
+        depth: depth as usize,
+        depth_format,
+        stencil: stencil as usize,
+    })
+}
+
 /// The console **resource** record a placed view carries (14 dwords). The
 /// view description is 16 dwords and does not hold the full resource; this
 /// record does. Words 1 and 13 are layout filler, not part of the resource,
@@ -15501,6 +15708,71 @@ fn resource_registry() -> &'static Mutex<Vec<usize>> {
     RESOURCE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// The colour twin of a depth texture the title also writes as unordered
+/// access. The host gives a depth texture no unordered access, so a paired
+/// colour resource of the depth family's typeless format carries the UAV; the
+/// depth resource keeps its DSV/SRV. Keyed by the resource wrapper pointer so
+/// `ResourceObject` keeps its layout.
+#[derive(Clone, Copy)]
+struct DepthTwin {
+    /// The depth-plane twin (R32 or R16 typeless) and its format.
+    depth: usize,
+    depth_format: u32,
+    /// The stencil-plane twin (R8 typeless), 0 when the format has no stencil.
+    stencil: usize,
+}
+
+static DEPTH_TWIN_RESOURCES: OnceLock<Mutex<HashMap<usize, DepthTwin>>> = OnceLock::new();
+
+fn depth_twin_resources() -> &'static Mutex<HashMap<usize, DepthTwin>> {
+    DEPTH_TWIN_RESOURCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Depth+UAV textures with a colour twin; depth+UAV textures left without one;
+/// UAV views bound to a twin.
+static DEPTH_TWINS: AtomicU64 = AtomicU64::new(0);
+static DEPTH_TWIN_MISSING: AtomicU64 = AtomicU64::new(0);
+static DEPTH_TWIN_UAVS: AtomicU64 = AtomicU64::new(0);
+
+fn register_depth_twin(resource: *mut ResourceObject, twin: DepthTwin) {
+    if resource.is_null() {
+        return;
+    }
+    depth_twin_resources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(resource as usize, twin);
+}
+
+fn depth_twin(resource: *mut ResourceObject) -> Option<DepthTwin> {
+    if resource.is_null() {
+        return None;
+    }
+    depth_twin_resources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(resource as usize))
+        .copied()
+}
+
+fn take_depth_twin(resource: *mut ResourceObject) -> Option<DepthTwin> {
+    if resource.is_null() {
+        return None;
+    }
+    depth_twin_resources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&(resource as usize))
+}
+
+fn depth_twin_counters() -> (u64, u64, u64) {
+    (
+        DEPTH_TWINS.load(Ordering::Relaxed),
+        DEPTH_TWIN_MISSING.load(Ordering::Relaxed),
+        DEPTH_TWIN_UAVS.load(Ordering::Relaxed),
+    )
+}
+
 fn register_resource(pointer: *mut ResourceObject) {
     if pointer.is_null() {
         return;
@@ -15629,6 +15901,16 @@ extern "system" fn resource_release(this: *mut ResourceObject) -> u32 {
         // SAFETY: the last reference releases the host resource and the wrapper.
         let (host, title_address) = unsafe { ((*this).host, (*this).title_address) };
         crate::hle::resource_watch::unwatch(title_address);
+        if let Some(twin) = take_depth_twin(this) {
+            if twin.depth != 0 {
+                // SAFETY: the depth twin came from CreateCommittedResource.
+                unsafe { host_release(twin.depth as *mut c_void) };
+            }
+            if twin.stencil != 0 {
+                // SAFETY: the stencil twin came from CreateCommittedResource.
+                unsafe { host_release(twin.stencil as *mut c_void) };
+            }
+        }
         if !host.is_null() {
             if std::env::var_os("RIPTIDE_RETIRE_RESOURCES").is_some() {
                 retire_host_resource(host);
@@ -15870,6 +16152,7 @@ fn finish_resource(
     gpu_address: u64,
     out: *mut *mut c_void,
 ) -> i32 {
+    let twin = create_depth_twin(this, &requested);
     let resource = Box::new(ResourceObject {
         vtable: resource_vtable().0.as_ptr(),
         bits: 0,
@@ -15881,6 +16164,9 @@ fn finish_resource(
         gpu_address,
     });
     let pointer = Box::into_raw(resource);
+    if let Some(twin) = twin {
+        register_depth_twin(pointer, twin);
+    }
     register_resource(pointer);
     // SAFETY: checked non-null by the caller.
     unsafe { out.write(pointer as *mut c_void) };
@@ -16626,6 +16912,7 @@ fn create_placed_resource_impl(
     };
     // SAFETY: a host resource.
     let gpu_address = unsafe { gpu(host_resource) };
+    let twin = create_depth_twin(this, &requested);
     let resource = Box::new(ResourceObject {
         vtable: resource_vtable().0.as_ptr(),
         bits: 0,
@@ -16637,6 +16924,9 @@ fn create_placed_resource_impl(
         gpu_address,
     });
     let pointer = Box::into_raw(resource);
+    if let Some(twin) = twin {
+        register_depth_twin(pointer, twin);
+    }
     register_resource(pointer);
     let placed = RESOURCES_PLACED.fetch_add(1, Ordering::Relaxed) + 1;
     RESOURCE_BYTES.fetch_add(info.size, Ordering::Relaxed);
@@ -18901,6 +19191,25 @@ mod tests {
         assert_eq!(legacy_state_for_heap(2, 0xffff_ffff), 0x800);
         assert_eq!(legacy_state_for_heap(3, 0xffff_ffff), 0x400);
         assert_eq!(legacy_state_for_heap(1, 0xffff_ffff), 0);
+    }
+
+    #[test]
+    fn depth_twin_formats_follow_the_depth_family() {
+        assert_eq!(depth_twin_format(19), Some(39), "R32G8X24 -> R32 typeless");
+        assert_eq!(depth_twin_format(44), Some(39), "R24G8 -> R32 typeless");
+        assert_eq!(depth_twin_format(39), Some(39), "R32 typeless");
+        assert_eq!(depth_twin_format(40), Some(39), "D32_FLOAT -> R32 typeless");
+        assert_eq!(depth_twin_format(118), Some(53), "16-bit depth -> R16");
+        assert_eq!(depth_twin_format(120), Some(53));
+        assert_eq!(depth_twin_format(53), Some(53), "R16 typeless");
+        assert_eq!(depth_twin_format(86), None, "a colour target has no twin");
+        assert_eq!(depth_twin_format(42), None, "a colour texture has no twin");
+        assert!(has_stencil_plane(19), "R32G8X24 has a stencil plane");
+        assert!(has_stencil_plane(118), "118 is depth-with-stencil");
+        assert!(!has_stencil_plane(53), "R16 typeless has no stencil plane");
+        assert_eq!(twin_plane_for(0x3e), 60, "an R8 view is the stencil plane");
+        assert_eq!(twin_plane_for(0x29), 39, "an R32 view is the depth plane");
+        assert_eq!(twin_plane_for(0x35), 53, "an R16 view is the depth plane");
     }
 
     #[test]
