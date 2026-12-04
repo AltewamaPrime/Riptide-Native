@@ -1667,6 +1667,35 @@ mod tests {
             "the budgeted pages return when the section cannot be created"
         );
     }
+    #[test]
+    fn an_allocate_waits_for_an_in_flight_free() {
+        let _guard = setup();
+        let free_window = physical_ops();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let mut count = 1usize;
+            let mut frame = 0usize;
+            let result = xmem_allocate_physical_pages(0, &mut count, &mut frame);
+            done_tx.send((result, frame)).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err(),
+            "an allocate must not enter the model while a free is between its two steps"
+        );
+        drop(free_window);
+        let (result, frame) = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the allocate completes after the free closes");
+        assert_eq!(result, 1);
+        assert_ne!(frame, 0);
+        assert_eq!(xmem_free_physical_pages(1, &frame), 1);
+        worker.join().unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -1718,34 +1747,5 @@ mod page_mapping_tests {
         };
         let error = copy_page_mappings(1, &batch, 0, 0, 0).unwrap_err();
         assert!(error.contains("kind 9"), "{error}");
-    }
-    #[test]
-    fn an_allocate_waits_for_an_in_flight_free() {
-        let _guard = setup();
-        let free_window = physical_ops();
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            let mut count = 1usize;
-            let mut frame = 0usize;
-            let result = xmem_allocate_physical_pages(0, &mut count, &mut frame);
-            done_tx.send((result, frame)).unwrap();
-        });
-        started_rx.recv().unwrap();
-        assert!(
-            done_rx
-                .recv_timeout(std::time::Duration::from_millis(50))
-                .is_err(),
-            "an allocate must not enter the model while a free is between its two steps"
-        );
-        drop(free_window);
-        let (result, frame) = done_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("the allocate completes after the free closes");
-        assert_eq!(result, 1);
-        assert_ne!(frame, 0);
-        assert_eq!(xmem_free_physical_pages(1, &frame), 1);
-        worker.join().unwrap();
     }
 }
