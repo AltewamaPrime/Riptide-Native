@@ -1,7 +1,7 @@
 command: cargo test --color never -p riptide-loader
 date: 2026-12-04
 host: Windows; PowerShell 7.6.2; Rust 1.98.1; no GPU; no title
-result: The d3d12_xs.rs split plan maps all 709 top-level items to a destination module, pins the 15,667-line base file and the 232/88 test counts, and leaves source and tests untouched; fmt, clippy, the loader suite and the evidence index pass.
+result: The d3d12_xs.rs split plan maps all 709 top-level items to a destination module, pins the 15,880-line base file and the 235/91 test counts, and leaves source and tests untouched; fmt, clippy, the loader suite and the evidence index pass.
 title: d3d12_xs.rs mechanical split plan (#453, claim #713)
 
 # d3d12_xs.rs mechanical split plan (#453, claim #713)
@@ -24,11 +24,12 @@ change is allowed.
 `d51c0fd` to:
 
 ```text
-617ae77005fbf93c65525600e88f381eb0febb83 2026-12-04 05:23:41 +0000 docs: refresh README dashboard and progress
+4a5296e82a1fd080b48a7ad5fe42b103cc49c8fd 2026-12-04 05:42:47 +0000 docs: refresh README dashboard and progress
 ```
 
-`617ae77` contains `d51c0fd`; the branch was cut from the fetched head. The
-issue's 14,416-line figure is stale. The measured file is 15,667 lines.
+`4a5296e` contains `d51c0fd`; the branch was merged to this head before the
+inventory was regenerated. The issue's 14,416-line figure is stale. The measured
+file is 15,880 lines.
 
 ## Inventory
 
@@ -45,10 +46,10 @@ git hash-object $f
 Output:
 
 ```text
-572932
-15667
-7d04227fcfbda097e5e34043120f91f1ff2ff0b6
-45bb6baa5cd3e3faa59c20c6fd424f5727454e3bdb03a8a7ce4541e5304dd1e1
+581825
+15880
+50aae3c6367c09f80a368ca1cb5af44dbfc962de
+35468a390513fb97a21378949fdfc27e20a508b93e28319e659319ed9aeea42e
 ```
 
 The top-level inventory was built with a temporary Rust program using
@@ -80,7 +81,9 @@ Output totals:
 
 The compiled inventory output was 709 rows. Its capture-file hash is not
 used as a gate because it varies with encoding and line endings; the exact row
-set is reproduced in Appendix A of the plan.
+set is reproduced in Appendix A of the plan. The top-level total is unchanged
+from the previous base because the three new hostile-probe helpers are nested
+inside `mod tests`; every line coordinate was regenerated.
 
 The item-to-module mapping was generated from that output and is reproduced
 as Appendix A of the plan. Mapping totals, with item counts and the sum of
@@ -90,19 +93,19 @@ are not included):
 | Destination | Items | Item-span lines |
 | --- | --- | --- |
 | `device.rs` | 154 | 2,614 |
-| `list.rs` | 125 | 2,128 |
+| `list.rs` | 125 | 2,145 |
 | `queue.rs` | 117 | 2,163 |
 | `resource.rs` | 106 | 1,956 |
 | `view.rs` | 95 | 2,031 |
 | `common.rs` | 52 | 405 |
 | `diagnostics.rs` | 36 | 390 |
 | `facade` | 22 | 350 |
-| `tests.rs` | 1 module | 2,456 |
+| `tests.rs` | 1 module | 2,652 |
 | `allocator_callback_tests.rs` | 1 module | 609 |
 | **Total** | **709** | |
 
 No item is unassigned. The grouped plan appendix (303 lines) has SHA-256
-`75b01521db5ebd1065316344d9aadb8b0d0a0ceebdefc089f062e47d1a41db79`; it can
+`b4dbc1b6c0ce09c9f955e2cb638f99f90b64cc1c847ddd150bef4da9dc0fec78`; it can
 be re-hashed from the committed plan.
 
 The plan's section table uses the same base coordinates. The full per-item
@@ -111,7 +114,7 @@ aid.
 
 ## Test baseline
 
-The loader library has 232 tests. The `hle::d3d12_xs` filter has 88: 73 in
+The loader library has 235 tests. The `hle::d3d12_xs` filter has 91: 76 in
 `tests` and 15 in `allocator_callback_tests`.
 
 ```powershell
@@ -126,9 +129,9 @@ cargo test --color never -p riptide-loader --lib -- --list |
 Output:
 
 ```text
-232
-88
-96f182bd5d09daa6509f440f4ff185d7319fc07209e19f6617eec92256b7df2f
+235
+91
+8590beea4c00049642f26783b24a738bc9da39730c3afb63115a48bb92e30b06
 ```
 
 The full loader suite:
@@ -140,8 +143,8 @@ cargo test --color never -p riptide-loader
 Filtered output:
 
 ```text
-running 232 tests
-test result: ok. 232 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+running 235 tests
+test result: ok. 235 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 running 3 tests
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 running 1 test
@@ -150,7 +153,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
-That is 236 tests across targets: 232 lib, 3 `static_tls`, 1 `examples/run`,
+That is 239 tests across targets: 235 lib, 3 `static_tls`, 1 `examples/run`,
 0 doc-tests.
 
 ## Gates
@@ -175,7 +178,7 @@ pwsh -NoProfile -File tools/evidence-index.ps1 -Check -Strict
 Output after regenerating the index:
 
 ```text
-wrote docs/evidence/INDEX.md (265 entries; 0 missing dates)
+wrote docs/evidence/INDEX.md (266 entries; 0 missing dates)
 docs/evidence/INDEX.md is up to date
 ```
 
@@ -189,11 +192,11 @@ source or test, and the plan's Slice 0 is the first place the trace is added.
 The plan identifies the harness and the exact command:
 
 - Harness: the two in-file test modules, `hle::d3d12_xs::tests` and
-  `hle::d3d12_xs::allocator_callback_tests`, with 26 test host callbacks:
-  25 non-unsafe shims plus the unsafe DXGI output callback `host_get`.
-  `call_queue_slot` is a naked trampoline, not a host callback, and is
-  excluded.
-- Trace: one `fake_call("<label>")` at each of the 26 host callbacks,
+  `hle::d3d12_xs::allocator_callback_tests`, with 29 test host callbacks:
+  28 non-unsafe shims (including the three `hostile_*` helpers) plus the
+  unsafe DXGI output callback `host_get`. `call_queue_slot` is a naked
+  trampoline, not a host callback, and is excluded.
+- Trace: one `fake_call("<label>")` at each of the 29 host callbacks,
   enabled by `RIPTIDE_FAKE_CALL_TRACE=1`.
 - Command:
   `cargo test --color never -p riptide-loader --lib hle::d3d12_xs -- --test-threads=1 --nocapture`.
@@ -218,10 +221,10 @@ pwsh -NoProfile -File tools/evidence-check.ps1 -Changed upstream/master -Strict
 Output:
 
 ```text
- .../2026-12-04/2026-12-04-d3d12-xs-split-plan.md   |  359 ++++++
+ .../2026-12-04/2026-12-04-d3d12-xs-split-plan.md   |  362 ++++++
  docs/evidence/INDEX.md                             |    1 +
- docs/plans/d3d12-xs-split.md                       | 1158 ++++++++++++++++++++
- 3 files changed, 1518 insertions(+)
+ docs/plans/d3d12-xs-split.md                       | 1164 ++++++++++++++++++++
+ 3 files changed, 1527 insertions(+)
 ## plan/453-d3d12-xs-split
 checked 1 evidence files in strict mode (changed since upstream/master); 0 missing
 ```
@@ -235,8 +238,8 @@ uses the upstream base as `origin/master`; the equivalent local check against
 
 - [x] File size, line count, blob and SHA-256 measured.
 - [x] 709 top-level items counted and all assigned to a destination.
-- [x] 232 loader lib tests and 88 `d3d12_xs` tests counted; test-name hash recorded.
-- [x] 236 tests pass across loader targets.
+- [x] 235 loader lib tests and 91 `d3d12_xs` tests counted; test-name hash recorded.
+- [x] 239 tests pass across loader targets.
 - [x] `cargo fmt --all -- --check` passes.
 - [x] `cargo clippy -p riptide-loader --all-targets -- -D warnings` passes.
 - [x] `docs/evidence/INDEX.md` regenerated; `-Check -Strict` passes.
@@ -254,8 +257,8 @@ uses the upstream base as `origin/master`; the equivalent local check against
   move they are historical; the implementation must regenerate the inventory
   rather than editing the old ranges.
 - The call-order harness uses the test-only host callbacks. It cannot see a
-  host call that bypasses the 26 callbacks; Slice 0 counts all 27 extern
-  functions, subtracts the one naked trampoline, and requires 26, so a new path
+  host call that bypasses the 29 callbacks; Slice 0 counts all 30 extern
+  functions, subtracts the one naked trampoline, and requires 29, so a new path
   fails the gate.
 - No GPU, title or game data is involved.
 
