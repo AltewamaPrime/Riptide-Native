@@ -2344,9 +2344,11 @@ its own slice and the AV is a separate wall.
 
 **The readback.** `RIPTIDE_PLANE_READBACK=1` creates two READBACK buffers,
 copies a 64x64 region of the depth and of the twin after the first pass, and
-compares the first written texel. Run 178 printed `found=0` (the first pass's
-region holds no written twin texel) and the title then crashed through its
-Breakpad handler; the probe perturbs the run. A standalone device test was
+compares the first written texel. Run 178 (first pass) printed `found=0`; run 180 with
+`RIPTIDE_PLANE_READBACK_AT=40` never reached 40 passes (39, the AV);
+run 181 at 20 armed on the steps twin and printed `found=0 matched=0`
+before the run ended. The probe perturbs the run, and the copied region
+held no written twin texel. A standalone device test was
 written and removed: `SetGraphicsRootDescriptorTable` AVs inside the driver on
 the default adapter for this root signature (the call's target function
 matches the list vtable slot), so it is adapter-specific, not a loader fault.

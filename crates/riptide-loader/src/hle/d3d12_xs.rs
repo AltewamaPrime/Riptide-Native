@@ -16765,6 +16765,8 @@ const PLANE_PROBE_PITCH: u32 = 512;
 
 static PLANE_PROBE: OnceLock<Mutex<Option<PlaneProbe>>> = OnceLock::new();
 static PLANE_PROBE_READY: AtomicBool = AtomicBool::new(false);
+/// The probe runs once (the readback buffers hold one region).
+static PLANE_PROBE_ARMED: AtomicBool = AtomicBool::new(false);
 
 fn plane_probe_slot() -> &'static Mutex<Option<PlaneProbe>> {
     PLANE_PROBE.get_or_init(|| Mutex::new(None))
@@ -16916,6 +16918,7 @@ fn record_plane_probe(
         .unwrap_or_else(|error| error.into_inner());
     *slot = Some(probe);
     PLANE_PROBE_READY.store(true, Ordering::Relaxed);
+    PLANE_PROBE_ARMED.store(true, Ordering::Relaxed);
 }
 
 /// Map the probe once and report the depth texel against the twin texel.
@@ -17072,7 +17075,13 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
         plane_transition(list, plane, plane_before, PLANE_STATE_PIXEL_SHADER_RESOURCE);
         let recorded = record_plane_pass(list, device_host, depth, plane, &request.desc);
         if recorded {
-            let readback = std::env::var_os("RIPTIDE_PLANE_READBACK").is_some();
+            let readback_at = std::env::var("RIPTIDE_PLANE_READBACK_AT")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(1);
+            let readback = std::env::var_os("RIPTIDE_PLANE_READBACK").is_some()
+                && PLANE_PASSES.load(Ordering::Relaxed) >= readback_at
+                && !PLANE_PROBE_ARMED.load(Ordering::Relaxed);
             if readback {
                 plane_transition(
                     list,
