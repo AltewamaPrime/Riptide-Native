@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 242** · **Closed issues: 404**
+**Merged PRs: 243** · **Closed issues: 406**
 
 **Merged PRs**
+- [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
 - [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
 - [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
 - [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
 - [#685 research(verify): census root-signature versions and kinds (#562)](https://github.com/Nixitov/Riptide-Native/pull/685)
 - [#683 fix(ci): retry the dashboard commit after concurrent merges (#681)](https://github.com/Nixitov/Riptide-Native/pull/683)
-- [#682 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/pull/682)
-- _... and 232 more._
+- _... and 233 more._
 
 **Closed issues**
+- [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
+- [#698 \[claim\] Check PSO forced sampling and depth-stencil compatibility (#697)](https://github.com/Nixitov/Riptide-Native/issues/698)
 - [#697 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/issues/697)
 - [#690 \[claim\] specify CBV upload lifetime and submit refresh (#563)](https://github.com/Nixitov/Riptide-Native/issues/690)
 - [#688 \[claim\] select and honour the XMem LowMemory profile (#578)](https://github.com/Nixitov/Riptide-Native/issues/688)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#700 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/issues/700)
 - [#554 research: why the title's main returns at Game Init / Frame 0](https://github.com/Nixitov/Riptide-Native/issues/554)
 - [#696 \[claim\] Require PSNR for non-exact capture reports (#695)](https://github.com/Nixitov/Riptide-Native/issues/696)
-- [#695 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/issues/695)
-- [#684 \[claim\] census pack root-signature versions (#562)](https://github.com/Nixitov/Riptide-Native/issues/684)
-- _... and 394 more._
+- _... and 396 more._
 <!-- dashboard:end -->
 
 ## The pipeline
