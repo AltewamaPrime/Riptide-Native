@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Checks docs/evidence markdown files for a date, command evidence and a result/pass line.
+Checks docs/evidence markdown files for the required evidence fields.
 
 .DESCRIPTION
 Default (compatibility) mode accepts the forms this repository already uses:
@@ -11,7 +11,9 @@ Default (compatibility) mode accepts the forms this repository already uses:
 
 -Strict enforces the contract in docs/evidence/README.md instead:
 
-  date    : YYYY-MM-DD in the path or the first heading;
+  date    : YYYY-MM-DD in the path or the first heading; when both carry a
+            date they must agree;
+  host    : a Host: line;
   command : a Command: line and a non-empty fenced block;
   result  : a Result: line or a Result heading.
 
@@ -88,6 +90,7 @@ if ($Changed) {
 
 $datePattern = '\d{4}-\d{2}-\d{2}'
 $dateHeaderPattern = '(?im)^\s*(?:[-*]\s*)?date\s*:'
+$hostHeaderPattern = '(?im)^\s*(?:[-*]\s*)?host\s*:'
 $commandHeaderPattern = '(?im)^\s*(?:[-*]\s*)?command\s*:'
 $resultHeaderPattern = '(?im)^\s*(?:[-*]\s*)?result\s*:'
 $resultHeadingPattern = '(?im)^\s*#{1,6}\s*(?:result|first failure|conclusion)\b'
@@ -122,10 +125,12 @@ foreach ($file in $files) {
     $lines = $text -split "\r?\n"
     $heading = $lines | Where-Object { $_ -match '^\s*#' } | Select-Object -First 1
 
-    $hasDate = $relative -match $datePattern
-    if (-not $hasDate -and $heading -and ($heading -match $datePattern)) {
-        $hasDate = $true
+    $pathDate = [regex]::Match($relative, $datePattern).Value
+    $headingDate = ''
+    if ($heading) {
+        $headingDate = [regex]::Match($heading, $datePattern).Value
     }
+    $hasDate = [bool]($pathDate -or $headingDate)
     if (-not $Strict -and -not $hasDate) {
         foreach ($line in $lines) {
             if ($line -match $dateHeaderPattern -and $line -match $datePattern) {
@@ -135,7 +140,13 @@ foreach ($file in $files) {
         }
     }
 
+    $dateMismatch = ''
+    if ($Strict -and $pathDate -and $headingDate -and $pathDate -ne $headingDate) {
+        $dateMismatch = "path $pathDate, heading $headingDate"
+    }
+
     $hasCommandHeader = $text -match $commandHeaderPattern
+    $hasHost = $text -match $hostHeaderPattern
     $hasFence = $false
     foreach ($match in [regex]::Matches($text, $fencePattern)) {
         if ($match.Groups['body'].Value.Trim().Length -gt 0) {
@@ -156,15 +167,17 @@ foreach ($file in $files) {
             ($text -match $successPattern)
     }
 
-    $missing = New-Object System.Collections.Generic.List[string]
-    if (-not $hasDate) { $missing.Add('date') }
-    if (-not $hasCommand) { $missing.Add('command') }
-    if (-not $hasResult) { $missing.Add('result') }
+    $problems = New-Object System.Collections.Generic.List[string]
+    if (-not $hasDate) { $problems.Add('missing date') }
+    if ($Strict -and -not $hasHost) { $problems.Add('missing host') }
+    if (-not $hasCommand) { $problems.Add('missing command') }
+    if (-not $hasResult) { $problems.Add('missing result') }
+    if ($dateMismatch) { $problems.Add(("date mismatch: {0}" -f $dateMismatch)) }
 
-    if ($missing.Count -gt 0) {
+    if ($problems.Count -gt 0) {
         $missingFiles++
-        foreach ($item in $missing) {
-            Write-Output ("{0}: missing {1}" -f $relative, $item)
+        foreach ($problem in $problems) {
+            Write-Output ("{0}: {1}" -f $relative, $problem)
         }
     }
 }
