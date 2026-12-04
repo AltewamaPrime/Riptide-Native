@@ -599,6 +599,22 @@ mod windows_impl {
                             (*context).R14,
                             (*context).R15,
                         );
+                        if std::env::var_os("RIPTIDE_AV_DUMP").is_some() && info1 == usize::MAX {
+                            let dump = (*context).Rsi as usize;
+                            eprintln!("AV-DUMP rsi={dump:#x}");
+                            for off in (0..0x100).step_by(8) {
+                                let at = dump.wrapping_add(off);
+                                if readable_len(at, 8) != 8 {
+                                    break;
+                                }
+                                // SAFETY: readable_len checked eight bytes.
+                                let value = *(at as *const u64);
+                                eprintln!(
+                                    "AV-DUMP rsi+{off:#x} {value:#x} owner={}",
+                                    rsi_owner(value as usize)
+                                );
+                            }
+                        }
                         if std::env::var_os("RIPTIDE_BREAKPOINT_TABLE").is_some() {
                             let r14 = (*context).R14 as usize;
                             eprintln!("EXCEPTION table r14={r14:#x}");
