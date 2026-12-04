@@ -51,6 +51,10 @@ jobs:
         run: cargo build --locked
 
       - name: Test
+        env:
+          # The frame-compare contract needs a real interpreter; name it so a
+          # missing one fails instead of silently skipping (#568).
+          RIPTIDE_PYTHON: python
         run: cargo test --workspace
 
       - name: Clippy
@@ -64,54 +68,32 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Self-test xmem trace converter
-        run: python3 tools/xmem_trace_to_events.test.py
-
-      - name: Self-test capture reference
-        run: python3 tools/capture-reference.test.py
-
-      - name: Self-test XMem replay parity
-        run: python3 tools/xmem-replay-parity.test.py
-
-      - name: Self-test run-wall harness
-        run: python3 tools/run-wall.test.py
-
-      - name: Self-test status refresh
-        run: python3 tools/status-refresh.test.py
-
-      - name: Self-test visual-regression checker
-        run: python3 tools/visual-regressions.test.py
-
-      - name: Self-test capture report
-        run: python3 tools/capture-report.test.py
-
-      - name: Self-test progress generator
-        run: python3 tools/progress.test.py
-
-      - name: Self-test loader triage
-        run: python3 tools/triage.test.py
-
-      - name: Install the PE metadata test dependency
+      - name: Install the Python test dependencies
         run: |
-          python3 -m venv "$RUNNER_TEMP/pe-metadata-venv"
-          "$RUNNER_TEMP/pe-metadata-venv/bin/python" -m pip install -r tools/requirements-ci.txt
+          python3 -m venv "$RUNNER_TEMP/python-venv"
+          "$RUNNER_TEMP/python-venv/bin/python" -m pip install -r tools/requirements-ci.txt
 
-      - name: Self-test PE metadata tools
+      # One loop over every tools/*.test.py, so a new test file runs without a
+      # hand edit here (#564).
+      - name: Self-test the offline tools
         run: |
-          for test in tools/pe_census.test.py tools/pe_exports.test.py tools/hle-module-diff.test.py; do
-            "$RUNNER_TEMP/pe-metadata-venv/bin/python" "$test"
+          for test in tools/*.test.py; do
+            echo "== $test"
+            "$RUNNER_TEMP/python-venv/bin/python" "$test" || exit 1
           done
 
       - name: Check README progress
         run: python3 tools/progress.py --check --snapshot-date "$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)"
 
+      # The newest wall report is authoritative for the counters it measured (#565).
+      - name: Check the STATUS counters
+        run: python3 tools/status-check.py
+
       - name: Check the visual-regression list
         run: python3 tools/visual-regressions.py
 
-      - name: Self-test N5 and N6 checkers
-        run: |
-          python3 tools/measurement-log.test.py
-          python3 tools/memory-report.test.py
+      - name: Self-test the wall-signature lookup
+        run: python3 tools/wall-lookup.py --self-test
 
       - name: Check the N5 and N6 plan examples
         run: |
@@ -127,7 +109,20 @@ jobs:
         run: cargo check --workspace --locked
 
       - name: Test host-buildable crates
+        env:
+          RIPTIDE_PYTHON: python3
         run: cargo test --locked --workspace --exclude riptide-loader
+
+      # The diagnostics feature branches at translation time; keep it compiling
+      # and tested instead of letting it rot (#574).
+      - name: Test the shader diagnostics feature
+        run: cargo test --locked -p riptide-shader --features diagnostics
+
+      # The strict-joins path is opt-in and its only test is #[ignore]d (#567).
+      - name: Test the strict shader joins
+        env:
+          VICTORY_STRICT_JOINS: "1"
+        run: cargo test --locked -p riptide-shader --lib a_missing_value_stays_missing_through_two_live_joins -- --ignored
 
       - name: Clippy host-buildable crates
         run: cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings
