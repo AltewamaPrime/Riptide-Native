@@ -2999,6 +2999,28 @@ resource erase is not reached before `+0x185048`, or its class appears at a
 different point. The trampoline is env-gated/off and not a stable fix yet;
 stop here rather than guessing. The 0x89 baseline and the type-5 0x20/0x87
 design stay.
+## Run 242-249: the faulting node is not the copy-resource class; the table begin is
+
+At the resource-table erase, the table begin carries the resource class but the
+node does not:
+
+- Table `0xdf983c440`: `begin=0xdf983c440`, `[begin]=0x7ff8962414a8` = title
+  `0x66314a8` (copy-resource class). Node `0xdf983cc40`:
+  `[node]=0xdf983ccf6` (a pointer), `[node+8]=0xffffffffffffff`,
+  `[node+0x10]=0x7ff896242ee0` = title `0x6632ee0` (a different vtable).
+  The node's first qword is not `0x66314a8`/`0x66314b0`/`0x6631250`.
+- Table `0xdf9ff0c80`: node `0xdf9ff0fe0` has `[0]=0x6`,
+  `[8]=0xffffffffffffff`, `[0x10]=0x3787001a5fc0` (not a title vtable).
+
+So the class is in the table begin, not the faulting node. The node is a
+different container/map node (its `+0x10` is another vtable `0x6632ee0` or an
+uninitialized pointer), while the generic erase expects the 2-bit hash-node
+metadata and a node from the table's node array. A node-class skip would not
+match; the table-begin point `0x538d477` is the correct class point, but in run
+249 the resource erase was not reached before `+0x185048` (the trampoline
+reported `normals=29`, `skips=0`). The node/table class mismatch is named;
+stopping rather than guessing. The 0x89 baseline and the type-5 0x20/0x87
+design stay.
 ## Counters
 
 - pso=60676
