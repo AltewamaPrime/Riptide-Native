@@ -4369,6 +4369,38 @@ stays for the record. Class-erase stays off; no erase patch/skip.
 No game data in the repo; the dumps and packs are in temp. Slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 305: the loop waits on a title exit event, not WM_QUIT; the harness is not the quitter
+
+**The pump is WaitForSingleObject.** `0x5441be0` is
+`sub rsp,0x28; xor edx,edx; call [rip+0x1351f34]; test eax,eax; sete al;
+ret`. The target global `0x6793b20` is the `WaitForSingleObject` IAT slot
+(`0x146793b20` preferred VA); the run-305 dump reads it as
+`KERNELBASE!WaitForSingleObject` (export RVA `0xC1BE0`). So the game loop
+`+0x23cf0ef` calls `WaitForSingleObject([rsi+0x28], 0)` and exits when that
+event is signaled (`WAIT_OBJECT_0`). It is not a `GetMessage`/`PeekMessage`/
+`WM_QUIT` loop, so the `PostQuitMessage`/`PostMessageW` hooks are moot.
+
+**The harness is not the quitter.** `tools/run-wall.py` only `kill_tree`s
+(`taskkill /F /T`) when its `--timeout` expires (exit code 124); run 305 exits
+with `0xC0000005` at ~35 s, not 124. `examples/run.rs` has no frame budget or
+exit event (`SetEvent`/`CreateEvent` are absent; it loops/sleeps while the
+title runs). The title imports `CreateEventA/W`, `ResetEvent`, `SetEvent`,
+`WaitForSingleObject`; the exit event `[rsi+0x28]` is title-created and
+title-signaled. The ~114-present consistency (~3.8 s) is the title's
+loading-screen event, not a harness budget. **The harness-budget hypothesis is
+refuted.**
+
+**The next variable.** The quit is the title's exit event (`[rsi+0x28]`),
+signaled by a title `SetEvent`. The next single variable is to hook the
+`SetEvent` IAT slot (`0x6793b18`) and log the caller module/RVA and the handle;
+the caller of the exit-event `SetEvent` is the title's exit condition
+(loading-screen timer or error path). `PostQuitMessage` is not involved (the
+title does not import it).
+
+No game data in the repo; the dumps and packs are in temp. The teardown probe
+stays reverted; class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
