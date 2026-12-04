@@ -449,8 +449,10 @@ pub fn dump_behavior() {
         "BEHAVIOR null_descriptors={}",
         NULL_DESCRIPTORS.load(Ordering::Relaxed)
     );
-    let (twins, missing, uavs) = depth_twin_counters();
-    eprintln!("BEHAVIOR depth_twins={twins} depth_twin_missing={missing} depth_twin_uavs={uavs}");
+    let (twins, missing, uavs, syncs) = depth_twin_counters();
+    eprintln!(
+        "BEHAVIOR depth_twins={twins} depth_twin_missing={missing} depth_twin_uavs={uavs} depth_twin_syncs={syncs}"
+    );
     eprintln!(
         "BEHAVIOR vtable device={:p} heap={:p} resource={:p} list={:p} queue={:p} fence={:p} allocator={:p}",
         device_vtable().0.as_ptr(),
@@ -5449,6 +5451,19 @@ fn create_view_impl(
     let Some(host_resource) = host_view_resource(label, resource) else {
         return E_INVALIDARG as u32 as u64;
     };
+    // Note the use on the twin/depth state machine: a DSV writes the depth
+    // side, an SRV reads it.
+    if !resource.is_null() {
+        match label {
+            "Device.CreateDepthStencilView" => {
+                twin_use(resource, false, true);
+            }
+            "Device.CreateShaderResourceView" => {
+                twin_use(resource, false, false);
+            }
+            _ => {}
+        }
+    }
     // A console depth format 53 has no host-compatible shader view: a
     // shader view of the D32_FLOAT stand-in removes the device. Keep the
     // resource and write a null descriptor; the dependent view is named and
@@ -5934,6 +5949,7 @@ extern "system" fn create_unordered_access_view(
         eprintln!(
             "D3D12-TWIN uav count={count} title_va={title_va:#x} twin={host_resource:p} twin_fmt={resource_host_format:#x} view_fmt={view_format:#x}"
         );
+        twin_use(resource, true, true);
     }
     if !has_twin
         && !resource.is_null()
@@ -15507,6 +15523,8 @@ fn create_depth_twin(this: *mut DeviceObject, requested: &ResourceDesc) -> Optio
         depth: depth as usize,
         depth_format,
         stencil: stencil as usize,
+        behind: [false; 2],
+        writing: false,
     })
 }
 
@@ -15720,6 +15738,12 @@ struct DepthTwin {
     depth_format: u32,
     /// The stencil-plane twin (R8 typeless), 0 when the format has no stencil.
     stencil: usize,
+    /// Which side the other is behind: 0 depth stale, 1 twin stale. The
+    /// reference's `TwinUse::behind`.
+    behind: [bool; 2],
+    /// The twin was written in this recording; the depth is copied when the
+    /// list closes (`twins_to_depth`).
+    writing: bool,
 }
 
 static DEPTH_TWIN_RESOURCES: OnceLock<Mutex<HashMap<usize, DepthTwin>>> = OnceLock::new();
@@ -15729,10 +15753,11 @@ fn depth_twin_resources() -> &'static Mutex<HashMap<usize, DepthTwin>> {
 }
 
 /// Depth+UAV textures with a colour twin; depth+UAV textures left without one;
-/// UAV views bound to a twin.
+/// UAV views bound to a twin; twin/depth sides used out of sync.
 static DEPTH_TWINS: AtomicU64 = AtomicU64::new(0);
 static DEPTH_TWIN_MISSING: AtomicU64 = AtomicU64::new(0);
 static DEPTH_TWIN_UAVS: AtomicU64 = AtomicU64::new(0);
+static DEPTH_TWIN_SYNCS: AtomicU64 = AtomicU64::new(0);
 
 fn register_depth_twin(resource: *mut ResourceObject, twin: DepthTwin) {
     if resource.is_null() {
@@ -15765,12 +15790,67 @@ fn take_depth_twin(resource: *mut ResourceObject) -> Option<DepthTwin> {
         .remove(&(resource as usize))
 }
 
-fn depth_twin_counters() -> (u64, u64, u64) {
+fn depth_twin_counters() -> (u64, u64, u64, u64) {
     (
         DEPTH_TWINS.load(Ordering::Relaxed),
         DEPTH_TWIN_MISSING.load(Ordering::Relaxed),
         DEPTH_TWIN_UAVS.load(Ordering::Relaxed),
+        DEPTH_TWIN_SYNCS.load(Ordering::Relaxed),
     )
+}
+
+/// The reference's `TwinUse` state step: `colour` selects the twin side,
+/// `write` says this use writes it. Returns the new behind bits, the new
+/// writing flag, and whether a copy from the other side is due.
+fn twin_transition(
+    behind: [bool; 2],
+    writing: bool,
+    colour: bool,
+    write: bool,
+) -> ([bool; 2], bool, bool) {
+    let side = usize::from(colour);
+    let copy = behind[side];
+    let mut behind = behind;
+    behind[side] = false;
+    let mut writing = writing;
+    if write {
+        if colour {
+            // Shaders write the twin when the draw or dispatch runs; the
+            // depth is given the twin when the list closes.
+            writing = true;
+        } else {
+            behind[1] = true;
+        }
+    }
+    (behind, writing, copy)
+}
+
+/// Note a use of a depth+UAV texture (the reference's `HostList::twin_use`).
+/// `colour` is the twin side; `write` says the use writes it. The copy itself
+/// is recorded by the reference at list close (`twin_copy`/`pass_plane`); the
+/// loader's command recording does not yet record that pass, so a due copy is
+/// named and counted, not dropped silently.
+fn twin_use(resource: *mut ResourceObject, colour: bool, write: bool) -> bool {
+    if resource.is_null() {
+        return false;
+    }
+    let mut map = depth_twin_resources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let Some(twin) = map.get_mut(&(resource as usize)) else {
+        return false;
+    };
+    let (behind, writing, copy) = twin_transition(twin.behind, twin.writing, colour, write);
+    twin.behind = behind;
+    twin.writing = writing;
+    if copy {
+        let count = DEPTH_TWIN_SYNCS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "D3D12-TWIN sync count={count} colour={colour} write={write} -> copy {} (the reference records this at list close; the depth-plane pass is not recorded yet, named limitation)",
+            if colour { "depth->twin" } else { "twin->depth" }
+        );
+    }
+    copy
 }
 
 fn register_resource(pointer: *mut ResourceObject) {
@@ -19191,6 +19271,25 @@ mod tests {
         assert_eq!(legacy_state_for_heap(2, 0xffff_ffff), 0x800);
         assert_eq!(legacy_state_for_heap(3, 0xffff_ffff), 0x400);
         assert_eq!(legacy_state_for_heap(1, 0xffff_ffff), 0);
+    }
+
+    #[test]
+    fn twin_use_tracks_which_side_is_ahead() {
+        // First depth write: the twin is behind.
+        let (behind, writing, copy) = twin_transition([false, false], false, false, true);
+        assert_eq!((behind, writing, copy), ([false, true], false, false));
+        // Twin used after the depth: copy depth->twin, then the twin is written.
+        let (behind, writing, copy) = twin_transition(behind, writing, true, true);
+        assert_eq!((behind, writing, copy), ([false, false], true, true));
+        // Twin used again: no copy.
+        let (behind, writing, copy) = twin_transition(behind, writing, true, true);
+        assert_eq!((behind, writing, copy), ([false, false], true, false));
+        // A depth write after the twin marks the twin behind.
+        let (behind, writing, copy) = twin_transition([false, false], true, false, true);
+        assert_eq!((behind, writing, copy), ([false, true], true, false));
+        // A depth read first needs no copy.
+        let (behind, writing, copy) = twin_transition([false, false], false, false, false);
+        assert_eq!((behind, writing, copy), ([false, false], false, false));
     }
 
     #[test]
