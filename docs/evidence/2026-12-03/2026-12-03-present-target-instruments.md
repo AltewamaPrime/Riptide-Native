@@ -2762,6 +2762,39 @@ container link.
 
 **Status.** The dynamic copy-size hook stays (page remainder `0x8e`). #500 is
 draft.
+## Run 232-235: the insert is legitimate; the copy overwrote its bucket array
+
+**The insert's table and node range.** At the `+0x515b037` fault the insert's
+out record (on the caller stack) is `bucket=0xdfa138fb0`, `begin=0xdfa138720`
+(=dest), `end=0xdfa139720` (=dest+0x1000). The node is `0xdfa1394e0`, which is
+inside `[begin,end)`: `foreign=false`. The node's first qword is the static
+title-image value `0x7ff896249ac0` (`+0x6639ac0`, first dword `0x3f800000`);
+it is the node's empty metadata, not a foreign-node marker. The insert assumes
+the node lies in `[begin,end)` and that the bucket array at `out+0x10` is a
+valid array. Here the bucket array is `dest+0x890`, the page end minus 0x50,
+and the 0x8e0 copy wrote over it, so its bucket metadata is resource float
+data (1.0f) and the computed bucket is huge. The range check is not the
+condition that fails; a "skip foreign node" guard would skip nothing.
+
+**The fix.** The copy must stop at the table bucket array: `dest+0x890`, i.e.
+the page end minus 0x50, or 0x89 float4s. `hle/copy_size.rs` now has
+`TABLE_RESERVE=0x50` and `float4s = (0x1000 - (dest & 0xfff) - 0x50)/0x10`;
+the fixed deviation is renamed `av-copy-size-89` (`b8 89 00 00 00`, 0x890
+bytes) and stays off by default. The insert itself remains untouched and every
+legitimate insert runs.
+
+**Test.** Run 234 with the fixed 0x89 patch and run 235 with
+`RIPTIDE_DYNAMIC_COPY_SIZE` both log the 0x89 size; the old `+0x515b037` fault
+is gone and the first wall moves to `+0x538d68e`. Run 235:
+`COPY-SIZE applied ... size=0x89 old=0x100`, `presents=109 draws=328`. The
+object is registered by the insert (no skip); the next wall is the separate
+`+0x538d68e` insert. The insert guard/prelink probes were disproven and are
+not part of the fix.
+
+**The sentinel.** The insert does not expect the container head to be the
+static sentinel `0x6639ac0`; that value is the node's current metadata. It
+expects the bucket array (at `dest+0x890`) to be intact; preserving that array
+is the fix.
 ## Counters
 
 - pso=60676

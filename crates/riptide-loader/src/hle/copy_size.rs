@@ -1,13 +1,13 @@
 //! Dynamic type-5 copy size from the title's small-block allocator page.
 //!
 //! The destination of the type-5 copy is a block in a 4 KiB SBA page. The
-//! page header at `dest & !0xfff` carries the magic `0x5fc0`; the block cannot
-//! cross the next page header, so the usable remainder of the page is the
-//! copy length. The zero-descriptor default is `0x100` float4s (`0x1000`
-//! bytes) and overruns into the next page and its independent object.
+//! page header at `dest & !0xfff` carries the magic `0x5fc0`. The table's
+//! bucket array sits at `dest+0x890`, the page end minus 0x50; the copy stops
+//! there. The zero-descriptor default is `0x100` float4s (`0x1000` bytes) and
+//! overruns the bucket array and the next page.
 //!
 //! The hook is enabled only by `RIPTIDE_DYNAMIC_COPY_SIZE`. The fixed-byte
-//! deviation `av-copy-size-8e` stays a separate, off-by-default fallback.
+//! deviation `av-copy-size-89` stays a separate, off-by-default fallback.
 
 /// Stable identifier used in the log and in evidence.
 pub const ID: &str = "av-copy-size-page";
@@ -17,15 +17,19 @@ pub const SITE: usize = 0x550e343;
 pub const ENV: &str = "RIPTIDE_DYNAMIC_COPY_SIZE";
 /// SBA page-header magic, low 16 bits.
 pub const SBA_MAGIC: u16 = 0x5fc0;
+/// Bytes at the end of the destination page occupied by the table's bucket
+/// array. The fault's table metadata is `begin=dest`, `end=dest+0x1000`,
+/// `bucket=dest+0x890`; `dest+0x890` is the page end minus 0x50.
+pub const TABLE_RESERVE: usize = 0x50;
 /// What the change does.
-pub const EFFECT: &str = "the type-5 copy stops at the 4 KiB SBA page boundary instead of the zero-descriptor default 0x100 float4s";
+pub const EFFECT: &str = "the type-5 copy stops at the table bucket array (page end minus 0x50) instead of overwriting it with the zero-descriptor default 0x100 float4s";
 /// When the hook can be removed.
-pub const REMOVAL: &str = "when the title's resource descriptor carries the destination length, or the SBA block length is exposed";
+pub const REMOVAL: &str = "when the title's resource descriptor carries the destination length, or the table bucket array is outside the destination block";
 
-/// The float4 count from `dest` to the next 4 KiB page boundary.
+/// The float4 count from `dest` to the table bucket array.
 #[must_use]
 pub fn float4s(dest: usize) -> u32 {
-    ((0x1000 - (dest & 0xfff)) / 0x10) as u32
+    ((0x1000 - (dest & 0xfff) - TABLE_RESERVE) / 0x10) as u32
 }
 
 fn enabled() -> bool {
@@ -71,8 +75,8 @@ mod tests {
 
     #[test]
     fn the_page_remainder_is_the_type5_copy_length() {
-        assert_eq!(float4s(0xdfa138720), 0x8e);
-        assert_eq!(float4s(0xdfa138000), 0x100);
-        assert_eq!(float4s(0xdfa139000), 0x100);
+        assert_eq!(float4s(0xdfa138720), 0x89);
+        assert_eq!(float4s(0xdfa138000), 0xfb);
+        assert_eq!(float4s(0xdfa139000), 0xfb);
     }
 }

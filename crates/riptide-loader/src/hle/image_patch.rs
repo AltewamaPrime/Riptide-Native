@@ -29,15 +29,15 @@ pub struct Deviation {
 
 /// The checked-in deviations. Each is enabled only by its environment variable.
 pub const DEVIATIONS: &[Deviation] = &[Deviation {
-    id: "av-copy-size-8e",
+    id: "av-copy-size-89",
     // `0x1854d0`'s default branch (`[rdi+0x10] == 0`): `mov eax, 0x100`.
     // The destination is in a 4 KiB SBA page (`dest & !0xfff` header magic
-    // `0x5fc0`); the block ends at the next page header, so 0x8e0 is the
-    // measured page remainder. The AV object is in the next SBA page.
+    // `0x5fc0`). The table's bucket array is at `dest+0x890`, the page end
+    // minus 0x50; the 0x8e0 page remainder overwrites it.
     rva: 0x185560,
     original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
-    patched: &[0xb8, 0x8e, 0x00, 0x00, 0x00],
-    effect: "0x8e float4s (0x8e0 bytes) is the 4 KiB SBA page remainder from dest to the next page header; the destination block ends there and the AV object is a separate allocation in the next SBA page",
+    patched: &[0xb8, 0x89, 0x00, 0x00, 0x00],
+    effect: "0x89 float4s (0x890 bytes) stops at the table bucket array at dest+0x890; the page remainder 0x8e0 overwrites the bucket array and the insert faults",
     removal: "when the dynamic hook av-copy-size-page (RIPTIDE_DYNAMIC_COPY_SIZE) is enabled, or the resource descriptor carries the destination length",
     env: "RIPTIDE_PATCH_AV_COPY_SIZE",
 }];
@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn the_av_copy_size_deviation_is_well_formed_and_off_by_default() {
         let deviation = &DEVIATIONS[0];
-        assert_eq!(deviation.id, "av-copy-size-8e");
+        assert_eq!(deviation.id, "av-copy-size-89");
         assert_eq!(deviation.rva, 0x185560);
         assert_eq!(deviation.env, "RIPTIDE_PATCH_AV_COPY_SIZE");
         assert_eq!(
@@ -147,8 +147,8 @@ mod tests {
         );
         assert_eq!(
             deviation.patched,
-            &[0xb8, 0x8e, 0x00, 0x00, 0x00],
-            "0x8e = 0x8e0 / 0x10 float4s"
+            &[0xb8, 0x89, 0x00, 0x00, 0x00],
+            "0x89 = 0x890 / 0x10 float4s"
         );
         assert_eq!(deviation.original.len(), deviation.patched.len());
         assert!(

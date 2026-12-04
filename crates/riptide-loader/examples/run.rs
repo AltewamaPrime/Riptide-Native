@@ -60,11 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 17] = [
+    const HOOK_RVAS: [usize; 18] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
+        0x515af30,
     ];
-    const HOOK_NAMES: [&str; 17] = [
+    const HOOK_NAMES: [&str; 18] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -82,8 +83,10 @@ mod windows_impl {
         "object-vt8",
         "object-create",
         "prelink",
+        "insert-guard",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 17] = [
+    static HOOK_ADDRESS: [AtomicUsize; 18] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -102,7 +105,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 17] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 18] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -122,6 +126,9 @@ mod windows_impl {
         AtomicUsize::new(0),
     ];
     static HOOK_REINSERT: AtomicUsize = AtomicUsize::new(0);
+    static HOOK_REDIRECT: AtomicUsize = AtomicUsize::new(0);
+    static INSERT_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static INSERT_CHECKS: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -167,6 +174,9 @@ mod windows_impl {
                 continue;
             }
             if index == 16 && !prelink {
+                continue;
+            }
+            if index == 17 {
                 continue;
             }
             let address = base + rva;
@@ -531,7 +541,7 @@ mod windows_impl {
             if !context.is_null() {
                 // SAFETY: the context the system passes.
                 let dr6 = unsafe { (*context).Dr6 };
-                if dr6 & 0x1 != 0 {
+                if dr6 & 0x1 != 0 && dr6 & 0x4 == 0 {
                     let rip = unsafe { (*context).Rip as usize };
                     let watched = unsafe { (*context).Dr0 as usize };
                     let value = if readable_len(watched, 8) == 8 {
@@ -588,12 +598,13 @@ mod windows_impl {
                         (*context).Dr6 = 0;
                         if hits >= 64 {
                             (*context).Dr0 = 0;
-                            (*context).Dr7 = 0;
+                            // Keep L2 (the insert guard) armed.
+                            (*context).Dr7 &= !0x5;
                         }
                     }
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
-                if dr6 & 0x2 != 0 {
+                if dr6 & 0x2 != 0 && dr6 & 0x4 == 0 {
                     let rip = unsafe { (*context).Rip as usize };
                     let watched = unsafe { (*context).Dr1 as usize };
                     let value = if readable_len(watched, 8) == 8 {
@@ -617,6 +628,58 @@ mod windows_impl {
                     }
                     // SAFETY: the context the system passes back; keep DR1
                     // armed so later container writes are named too.
+                    unsafe { (*context).Dr6 = 0 };
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+                if dr6 & 0x4 != 0 {
+                    // DR2 execute breakpoint at 0x515af30, the insert check.
+                    let (r14, rsi, rdi) = unsafe {
+                        (
+                            (*context).R14 as usize,
+                            (*context).Rsi as usize,
+                            (*context).Rdi as usize,
+                        )
+                    };
+                    let read = |address: usize| -> usize {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
+                        }
+                    };
+                    let base = riptide_loader::boot::main_base().unwrap_or(0);
+                    let begin = read(r14.wrapping_add(0x18));
+                    let end = read(r14.wrapping_add(0x20));
+                    let bucket = read(r14.wrapping_add(0x10));
+                    let empty = base != 0 && bucket == base + 0x6639ac0;
+                    let foreign = begin == 0 || end <= begin || rsi < begin || rsi >= end;
+                    let checks = INSERT_CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if foreign || empty || checks <= 4 {
+                        eprintln!(
+                            "INSERT-GUARD check node={rsi:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={rdi:#x} foreign={foreign} empty_bucket={empty} checks={checks} skips={}",
+                            INSERT_SKIPS.load(Ordering::Relaxed)
+                        );
+                    }
+                    if foreign {
+                        INSERT_SKIPS.fetch_add(1, Ordering::Relaxed);
+                        if readable_len(r14.wrapping_add(0x38), 8) == 8 {
+                            // SAFETY: the out record is on the caller stack.
+                            unsafe {
+                                std::ptr::write_unaligned(r14.wrapping_add(0x30) as *mut usize, 0);
+                                std::ptr::write_unaligned(r14.wrapping_add(0x38) as *mut usize, 0);
+                            }
+                        }
+                        if base != 0 {
+                            // SAFETY: the context the system passes back; resume
+                            // at the insert epilogue without the foreign write.
+                            unsafe { (*context).Rip = (base + 0x515b067) as u64 };
+                        }
+                        eprintln!(
+                            "INSERT-GUARD skip node={rsi:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={rdi:#x} skips={}",
+                            INSERT_SKIPS.load(Ordering::Relaxed)
+                        );
+                    }
                     unsafe { (*context).Dr6 = 0 };
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
@@ -654,15 +717,27 @@ mod windows_impl {
                         };
                         // SAFETY: the context the system passes back; the debug
                         // registers are restored from it on continue.
+                        let guard = std::env::var_os("RIPTIDE_INSERT_GUARD").is_some();
+                        let guard_address = if guard {
+                            riptide_loader::boot::main_base().map_or(0, |base| base + 0x515af30)
+                        } else {
+                            0
+                        };
                         unsafe {
                             (*context).Dr0 = rcx as u64;
                             (*context).Dr1 = rcx.wrapping_add(0x50) as u64;
-                            (*context).Dr2 = 0;
+                            (*context).Dr2 = guard_address as u64;
                             (*context).Dr3 = 0;
                             (*context).Dr6 = 0;
                             // DR0: L0=1, R/W0=01 (write), LEN0=11 (8 bytes);
-                            // DR1: L1=1 at [rcx+0x50], same size.
-                            (*context).Dr7 = 0x01D0_0005;
+                            // DR1: L1=1 at [rcx+0x50], same size; DR2 is an
+                            // execute breakpoint at the insert check when the
+                            // insert guard is enabled.
+                            (*context).Dr7 = if guard_address != 0 {
+                                0x01D0_0015
+                            } else {
+                                0x01D0_0005
+                            };
                         }
                         let read_entry = |address: usize| -> u64 {
                             if address >= 0x1000 && readable_len(address, 8) == 8 {
@@ -793,6 +868,17 @@ mod windows_impl {
                         // SAFETY: dest and r14 are the mapped title addresses
                         // the hook received; readable_len checked the field.
                         let _ = unsafe { riptide_loader::hle::copy_size::apply(dest, r14) };
+                    }
+                    if std::env::var_os("RIPTIDE_INSERT_GUARD").is_some()
+                        && let Some(base) = riptide_loader::boot::main_base()
+                    {
+                        // Arm DR2 on the insert check; the hardware breakpoint
+                        // survives the hot function without int3 reinsertion.
+                        // SAFETY: the context the system passes back.
+                        unsafe {
+                            (*context).Dr2 = (base + 0x515af30) as u64;
+                            (*context).Dr7 |= 0x10;
+                        }
                     }
                 }
                 if (5..=10).contains(&index) {
@@ -951,6 +1037,62 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 17 {
+                    // SAFETY: the context the system passes; the hook runs at
+                    // 0x515af30 after the table metadata is filled.
+                    let (r14, rsi, rdi) = unsafe {
+                        (
+                            (*context).R14 as usize,
+                            (*context).Rsi as usize,
+                            (*context).Rdi as usize,
+                        )
+                    };
+                    let read = |address: usize| -> usize {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
+                        }
+                    };
+                    let begin = read(r14.wrapping_add(0x18));
+                    let end = read(r14.wrapping_add(0x20));
+                    let bucket = read(r14.wrapping_add(0x10));
+                    let title_base = riptide_loader::boot::main_base();
+                    let sentinel = title_base.map_or(0, |base| base + 0x6639ac0);
+                    let empty_bucket = sentinel != 0 && bucket == sentinel;
+                    let foreign = begin == 0 || end <= begin || rsi < begin || rsi >= end;
+                    let checks = INSERT_CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if foreign || empty_bucket || checks <= 4 {
+                        eprintln!(
+                            "INSERT-GUARD check node={rsi:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={rdi:#x} foreign={foreign} empty_bucket={empty_bucket} checks={checks} skips={}",
+                            INSERT_SKIPS.load(Ordering::Relaxed)
+                        );
+                    }
+                    if foreign {
+                        INSERT_SKIPS.fetch_add(1, Ordering::Relaxed);
+                        if let Some(base) = title_base {
+                            if readable_len(r14.wrapping_add(0x38), 8) == 8 {
+                                // SAFETY: the out record is on the caller stack.
+                                unsafe {
+                                    std::ptr::write_unaligned(
+                                        r14.wrapping_add(0x30) as *mut usize,
+                                        0,
+                                    );
+                                    std::ptr::write_unaligned(
+                                        r14.wrapping_add(0x38) as *mut usize,
+                                        0,
+                                    );
+                                }
+                            }
+                            HOOK_REDIRECT.store(base + 0x515b067, Ordering::Release);
+                        }
+                        eprintln!(
+                            "INSERT-GUARD skip node={rsi:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={rdi:#x} skips={}",
+                            INSERT_SKIPS.load(Ordering::Relaxed)
+                        );
+                    }
+                }
                 if index == 2 {
                     // SAFETY: the context the system passes.
                     let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
@@ -1009,6 +1151,14 @@ mod windows_impl {
                     }
                 }
                 let address = restore_hook(index);
+                let redirect = HOOK_REDIRECT.swap(0, Ordering::AcqRel);
+                if redirect != 0 {
+                    reinsert_hook(address);
+                    // SAFETY: the context the system passes; the hook chose a
+                    // fixed title resume address.
+                    unsafe { (*context).Rip = redirect as u64 };
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
                 // SAFETY: the context the system passes, to run the original byte.
                 unsafe {
                     (*context).Rip = address as u64;
@@ -1108,6 +1258,35 @@ mod windows_impl {
                             (*context).R13,
                             (*context).R14,
                             (*context).R15,
+                        );
+                        let (node, out, table) = (
+                            (*context).Rsi as usize,
+                            (*context).R14 as usize,
+                            (*context).Rdi as usize,
+                        );
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable; the enclosing block
+                                // is the exception handler's unsafe block.
+                                *(address as *const usize)
+                            } else {
+                                0
+                            }
+                        };
+                        let begin = read(out.wrapping_add(0x18));
+                        let end = read(out.wrapping_add(0x20));
+                        let bucket = read(out.wrapping_add(0x10));
+                        let foreign = begin == 0 || end <= begin || node < begin || node >= end;
+                        let rsp = (*context).Rsp as usize;
+                        let at = |offset: usize| -> usize { read(rsp.wrapping_add(offset)) };
+                        eprintln!(
+                            "INSERT-FAULT node={node:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={table:#x} foreign={foreign} stack_b8={:#x} c0={:#x} c8={:#x} d0={:#x} d8={:#x} e0={:#x}",
+                            at(0xb8),
+                            at(0xc0),
+                            at(0xc8),
+                            at(0xd0),
+                            at(0xd8),
+                            at(0xe0)
                         );
                         eprintln!(
                             "EXCEPTION fault r10={:#x} r10_owner={} info1={info1:#x} info1_owner={}",
