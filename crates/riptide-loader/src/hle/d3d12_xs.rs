@@ -13137,8 +13137,24 @@ extern "system" fn list_copy_texture_region_x(
                 value.left, value.top, value.front, value.right, value.bottom, value.back
             )
         };
+        let footprint_text = if src_placed {
+            let footprint = src_location.placed.footprint;
+            format!(
+                "fmt={} {}x{}x{} pitch={} off={:#x}",
+                footprint.format,
+                footprint.width,
+                footprint.height,
+                footprint.depth,
+                footprint.row_pitch,
+                src_location.placed.offset
+            )
+        } else {
+            "subresource".to_string()
+        };
+        let dst_sub = dst_location.placed.offset as u32;
+        let dst_host_format = host_resource_desc(&dst_desc).format;
         eprintln!(
-            "COPY-TEXTURE-X #{n} dst={dst_host:p} dst_title={dst_title:#x} {}x{} src={src_host:p} src_title={src_title:#x} {}x{} x={x} y={y} z={z} box={box_text} flags={flags}",
+            "COPY-TEXTURE-X #{n} dst={dst_host:p} dst_title={dst_title:#x} {}x{} fmt={dst_host_format} sub={dst_sub} src={src_host:p} src_title={src_title:#x} {}x{} x={x} y={y} z={z} box={box_text} footprint={footprint_text} flags={flags}",
             dst_desc.width, dst_desc.height, src_desc.width, src_desc.height
         );
     }

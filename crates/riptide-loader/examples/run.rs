@@ -301,6 +301,7 @@ mod windows_impl {
         let skip_counter = (&TRAMPOLINE_SKIPS as *const AtomicUsize) as usize;
         let normal_counter = (&TRAMPOLINE_NORMALS as *const AtomicUsize) as usize;
         let free_after = std::env::var_os("RIPTIDE_CLASS_ERASE_FREE").is_some();
+        let inline_zero = std::env::var_os("RIPTIDE_CLASS_ERASE_INLINE").is_some();
         let epilogue = base + 0x538d529;
         let resume = base + 0x538d47e;
         let mut code: Vec<u8> = Vec::new();
@@ -340,6 +341,13 @@ mod windows_impl {
             code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
             code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
             code.extend_from_slice(&[0xba, 0x01, 0x00, 0x00, 0x00]); // mov edx, 1: free
+            code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        } else if inline_zero {
+            // Inline destructor without the free (the run-284 defer probe).
+            code.extend_from_slice(&[0x49, 0x89, 0xc0]); // mov r8, rax (object)
+            code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
+            code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
+            code.extend_from_slice(&[0x31, 0xd2]); // xor edx, edx: no free
             code.extend_from_slice(&[0xff, 0xd0]); // call rax
         } else {
             // Defer the whole destructor: queue the owner (RAX) and let the
@@ -2101,6 +2109,35 @@ mod windows_impl {
                     0x1fffff
                 );
             }
+        }
+        if let Some(base) = riptide_loader::boot::main_base()
+            && rip == base + 0x1884a
+            && !context.is_null()
+        {
+            let read = |address: usize| -> usize {
+                if address >= 0x1000 && readable_len(address, 8) == 8 {
+                    // SAFETY: checked readable.
+                    unsafe { *(address as *const usize) }
+                } else {
+                    0
+                }
+            };
+            let rax = unsafe { (*context).Rax as usize };
+            let rbx = unsafe { (*context).Rbx as usize };
+            let rdi = unsafe { (*context).Rdi as usize };
+            let r14 = unsafe { (*context).R14 as usize };
+            let rsi = unsafe { (*context).Rsi as usize };
+            eprintln!(
+                "ALLOC-ASSERT rax={rax:#x} expected={:#x} block0={:#x} rbx={rbx:#x} r14={r14:#x} block_m10={:#x} block_m8={:#x} block_m4={:#x} rdi={rdi:#x} c1238={:#x} c1240={:#x} rsi={rsi:#x} rsi0={:#x}",
+                rax & 0xffff_ffff,
+                read(rax),
+                read(r14.wrapping_sub(0x10)),
+                read(r14.wrapping_sub(8)),
+                read(r14.wrapping_sub(4)),
+                read(rdi.wrapping_add(0x1238)),
+                read(rdi.wrapping_add(0x1240)),
+                read(rsi),
+            );
         }
         if let Some(base) = riptide_loader::boot::main_base()
             && rip == base + 0x2219650

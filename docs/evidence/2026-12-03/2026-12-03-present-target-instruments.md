@@ -3721,6 +3721,41 @@ diagnostics; the missing piece is the submit/fence completion hook. The
 class-erase stays off by default; skip stays off; slot 85, `0x89`/`0x20`/`0x87`,
 and the present-offscreen gate stay; #500 is draft.
 
+## Run 287-288: the slot-85 copy is 256x1; the class-erase destructor is the heap writer
+
+**Slot-85 extents (run 287, baseline).** `COPY-TEXTURE-X #1 dst_title=0xdcb788000
+256x1 fmt=2 sub=0 src_title=0x29f10000 182452224x1 x=0 y=0 z=0 box=full
+footprint=fmt=2 256x1x1 pitch=4096 off=0xf3cb00 flags=0`. The destination is
+256x1, the placed footprint is exactly 256x1x1 at pitch 4096, offset
+`0xf3cb00`; the copy is 4096 bytes, not the 182 MB source buffer. The 182 MB
+is the source buffer's total width. The copy does **not** overrun; it is not the
+heap corruptor.
+
+**The allocator assert (run 288, inline `edx=0`).** `ALLOC-ASSERT
+rax=0xdfa13ba30 expected=0xfa13ba30 block0=0x3f8000003f800000 rbx=0xdfa13aa20
+r14=0xdfa13aa30 block_m10=0x1000fa13aa20 block_m8=0x1000000001430
+block_m4=0xfa13b05c00010000 rdi=0xd040cf990 c1238=0xcb6f90 c1240=0x1b49060`.
+The block's first dword is `0x3f800000` (two `1.0` floats - resource data), not
+the expected allocator header; the caller stack is
+`+0x1884a <- +0x284f37` (list insert) `<- +0x284eaa <- +0x515aef3 <-
++0x515ac02 <- +0x455aee4 <- +0x455ae77 <- +0x455a6c0` (a path-class scalar
+deleting destructor). The operation is a free/insert treating the resource data
+buffer as an allocator block.
+
+**What is on.** Run 288 has the class-erase inline destructor **on** (the
+`RIPTIDE_CLASS_ERASE_INLINE` probe) and the deferred queue **off**. The baseline
+(run 287, all class-erase/queue off) has no `+0x1884a`; it faults at
+`+0x538d68e` (`presents=121`). So the writer is the class-erase destructor path,
+not another command: the resource object's destructor (and the skipped unlink)
+leaves the container's resource data (the `1.0` payload) to be freed as an
+allocator block.
+
+**Next.** The heap writer is the class-erase destructor, so the lifetime
+reference at the fence/submit cannot be added until the destructor/unlink
+semantics are fixed. The slot-85 copy is correct and stays. The class-erase
+stays off by default; skip stays off; `0x89`/`0x20`/`0x87` and the
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
