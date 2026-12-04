@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 235** · **Closed issues: 392**
+**Merged PRs: 236** · **Closed issues: 395**
 
 **Merged PRs**
+- [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
 - [#685 research(verify): census root-signature versions and kinds (#562)](https://github.com/Nixitov/Riptide-Native/pull/685)
 - [#683 fix(ci): retry the dashboard commit after concurrent merges (#681)](https://github.com/Nixitov/Riptide-Native/pull/683)
 - [#682 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/pull/682)
@@ -47,10 +48,12 @@ starts from zero at N0.
 - [#674 fix(loader): check title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/pull/674)
 - [#670 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/pull/670)
 - [#664 fix(loader): bound HLE wide and narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/pull/664)
-- [#672 fix(tools): check N5 summary percentile ranks](https://github.com/Nixitov/Riptide-Native/pull/672)
-- _... and 225 more._
+- _... and 226 more._
 
 **Closed issues**
+- [#684 \[claim\] census pack root-signature versions (#562)](https://github.com/Nixitov/Riptide-Native/issues/684)
+- [#681 \[claim\] retry the dashboard commit after concurrent master pushes](https://github.com/Nixitov/Riptide-Native/issues/681)
+- [#679 \[claim\] make dxil-validate CI gate network-free (#671)](https://github.com/Nixitov/Riptide-Native/issues/679)
 - [#658 \[claim\] Reject missing and duplicate N6 example options (#656)](https://github.com/Nixitov/Riptide-Native/issues/658)
 - [#656 fix(tools): reject missing and duplicate memory-row options](https://github.com/Nixitov/Riptide-Native/issues/656)
 - [#677 \[claim\] Validate capture-reference pixel count (#676)](https://github.com/Nixitov/Riptide-Native/issues/677)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#673 \[claim\] validate title array spans before HLE slicing (#589)](https://github.com/Nixitov/Riptide-Native/issues/673)
 - [#657 \[claim\] Preserve phi inputs after writer reachability pruning (#655)](https://github.com/Nixitov/Riptide-Native/issues/657)
 - [#655 fix(dxil-writer): omit phi inputs for pruned predecessors](https://github.com/Nixitov/Riptide-Native/issues/655)
-- [#661 \[claim\] bound HLE wide/narrow string walks (#591)](https://github.com/Nixitov/Riptide-Native/issues/661)
-- [#646 fix(render): reject contradictory N5 present counts](https://github.com/Nixitov/Riptide-Native/issues/646)
-- [#520 bug(loader): xmem free model/backing lock gap allows a concurrent allocate](https://github.com/Nixitov/Riptide-Native/issues/520)
-- _... and 382 more._
+- _... and 385 more._
 <!-- dashboard:end -->
 
 ## The pipeline
