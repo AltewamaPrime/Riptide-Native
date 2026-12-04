@@ -1,7 +1,7 @@
 command: python tools/triage.test.py
 date: 2026-12-04
 host: Windows 11 x64; Python 3.14.5; no GPU and no title; offline
-result: tools/triage.py reports run-124 as CPP-THROW com_error hr=0x8007000e and run-143u as CPP-THROW terminate at game_scarlett_master.exe+0x2219650, each after its last HLE line and after the post-BREAKPOINT dump; 20 triage tests pass and exit 0.
+result: tools/triage.py reports run-124 as CPP-THROW com_error hr=0x8007000e and run-143u as CPP-THROW terminate at game_scarlett_master.exe+0x2219650, each after its last HLE line and after the post-BREAKPOINT dump; 24 triage tests pass and exit 0.
 title: CPP-THROW and terminate triage (#749, claim #778)
 
 # CPP-THROW and terminate triage (#749, claim #778)
@@ -18,12 +18,14 @@ line becomes a stub record instead of being dropped.
 
 The classifier records HLE call events in log order. The allowlist is
 `BEHAVIOR call #N `, `MISSING-*`, `D3D12-*` except the startup/shutdown
-summaries (`DEVICE`, `QUEUE created`, `STREAM`, `DEBUG`, `VTABLE`,
-`INFOQUEUE`), plus `NATIVE-BIND/ROOT`, `CBV-*`, `XMEM-*`, `XG-*`,
-`RESOURCE-*`, `DESC-*`, `ROOT-SIG*`, and `SHADER-TRANSLATED/PREPARE/VERIFY`.
-A throw is terminal when no HLE call event follows it. A `BREAKPOINT` is a
-terminate when it is the last HLE/throw/breakpoint event and no HLE call event
-follows it.
+summaries (`QUEUE created`, `STREAM`, `DEBUG`, `VTABLE`, `INFOQUEUE`,
+`DEVICE core=`, `DEVICE mode=`), plus `NATIVE-BIND/ROOT`, `CBV-*`, `XMEM-*`,
+`XG-*`, and `SHADER-TRANSLATED/PREPARE/VERIFY`. `D3D12-DEVICE QueryInterface`
+and `D3D12-DEVICE unknown` are runtime calls and stay in the allowlist.
+`RESOURCE-WATCH` and `DESC-*` are watch diagnostics and are excluded. A throw
+is terminal when no HLE call event follows it. A `BREAKPOINT` is a terminate
+when it is the last HLE/throw/breakpoint event and no HLE call event follows
+it.
 
 The breakpoint VEH calls `dump_behavior()` (`crates/riptide-loader/src/hle/d3d12_xs.rs:396`)
 after logging `BREAKPOINT`. That dump prints `BEHAVIOR null_descriptors=`,
@@ -33,6 +35,11 @@ parser marks the block at `BEHAVIOR null_descriptors=` and skips every following
 `BEHAVIOR` line until the next non-`BEHAVIOR` line. Without that skip, the dump
 is the last HLE event and hides the terminal throw or `int3`; that was the first
 review failure on the real log shape.
+
+The dump's historical `BEHAVIOR call` records are skipped entirely. They are
+not current calls, so they do not feed `last_calls`, `nonzero_hresults`, or the
+E_NOTIMPL wall verdict. A dump-only historical E_NOTIMPL no longer wins over
+the terminal `int3`.
 
 The terminal throw names its payload HRESULT and the last HLE line before it;
 the terminate names the title RVA and the last HLE line before the `int3`. A
@@ -50,11 +57,12 @@ report gains a `cpp-throw:` block. No other verdict text changed.
 
 Run 124 is the `_com_error` `E_OUTOFMEMORY` wall recorded in
 `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1026`. The
-seven frame images are the exact ones in that record. The record also names
-`ntdll`, `KERNELBASE`, and `ucrtbase` without offsets; the fixture omits those
-rather than inventing offsets. `object`, `throw_info`, and the Breakpad RIP are
-synthetic fixture addresses and are marked as such. The `BEHAVIOR` lines after
-`BREAKPOINT` are the `dump_behavior()` output.
+fixture is a minimized subset: the seven frame images are exact, their indices
+are renumbered `0..6`, and the three module-only frames in the record are
+omitted rather than given invented offsets. `object`, `throw_info`, the
+Breakpad RIP, and `words` are synthetic or unspecified fixture values and are
+not a complete raw record. The `BEHAVIOR` lines after `BREAKPOINT` are the
+`dump_behavior()` output.
 
 ```text
 D3D12-DEVICE mode=real feature=12_0
@@ -110,9 +118,18 @@ BEHAVIOR last4 #0 Device.CreateStream hr=0x0
 
 `test_a_caught_throw_before_later_hle_is_not_terminal` uses a caught
 `com_error hr=0x80070057` followed by a `D3D12-ALLOC2` event and asserts
-`cpp_throw.terminal` is `None`. `test_terminal_int3_after_an_hle_notimpl_keeps_the_wall`
-uses `MISSING-D3D12 ... -> E_NOTIMPL`, then the terminate `int3`, then the dump,
-and asserts `E_NOTIMPL wall`. `test_last_cpp_throw_and_breakpoint_are_the_terminal_pair`
+`cpp_throw.terminal` is `None`. `test_a_caught_throw_before_device_query_interface_is_not_terminal`
+does the same with `D3D12-DEVICE QueryInterface`, a runtime HLE call that is
+not a startup summary. `test_watch_diagnostics_after_a_terminal_throw_do_not_hide_it`
+puts `RESOURCE-WATCH` and `DESC-INDEX-MAX` samples after the terminal throw and
+asserts the `com_error` remains terminal. `test_a_real_behavior_call_after_the_dump_resets_it`
+uses the real `BREAKPOINT rsi` reset and asserts a later `BEHAVIOR call` is
+parsed. `test_a_dump_only_notimpl_does_not_create_a_wall` asserts the dump's
+historical `hr=0x80004001` call does not populate `last_calls` or
+`nonzero_hresults` and does not create an E_NOTIMPL wall.
+`test_terminal_int3_after_an_hle_notimpl_keeps_the_wall` uses
+`MISSING-D3D12 ... -> E_NOTIMPL`, then the terminate `int3`, then the dump, and
+asserts `E_NOTIMPL wall`. `test_last_cpp_throw_and_breakpoint_are_the_terminal_pair`
 uses two `CPP-THROW` records and asserts the last record (`#1`,
 `hr=0x8007000e`) is the terminal one.
 
@@ -140,7 +157,18 @@ ERROR: test_last_cpp_throw_and_breakpoint_are_the_terminal_pair
 TypeError: 'NoneType' object is not subscriptable
 ```
 
-The dump skip fixed both fixtures and the multiple-record case.
+The dump skip fixed both fixtures and the multiple-record case. The allowlist
+pass then failed on the two precision cases before the final regex:
+
+```text
+FAIL: test_a_caught_throw_before_device_query_interface_is_not_terminal
+AssertionError: {...} is not None
+ERROR: test_watch_diagnostics_after_a_terminal_throw_do_not_hide_it
+TypeError: 'NoneType' object is not subscriptable
+```
+
+The final regex keeps `D3D12-DEVICE QueryInterface/unknown` as HLE calls and
+drops `RESOURCE-WATCH` and `DESC-*` diagnostics.
 
 ## Exact output
 
@@ -182,9 +210,9 @@ exit=0
 
 ```text
 $ python tools/triage.test.py
-....................
+........................
 ----------------------------------------------------------------------
-Ran 20 tests in 1.140s
+Ran 24 tests in 1.142s
 
 OK
 $ echo $LASTEXITCODE
@@ -198,7 +226,7 @@ $ echo $LASTEXITCODE
 $ python tools/run-wall.test.py
 ..........
 ----------------------------------------------------------------------
-Ran 10 tests in 4.115s
+Ran 10 tests in 4.189s
 
 OK
 exit=0

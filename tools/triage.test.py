@@ -119,6 +119,50 @@ CPP-THROW frame 0 run.exe+0x3747
 D3D12-ALLOC2 size=2490368 alignment=65536 dimension=3 width=960 height=540 format=42 layout=0x102 flags=0x300004
 """
 
+# D3D12-DEVICE QueryInterface is a runtime HLE call, not a startup summary.
+QUERY_INTERFACE_AFTER_THROW = """\
+D3D12-DEVICE mode=real feature=12_0
+CPP-THROW #0 at=D3D12Core.dll+0x2fb060 magic=0x19930520 object=0x1000 throw_info=0x2000
+CPP-THROW type=Some(".?AV_com_error@@") pretty=Some("_com_error") image=Some("D3D12Core.dll+0x2fb060")
+CPP-THROW com_error hr=0x80070057
+CPP-THROW frame 0 run.exe+0x3747
+D3D12-DEVICE QueryInterface iid=00000000-0000-0000-0000-000000000000
+"""
+
+# Watch and descriptor samples are diagnostics, not HLE calls.
+WATCH_AFTER_THROW = """\
+D3D12-DEVICE mode=real feature=12_0
+D3D12-ALLOC2 size=2490368 alignment=65536 dimension=3 width=960 height=540 format=42 layout=0x102 flags=0x300004
+CPP-THROW #0 at=D3D12Core.dll+0x2fb060 magic=0x19930520 object=0x1000 throw_info=0x2000
+CPP-THROW type=Some(".?AV_com_error@@") pretty=Some("_com_error") image=Some("D3D12Core.dll+0x2fb060")
+CPP-THROW com_error hr=0x8007000e
+CPP-THROW frame 0 run.exe+0x3747
+RESOURCE-WATCH interval=1s watched=0 cpu_read_pages=0 cpu_write_pages=0 failures=0
+DESC-INDEX-MAX watch va=0x1000 bytes=4096 logical=4096 stride=32 watched=false
+"""
+
+# BREAKPOINT rsi is the first non-BEHAVIOR line after the dump, so a later
+# real BEHAVIOR call must be parsed again.
+RESET_AFTER_DUMP = """\
+D3D12-DEVICE mode=real feature=12_0
+BREAKPOINT rip=0x7ffe00001234 0x7ffe00001234
+BEHAVIOR null_descriptors=0
+BEHAVIOR calls=1
+BEHAVIOR call #0 Device.A hr=0x0
+BREAKPOINT rsi=0x1 owner=unknown
+BEHAVIOR call #9 Device.B hr=0x0
+"""
+
+# The dump's call history is a snapshot, not current HLE work.
+DUMP_ONLY_NOTIMPL = """\
+D3D12-DEVICE mode=real feature=12_0
+BREAKPOINT rip=0x7ffe00001234 0x7ffe00001234
+BEHAVIOR null_descriptors=0
+BEHAVIOR calls=1
+BEHAVIOR call #0 Device.A hr=0x80004001
+BEHAVIOR last4 #0 Device.A hr=0x80004001
+"""
+
 # A terminal int3 after a real HLE E_NOTIMPL keeps the existing wall verdict.
 WALL_THEN_TERMINATE = """\
 D3D12-DEVICE mode=real feature=12_0
@@ -368,6 +412,30 @@ class AnalysisTest(unittest.TestCase):
             "width=960 height=540 format=42 layout=0x102 flags=0x300004",
         )
         self.assertIn("CPP-THROW com_error hr=0x8007000e", report["verdict"])
+
+    def test_a_caught_throw_before_device_query_interface_is_not_terminal(self):
+        report = _mod.analyse(QUERY_INTERFACE_AFTER_THROW.splitlines())
+        self.assertIsNone(report["cpp_throw"]["terminal"])
+        self.assertNotIn("CPP-THROW", report["verdict"])
+
+    def test_watch_diagnostics_after_a_terminal_throw_do_not_hide_it(self):
+        report = _mod.analyse(WATCH_AFTER_THROW.splitlines())
+        terminal = report["cpp_throw"]["terminal"]
+        self.assertEqual(terminal["kind"], "com_error")
+        self.assertEqual(terminal["payload"]["hr"], "0x8007000e")
+        self.assertNotIn("RESOURCE-WATCH", terminal["last_hle"]["text"])
+        self.assertNotIn("DESC-", terminal["last_hle"]["text"])
+
+    def test_a_real_behavior_call_after_the_dump_resets_it(self):
+        report = _mod.analyse(RESET_AFTER_DUMP.splitlines())
+        self.assertIsNone(report["cpp_throw"]["terminal"])
+        self.assertEqual(report["last_calls"][-1]["method"], "Device.B")
+
+    def test_a_dump_only_notimpl_does_not_create_a_wall(self):
+        report = _mod.analyse(DUMP_ONLY_NOTIMPL.splitlines())
+        self.assertEqual(report["nonzero_hresults"], [])
+        self.assertEqual(report["last_calls"], [])
+        self.assertIn("CPP-THROW terminate", report["verdict"])
 
     def test_absent_sections_are_not_invented(self):
         report = _mod.analyse(MINIMAL.splitlines())
