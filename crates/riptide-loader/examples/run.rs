@@ -1280,13 +1280,30 @@ mod windows_impl {
                         let rsp = (*context).Rsp as usize;
                         let at = |offset: usize| -> usize { read(rsp.wrapping_add(offset)) };
                         eprintln!(
-                            "INSERT-FAULT node={node:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={table:#x} foreign={foreign} stack_b8={:#x} c0={:#x} c8={:#x} d0={:#x} d8={:#x} e0={:#x}",
+                            "INSERT-FAULT node={node:#x} node0={:#x} node8={:#x} node10={:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={table:#x} foreign={foreign} stack_b8={:#x} c0={:#x} c8={:#x} d0={:#x} d8={:#x} e0={:#x}",
+                            read(node),
+                            read(node.wrapping_add(8)),
+                            read(node.wrapping_add(0x10)),
                             at(0xb8),
                             at(0xc0),
                             at(0xc8),
                             at(0xd0),
                             at(0xd8),
                             at(0xe0)
+                        );
+                        let erase_out = (*context).Rbx as usize;
+                        let erase_node = (*context).Rsi as usize;
+                        eprintln!(
+                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} rax={:#x} rbp={:#x} r9={:#x}",
+                            read(erase_node),
+                            read(erase_node.wrapping_add(8)),
+                            read(erase_node.wrapping_add(0x10)),
+                            read(erase_out.wrapping_add(0x18)),
+                            read(erase_out.wrapping_add(0x20)),
+                            read(erase_out.wrapping_add(0x10)),
+                            (*context).Rax,
+                            (*context).Rbp,
+                            (*context).R9
                         );
                         eprintln!(
                             "EXCEPTION fault r10={:#x} r10_owner={} info1={info1:#x} info1_owner={}",

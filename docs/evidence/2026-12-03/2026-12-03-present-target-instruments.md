@@ -2818,6 +2818,37 @@ size. Runs 234/235: old `+0x515b037` gone, next `+0x538d68e`,
 
 **Status.** The 0x89 fix and the dynamic copy-size hook stay; the insert is
 untouched. #500 is draft.
+## Run 236-237: the erase uses the table node at dest; the copy overwrote its header
+
+**Table layout.** The node stride is 0x10 (`index = (node - begin) >> 4`). The
+erase out record is `begin=0xdfa138720` (=dest), `end=0xdfa139720`
+(=dest+0x1000), `bucket=0xdfa138fb0` (=dest+0x890). The bucket array (0x50
+bytes) sits inside the node range; the 0x89 copy fills the nodes before it and
+preserves the bucket array. The node at `dest` (index 0) is the table's first
+node/sentinel.
+
+**The erase node.** At `+0x538d68e` the erase's node is `0xdfa138720` (dest).
+Its header is `node0=0x3f8000003f800003`, `node8=0x3fffffffffffffff`,
+`node10=0x3f8000003f800000` - resource float data, not a table node header.
+`rbp=0xffffffffffffff3` and `r9=0x100000000000000`: the node index underflows
+because the header is not a valid node. The node is the lookup result at the
+table begin, not a node initialized by the insert; its membership is invalid.
+The erase is a different operation on the same table/buffer, not the copy
+destination write.
+
+**Intent and init/isolation.** The alias is intentional for the table storage:
+the copy payload is the node array, and the bucket array is the tail at
+`dest+0x890`. The copy must leave the table node header at `dest` intact (or
+the header must be initialized after the copy). The init step is the table's
+sentinel/node-header initialization after the copy; a loader-side variant is a
+named preserve hook (`av-node-header-preserve`: capture the 0x10 bytes at dest
+at `0x550e343` and restore them before the erase at `0x538d410`). Destination
+isolation is not the fix: run 213 redirected the copy to `0xdf947f240` and
+still reached the same `+0x538d68e` erase wall.
+
+**Status.** The 0x89 copy and dynamic hook stay; the insert is untouched;
+runs 236/237 record `presents=111 draws=334` and the same `+0x538d68e` wall.
+#500 is draft.
 ## Counters
 
 - pso=60676
