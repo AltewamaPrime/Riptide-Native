@@ -3986,6 +3986,72 @@ across the copy), not the erase.
 No game data in the repo; the packs are in temp. Class-erase off, skip off,
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 298: the erase node is a title-side handle-map node, not the type-5 insert target
+
+**Diagnostic run.** Run 298 keeps the run-294 pack and the retained settings and
+adds only the read-only probes `RIPTIDE_CLASS_POINT`, `RIPTIDE_LINK_TRACE` and
+`RIPTIDE_CALLER_OBJECT` (class-erase and skip stay off). It reproduces the
+`+0x538d68e` fault (`presents=75 draws=223`; the probe overhead lowers the
+frame count).
+
+**The fault node.** The class point dumps the same fault the baseline does:
+
+```
+ERASE-FAULT node=0xdf9ff0fe0 node0=0x7ffeb84e01b7 node8=0xffffffffffffff
+node10=0x360700185fc0 begin=0xdf9ff0c80 end=0xdf9ff1c80 bucket=0xdf9ff1010
+class=0x7ffeb4ce2900 class0=0x7ffeb016be40 begin0=0x7ffeb4ce2900
+begin8=0xdf9ff0c83 begin10=0xdf9ff08f0 begin18=0xdf9fedd50
+node-800=0xdf9ff07e0 at-800=0xdf9ff0670 node-360=0xdf9ff0c80
+at-360=0x7ffeb4ce2900 node+800=0xdf9ff17e0 at+800=0xdf9ff1790
+rax=0xdf9ff1010 rbp=0xffffffffffffff7 r9=0x100000000000003
+```
+
+The node is at `begin+0x360`. `node0` is a live next pointer with low bits
+`7`; `node8` is `0xffffffffffffff` (the map's end/free marker, not a live prev
+pointer); `node10` is the packed value `0x360700185fc0`, not a pointer. The
+table class is `0x67e2900` (title `0x67e2900`) and `begin8=begin+3` is a
+low-bit tag. `AV-CONTAINER` names the same node: `c8=0xdf9473020`,
+`c18=0x800000000000004d` (77 entries), `c20=0xdf9ff0fe0`.
+
+**The insert target.** `LINK-*` (the type-5 registration path) targets a
+different tree: `LINK-CREATE rcx=0xdf9480f40 ...`, `LINK-object-init
+container=0xdf9480f40 object=0xdf947e610 flags=0x500 ... contB0=0xdf9480fe0`,
+and `CLASS-POINT begin=0xdf947e460 end=0xdf947f460 bucket=0xdf947efb0
+class=0x7ffeb4c47dc0` (title `0x6747dc0`). The type-5 registration's tree is
+`0xdf947e460` (class `0x6747dc0`); it never touches `0xdf9ff0c80` (class
+`0x67e2900`). The slot-85 copy destination is the 256x1 title texture
+`0xdcb788000`; the type-5 copy destination is `0xdfa138720`. Neither is
+`0xdf9ff0c80`, so the loader's two construction paths did not choose this
+table/node.
+
+**Working map node comparison.** The normal manager-tree class point is at
+`begin+0x800`: `CLASS-POINT begin=0xdf947e460 end=0xdf947f460
+class=0x7ffeb4c47dc0 node=0xdf947e6b0 node10=0xdf947d450 node-800=begin
+node+800=end at-800=0 at+800=0`. Its class is `0x6747dc0`, its node sits at
+`begin+0x800`, and its value is a pointer (`0xdf947d450`). The fault node is in
+a different table (class `0x67e2900`) at `begin+0x360` with a packed-handle
+value (`0x360700185fc0`) and the end/free marker in `node8`. So the fault node
+is a map node in the title's `0x67e2900` handle map, not a resource/pointer
+node inserted into the manager tree.
+
+**Ownership.** Title-side. The container is in the title's own `0x67e2900`
+handle map; the node is a live map node (valid `node0` next pointer) whose
+`node8` is the end/free marker, so the erase's index (`M + node_index - 1`)
+underflows instead of unlinking it. The loader's type-5 registration inserts
+into the `0x6747dc0` tree (`0xdf947e460`), and the slot-85 copy writes
+`0xdcb788000`; neither constructs the fault node. This is not the loader's
+type-5/slot-85 object or offset choice; it is the title's handle map.
+
+**Next single variable.** Trace the title's `0x67e2900` handle-map
+insert/free (the `0x515ae70`/`0x515af30` path, read-only) to distinguish
+"never inserted" from "inserted then freed early". If freed early, the parked
+fence/lifetime is the fix; if never inserted, the title map/free-list
+initialization is the target. No loader code change this turn: the evidence
+does not yet support a loader-side node fix, and the erase/skip stay off.
+
+No game data in the repo; the packs are in temp. Class-erase off, skip off,
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
