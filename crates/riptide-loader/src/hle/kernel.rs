@@ -15,8 +15,10 @@
 //! Behavioural reference: `victory-hle/src/modules/kernel.rs:107-178, 302-330`.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
+
+use super::text::{MAX_TEXT_UNITS, narrow_text, wide_text};
 
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleA as HostGetModuleHandleA, GetModuleHandleW as HostGetModuleHandleW,
@@ -95,23 +97,6 @@ fn console_module(name: &str) -> Option<usize> {
     crate::boot::module_base(&file)
 }
 
-unsafe fn wide_text(name: *const u16) -> String {
-    let mut len = 0;
-    // SAFETY: the caller passes a NUL-terminated wide string.
-    while unsafe { *name.add(len) } != 0 {
-        len += 1;
-    }
-    // SAFETY: `len` counts the units before the NUL.
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, len) })
-}
-
-fn narrow_text(name: *const u8) -> String {
-    // SAFETY: the caller passes a NUL-terminated narrow string.
-    unsafe { CStr::from_ptr(name.cast()) }
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn note_missing_export(dll: &str, name: &str) {
     let key = format!("{dll}!{name}");
     let first = MISSING
@@ -137,8 +122,10 @@ extern "system" fn load_library_ex_w(
     flags: u32,
 ) -> *mut c_void {
     if !name.is_null() {
-        // SAFETY: checked non-null and NUL-terminated by the caller.
-        let text = unsafe { wide_text(name) };
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(text) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if let Some(module) = console_module(&text) {
             return module as *mut c_void;
         }
@@ -153,7 +140,10 @@ extern "system" fn load_library_ex_a(
     flags: u32,
 ) -> *mut c_void {
     if !name.is_null() {
-        let text = narrow_text(name);
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(text) = (unsafe { narrow_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if let Some(module) = console_module(&text) {
             return module as *mut c_void;
         }
@@ -180,7 +170,10 @@ extern "system" fn get_proc_address(module: *mut c_void, name: *const u8) -> *mu
         if name.is_null() {
             return std::ptr::null_mut();
         }
-        let text = narrow_text(name);
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(text) = (unsafe { narrow_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if let Some(address) = super::resolve_name(&dll, &text) {
             return address as *mut c_void;
         }
@@ -196,8 +189,10 @@ extern "system" fn get_proc_address(module: *mut c_void, name: *const u8) -> *mu
 
 extern "system" fn get_module_handle_w(name: *const u16) -> *mut c_void {
     if !name.is_null() {
-        // SAFETY: checked non-null and NUL-terminated by the caller.
-        let text = unsafe { wide_text(name) };
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(text) = (unsafe { wide_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if let Some(module) = console_module(&text) {
             return module as *mut c_void;
         }
@@ -208,7 +203,10 @@ extern "system" fn get_module_handle_w(name: *const u16) -> *mut c_void {
 
 extern "system" fn get_module_handle_a(name: *const u8) -> *mut c_void {
     if !name.is_null() {
-        let text = narrow_text(name);
+        // SAFETY: checked non-null; the helper caps the NUL walk.
+        let Some(text) = (unsafe { narrow_text(name, MAX_TEXT_UNITS) }) else {
+            return std::ptr::null_mut();
+        };
         if let Some(module) = console_module(&text) {
             return module as *mut c_void;
         }
@@ -300,5 +298,10 @@ mod tests {
     #[test]
     fn an_unknown_host_module_is_not_a_pseudo_handle() {
         assert!(console_module("definitely-not-a-console-module.dll").is_none());
+    }
+    #[test]
+    fn load_library_refuses_an_unterminated_wide_name() {
+        let name = vec![u16::from(b'x'); MAX_TEXT_UNITS];
+        assert!(load_library_ex_w(name.as_ptr(), std::ptr::null_mut(), 0).is_null());
     }
 }
