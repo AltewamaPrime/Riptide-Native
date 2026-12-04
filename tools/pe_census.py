@@ -8,9 +8,14 @@ The default report is the memory/graphics-relevant surface plus counts. --full
 adds every imported name, grouped by DLL. Evidence files should use the default.
 """
 import sys
+
 import pefile
 
+import cli_utf8
+
+
 def main() -> int:
+    cli_utf8.configure_utf8_stdio()
     if len(sys.argv) < 2:
         print(__doc__.strip())
         return 2
