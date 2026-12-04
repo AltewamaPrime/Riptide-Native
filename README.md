@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 283** · **Closed issues: 482**
+**Merged PRs: 284** · **Closed issues: 484**
 
 **Merged PRs**
+- [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
 - [#846 test(tools): cover ordinal-only PE imports in the fixture](https://github.com/Nixitov/Riptide-Native/pull/846)
 - [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
 - [#841 fix(verify): require named DXIL entry points to resolve](https://github.com/Nixitov/Riptide-Native/pull/841)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#829 fix(tools): summarize an empty XMem trace without crashing](https://github.com/Nixitov/Riptide-Native/pull/829)
 - [#827 fix(tools): name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/pull/827)
 - [#823 fix(tools): fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/pull/823)
-- [#821 fix(tools): reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/pull/821)
-- _... and 273 more._
+- _... and 274 more._
 
 **Closed issues**
+- [#847 \[claim\] strict evidence host and date match (#810)](https://github.com/Nixitov/Riptide-Native/issues/847)
+- [#810 fix(evidence): require host and a matching date in strict evidence checks](https://github.com/Nixitov/Riptide-Native/issues/810)
 - [#845 \[claim\] cover ordinal-only PE imports in the fixture (#834)](https://github.com/Nixitov/Riptide-Native/issues/845)
 - [#834 fix(tools): cover the ordinal-only import path in the synthetic PE fixture](https://github.com/Nixitov/Riptide-Native/issues/834)
 - [#843 \[claim\] restrict progress tests values (#833)](https://github.com/Nixitov/Riptide-Native/issues/843)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#832 fix(verify): require a named DXIL entry point to resolve to a function](https://github.com/Nixitov/Riptide-Native/issues/832)
 - [#840 \[claim\] keep claims -Json output pure (#817 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/840)
 - [#837 \[claim\] reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/issues/837)
-- [#835 fix(pack): reject a census with no pipelines](https://github.com/Nixitov/Riptide-Native/issues/835)
-- [#830 \[claim\] page the claim listing past 30 issues (#817)](https://github.com/Nixitov/Riptide-Native/issues/830)
-- _... and 472 more._
+- _... and 474 more._
 <!-- dashboard:end -->
 
 ## The pipeline
