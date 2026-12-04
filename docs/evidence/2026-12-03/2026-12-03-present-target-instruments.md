@@ -3625,6 +3625,42 @@ whether the class-matched free releases an object the copy path still uses.
 Slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen gate stay; #500 is
 draft.
 
+## Run 284-285: free vs defer; the copy's stale object and the lifetime fix
+
+**Free on (`RIPTIDE_CLASS_ERASE_FREE=1`).** The trampoline calls the matched
+class slot 0 with `(begin, 1)`; run 285: `skips=16 normals=103954`,
+`presents=116 draws=349`, first fault `+0x13360a3`. `COPY-FAULT
+rsi=0xdfa135220 at_rsi=0x3f8000003f800000 rsi8=0x3f800000
+rax=0x3f8000003f800000 rdi=0xdf9480f40 at_rdi=0x7ffea971db60
+r14=0xdfa11af40 at_r14=0x7ffea97c1b10 class_last=0xdf9a5eb70
+rsi_in_freed=false`. The copy loads `[rsi]` into `rax` and calls
+`[rax+0xb0]`; `[rsi]` is two 1.0 floats, so the call uses float data as a
+vtable and faults. The last class-erase object (`0xdf9a5eb70`) is not `rsi`;
+the copy's data object is one of the 16 resource-class frees (a ring buffer is
+the next refinement), but the free on/off result is decisive.
+
+**Free deferred (`RIPTIDE_CLASS_ERASE_FREE` off).** Run 284: the same 16
+class-matched destructor calls without the free; `+0x13360a3` is gone,
+`presents=122 draws=367` (vs 116/349 with the free), and the next wall is a
+breakpoint at `+0x455a6c0` (the title's Breakpad crash path). So the free is
+the cause of the old AV; deferring it lets the load proceed further.
+
+**Ownership.** The title resource class `0x66314a8`: refcount at `+8`, AddRef
+slot 2 `0x7d50f0` (`lock inc dword [rcx+8]`), scalar deleting destructors slot 0
+`0x5e57250` / slot 1 `0x183f60`, slot 3 `0x183930` (the likely Release). The
+loader `ResourceObject` has `refs: AtomicU32` and implements AddRef/Release
+(vtable slots 1/2). The type-5 copy does not take a reference; the manager frees
+the resource while the copy holds the raw pointer.
+
+**Fix direction.** The copy holds a stale pointer; the correct fix is a
+**reference** (AddRef at the copy start and Release after, using the title
+refcount at `+8` / slot 2 `0x7d50f0`) or **defer the free until the copy
+completes** (the run-284 experiment). The exact site is
+`+0x13360a3 call [rax+0xb0]` with the object at `rsi` and the vtable at
+`[rsi]`; eager copy or retargeting are alternatives but the copy is 0x89 float4s
+from the resource. Slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen
+gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

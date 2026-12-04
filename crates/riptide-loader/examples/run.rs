@@ -150,6 +150,7 @@ mod windows_impl {
     static CLASS_ERASE_DESTROYS: AtomicUsize = AtomicUsize::new(0);
     static CLASS_ERASE_ENABLED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
+    static CLASS_ERASE_LAST: AtomicUsize = AtomicUsize::new(0);
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
@@ -299,6 +300,7 @@ mod windows_impl {
         }
         let skip_counter = (&TRAMPOLINE_SKIPS as *const AtomicUsize) as usize;
         let normal_counter = (&TRAMPOLINE_NORMALS as *const AtomicUsize) as usize;
+        let free_after = std::env::var_os("RIPTIDE_CLASS_ERASE_FREE").is_some();
         let epilogue = base + 0x538d529;
         let resume = base + 0x538d47e;
         let mut code: Vec<u8> = Vec::new();
@@ -327,13 +329,20 @@ mod windows_impl {
             code[position + 2..position + 6].copy_from_slice(&relative.to_le_bytes());
         }
         // class-matched erase: `object = begin` (RAX), `class = [begin]` (RCX),
-        // `destructor = [class]` (slot 0). Call `destructor(object, 1)` so the
+        // `destructor = [class]` (slot 0). Call `destructor(object, edx)` so the
         // resource's scalar deleting destructor runs instead of the generic
-        // tree unlink.
+        // tree unlink. Record the object so a later copy fault can compare it.
+        let last_addr = (&CLASS_ERASE_LAST as *const AtomicUsize) as usize;
+        code.extend_from_slice(&[0x48, 0xa3]); // mov [CLASS_ERASE_LAST], rax
+        code.extend_from_slice(&last_addr.to_le_bytes());
         code.extend_from_slice(&[0x49, 0x89, 0xc0]); // mov r8, rax (object)
         code.extend_from_slice(&[0x48, 0x8b, 0x01]); // mov rax, [rcx] (slot 0)
         code.extend_from_slice(&[0x4c, 0x89, 0xc1]); // mov rcx, r8 (this)
-        code.extend_from_slice(&[0xba, 0x01, 0x00, 0x00, 0x00]); // mov edx, 1
+        if free_after {
+            code.extend_from_slice(&[0xba, 0x01, 0x00, 0x00, 0x00]); // mov edx, 1: free
+        } else {
+            code.extend_from_slice(&[0x31, 0xd2]); // xor edx, edx: defer the free
+        }
         code.extend_from_slice(&[0xff, 0xd0]); // call rax
         // class-erase counter, RAX=0, jmp qword ptr [rip+0] to the epilogue.
         code.extend_from_slice(&[0x48, 0xb8]);
@@ -1768,6 +1777,22 @@ mod windows_impl {
                                 0
                             }
                         };
+                        let image_base = riptide_loader::boot::main_base().unwrap_or(0);
+                        if image_base != 0 && at == image_base + 0x13360a3 {
+                            let rsi = (*context).Rsi as usize;
+                            let rax = (*context).Rax as usize;
+                            let rdi = (*context).Rdi as usize;
+                            let r14 = (*context).R14 as usize;
+                            let last = CLASS_ERASE_LAST.load(Ordering::Acquire);
+                            let inside = last != 0 && rsi >= last && rsi < last + 0x1000;
+                            eprintln!(
+                                "COPY-FAULT rsi={rsi:#x} at_rsi={:#x} rsi8={:#x} rax={rax:#x} rdi={rdi:#x} at_rdi={:#x} r14={r14:#x} at_r14={:#x} class_last={last:#x} rsi_in_freed={inside}",
+                                read(rsi),
+                                read(rsi.wrapping_add(8)),
+                                read(rdi),
+                                read(r14),
+                            );
+                        }
                         let begin = read(out.wrapping_add(0x18));
                         let end = read(out.wrapping_add(0x20));
                         let bucket = read(out.wrapping_add(0x10));
