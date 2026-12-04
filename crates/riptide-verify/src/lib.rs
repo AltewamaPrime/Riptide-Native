@@ -12,6 +12,7 @@ use riptide_dxbc::{
     Container as Dxbc, ErrorKind,
     psv0::{Psv0, ResourceBinding, ResourceBindingInfo1, RuntimeVersion},
 };
+use riptide_dxil::module::ValueKind;
 use riptide_dxil::{ConstKind, MdDef, Module, TyId, TypeDef};
 
 const BITCODE_MAGIC: &[u8; 4] = b"BC\xc0\xde";
@@ -88,6 +89,7 @@ pub enum DiagnosticKind {
     BitcodeMagic,
     ModuleParse,
     ShaderModelMetadata,
+    EntryPointMissing,
     ValidatorVersionMetadata,
     PsvRuntimeInfoSize,
     Psv0Missing,
@@ -602,14 +604,69 @@ fn read_program(program: &[u8], errors: &mut Vec<Diagnostic>) -> Option<(ModuleS
         );
     }
     let validator_version = metadata_version(&module, "dx.valver");
-    let entry_points = named(&module, "dx.entryPoints")
-        .iter()
-        .filter_map(|&id| {
-            let node = md_node(&module, id)?;
-            md_string(&module, *node.get(1)?)
-        })
-        .map(str::to_owned)
-        .collect();
+    let is_library = matches!(&shader_model, Some(model) if model.stage == "lib");
+    let entry_points = {
+        let mut names = Vec::new();
+        for (index, &id) in named(&module, "dx.entryPoints").iter().enumerate() {
+            let Some(node) = md_node(&module, id) else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!("The !dx.entryPoints entry {index} has no readable node."),
+                );
+                continue;
+            };
+            let function = node.first().copied().flatten();
+            let name = md_string(&module, node.get(1).copied().flatten());
+            if is_library && function.is_none() && name == Some("") {
+                // DXC writes the library global entry as !{null, !""}.
+                continue;
+            }
+            let Some(name) = name.filter(|name| !name.is_empty()) else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!("The !dx.entryPoints entry {index} has no readable name."),
+                );
+                continue;
+            };
+            let Some(function) = function else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but the entry has no function."
+                    ),
+                );
+                continue;
+            };
+            if !is_defined_function(&module, function) {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but the entry does not reference a defined function."
+                    ),
+                );
+                continue;
+            }
+            if !module
+                .functions
+                .iter()
+                .any(|function| !function.declaration && function.name == name)
+            {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but no defined function has that name."
+                    ),
+                );
+            }
+            names.push(name.to_owned());
+        }
+        names
+    };
     let xbox_declarations = module
         .functions
         .iter()
@@ -624,6 +681,22 @@ fn read_program(program: &[u8], errors: &mut Vec<Diagnostic>) -> Option<(ModuleS
         xbox_declarations,
     };
     Some((summary, module))
+}
+
+fn is_defined_function(module: &Module, id: u32) -> bool {
+    let Some(MdDef::Value { value, .. }) = module.metadata.defs.get(id as usize) else {
+        return false;
+    };
+    let Some(value) = module.values.get(*value as usize) else {
+        return false;
+    };
+    let ValueKind::Function(index) = value.kind else {
+        return false;
+    };
+    module
+        .functions
+        .get(index as usize)
+        .is_some_and(|function| !function.declaration)
 }
 
 fn named<'a>(module: &'a Module, name: &str) -> &'a [u32] {
