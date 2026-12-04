@@ -1,4 +1,4 @@
-"""Build a data-only PE32+ DLL for offline metadata CLI tests."""
+"""Build a data-only PE32+ DLL with a code section for offline CLI tests."""
 
 import subprocess
 import sys
@@ -7,12 +7,13 @@ from struct import pack_into
 
 
 def write_pe_fixture(directory: Path) -> Path:
-    """Write one import and two named data exports, with no entry point or code."""
+    """Write two export names, one import, and a small .text/.pdata pair."""
     file_alignment = 0x200
     section_rva = 0x1000
+    text_rva = 0x2000
     pe_offset = 0x80
     optional_header_size = 0xF0
-    image = bytearray(2 * file_alignment)
+    image = bytearray(4 * file_alignment)
 
     # DOS header and PE signature/COFF header (AMD64, fixed-base DLL).
     pack_into(
@@ -22,29 +23,39 @@ def write_pe_fixture(directory: Path) -> Path:
     pack_into("<I", image, 0x3C, pe_offset)
     pack_into(
         "<4sHHIIIHH", image, pe_offset,
-        b"PE\0\0", 0x8664, 1, 0, 0, 0, optional_header_size, 0x2023,
+        b"PE\0\0", 0x8664, 3, 0, 0, 0, optional_header_size, 0x2023,
     )
 
     optional = pe_offset + 24
-    pack_into("<HBBIIIII", image, optional, 0x20B, 0, 0, 0, file_alignment, 0, 0, 0)
+    pack_into(
+        "<HBBIIIII", image, optional,
+        0x20B, 0, 0, 0x200, 0x400, 0, text_rva, text_rva,
+    )
     pack_into(
         "<QII6H4I2H4Q2I", image, optional + 24,
         0x180000000, section_rva, file_alignment,  # Image base and alignments
         6, 0, 0, 0, 6, 0,  # OS, image and subsystem versions
-        0, 2 * section_rva, file_alignment, 0,  # Image and header sizes
+        0, 0x4000, file_alignment, 0,  # Image and header sizes
         3, 0x0100,  # Console subsystem, NX compatible
         0x100000, 0x1000, 0x100000, 0x1000, 0, 16,  # Stack, heap, directory count
     )
     directories = optional + 112
     pack_into("<IIII", image, directories, section_rva, 0x70, section_rva + 0x80, 40)
     pack_into("<II", image, directories + 12 * 8, section_rva + 0xC0, 16)  # IAT
-    pack_into(
-        "<8s6I2HI", image, optional + optional_header_size,
-        b".rdata", 0x108, section_rva, file_alignment, file_alignment,
-        0, 0, 0, 0, 0x40000040,  # Read-only initialized data
-    )
 
-    data = memoryview(image)[file_alignment:]
+    def section(index, name, virtual_size, virtual_address, characteristics):
+        pack_into(
+            "<8s6I2HI", image, optional + optional_header_size + index * 40,
+            name, virtual_size, virtual_address, file_alignment,
+            (index + 1) * file_alignment,
+            0, 0, 0, 0, characteristics,
+        )
+
+    section(0, b".rdata", 0x108, section_rva, 0x40000040)
+    section(1, b".text", file_alignment, text_rva, 0x60000020)
+    section(2, b".pdata", file_alignment, text_rva + section_rva, 0x40000040)
+
+    data = memoryview(image)[file_alignment:2 * file_alignment]
 
     def rva(offset: int) -> int:
         return section_rva + offset
@@ -69,6 +80,21 @@ def write_pe_fixture(directory: Path) -> Path:
     pack_into("<Q", data, 0xC0, rva(0xE0))
     put(0xD0, b"KERNEL32.dll\0")
     put(0xE0, b"\0\0GetCurrentProcessId\0")
+
+    # .text: an IAT thunk, a direct call to it, a console-slot call, and the
+    # x64 TLS load pattern (`65 48 8B 04 25 58 00 00 00`).
+    text = bytearray(file_alignment)
+    pack_into("<Hi", text, 0, 0x25FF, rva(0xC0) - (text_rva + 6))
+    pack_into("<Bi", text, 6, 0xE8, text_rva - (text_rva + 11))
+    pack_into("<HI", text, 0xB, 0x90FF, 0x1C8)
+    text[0x11:0x1A] = b"\x65\x48\x8B\x04\x25\x58\x00\x00\x00"
+    text[0x1A] = 0xC3
+    image[2 * file_alignment:3 * file_alignment] = text
+
+    # One RUNTIME_FUNCTION covering the whole synthetic program.
+    unwind = bytearray(file_alignment)
+    pack_into("<III", unwind, 0, text_rva, text_rva + 0x20, 0)
+    image[3 * file_alignment:4 * file_alignment] = unwind
 
     path = directory / "fixture.dll"
     path.write_bytes(image)
