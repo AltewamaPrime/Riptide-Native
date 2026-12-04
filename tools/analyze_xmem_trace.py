@@ -34,10 +34,14 @@ def main() -> int:
         print(__doc__.strip())
         return 2
     run, calls = load(sys.argv[1])
+    if run is None:
+        print("error: missing run record", file=sys.stderr)
+        return 2
     print("== run ==")
     for key in ("date", "layer", "build_sha256", "title_sha256", "profile", "console", "title_id"):
         print(f"{key}: {run.get(key)}")
-    print("calls:", len(calls), "frames:", min(c["frame"] for c in calls), "..", max(c["frame"] for c in calls))
+    frames = f"{min(c['frame'] for c in calls)} .. {max(c['frame'] for c in calls)}" if calls else "none"
+    print("calls:", len(calls), "frames:", frames)
     print("frame 0 calls:", sum(1 for c in calls if c["frame"] == 0))
 
     print("\n== calls by function ==")
