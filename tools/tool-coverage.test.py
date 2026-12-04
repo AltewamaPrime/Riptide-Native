@@ -38,7 +38,9 @@ SELF = Path(__file__).resolve()
 
 DEFAULT_TIMEOUT_SECONDS = 120.0
 
-TEST_SUFFIXES = (".test.py", ".tests.ps1", ".tests.sh")
+# Issues name shell tests foo.test.sh; older tools use foo.tests.sh. Both are
+# test files, never tools that need a matching sibling of their own.
+TEST_SUFFIXES = (".test.py", ".test.sh", ".tests.ps1", ".tests.sh")
 TEST_SUFFIX_FOR = {
     ".py": ".test.py",
     ".ps1": ".tests.ps1",
