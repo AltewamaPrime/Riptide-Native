@@ -12759,15 +12759,20 @@ extern "system" fn list_pipeline(
             usize,
             std::sync::Arc<crate::hle::native_bind::TranslatedPipeline>,
         )> = Vec::new();
-        if title_pointer(pso, 128).is_ok() {
-            for index in 0..16 {
-                // SAFETY: `desc_readable` checked the 16 words read here.
-                let word = unsafe { std::ptr::read_unaligned((pso as *const usize).add(index)) };
-                if let Some(pipeline) = crate::hle::native_bind::pipeline(word as *mut c_void) {
-                    hits.push((index, word, pipeline));
+        let pointer_refusal = match title_pointer(pso, 128) {
+            Ok(_) => {
+                for index in 0..16 {
+                    // SAFETY: `title_pointer` checked the 16 words read here.
+                    let word =
+                        unsafe { std::ptr::read_unaligned((pso as *const usize).add(index)) };
+                    if let Some(pipeline) = crate::hle::native_bind::pipeline(word as *mut c_void) {
+                        hits.push((index, word, pipeline));
+                    }
                 }
+                None
             }
-        }
+            Err(reason) => Some(reason),
+        };
         if hits.len() == 1 {
             let (index, word, pipeline) = hits.pop().expect("one hit");
             eprintln!(
@@ -12778,11 +12783,18 @@ extern "system" fn list_pipeline(
             (word, pipeline)
         } else {
             clear_native(this);
-            eprintln!(
-                "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline and has {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
-                hits.len(),
-                describe_caller()
-            );
+            match pointer_refusal {
+                Some(reason) => eprintln!(
+                    "D3D12-LIST SetPipelineState pso={pso:#x} refused: {reason}; {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
+                    hits.len(),
+                    describe_caller()
+                ),
+                None => eprintln!(
+                    "D3D12-LIST SetPipelineState pso={pso:#x} is not a registered host pipeline and has {} host PSO fields in its first 16 words from={} -> E_NOTIMPL",
+                    hits.len(),
+                    describe_caller()
+                ),
+            }
             return E_NOTIMPL as u32 as u64;
         }
     };
@@ -14108,7 +14120,12 @@ fn list_probe_slot(
     // one `register_pso` fills). A flag or foreign pointer never reaches a read.
     const PROBE_BYTES: usize = 64;
     for (name, value) in [("a", a), ("b", b)] {
-        if title_pointer(value, PROBE_BYTES).is_err() {
+        if let Err(reason) = title_pointer(value, PROBE_BYTES) {
+            // A null argument is an absent value, not a hostile pointer; keep
+            // the old silent skip for it and name every other refusal.
+            if value != 0 {
+                eprintln!("D3D12-LIST probe slot={slot} arg={name}={value:#x} refused: {reason}");
+            }
             continue;
         }
         let mut first = [0usize; 8];
@@ -18998,6 +19015,9 @@ pub fn module() -> HleModule {
 }
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -19152,6 +19172,7 @@ mod tests {
         iid: *const Guid,
         out: *mut *mut c_void,
     ) -> i32 {
+        super::test_support::fake_call("signature.host_create");
         // SAFETY: the test supplies the mock device. The caller must supply the PC
         // descriptor, IID and writable output, each valid for this call.
         unsafe {
@@ -19463,6 +19484,7 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_queue_frequency(_queue: *mut c_void, out: *mut u64) -> i32 {
+        super::test_support::fake_call("queue_desc.frequency");
         // SAFETY: the test supplies an aligned and writable output address.
         unsafe { out.write(TEST_QUEUE_FREQUENCY) };
         S_OK
@@ -19474,6 +19496,7 @@ mod tests {
         fence: *mut c_void,
         value: u64,
     ) -> i32 {
+        super::test_support::fake_call("queue_desc.signal");
         // SAFETY: the test's fake host fence is a writable u64.
         unsafe { fence.cast::<u64>().write(value) };
         S_OK
@@ -19590,6 +19613,7 @@ mod tests {
         count: u32,
         lists: *const *mut c_void,
     ) {
+        super::test_support::fake_call("slot18.execute");
         // SAFETY: the test passes `count` list pointers.
         let pointers = unsafe { std::slice::from_raw_parts(lists, count as usize) }
             .iter()
@@ -19655,16 +19679,19 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_topology(_this: *mut c_void, topology: u32) {
+        super::test_support::fake_call("submit.topology");
         TEST_TOPOLOGY.store(topology, Ordering::Relaxed);
     }
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_stencil(_this: *mut c_void, reference: u32) {
+        super::test_support::fake_call("submit.stencil");
         TEST_STENCIL.store(reference, Ordering::Relaxed);
     }
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_barrier(_this: *mut c_void, count: u32, barriers: *const u32) {
+        super::test_support::fake_call("submit.barrier");
         TEST_BARRIER_CALLS.fetch_add(1, Ordering::Relaxed);
         TEST_BARRIERS.store(count, Ordering::Relaxed);
         if !barriers.is_null() {
@@ -19748,6 +19775,7 @@ mod tests {
         count: u32,
         _rects: *const c_void,
     ) {
+        super::test_support::fake_call("wait.clear");
         TEST_CLEARS.fetch_add(1, Ordering::Relaxed);
         TEST_CLEAR_HANDLE.store(handle, Ordering::Relaxed);
         TEST_CLEAR_RECTS.store(count, Ordering::Relaxed);
@@ -19755,6 +19783,7 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_transition(_this: *mut c_void, count: u32, barriers: *const Barrier) {
+        super::test_support::fake_call("wait.transition");
         if count > 0 && !barriers.is_null() {
             TEST_TRANSITIONS.fetch_add(1, Ordering::Relaxed);
             // SAFETY: the test passes a barrier array.
@@ -20194,6 +20223,7 @@ mod tests {
         _count: u32,
         descs: *const ResourceDesc,
     ) {
+        super::test_support::fake_call("placed_view.allocation");
         // The first description's width is its allocation size; 4 KiB alignment.
         // SAFETY: the caller passes one description and room for the result.
         let desc = unsafe { *descs };
@@ -20206,6 +20236,7 @@ mod tests {
     }
 
     extern "system" fn fake_cbv(_this: *mut c_void, desc: *const c_void, handle: u64) {
+        super::test_support::fake_call("placed_view.cbv");
         // SAFETY: the caller passes a 16-byte CBV description.
         let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 4]>()) };
         FAKE_CBV_LOCATION.store(
@@ -20226,6 +20257,7 @@ mod tests {
         desc: *const c_void,
         handle: u64,
     ) {
+        super::test_support::fake_call("placed_view.uav");
         FAKE_UAV_RESOURCE.store(resource as usize as u64, Ordering::Relaxed);
         FAKE_UAV_COUNTER.store(counter as usize as u64, Ordering::Relaxed);
         FAKE_UAV_DESC.store(desc as usize as u64, Ordering::Relaxed);
@@ -20951,9 +20983,11 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_release(_this: *mut c_void) -> u32 {
+            super::test_support::fake_call("create3.release");
             1
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("create3.gpu_address");
             0xfeed
         }
         extern "system" fn fake_qi(
@@ -20961,6 +20995,7 @@ mod tests {
             iid: *const [u8; 16],
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("create3.qi");
             let expected = unsafe {
                 std::slice::from_raw_parts(
                     &IID_ID3D12_DEVICE10 as *const Guid as *const u8,
@@ -20987,6 +21022,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("create3.create");
             // SAFETY: the test passes a full description.
             let desc = unsafe { &*desc };
             *FAKE3.lock().unwrap_or_else(|error| error.into_inner()) = [
@@ -21122,6 +21158,7 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("fallback.gpu_address");
             0xbeef
         }
         extern "system" fn fake_absent(
@@ -21129,6 +21166,7 @@ mod tests {
             _iid: *const [u8; 16],
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("fallback.absent");
             // SAFETY: the caller passes an out pointer.
             unsafe { out.write(std::ptr::null_mut()) };
             E_NOINTERFACE
@@ -21143,6 +21181,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("fallback.create");
             *FALLBACK.lock().unwrap_or_else(|error| error.into_inner()) = [
                 this as usize,
                 heap as usize,
@@ -21256,6 +21295,7 @@ mod tests {
             storage: [usize; 16],
         }
         extern "system" fn fake_gpu_address(_this: *mut c_void) -> u64 {
+            super::test_support::fake_call("commit.gpu_address");
             0xbeef
         }
         extern "system" fn fake_create(
@@ -21268,6 +21308,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("commit.create");
             *CALL.lock().unwrap_or_else(|error| error.into_inner()) = [
                 this as usize,
                 heap as usize,
@@ -21372,6 +21413,7 @@ mod tests {
             iid: *const Guid,
             out: *mut *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("query_heap.create");
             *CALL.lock().unwrap_or_else(|error| error.into_inner()) =
                 [this as usize, desc as usize, iid as usize, out as usize];
             // SAFETY: checked non-null in the caller.
@@ -21558,6 +21600,7 @@ mod tests {
             count: u32,
             descs: *const ResourceDesc,
         ) {
+            super::test_support::fake_call("format86.allocation");
             assert_eq!(count, 1);
             // SAFETY: the caller passes one description and room for the result.
             let desc = unsafe { *descs };
@@ -21623,6 +21666,7 @@ mod tests {
             desc: *const c_void,
             handle: u64,
         ) {
+            super::test_support::fake_call("format86.rtv");
             // SAFETY: the caller passes a view description (at least the format
             // word) and a host descriptor slot.
             let words = unsafe { std::ptr::read_unaligned(desc.cast::<[u32; 6]>()) };
@@ -21788,6 +21832,7 @@ mod tests {
             count: *mut u32,
             desc: *mut c_void,
         ) -> i32 {
+            super::test_support::fake_call("dxgi_output.host_get");
             CALLED.fetch_add(1, Ordering::Relaxed);
             assert_eq!(format, 0);
             assert_eq!(flags, 0);
@@ -21892,6 +21937,205 @@ mod tests {
         rtv_resources().lock().unwrap().remove(&handle);
         rtv_states().lock().unwrap().remove(&resource);
     }
+
+    static HOSTILE_HEAPS_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HOSTILE_PIPELINE_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HOSTILE_PROBE_HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "system" fn hostile_heaps_host(
+        _this: *mut c_void,
+        _count: u32,
+        _heaps: *const *mut c_void,
+    ) {
+        super::test_support::fake_call("hostile.heaps");
+        HOSTILE_HEAPS_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "system" fn hostile_pipeline_host(_this: *mut c_void, _pso: *mut c_void) {
+        super::test_support::fake_call("hostile.pipeline");
+        HOSTILE_PIPELINE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[allow(clippy::too_many_arguments)] // every list vtable call has this shape
+    extern "system" fn hostile_probe_host(
+        _this: *mut c_void,
+        _a: usize,
+        _b: usize,
+        _c: usize,
+        _d: usize,
+        _e: usize,
+        _f: usize,
+    ) -> u64 {
+        super::test_support::fake_call("hostile.probe");
+        HOSTILE_PROBE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    /// The test harness captures `stderr`, so run the test once in a child with
+    /// `--nocapture` and return the log there. The child sees the marker and
+    /// runs the body; the parent asserts the captured text.
+    fn probe_log(test: &str, child: &str) -> Option<String> {
+        if std::env::var(child).as_deref() == Ok("child") {
+            return None;
+        }
+        let filter = format!("hle::d3d12_xs::tests::{test}");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &filter, "--nocapture"])
+            .env(child, "child")
+            .output()
+            .expect("run the probe test in a child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{test} child failed:\n{stdout}\n{stderr}"
+        );
+        assert!(
+            stdout.contains("test result: ok. 1 passed;"),
+            "{test}: {stdout}"
+        );
+        Some(stderr.into_owned())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_heaps_refuses_a_hostile_pointer_by_name_without_a_host_call() {
+        const TEST: &str = "list_heaps_refuses_a_hostile_pointer_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_HEAPS_HOSTILE_CHILD") else {
+            let mut host_table = [0usize; pc::list::SET_DESCRIPTOR_HEAPS + 1];
+            host_table[pc::list::SET_DESCRIPTOR_HEAPS] = hostile_heaps_host as *const () as usize;
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_HEAPS_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_heaps(&mut list, 1, 1, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_HEAPS_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused heap array must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call = unsafe {
+                host_method::<HostSetDescriptorHeaps>(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    pc::list::SET_DESCRIPTOR_HEAPS,
+                )
+            };
+            unsafe {
+                call(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    0,
+                    std::ptr::null(),
+                )
+            };
+            assert_eq!(HOSTILE_HEAPS_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with(
+                    "D3D12-LIST SetDescriptorHeaps heaps=0x1 count=1 refused: title pointer is outside the user range",
+                ) && line.ends_with(" -> E_NOTIMPL")
+            }),
+            "{stderr}"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_pipeline_refuses_a_hostile_pointer_by_name_without_a_host_call() {
+        const TEST: &str = "list_pipeline_refuses_a_hostile_pointer_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_PIPELINE_HOSTILE_CHILD") else {
+            let mut host_table = [0usize; pc::list::SET_PIPELINE_STATE + 1];
+            host_table[pc::list::SET_PIPELINE_STATE] = hostile_pipeline_host as *const () as usize;
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_PIPELINE_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_pipeline(&mut list, 1, 0, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_PIPELINE_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused pipeline pointer must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call = unsafe {
+                host_method::<HostSetPipelineState>(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    pc::list::SET_PIPELINE_STATE,
+                )
+            };
+            unsafe {
+                call(
+                    std::ptr::from_mut(&mut host_list).cast(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(HOSTILE_PIPELINE_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with(
+                    "D3D12-LIST SetPipelineState pso=0x1 refused: title pointer is outside the user range; 0 host PSO fields in its first 16 words from=",
+                ) && line.ends_with(" -> E_NOTIMPL")
+            }),
+            "{stderr}"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn list_probe_slot_refuses_hostile_pointers_by_name_without_a_host_call() {
+        const TEST: &str = "list_probe_slot_refuses_hostile_pointers_by_name_without_a_host_call";
+        let Some(stderr) = probe_log(TEST, "RIPTIDE_TEST_LIST_PROBE_HOSTILE_CHILD") else {
+            let host_table = [hostile_probe_host as *const () as usize; 160];
+            let mut host_list = host_table.as_ptr();
+            let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
+            HOSTILE_PROBE_HOST_CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                list_probe_slot(&mut list, 47, 1, usize::MAX, 0, 0, 0, 0),
+                E_NOTIMPL as u32 as u64
+            );
+            assert_eq!(
+                HOSTILE_PROBE_HOST_CALLS.load(Ordering::Relaxed),
+                0,
+                "a refused probe argument must not reach the host"
+            );
+            // Positive control: the fake slot is reachable, so the zero above
+            // means the probe did not call it.
+            let call: unsafe extern "system" fn(
+                *mut c_void,
+                usize,
+                usize,
+                usize,
+                usize,
+                usize,
+                usize,
+            ) -> u64 = unsafe { std::mem::transmute(host_table[0]) };
+            unsafe { call(std::ptr::from_mut(&mut host_list).cast(), 0, 0, 0, 0, 0, 0) };
+            assert_eq!(HOSTILE_PROBE_HOST_CALLS.load(Ordering::Relaxed), 1);
+            return;
+        };
+        assert!(
+            stderr.contains(
+                "D3D12-LIST probe slot=47 arg=a=0x1 refused: title pointer is outside the user range"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(
+                "D3D12-LIST probe slot=47 arg=b=0xffffffffffffffff refused: title pointer is outside the user range"
+            ),
+            "{stderr}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -21942,6 +22186,7 @@ mod allocator_callback_tests {
     fn the_bracket_names_the_call_that_flips_the_reason() {
         static REASON: AtomicUsize = AtomicUsize::new(0);
         extern "system" fn fake_removed(_this: *mut c_void) -> i32 {
+            super::test_support::fake_call("bracket.removed");
             REASON.load(Ordering::Relaxed) as i32
         }
         #[repr(C)]

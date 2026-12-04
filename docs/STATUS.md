@@ -3,7 +3,7 @@
 The scoreboard. Every line has evidence: a commit hash, a log path with its command,
 or a primary source. If it has none, it is not done.
 
-Last updated: 2026-12-03.
+Last updated: 2026-12-04.
 
 <!-- progress:start -->
 ```toml
@@ -124,6 +124,7 @@ everything after this is the renderer.
 | Architecture: D3D12 implementation, not a translator | `docs/ARCHITECTURE.md`; the split from the translator is memory placement and AOT shaders, not the API surface |
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
+| #463: dead loader record/submit slice removed | The unreachable recorder slice is deleted with its 27 tests; live `d3d12_xs.rs` submit/present path untouched; unit tests 259 -> 232 | `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |
 
 ## In progress
 
@@ -284,7 +285,7 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b�`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | HLE signature claims | 43 claims (13 xmem + 3 d3d12_xs + 8 kernel loader + 6 xgameruntime + GameInputCreate + DStorageGetFactory + 7 file-path + bind/connect/sendto/gethostbyname) | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
-| Loader tests | 80 passed (14 modules; the d3d12_xs table covers both queues, the fence, the allocator, the command list, frame pacing, descriptor increment/heap, the heap query, the resource classifier and the GPU-local backing; the resource watch has its own guard-fault tests) | `cargo test -p riptide-loader` |
+| Loader tests | 232 unit tests passed (236 across all targets); 27 dead record/submit tests removed in #463 (259 -> 232 unit) | `cargo test -p riptide-loader`; `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |
 | Bind-only main (after xmem, virtual-memory config, kernel loader, input/storage objects, path logging, device, queues, fences and the allocator) | 31 HLE / 463 host / 72 title / 21 missing (first missing `chad.dll!XDspActivate`) | `2026-12-02-loader-live-15.md` |
 | Bind-only title DLLs | all 0 missing; XboxBvhBuilder 1 HLE / 56 host; Bink 2 HLE / 58 host | same |
 | TLS redirect | index 2, 53,246 loads patched | `2026-12-02-loader-bind-only.md` |
