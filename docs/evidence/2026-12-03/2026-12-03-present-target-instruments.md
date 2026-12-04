@@ -2354,6 +2354,36 @@ the default adapter for this root signature (the call's target function
 matches the list vtable slot), so it is adapter-specific, not a loader fault.
 The readback proof is therefore not complete; it is named, not faked.
 
+## Run 182-193: the AV object is a title page, and the 1.0f writer is the title's memcpy
+
+**The fault VA is not ours.** Run 182's AV probe reports
+`rsi=0xdfa139440 page=Committed { backing: 63987, offset: 0 } resource=None`:
+the page is a private committed title page, not a registered resource, and not a
+`Mapped` GPU page. The loader's deferred writes never touch it (754 applied
+writes, none to `0xdfa`/`0xdf9`, none `value=0x3f800000`), and its CPU copies
+read title memory, not write it. Our depth resource placement does not alias
+this VA.
+
+**The object.** The entry hook at `+0x1335a20` (set from `rcx`, which is `rsi`)
+shows `[rcx]` is a real vtable, `game_scarlett_master.exe+0x658da80`, for every
+entry. A hardware write watchpoint (DR0, 8 bytes, set from the entry exception
+context) catches the overwrite: `watched=0xdfa139440 value_now=0x3f8000003f800000`
+at `VCRUNTIME140.dll+0x1c531`, the AVX-512 `memcpy` loop's
+`vmovdqu8 %zmm1,(%rcx)` (the function's export is `memcpy` at `+0x1f020`). The
+return address is `game_scarlett_master.exe+0x550e613`; the call at
+`+0x550e60f` is an indirect `memcpy` with `rcx=rbx` (destination),
+`rdx=rsp+0x10e0` (a **title stack buffer**) and `r8=[r14+0x38]<<4`. The title
+copies a stack buffer of 1.0f into the object (and its neighbours), losing the
+vtable.
+
+**The copy is not the AV's cause.** The writer is the title's own `memcpy` at
+`+0x550e60f`, not the depth clear, not a host copy, and not our mapping. The
+reference calls `twins_to_depth()` at `close()` (`host.rs:7775`), the same point
+the loader uses, so the pass timing matches the reference; the AV object is
+independent of it. Stopping the shader work here: the next trigger is the
+title's `memcpy` at `+0x550e60f` overwriting a record another path treats as a
+vtable object, a title-side aliasing/initialization fault.
+
 ## Counters
 
 - pso=60676

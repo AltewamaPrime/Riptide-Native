@@ -60,14 +60,16 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 3] = [0x5c8f990, 0x56a2a60, 0x31d50];
-    const HOOK_NAMES: [&str; 3] = ["filter-register", "filter", "phase-guard"];
-    static HOOK_ADDRESS: [AtomicUsize; 3] = [
+    const HOOK_RVAS: [usize; 4] = [0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20];
+    const HOOK_NAMES: [&str; 4] = ["filter-register", "filter", "phase-guard", "av-object"];
+    static HOOK_ADDRESS: [AtomicUsize; 4] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 3] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 4] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -76,6 +78,8 @@ mod windows_impl {
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
+    static AV_ENTRY_HITS: AtomicUsize = AtomicUsize::new(0);
+    static AV_ENTRY_WRITES: AtomicUsize = AtomicUsize::new(0);
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
@@ -97,8 +101,12 @@ mod windows_impl {
     /// vectored handler restores the byte, single-steps it, and patches it back.
     fn install_title_hooks(base: usize) {
         let phase_probe = std::env::var_os("RIPTIDE_PHASE_PROBE").is_some();
+        let av_entry = std::env::var_os("RIPTIDE_AV_ENTRY").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
+                continue;
+            }
+            if index == 3 && !av_entry {
                 continue;
             }
             let address = base + rva;
@@ -131,6 +139,32 @@ mod windows_impl {
     fn reinsert_hook(address: usize) {
         set_byte(address, 0xCC);
         HOOK_REINSERT.store(0, Ordering::Release);
+    }
+
+    fn module_at(address: usize) -> Option<(usize, String)> {
+        use windows_sys::Win32::System::LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GetModuleFileNameW, GetModuleHandleExW,
+        };
+        let mut module = std::ptr::null_mut();
+        // SAFETY: the address is in our process; the flag asks for the
+        // containing module without taking a reference.
+        unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                address as *const u16,
+                &mut module,
+            )
+        };
+        if module.is_null() {
+            return None;
+        }
+        let base = module as usize;
+        let mut buffer = [0u16; 260];
+        // SAFETY: the module handle and our buffer.
+        let len = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) };
+        Some((base, String::from_utf16_lossy(&buffer[..len as usize])))
     }
 
     fn memory_kind(address: usize) -> String {
@@ -424,6 +458,69 @@ mod windows_impl {
         let code = unsafe { (*record).ExceptionCode };
         let context = unsafe { (*info).ContextRecord };
         if code == STATUS_SINGLE_STEP {
+            if !context.is_null() {
+                // SAFETY: the context the system passes.
+                let dr6 = unsafe { (*context).Dr6 };
+                if dr6 & 0x1 != 0 {
+                    let rip = unsafe { (*context).Rip as usize };
+                    let watched = unsafe { (*context).Dr0 as usize };
+                    let value = if readable_len(watched, 8) == 8 {
+                        // SAFETY: watched is the live object.
+                        unsafe { *(watched as *const u64) }
+                    } else {
+                        0
+                    };
+                    let hits = AV_ENTRY_WRITES.fetch_add(1, Ordering::Relaxed) + 1;
+                    if hits <= 64 {
+                        let mut bytes = [0u8; 16];
+                        let start = rip.saturating_sub(16);
+                        if readable_len(start, 16) == 16 {
+                            // SAFETY: checked above; the window ends at the
+                            // instruction after the store.
+                            unsafe {
+                                std::ptr::copy_nonoverlapping(
+                                    start as *const u8,
+                                    bytes.as_mut_ptr(),
+                                    16,
+                                )
+                            };
+                        }
+                        let code: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+                        let module = module_at(rip)
+                            .map(|(base, name)| format!("{name}+{:#x}", rip - base))
+                            .unwrap_or_else(|| "unknown".to_string());
+                        let rsp = unsafe { (*context).Rsp as usize };
+                        let mut frame = String::new();
+                        for index in 0..8usize {
+                            if readable_len(rsp + index * 8, 8) == 8 {
+                                // SAFETY: checked eight readable bytes.
+                                let value = unsafe { *((rsp + index * 8) as *const u64) } as usize;
+                                if value >= 0x10000 {
+                                    frame.push_str(&format!(
+                                        " [{index}]={value:#x} {};",
+                                        riptide_loader::boot::describe(value)
+                                    ));
+                                }
+                            }
+                        }
+                        eprintln!(
+                            "AV-ENTRY-WRITE #{hits} watched={watched:#x} value_now={value:#x} next_rip={rip:#x} {module} code={code} rsp={rsp:#x} stack={frame} tid={}",
+                            // SAFETY: reads the current thread id.
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    // SAFETY: the context the system passes back. Keep the
+                    // watch until the cap, then clear it.
+                    unsafe {
+                        (*context).Dr6 = 0;
+                        if hits >= 64 {
+                            (*context).Dr0 = 0;
+                            (*context).Dr7 = 0;
+                        }
+                    }
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+            }
             let target = HOOK_REINSERT.swap(0, Ordering::AcqRel);
             if target != 0 {
                 if !context.is_null() {
@@ -441,6 +538,39 @@ mod windows_impl {
             let rip = unsafe { (*context).Rip as usize };
             if let Some(index) = hook_at(rip) {
                 let hits = HOOK_HITS.fetch_add(1, Ordering::Relaxed);
+                if index == 3 {
+                    // The faulting function's object is rcx at entry (rsi=rcx).
+                    // Point data breakpoint 0 at it (8-byte write watch), so
+                    // the store that overwrites [rcx] traps with its RIP.
+                    // SAFETY: the context the system passes.
+                    let rcx = unsafe { (*context).Rcx as usize };
+                    let slot = AV_ENTRY_HITS.fetch_add(1, Ordering::Relaxed);
+                    if slot < 6 {
+                        // SAFETY: rcx is the caller's object; read its first word.
+                        let value = if readable_len(rcx, 8) == 8 {
+                            unsafe { *(rcx as *const u64) }
+                        } else {
+                            0
+                        };
+                        // SAFETY: the context the system passes back; the debug
+                        // registers are restored from it on continue.
+                        unsafe {
+                            (*context).Dr0 = rcx as u64;
+                            (*context).Dr1 = 0;
+                            (*context).Dr2 = 0;
+                            (*context).Dr3 = 0;
+                            (*context).Dr6 = 0;
+                            // L0=1, R/W0=01 (write), LEN0=11 (8 bytes).
+                            (*context).Dr7 = 0x000D_0001;
+                        }
+                        eprintln!(
+                            "AV-ENTRY #{slot} rcx={rcx:#x} value={value:#x} desc={} dr0=armed tid={}",
+                            riptide_loader::boot::describe(value as usize),
+                            // SAFETY: reads the current thread id.
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
                 if index == 2 {
                     // SAFETY: the context the system passes.
                     let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
@@ -1012,6 +1142,31 @@ mod windows_impl {
                     });
                 }
                 Err(_) => eprintln!("SLOT-WATCH invalid RIPTIDE_WATCH_SLOT={text}"),
+            }
+        }
+        // An absolute title heap VA (not an image RVA): the AV object at
+        // `0xdfa139440` is private title memory, so the page is armed directly
+        // and retried until the page is committed.
+        if let Some(value) = std::env::var_os("RIPTIDE_WATCH_VA") {
+            let text = value.to_string_lossy();
+            match u64::from_str_radix(text.trim_start_matches("0x"), 16) {
+                Ok(address) => {
+                    let armed = riptide_loader::hle::resource_watch::watch_slot(address);
+                    eprintln!("SLOT-WATCH-VA va={address:#x} armed={armed}");
+                    if !armed {
+                        std::thread::spawn(move || {
+                            for _ in 0..1200 {
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                                if riptide_loader::hle::resource_watch::watch_slot(address) {
+                                    eprintln!("SLOT-WATCH-VA va={address:#x} armed=late");
+                                    return;
+                                }
+                            }
+                            eprintln!("SLOT-WATCH-VA va={address:#x} never armed");
+                        });
+                    }
+                }
+                Err(_) => eprintln!("SLOT-WATCH-VA invalid RIPTIDE_WATCH_VA={text}"),
             }
         }
         let resolver = BootResolver::new(dlls.clone());
