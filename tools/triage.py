@@ -38,23 +38,23 @@ CPP_THROW_SYSTEM_ERROR_RE = re.compile(
 )
 CPP_THROW_SCALAR_RE = re.compile(r"^CPP-THROW scalar=(0x[0-9a-fA-F]+)$")
 CPP_THROW_FRAME_RE = re.compile(r"^CPP-THROW frame (\d+) (\S+)$")
-# HLE call/record prefixes. Startup and shutdown summaries (D3D12-DEVICE,
-# D3D12-QUEUE created, D3D12-STREAM) are not call events. The breakpoint VEH
-# also prints a dump_behavior() block of BEHAVIOR lines; analyse() marks that
-# block and excludes it so a terminal int3 is not hidden by its own diagnostics.
+# HLE call/record prefixes. Startup and shutdown summaries (D3D12-QUEUE
+# created, D3D12-STREAM, D3D12-DEVICE core=/mode=) and watch diagnostics are
+# not call events; D3D12-DEVICE QueryInterface/unknown are runtime calls. The
+# breakpoint VEH also prints a dump_behavior() block of BEHAVIOR lines;
+# analyse() marks that block and excludes it so a terminal int3 is not hidden
+# by its own diagnostics.
 HLE_EVENT_RE = re.compile(
     r"^(?:"
     r"BEHAVIOR call #\d+ "
     r"|MISSING-(?:D3D12|CALL|EXPORT|QAPI|GAMEINPUT|DSTORAGE)\b"
-    r"|D3D12-(?!DEVICE\b|QUEUE created\b|STREAM\b|DEBUG\b|VTABLE\b|INFOQUEUE\b)"
-    r"[A-Z0-9-]+\b"
+    r"|D3D12-(?!"
+    r"QUEUE created\b|STREAM\b|DEBUG\b|VTABLE\b|INFOQUEUE\b|DEVICE (?:core=|mode=)"
+    r")[A-Z0-9-]+\b"
     r"|NATIVE-(?:BIND|ROOT)\b"
     r"|CBV-[A-Z0-9-]+\b"
     r"|XMEM-[A-Z0-9-]+\b"
     r"|XG-[A-Z0-9-]+\b"
-    r"|RESOURCE-[A-Z0-9-]+\b"
-    r"|DESC-[A-Z0-9-]+\b"
-    r"|ROOT-SIG(?:-DUMP)?\b"
     r"|SHADER-(?:TRANSLATED|PREPARE|VERIFY)\b"
     r")"
 )
