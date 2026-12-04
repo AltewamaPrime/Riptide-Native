@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 281** · **Closed issues: 477**
+**Merged PRs: 282** · **Closed issues: 479**
 
 **Merged PRs**
+- [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
 - [#841 fix(verify): require named DXIL entry points to resolve](https://github.com/Nixitov/Riptide-Native/pull/841)
 - [#842 fix(tools): keep claims -Json output pure (#817)](https://github.com/Nixitov/Riptide-Native/pull/842)
 - [#838 fix(pack): reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/pull/838)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#823 fix(tools): fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/pull/823)
 - [#821 fix(tools): reject out-of-range capture bbox (#812)](https://github.com/Nixitov/Riptide-Native/pull/821)
 - [#819 docs(evidence): retire the slot-57 register block as not needed (#556)](https://github.com/Nixitov/Riptide-Native/pull/819)
-- [#809 docs(evidence): retire the console RTAS SRV width row (#754)](https://github.com/Nixitov/Riptide-Native/pull/809)
-- _... and 271 more._
+- _... and 272 more._
 
 **Closed issues**
+- [#833 fix(progress): accept only an integer or the exact "not measured" tests value](https://github.com/Nixitov/Riptide-Native/issues/833)
+- [#839 \[claim\] require a named DXIL entry point to resolve (#832)](https://github.com/Nixitov/Riptide-Native/issues/839)
 - [#832 fix(verify): require a named DXIL entry point to resolve to a function](https://github.com/Nixitov/Riptide-Native/issues/832)
 - [#840 \[claim\] keep claims -Json output pure (#817 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/840)
 - [#837 \[claim\] reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/issues/837)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#817 fix(tools): page the claim listing past gh's 30-issue default](https://github.com/Nixitov/Riptide-Native/issues/817)
 - [#828 \[claim\] handle empty XMem trace summaries (#815)](https://github.com/Nixitov/Riptide-Native/issues/828)
 - [#815 fix(tools): summarize an XMem trace with no calls or run record](https://github.com/Nixitov/Riptide-Native/issues/815)
-- [#826 \[claim\] name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/issues/826)
-- [#816 fix(tools): name the no-export and bad-ordinal paths in pe_exports](https://github.com/Nixitov/Riptide-Native/issues/816)
-- _... and 467 more._
+- _... and 469 more._
 <!-- dashboard:end -->
 
 ## The pipeline
