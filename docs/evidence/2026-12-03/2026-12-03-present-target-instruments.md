@@ -4052,6 +4052,60 @@ does not yet support a loader-side node fix, and the erase/skip stay off.
 No game data in the repo; the packs are in temp. Class-erase off, skip off,
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 298 dump: the handle is a title-packed copy descriptor; the node is inserted, not freed
+
+**The dump.** The run-298 minidump (`riptide-wall-143n/cache/temp/25597050-...dmp`,
+temp, not the repo) contains the table page: `0xdf9ff0b80..0xdf9ff1570`
+covers `begin=0xdf9ff0c80`, the fault node `0xdf9ff0fe0` and the bucket
+`0xdf9ff1010`. Reading the `MemoryList` gives the table header and node array.
+
+**Handle decode.** `0x360700185fc0 = (0x3607 << 32) | 0x185fc0`. The low 32
+bits `0x185fc0` are the copy-descriptor size the earlier evidence named for the
+`0x1854d0` copy ctor (`[+0x38]`/`[+0x3c]` = `0x100000001`, or `0x185fc0`'s size
+when the resource `[+0x10]` is nonzero). The high 32 bits `0x3607` are the
+resource GPU-VA/ID high part. It is not a title-heap pointer and not a loader
+handle.
+
+**Valid values in the same map.** Walking `begin=0xdf9ff0c80` in the dump, the
+map's values are pointers: `0xdf9fec910` (x5), `0xdf9fecaf0` (x5),
+`0xdf9ff0e50` (x5), `0xdf9fedc50` (x4), `0xdf9473020` (x3),
+`0x7ffeb4ce0ee0` (x3), `0x7ffeb84e01c0` (x3), `0x7ffeb84e01d0` (x3), plus
+`0xdf9...`/`0x7ffe...` singletons. The packed `0x360700185fc0` appears only at
+the table tail (indices `0x36..0x38`), next to the bucket at
+`begin+0x390`. The table header is `begin0=0x7ffeb4ce2900` (title class),
+`begin8=begin+3`, `begin10=0xdf9ff08f0`, `begin18=0xdf9fedd50`. So the handle
+is a *descriptor value*, not a normal map pointer.
+
+**Who creates/registers it.** The title's type-5 copy ctor `0x1854d0` writes
+`[+0x38]`/`[+0x3c]` from the resource descriptor (`[rdi+0x10]` format ?
+`0x185fc0` size), and the title's command handler inserts the descriptor into
+the `0x67e2900` map. The loader's resource creation returns the
+`ResourceObject` (`title_address`/`gpu_address`); it has no handle field and
+does not register in the map. The handle is **title-registered**, not
+loader-provided and not fabricated.
+
+**Insert vs free.** The fault node `0xdf9ff0fe0` (index `0x36`) is
+`n0=0x7ffeb84e01b7` (a live next pointer, low bits `0x7`),
+`n8=0x00ffffffffffffff` (the bucket's end sentinel, not a free marker), and its
+value at `+0x10` is `{0x360700185fc0, 0}`. The node is linked in the bucket, so
+it was **inserted, not freed early**. The erase's metadata
+`((n8 & 0xf) << 4) | (n0 & 0xf) = 0xf7` (247) disagrees with the node index
+`0x36` (54), so the index arithmetic runs past the 0x390-byte node array into
+the bucket and faults.
+
+**Decision.** This is neither early-free (the fence is not the fix) nor an
+unregistered loader handle (the handle is title-packed). The faulty node is
+the title's packed copy descriptor in the title's `0x67e2900` map; the loader's
+resource creation path does not own this handle, so there is no loader
+handle-registration site to correct. No erase patch/skip; no loader code change
+is justified by this evidence. The next single variable is title-side: the map
+node's bucket-index/`n8` initialization or the `0x185fc0` size path (the title
+copy ctor), not the loader.
+
+No game data in the repo; the dump and packs are in temp. Class-erase off,
+skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
