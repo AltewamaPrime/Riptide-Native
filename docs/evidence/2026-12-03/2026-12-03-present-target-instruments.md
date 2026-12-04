@@ -2497,6 +2497,35 @@ unpatched run; for B also assert the `0x456...` callers handle null. Not
 applied; the unpatched run is unchanged. The plane pass and the depth readback
 `found=0` stay separate.
 
+## Run 197-199: the copy destination is title data
+
+**The container.** At the `0x1335a20` entry the object's `[+0x50]` is null
+(`obj50=0`). The function builds it; the upload call at `0x1335be6` uses
+`r15=[rsi+0x50]` as `arg1`, and the accessor `0x13367a0` copies the 0x20-byte
+element at `[arg1+0x10]`; the destination is `element[+0x18]`, which is
+`0xdfa139440` (the object). So the destination is the object, not a buffer
+inside the resource. The object ctor `0x185570` initialises `[+0x50]=0`; the
+container is title-built inside `0x1335a20`.
+
+**The CPU backing.** The object's `[+0x58]` is `0xdf947f240`, the resource CPU
+pointer the copy checks; `resource_at_title` is `None` for it, and for the
+object and its `[+0x30]` sub-object. All are title `MEM_PRIVATE` allocations
+(`0xdf6000000+0x212c7000`). The loader's host pointers/mappings are outside
+these VAs, so the destination is not derived from a loader `Map`/placement. The
+`[+0x48]` CPU-mirror flag is `0` (bit 2 clear; `0x1335b3c` takes the non-mirror
+path), so the title did not build a mirror for this entry. A second data
+breakpoint (DR1) on `[+0x50]` caught only the copy itself (`VCRUNTIME140`
+writing `0x3f8000003f800000` over the object and `[+0x50]`); the container was
+already built before it.
+
+**Conclusion.** The destination is purely title data and wrong: the container
+element `+0x18` points at the object instead of the resource's CPU buffer
+(`[+0x58]`, a title VA). There is no loader CPU pointer or mapping in the
+chain, so no HLE mapping fix applies. The title patches A/B are not applied
+(they would drop every type-5 upload); any future patch must be minimal and
+comes only after this destination trace. The plane pass and the depth readback
+`found=0` stay separate.
+
 ## Counters
 
 - pso=60676

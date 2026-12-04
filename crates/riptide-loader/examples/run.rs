@@ -80,6 +80,7 @@ mod windows_impl {
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
     static AV_ENTRY_HITS: AtomicUsize = AtomicUsize::new(0);
     static AV_ENTRY_WRITES: AtomicUsize = AtomicUsize::new(0);
+    static AV_DEST_WRITES: AtomicUsize = AtomicUsize::new(0);
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
@@ -533,6 +534,33 @@ mod windows_impl {
                     }
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
+                if dr6 & 0x2 != 0 {
+                    let rip = unsafe { (*context).Rip as usize };
+                    let watched = unsafe { (*context).Dr1 as usize };
+                    let value = if readable_len(watched, 8) == 8 {
+                        // SAFETY: watched is the container slot.
+                        unsafe { *(watched as *const u64) }
+                    } else {
+                        0
+                    };
+                    let hits = AV_DEST_WRITES.fetch_add(1, Ordering::Relaxed) + 1;
+                    if hits <= 16 {
+                        let module = module_at(rip)
+                            .map(|(base, name)| format!("{name}+{:#x}", rip - base))
+                            .unwrap_or_else(|| "unknown".to_string());
+                        eprintln!(
+                            "AV-DEST-WRITE #{hits} watched={watched:#x} value_now={value:#x} next_rip={rip:#x} {module} rcx={:#x} rdx={:#x} tid={}",
+                            unsafe { (*context).Rcx },
+                            unsafe { (*context).Rdx },
+                            // SAFETY: reads the current thread id.
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    // SAFETY: the context the system passes back; keep DR1
+                    // armed so later container writes are named too.
+                    unsafe { (*context).Dr6 = 0 };
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
             }
             let target = HOOK_REINSERT.swap(0, Ordering::AcqRel);
             if target != 0 {
@@ -569,12 +597,13 @@ mod windows_impl {
                         // registers are restored from it on continue.
                         unsafe {
                             (*context).Dr0 = rcx as u64;
-                            (*context).Dr1 = 0;
+                            (*context).Dr1 = rcx.wrapping_add(0x50) as u64;
                             (*context).Dr2 = 0;
                             (*context).Dr3 = 0;
                             (*context).Dr6 = 0;
-                            // L0=1, R/W0=01 (write), LEN0=11 (8 bytes).
-                            (*context).Dr7 = 0x000D_0001;
+                            // DR0: L0=1, R/W0=01 (write), LEN0=11 (8 bytes);
+                            // DR1: L1=1 at [rcx+0x50], same size.
+                            (*context).Dr7 = 0x01D0_0005;
                         }
                         let read_entry = |address: usize| -> u64 {
                             if address >= 0x1000 && readable_len(address, 8) == 8 {
@@ -596,11 +625,20 @@ mod windows_impl {
                         let obj30_18 = read_entry((obj30 as usize).wrapping_add(0x18));
                         let obj30_28 = read_entry((obj30 as usize).wrapping_add(0x28));
                         let obj30_30 = read_entry((obj30 as usize).wrapping_add(0x30));
+                        let obj50 = read_entry(rcx.wrapping_add(0x50));
+                        let obj58 = read_entry(rcx.wrapping_add(0x58));
+                        let obj48 = read_entry(rcx.wrapping_add(0x48));
+                        let obj40 = read_entry(rcx.wrapping_add(0x40));
+                        let cont_arr = read_entry((obj50 as usize).wrapping_add(0x10));
+                        let cont_e0 = read_entry(cont_arr as usize);
+                        let cont_e8 = read_entry((cont_arr as usize).wrapping_add(8));
+                        let cont_e18 = read_entry((cont_arr as usize).wrapping_add(0x18));
                         let obj_res = riptide_loader::hle::d3d12_xs::resource_at_title(rcx as u64);
                         let obj30_res = riptide_loader::hle::d3d12_xs::resource_at_title(obj30);
+                        let obj58_res = riptide_loader::hle::d3d12_xs::resource_at_title(obj58);
                         let (alloc, region, kind) = region_of(rcx);
                         eprintln!(
-                            "AV-ENTRY #{slot} rcx={rcx:#x} value={value:#x} desc={} alloc={alloc:#x}+{region:#x} kind={kind:#x} obj_res={obj_res:?} obj30={obj30:#x} obj30_res={obj30_res:?} obj30_vt={obj30_vt:#x} obj30_10={obj30_10:#x} obj30_18={obj30_18:#x} obj30_28={obj30_28:#x} obj30_30={obj30_30:#x} obj28={obj28:#x} arr={arr:#x} elem0={elem0:#x} elem8={elem8:#x} elem18={elem18:#x} elem18_1={elem18_1:#x} dr0=armed tid={}",
+                            "AV-ENTRY #{slot} rcx={rcx:#x} value={value:#x} desc={} alloc={alloc:#x}+{region:#x} kind={kind:#x} obj_res={obj_res:?} obj30={obj30:#x} obj30_res={obj30_res:?} obj58_res={obj58_res:?} obj30_vt={obj30_vt:#x} obj30_10={obj30_10:#x} obj30_18={obj30_18:#x} obj30_28={obj30_28:#x} obj30_30={obj30_30:#x} obj28={obj28:#x} arr={arr:#x} elem0={elem0:#x} elem8={elem8:#x} elem18={elem18:#x} elem18_1={elem18_1:#x} obj50={obj50:#x} obj58={obj58:#x} obj48={obj48:#x} obj40={obj40:#x} cont_arr={cont_arr:#x} cont_e0={cont_e0:#x} cont_e8={cont_e8:#x} cont_e18={cont_e18:#x} dr0=armed tid={}",
                             riptide_loader::boot::describe(value as usize),
                             // SAFETY: reads the current thread id.
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
