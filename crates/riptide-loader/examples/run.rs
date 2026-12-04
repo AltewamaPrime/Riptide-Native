@@ -60,12 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 18] = [
+    const HOOK_RVAS: [usize; 19] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30,
+        0x515af30, 0x538d410,
     ];
-    const HOOK_NAMES: [&str; 18] = [
+    const HOOK_NAMES: [&str; 19] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -84,8 +84,10 @@ mod windows_impl {
         "object-create",
         "prelink",
         "insert-guard",
+        "header-restore",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 18] = [
+    static HOOK_ADDRESS: [AtomicUsize; 19] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -105,7 +107,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 18] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 19] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -129,6 +132,11 @@ mod windows_impl {
     static HOOK_REDIRECT: AtomicUsize = AtomicUsize::new(0);
     static INSERT_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static INSERT_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static PRESERVE_DEST: AtomicUsize = AtomicUsize::new(0);
+    static PRESERVE_0: AtomicUsize = AtomicUsize::new(0);
+    static PRESERVE_8: AtomicUsize = AtomicUsize::new(0);
+    static PRESERVE_10: AtomicUsize = AtomicUsize::new(0);
+    static PRESERVE_18: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -160,6 +168,7 @@ mod windows_impl {
         let av_entry = std::env::var_os("RIPTIDE_AV_ENTRY").is_some();
         let link_trace = std::env::var_os("RIPTIDE_LINK_TRACE").is_some();
         let prelink = std::env::var_os("RIPTIDE_PRELINK").is_some();
+        let preserve = std::env::var_os("RIPTIDE_PRESERVE_HEADER").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
                 continue;
@@ -177,6 +186,9 @@ mod windows_impl {
                 continue;
             }
             if index == 17 {
+                continue;
+            }
+            if index == 18 && !preserve {
                 continue;
             }
             let address = base + rva;
@@ -800,6 +812,17 @@ mod windows_impl {
                     let out8 = read_q(rbx.wrapping_add(8));
                     let out10 = read_q(rbx.wrapping_add(0x10));
                     let dest = read_q(rbx.wrapping_add(0x18));
+                    let pre0 = read_q(dest);
+                    let pre8 = read_q(dest.wrapping_add(8));
+                    let pre10 = read_q(dest.wrapping_add(0x10));
+                    let pre18 = read_q(dest.wrapping_add(0x18));
+                    if std::env::var_os("RIPTIDE_PRESERVE_HEADER").is_some() {
+                        PRESERVE_DEST.store(dest, Ordering::Release);
+                        PRESERVE_0.store(pre0, Ordering::Release);
+                        PRESERVE_8.store(pre8, Ordering::Release);
+                        PRESERVE_10.store(pre10, Ordering::Release);
+                        PRESERVE_18.store(pre18, Ordering::Release);
+                    }
                     let obj = dest.wrapping_add(0x8e0);
                     let dest_m10 = read_q(dest.wrapping_sub(0x10));
                     let dest_m8 = read_q(dest.wrapping_sub(8));
@@ -809,7 +832,7 @@ mod windows_impl {
                     let hits = AV_DEST_LOAD_HITS.fetch_add(1, Ordering::Relaxed) + 1;
                     if hits <= 8 || (dest >= 0xdf00_0000 && hits <= 256) {
                         eprintln!(
-                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} out8={out8:#x} out10={out10:#x} dest={dest:#x} dest-10={dest_m10:#x} dest-8={dest_m8:#x} obj={obj:#x} obj-10={obj_m10:#x} obj-8={obj_m8:#x} obj0={obj0:#x} tid={}",
+                            "AV-DEST-LOAD #{hits} r14={r14:#x} res30={res30:#x} res28={res28:#x} out={rbx:#x} out0={out0:#x} out8={out8:#x} out10={out10:#x} dest={dest:#x} pre0={pre0:#x} pre8={pre8:#x} pre10={pre10:#x} dest-10={dest_m10:#x} dest-8={dest_m8:#x} obj={obj:#x} obj-10={obj_m10:#x} obj-8={obj_m8:#x} obj0={obj0:#x} tid={}",
                             // SAFETY: reads the current thread id.
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
@@ -868,6 +891,23 @@ mod windows_impl {
                         // SAFETY: dest and r14 are the mapped title addresses
                         // the hook received; readable_len checked the field.
                         let _ = unsafe { riptide_loader::hle::copy_size::apply(dest, r14) };
+                    }
+                    if std::env::var_os("RIPTIDE_COPY_SHIFT_HEADER").is_some()
+                        && readable_len(rbx.wrapping_add(0x18), 8) == 8
+                        && readable_len(r14.wrapping_add(0x38), 8) == 8
+                    {
+                        // The table sentinel occupies dest..dest+0x10; the
+                        // payload belongs at dest+0x20 and ends at the bucket
+                        // array (dest+0x890), i.e. 0x87 float4s.
+                        let shifted = dest.wrapping_add(0x20);
+                        // SAFETY: the element and copy object are writable
+                        // title memory and the hook runs before the load.
+                        unsafe {
+                            *((rbx + 0x18) as *mut usize) = shifted;
+                            std::ptr::write_unaligned(r14.wrapping_add(0x38) as *mut u32, 0x87);
+                            std::ptr::write_unaligned(r14.wrapping_add(0x3c) as *mut u32, 1);
+                        }
+                        eprintln!("COPY-SHIFT dest={dest:#x} shifted={shifted:#x} size=0x87");
                     }
                     if std::env::var_os("RIPTIDE_INSERT_GUARD").is_some()
                         && let Some(base) = riptide_loader::boot::main_base()
@@ -1090,6 +1130,36 @@ mod windows_impl {
                         eprintln!(
                             "INSERT-GUARD skip node={rsi:#x} begin={begin:#x} end={end:#x} bucket={bucket:#x} table={rdi:#x} skips={}",
                             INSERT_SKIPS.load(Ordering::Relaxed)
+                        );
+                    }
+                }
+                if index == 18 {
+                    let dest = PRESERVE_DEST.swap(0, Ordering::AcqRel);
+                    if dest != 0 && readable_len(dest, 0x10) == 0x10 {
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let old0 = read(dest);
+                        let old8 = read(dest.wrapping_add(8));
+                        let new0 = PRESERVE_0.load(Ordering::Acquire);
+                        let new8 = PRESERVE_8.load(Ordering::Acquire);
+                        let new10 = PRESERVE_10.load(Ordering::Acquire);
+                        let new18 = PRESERVE_18.load(Ordering::Acquire);
+                        // SAFETY: dest is the saved table node and the copy
+                        // header was captured before the copy.
+                        unsafe {
+                            std::ptr::write_unaligned(dest as *mut usize, new0);
+                            std::ptr::write_unaligned(dest.wrapping_add(8) as *mut usize, new8);
+                            std::ptr::write_unaligned(dest.wrapping_add(0x10) as *mut usize, new10);
+                            std::ptr::write_unaligned(dest.wrapping_add(0x18) as *mut usize, new18);
+                        }
+                        eprintln!(
+                            "HEADER-RESTORE dest={dest:#x} old0={old0:#x} old8={old8:#x} new0={new0:#x} new8={new8:#x} new10={new10:#x} new18={new18:#x}"
                         );
                     }
                 }

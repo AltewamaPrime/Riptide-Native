@@ -2849,6 +2849,34 @@ still reached the same `+0x538d68e` erase wall.
 **Status.** The 0x89 copy and dynamic hook stay; the insert is untouched;
 runs 236/237 record `presents=111 draws=334` and the same `+0x538d68e` wall.
 #500 is draft.
+## Run 238-243: the table sentinel header is 0x20; the next wall is another table
+
+**The header.** Before the copy, the table node/sentinel at `dest` holds
+`[dest]=dest+9` (`0xdfa138729`), `[dest+8]=dest+8` (`0xdfa138728`),
+`[dest+0x10]=0xdfa0119b0` (owner/table), `[dest+0x18]=dest+0x10`
+(`0xdfa138730`). The sentinel header is 0x20 bytes, not 0x10. The payload
+therefore starts at `dest+0x20`; the shifted copy length to the bucket array
+(`dest+0x890`) is 0x87 float4s (0x870 bytes), not 0x88.
+
+**Shift test.** Run 243 shifts the destination by 0x20 and uses size 0x87:
+`COPY-SHIFT dest=0xdfa138720 shifted=0xdfa138740 size=0x87`. The sentinel
+fields at +0x10 are preserved, but the erase still faults at `+0x538d68e`
+because its unlink writes the key/value floats into node0/node8 and computes a
+negative index from the key. The copy shift alone does not fix the erase.
+
+**Restore test.** Run 242 captures the pre-copy 0x20-byte header and restores
+it at the erase entry: `HEADER-RESTORE dest=0xdfa138720 new0=0xdfa138729
+new8=0xdfa138728 new10=0xdfa0119b0 new18=0xdfa138730`. The dest table's erase
+now passes; the next wall is the same erase function on a different table:
+node=0xdf9ff0fe0, begin=0xdf9ff0c80, end=0xdf9ff1c80, bucket=0xdf9ff1010,
+node0=0x6, node8=0xffffffffffffff, node10=0x3787001a5fc0, rbp negative and r9
+underflowed. The next offender is that table's node/key, not the copy
+destination.
+
+**Status.** The 0x89 dynamic hook remains the baseline; the 0x20 shift (0x87)
+and the 0x20 restore are env-gated probes. The table sentinel must be preserved
+or initialized with its 0x20-byte header; the payload starts after it. #500 is
+draft.
 ## Counters
 
 - pso=60676
