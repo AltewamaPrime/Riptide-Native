@@ -15005,7 +15005,7 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_clear_with_an_overflowing_rect_count_is_refused() {
-        let mut host_table = [0usize; 53];
+        let host_table = [0usize; 53];
         let mut host_list = host_table.as_ptr();
         let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
         let host_slots = [0u8; 64];
