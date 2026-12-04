@@ -2163,6 +2163,42 @@ state is COMMON, which the host forbids for UPLOAD/READBACK; a corrected
 COPY_DEST/GENERIC_READ run (149b) still failed, so another field precedes it.
 This is a separate gap from the format-118 fix.
 
+## Runs 151-155: Map device removal, the 118 uses, and the committed3 buffers
+
+**The removal is an invalid use, not a TDR (run 151a).**
+`GetDeviceRemovedReason` returns `0x887a0001` (`DXGI_ERROR_INVALID_CALL`) and
+the debug layer prints `D3D12: Removing Device.` The first transition is seq
+26111, tid 21144, at `Device.CreateUnorderedAccessView`; the reason was S_OK at
+seq 26110 and `0x887a0001` after seq 26111. The `Map` that reports
+`0x887a0005` is a 19,680-byte READBACK buffer (`title=0`, `gpu=0x144c7000`,
+format 0, heap 3, state COPY_DEST) - a consequence, not the cause.
+
+**The first offending operation.** `CreateUnorderedAccessView` on
+`title_va=0xfc8020000`, 2560x1440, console format `0x13`, flags `0x1800006`
+(depth + UAV). The host resource is format `0x29` with flags `0x2`: the loader
+drops UAV from a depth target because the colour twin is not implemented. A UAV
+view on a resource without `ALLOW_UNORDERED_ACCESS` is the invalid call the
+debug layer removes the device for.
+
+**The 118 depth resource is used correctly.** `title_va=0xfd97e0000`,
+1024x1024, console 118 -> host 45 (`D24_UNORM_S8_UINT`). Its uses are two SRVs
+(stencil planes, view formats 120/119 -> host 47/46) and one DSV (format 118 ->
+host 45). No UAV and no colour use; it is not the removal cause.
+
+**The 7 UPLOAD/READBACK committed3 buffers.** The descriptor is a 768-byte
+buffer (dim1, format 0, layout ROW_MAJOR, flags 0), heap 2/3, and every field is
+canonical: `initial=COPY_SOURCE/COPY_DEST`, `align=0`, `clear_null=true`,
+`protected_null=true`, `castable=0`, reserved words cleared. The Device10
+`CreateCommittedResource3` still returns `E_INVALIDARG`; the legacy
+`CreateCommittedResource` accepts the same descriptor. Fix: forward
+UPLOAD/READBACK committed3 calls to the legacy method (the reference's
+`create_committed3` forwards to `create_committed`). Run 155a: 7 legacy
+fallbacks, 0 `E_INVALIDARG`; the non-fatal failures are gone.
+
+**Run 155a counters.** `pso=60676 presents=127 draws=376 SetPipelineState=442
+translated=2671 native_refused=18`; `removed=1`. The terminal is still
+`+0x2474606` (the UAV-on-depth removal).
+
 ## Counters
 
 - presents=74
