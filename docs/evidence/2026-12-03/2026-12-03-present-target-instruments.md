@@ -2094,6 +2094,43 @@ path (reclaim pool VA) or a named-deviation desc patch that sets `+0xd & 4`.
 SetPipelineState=353 translated=2671 native_refused=18`; black 103/103
 `nonzero=0`; same `0x2219650`.
 
+## Runs 145-146: the title pool was over-reserved by the host size
+
+**Free path (named).** The dim>1 heap is the region heap object `0x221a620`;
+its free counterpart is vtable[2] `0x53ea000` -> `0x53ea050`
+(`offset = ptr - [obj+0x20]`, then insert). The insert accepts an offset that
+is not `0xffffffff` and is aligned to `[state+0x30]`; that field is 16 bytes on
+this heap and the tile offsets are 16-byte aligned, so the insert is not
+dropping the frees. The heap is not losing reclaimed blocks.
+
+**The gate that runs instead.** `GetResourceAllocationInfo` and
+`GetResourceAllocationInfo2` answered the console title with the **host**
+allocation computed from `host_resource_desc` (PC tiling and stand-ins), not
+the console tiled size. The title reserves that answer in its own
+`0xd49400000` pool. Run 145c for 960x540 format 42 layout 0x102:
+console `size=2088960 align=256`, host `size=2490368 align=65536` (delta
+`0x62000`, 19%). Across 6102 resources the host-sized reservations fill the
+2.3 GB pool, so the tile allocator's last free block is only `0x2baa0` and
+`0x10ca6d0` returns `0xffffffff`.
+
+**Fix.** `xg::console_allocation` exposes the layout library's console size for
+a console description; `title_allocation_info` answers a single console
+description with that size/alignment (falling back to the host answer when the
+layout is unknown); `CreateResourceX` still creates the host resource with the
+host size. Tests:
+`the_allocation_answer_uses_the_console_size_for_a_console_target`
+(2,088,960/256), `a_description_without_a_console_layout_keeps_the_host_answer`,
+and the format-86 stand-in test now asserts the console-tiled answer. 274
+loader tests pass.
+
+**Run 146a (fix).** The `0x2219650` pool terminal is gone (0 occurrences). The
+run reaches a new wall at `0x131a2ad`: `CreateCommittedResource3` host create
+failed `hr=0x80070057` for va `0xfd97e0000`, 1024x1024 format 118 flags
+`0x1800002`; D3D12Core throws a C++ `_com_error` (`0xe06d7363`) and the title's
+filter `int3`s at `0x131a2ad`. Counters: `pso=60676 presents=108 draws=319
+SetPipelineState=366 translated=2671 native_refused=18`; black 108/108
+`nonzero=0`.
+
 ## Counters
 
 - presents=74
