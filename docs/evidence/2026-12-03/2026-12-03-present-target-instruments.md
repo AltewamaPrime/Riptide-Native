@@ -3661,6 +3661,34 @@ completes** (the run-284 experiment). The exact site is
 from the resource. Slot 85, `0x89`/`0x20`/`0x87`, and the present-offscreen
 gate stay; #500 is draft.
 
+## Run 284-285: the defer-wall is an RPF path assert; the owner is the resource, not the buffer
+
+**The `+0x455a6c0` trace (defer run).** The first fault under `edx=0` is **not**
+`+0x13360a3`; it is `BREAKPOINT rip=+0x1884a` with the stack
+`+0x1884a <- +0x284f37 <- ... <- +0x455aee4 <- +0x455ae77 <- +0x455a6c0`.
+`+0x455a6c0` is a scalar deleting destructor (`push rsi/rdi; call 0x455ae60;
+test edi,edi; free [rax+0x60]`), and `+0x1884a` is a deliberate `int3` after
+`cmp dword [rax], eax; je 0x1884b` following `call 0x55aa4a0`. The breakpoint
+handler prints the RPF path key buffer (`appdata0.rpf`, `data0.rpf`, ...), so
+the check is the title's **RPF path/hash lookup assert** (a deliberate debug
+break in the string/path code reached from the destructor), not a memory AV;
+the title's Breakpad handler runs afterward.
+
+**The copy object.** `rsi=0xdfa135220` with `[rsi]=0x3f8000003f800000` (two
+`1.0` floats) is the **data buffer** the copy reads, not the owner. The owner is
+the resource-class object at `begin = node - 0x800` (class `0x66314a8`), whose
+refcount is at `+8` and whose AddRef is slot 2 `0x7d50f0` (`lock inc dword
+[rcx+8]`). AddRef must be taken on the owner, not on the float buffer.
+
+**What is missing for the reference fix.** The loader's 0x89 hook runs at the
+dest-load (`0x550e343`, the copy start), not at the copy's completion, so there
+is no Release site yet. A deferred-free queue would have to flush after the
+copy (the next present/submit), using the allocator free at `[allocator+0x60]`
+(allocator global `base+0xABCC310`). The `edx=0` defer proves `+0x13360a3` is
+gone but leaks; it is a diagnostic, not the fix. The class-erase stays off by
+default; skip stays off; slot 85, `0x89`/`0x20`/`0x87`, and the
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
