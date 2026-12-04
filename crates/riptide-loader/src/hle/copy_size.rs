@@ -21,6 +21,9 @@ pub const SBA_MAGIC: u16 = 0x5fc0;
 /// array. The fault's table metadata is `begin=dest`, `end=dest+0x1000`,
 /// `bucket=dest+0x890`; `dest+0x890` is the page end minus 0x50.
 pub const TABLE_RESERVE: usize = 0x50;
+/// The type-5 table's sentinel header at `dest`: four qwords (self link,
+/// self link, owner, node link). The copy payload starts after it.
+pub const SENTINEL_HEADER: usize = 0x20;
 /// What the change does.
 pub const EFFECT: &str = "the type-5 copy stops at the table bucket array (page end minus 0x50) instead of overwriting it with the zero-descriptor default 0x100 float4s";
 /// When the hook can be removed.
@@ -78,5 +81,14 @@ mod tests {
         assert_eq!(float4s(0xdfa138720), 0x89);
         assert_eq!(float4s(0xdfa138000), 0xfb);
         assert_eq!(float4s(0xdfa139000), 0xfb);
+    }
+
+    /// The copy must not overwrite the sentinel: the header is four qwords and
+    /// the payload that follows it is 0x87 float4s, not 0x89.
+    #[test]
+    fn the_type5_sentinel_header_is_four_qwords_before_the_payload() {
+        assert_eq!(SENTINEL_HEADER, 0x20);
+        assert_eq!(SENTINEL_HEADER / 8, 4);
+        assert_eq!(float4s(0xdfa138720 + SENTINEL_HEADER), 0x87);
     }
 }

@@ -3484,6 +3484,59 @@ float4/float2 elements. That is valid only if the elements are packed 4-byte
 formats (the tuple omits the element format); with 16-byte formats it misreads
 COLOR1/POSITION. Named as a layout risk; not fixed in this build.
 
+## Run 276-277: the erase stack, the container class, and the type-5 sentinel preserve
+
+**Full stack at `+0x538d68e`** (64-frame capture; title frames):
+`+0x538d68e` (fault) <- `+0x538d36c` (wrapper 0x538d330) <- `+0x538d17d`
+<- `+0x182bdc` (`call [rax+0x70]` at +0x182bd9) <- `+0x182ab2`
+<- `+0x183aaf` (`call [r10+0x28]`) <- `+0x18435f` (`call 0x183190`) repeated
+three times <- `+0x1826cb` (`call [r10+0x28]`) <- `+0x503d5f5` (`call [rax+8]`)
+<- `+0x180f2d` (`call [rax+0x28]`) <- `+0x503ce73` <- `+0x41f3f8`
+<- `+0x4039633` <- `+0x4fc68ba` <- `+0x4fc6849` <- `+0x11871d` <- `+0x118687`
+<- `+0x22d3c33` <- `+0x124a89` <- `+0x4fd1de0` <- `+0x4fd1ae5` <- `+0x23cf247`
+<- `+0x23cf104` <- `+0x2215eca`, then ntdll. The repeated
+`+0x183aaf`/`+0x18435f` pair with `call [r10+0x28]` is a recursive container
+erase; the run also opens RPF assets and the fault is after the present loop.
+The high-level operation is a **resource/container eviction in a teardown
+path**, not a render pass; it happens during the load/teardown phase, after the
+scene frames.
+
+**Container and resource.** `AV-CONTAINER container=0xdf94730d8
+vtable=0xd01591c20` (a heap/custom vtable, `boot::describe` leaves it as an
+address), `c8=0xdf9473020`, `c10=0x10`, `c18=0x800000000000000b` (flags/count,
+not a pointer), `c20=0xdf983cc40`; `wrapper_slot=0xffffffffffffffff` (the
+wrapper is not in this vtable). The wrapper is reached from
+`+0x182bd9 call qword ptr [rax+0x70]`, i.e. **vtable slot 0x70** on the caller's
+object, with the container as its argument. The wrapper's table
+`r14=0xdf94730f0` (container+0x18) is `+0=0x800000000000000b`, `+8=0xdf983cc40`,
+`+0x10=0xdfa139700` (bucket), `+0x18=0`, `+0x20=0xdfa130f70`. The resource
+`0xdf983c440` is a copy-resource table: `[0] = title 0x66314a8` (the copy
+resource class), node `0xdf983cc40` (begin+0x800) with `[0]=0xdf983ccf6`,
+`[8]=0xffffffffffffff`, `[0x10]=title 0x6632ee0` (another vtable). It is a
+title container, not a title hash table.
+
+**Normal erases.** Run 254: `RESOURCE-ERASE-TRAMPOLINE counters skips=46
+normals=104031`; the 104,031 are real hash tables, the 46 are the resource/copy
+containers. A real hash node is a member of `[begin,end)` and carries the 2-bit
+node metadata; the resource container's node is a title object/pointer
+(`node0=0x6`/resource floats, `node8=0xff..`), so the erase computes an
+underflowed index (`rbp` negative, `r9` huge). That is the violated invariant:
+**the node is not a hash node of that table**.
+
+**Decision.** The type-5 copy alias is ours: the copy payload overwrites the
+table's 0x20-byte sentinel, and the proven narrow fix is the sentinel header
+preserve. It is now **on by default** (`RIPTIDE_NO_PRESERVE_HEADER` opts out);
+run 277 logs `HEADER-RESTORE dest=0xdfa138720 new0=0xdfa138729
+new8=0xdfa138728 new10=0xdfa0119b0 new18=0xdfa138730`, the type-5 erase passes,
+and the next wall moves to the container table `0xdf9ff0c80` (node
+`0xdf9ff0fe0`, `begin0` a title vtable). That container class is title-side: the
+vtable `0x66314a8` is the copy-resource class set by the title's copy
+constructor `0x1854d0`, and no HLE flag/vtable selects the class. The
+resource-specific destructor path is not implemented in this run: the
+destructor/release slot of `0x6632ee0` is not proven, and a guessed virtual call
+is unsafe. The 46 skips are **not** re-enabled. The slot-85 copy and the 0x89
+dynamic baseline stay; present-offscreen stays env-gated; #500 is draft.
+
 ## Counters
 
 - pso=60676

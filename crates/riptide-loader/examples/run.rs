@@ -175,7 +175,10 @@ mod windows_impl {
         let av_entry = std::env::var_os("RIPTIDE_AV_ENTRY").is_some();
         let link_trace = std::env::var_os("RIPTIDE_LINK_TRACE").is_some();
         let prelink = std::env::var_os("RIPTIDE_PRELINK").is_some();
-        let preserve = std::env::var_os("RIPTIDE_PRESERVE_HEADER").is_some();
+        // The type-5 table's 0x20-byte sentinel is overwritten by the copy
+        // payload; preserving it is the proven narrow fix and is on by default
+        // (opt out with RIPTIDE_NO_PRESERVE_HEADER).
+        let preserve = std::env::var_os("RIPTIDE_NO_PRESERVE_HEADER").is_none();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -960,7 +963,7 @@ mod windows_impl {
                     let pre8 = read_q(dest.wrapping_add(8));
                     let pre10 = read_q(dest.wrapping_add(0x10));
                     let pre18 = read_q(dest.wrapping_add(0x18));
-                    if std::env::var_os("RIPTIDE_PRESERVE_HEADER").is_some() {
+                    if std::env::var_os("RIPTIDE_NO_PRESERVE_HEADER").is_none() {
                         PRESERVE_DEST.store(dest, Ordering::Release);
                         PRESERVE_0.store(pre0, Ordering::Release);
                         PRESERVE_8.store(pre8, Ordering::Release);
@@ -1606,6 +1609,36 @@ mod windows_impl {
                             (*context).Rbp,
                             (*context).R9
                         );
+                        // The wrapper at 0x538d330 holds the container in rcx;
+                        // at the fault r14 = rcx + 0x18. Name the container, its
+                        // vtable and the vtable slot that reaches the wrapper.
+                        let wrapper_table = (*context).R14 as usize;
+                        let container = wrapper_table.wrapping_sub(0x18);
+                        if container >= 0x1000 && readable_len(container, 0x20) == 0x20 {
+                            let vtable = read(container);
+                            let mut wrapper_slot = usize::MAX;
+                            if let Some(base) = riptide_loader::boot::main_base() {
+                                let want = base + 0x538d330;
+                                for entry in 0..0x100usize {
+                                    let candidate = vtable.wrapping_add(entry * 8);
+                                    if readable_len(candidate, 8) == 8
+                                        && *(candidate as *const usize) == want
+                                    {
+                                        wrapper_slot = entry * 8;
+                                        break;
+                                    }
+                                }
+                            }
+                            eprintln!(
+                                "AV-CONTAINER container={container:#x} vtable={vtable:#x} {} vtable_m1={:#x} c8={:#x} c10={:#x} c18={:#x} c20={:#x} wrapper_slot={wrapper_slot:#x}",
+                                riptide_loader::boot::describe(vtable),
+                                read(vtable.wrapping_sub(8)),
+                                read(container.wrapping_add(8)),
+                                read(container.wrapping_add(0x10)),
+                                read(container.wrapping_add(0x18)),
+                                read(container.wrapping_add(0x20)),
+                            );
+                        }
                         eprintln!(
                             "EXCEPTION fault r10={:#x} r10_owner={} info1={info1:#x} info1_owner={}",
                             (*context).R10,
@@ -1777,8 +1810,8 @@ mod windows_impl {
                         }
                     }
                 }
-                let mut frames = [std::ptr::null_mut(); 8];
-                // SAFETY: eight frames into our own stack; the array has room.
+                let mut frames = [std::ptr::null_mut(); 64];
+                // SAFETY: sixty-four frames into our own stack; the array has room.
                 let captured = unsafe {
                     RtlCaptureStackBackTrace(
                         0,
