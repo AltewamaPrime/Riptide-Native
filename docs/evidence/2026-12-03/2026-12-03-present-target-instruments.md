@@ -4246,6 +4246,47 @@ key-to-node find for the wrapper. No game data in the repo; the dump and
 packs are in temp. Class-erase off, skip off, slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 303-304: the class point has the node/index, but not the map pointer (stop)
+
+**Run 303 (register dump).** The class-point dump for the pointer-map class
+(`class=0x7ffeb4ce2900`):
+
+```
+CLASS-POINT-PTR begin=0xdf9febc10 end=0xdf9fecc10 bucket=0xdf9fec010
+class=0x7ffeb4ce2900 rcx=0xdf9fec000 rdx=0xfa14afeca0 r8=0xdf9fecc10
+r9=0x3f0 rbx=0xfa14afeca0 rsi=<hash node> r12=0xdf9ea1370 node_idx=0xf947
+node0=0xdf94732f8 node8=0xdf9ea0e10 node10=0xdf9473020 node18=0xdf9febc10
+nodeA0=0xdf9ea0ab0 out=[df9febff0, df9fec000, df9fec010, df9febc10,
+df9fecc10, df9fec000, 00, df9473020]
+```
+
+The **node** is `r12 = 0xdf9ea1370`; the **index** is `[r12+0x12] = 0xf947`.
+`rcx = 0xdf9fec000` is `bucket - 0x10`, not the map; the container/map object is
+not in the captured registers. The run-298 dump's container `0xdf94730d8` has
+`[+0x98] = 0`, so the map is not `[container+0x98]` either.
+
+**Run 304 (r14/map80/map98 added).** The class-point INT3 hook became unstable:
+the run crashed at `presents=55 draws=163` with a write AV at `0x538d477`
+(`info1=0x7ffeb3a3d477`), and `ERASE-FAULT` read the site's code bytes. The
+extra reads/prints in the INT3 handler are not safe for this dispatch. Run
+303's fault also moved to a different pointer-map class: `ERASE-FAULT
+class=0x7ffeb4ce8ca0 node=0xdf9ae9180 node0=0x7 node8=0xffffffffffffff
+node10=0x7ffeb4ce2ee0` (a second pointer-map variant, not 0x6632900).
+
+**Stop.** The node/index is derivable (`r12`, `[r12+0x12]`), but the **map
+pointer** is not: it is not `[container+0x98]` (that is 0), and the container
+is not in the captured class-point registers. The class-point INT3 hook is
+also not a stable dispatch site (run 304 crashed at the site), and the fault
+class moves between pointer-map variants (0x6632900 vs 0x6638ca0). The missing
+fields are the pointer-map object (the `map` for `0x181f60`) and a stable
+capture; the trampoline page (title context) is the right place, not the INT3
+handler. No dispatch was implemented, no erase patch/skip, and the diagnostic
+`run.rs` change is reverted; the retained settings are unchanged.
+
+No game data in the repo; the dumps and packs are in temp. Class-erase off,
+skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
