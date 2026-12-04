@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 247** · **Closed issues: 413**
+**Merged PRs: 249** · **Closed issues: 416**
 
 **Merged PRs**
+- [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
+- [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
 - [#715 docs(loader): plan the d3d12_xs seam split (#453)](https://github.com/Nixitov/Riptide-Native/pull/715)
 - [#714 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/pull/714)
 - [#710 test(loader): cover hostile pointers on the list probes (#521)](https://github.com/Nixitov/Riptide-Native/pull/710)
@@ -46,11 +48,12 @@ starts from zero at N0.
 - [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
 - [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
 - [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
-- [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
-- [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
-- _... and 237 more._
+- _... and 239 more._
 
 **Closed issues**
+- [#718 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/issues/718)
+- [#717 \[claim\] Check target-zero PSO blend state (#716)](https://github.com/Nixitov/Riptide-Native/issues/717)
+- [#716 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/issues/716)
 - [#709 \[claim\] direct hostile-pointer coverage for loader probes (#521)](https://github.com/Nixitov/Riptide-Native/issues/709)
 - [#712 \[claim\] Clarify near-threshold PSNR failure text (#711)](https://github.com/Nixitov/Riptide-Native/issues/712)
 - [#711 fix(tools): show distinct PSNR values in near-threshold failures](https://github.com/Nixitov/Riptide-Native/issues/711)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
 - [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
 - [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
-- [#698 \[claim\] Check PSO forced sampling and depth-stencil compatibility (#697)](https://github.com/Nixitov/Riptide-Native/issues/698)
-- [#697 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/issues/697)
-- [#690 \[claim\] specify CBV upload lifetime and submit refresh (#563)](https://github.com/Nixitov/Riptide-Native/issues/690)
-- _... and 403 more._
+- _... and 406 more._
 <!-- dashboard:end -->
 
 ## The pipeline
