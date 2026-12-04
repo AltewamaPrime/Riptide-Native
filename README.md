@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 256** · **Closed issues: 433**
+**Merged PRs: 257** · **Closed issues: 433**
 
 **Merged PRs**
+- [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
 - [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
 - [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
 - [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#722 test(loader): trace fake-host calls for the d3d12_xs split](https://github.com/Nixitov/Riptide-Native/pull/722)
 - [#721 fix(tools): reject blank text in synthetic memory rows](https://github.com/Nixitov/Riptide-Native/pull/721)
 - [#720 fix(render): validate logic operations in graphics PSO blend state](https://github.com/Nixitov/Riptide-Native/pull/720)
-- [#715 docs(loader): plan the d3d12_xs seam split (#453)](https://github.com/Nixitov/Riptide-Native/pull/715)
-- _... and 246 more._
+- _... and 247 more._
 
 **Closed issues**
 - [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
