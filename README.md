@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 284** · **Closed issues: 484**
+**Merged PRs: 285** · **Closed issues: 486**
 
 **Merged PRs**
+- [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
 - [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
 - [#846 test(tools): cover ordinal-only PE imports in the fixture](https://github.com/Nixitov/Riptide-Native/pull/846)
 - [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#836 fix(tools): page the claim listing past 30 issues (#817)](https://github.com/Nixitov/Riptide-Native/pull/836)
 - [#829 fix(tools): summarize an empty XMem trace without crashing](https://github.com/Nixitov/Riptide-Native/pull/829)
 - [#827 fix(tools): name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/pull/827)
-- [#823 fix(tools): fail closed on missing surface reference dirs (#813)](https://github.com/Nixitov/Riptide-Native/pull/823)
-- _... and 274 more._
+- _... and 275 more._
 
 **Closed issues**
+- [#849 \[claim\] index the metadata command block (#811)](https://github.com/Nixitov/Riptide-Native/issues/849)
+- [#811 fix(evidence): index the command from the prescribed metadata block](https://github.com/Nixitov/Riptide-Native/issues/811)
 - [#847 \[claim\] strict evidence host and date match (#810)](https://github.com/Nixitov/Riptide-Native/issues/847)
 - [#810 fix(evidence): require host and a matching date in strict evidence checks](https://github.com/Nixitov/Riptide-Native/issues/810)
 - [#845 \[claim\] cover ordinal-only PE imports in the fixture (#834)](https://github.com/Nixitov/Riptide-Native/issues/845)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#833 fix(progress): accept only an integer or the exact "not measured" tests value](https://github.com/Nixitov/Riptide-Native/issues/833)
 - [#839 \[claim\] require a named DXIL entry point to resolve (#832)](https://github.com/Nixitov/Riptide-Native/issues/839)
 - [#832 fix(verify): require a named DXIL entry point to resolve to a function](https://github.com/Nixitov/Riptide-Native/issues/832)
-- [#840 \[claim\] keep claims -Json output pure (#817 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/840)
-- [#837 \[claim\] reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/issues/837)
-- _... and 474 more._
+- _... and 476 more._
 <!-- dashboard:end -->
 
 ## The pipeline
