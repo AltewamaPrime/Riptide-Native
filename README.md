@@ -35,9 +35,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 263** · **Closed issues: 437**
+**Merged PRs: 265** · **Closed issues: 440**
 
 **Merged PRs**
+- [#796 test(tools): schema drift check for Python/Rust constants (#738, claim #795)](https://github.com/Nixitov/Riptide-Native/pull/796)
+- [#787 fix(tools): correct run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/pull/787)
 - [#793 fix(tools): keep run-wall repeat labels without markers](https://github.com/Nixitov/Riptide-Native/pull/793)
 - [#791 fix(tools): fail run-wall invalid captures closed](https://github.com/Nixitov/Riptide-Native/pull/791)
 - [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
@@ -46,11 +48,12 @@ starts from zero at N0.
 - [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
 - [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
 - [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
-- [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
-- [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
-- _... and 253 more._
+- _... and 255 more._
 
 **Closed issues**
+- [#747 fix(tools): correct run-bounded lock diagnostics and add an offline test](https://github.com/Nixitov/Riptide-Native/issues/747)
+- [#790 \[claim\] run-wall invalid captures fail closed (#739)](https://github.com/Nixitov/Riptide-Native/issues/790)
+- [#786 \[claim\] run-bounded lock diagnostics (#747)](https://github.com/Nixitov/Riptide-Native/issues/786)
 - [#788 \[claim\] journal and NEXT backfill (#751)](https://github.com/Nixitov/Riptide-Native/issues/788)
 - [#784 \[claim\] console slot call-site scan (#750)](https://github.com/Nixitov/Riptide-Native/issues/784)
 - [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
@@ -58,10 +61,7 @@ starts from zero at N0.
 - [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
 - [#776 \[claim\] GPU draw through a shader-visible descriptor table (#757)](https://github.com/Nixitov/Riptide-Native/issues/776)
 - [#732 \[claim\] fresh-device bisect of the depth-UAV rejection (#448)](https://github.com/Nixitov/Riptide-Native/issues/732)
-- [#730 \[claim\] host DXBC/PSV0 mutation probe (#583)](https://github.com/Nixitov/Riptide-Native/issues/730)
-- [#575 chore(ci): gate rustdoc with cargo doc --workspace --no-deps](https://github.com/Nixitov/Riptide-Native/issues/575)
-- [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
-- _... and 427 more._
+- _... and 430 more._
 <!-- dashboard:end -->
 
 ## The pipeline
