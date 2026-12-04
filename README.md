@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 285** · **Closed issues: 486**
+**Merged PRs: 286** · **Closed issues: 488**
 
 **Merged PRs**
+- [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
 - [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
 - [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
 - [#846 test(tools): cover ordinal-only PE imports in the fixture](https://github.com/Nixitov/Riptide-Native/pull/846)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#838 fix(pack): reject a census with no pipelines (#835)](https://github.com/Nixitov/Riptide-Native/pull/838)
 - [#836 fix(tools): page the claim listing past 30 issues (#817)](https://github.com/Nixitov/Riptide-Native/pull/836)
 - [#829 fix(tools): summarize an empty XMem trace without crashing](https://github.com/Nixitov/Riptide-Native/pull/829)
-- [#827 fix(tools): name pe_exports no-export and bad-ordinal errors (#816)](https://github.com/Nixitov/Riptide-Native/pull/827)
-- _... and 275 more._
+- _... and 276 more._
 
 **Closed issues**
+- [#858 \[claim\] name pe_census load errors (#850)](https://github.com/Nixitov/Riptide-Native/issues/858)
+- [#850 fix(tools): fail cleanly on an unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/issues/850)
 - [#849 \[claim\] index the metadata command block (#811)](https://github.com/Nixitov/Riptide-Native/issues/849)
 - [#811 fix(evidence): index the command from the prescribed metadata block](https://github.com/Nixitov/Riptide-Native/issues/811)
 - [#847 \[claim\] strict evidence host and date match (#810)](https://github.com/Nixitov/Riptide-Native/issues/847)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#834 fix(tools): cover the ordinal-only import path in the synthetic PE fixture](https://github.com/Nixitov/Riptide-Native/issues/834)
 - [#843 \[claim\] restrict progress tests values (#833)](https://github.com/Nixitov/Riptide-Native/issues/843)
 - [#833 fix(progress): accept only an integer or the exact "not measured" tests value](https://github.com/Nixitov/Riptide-Native/issues/833)
-- [#839 \[claim\] require a named DXIL entry point to resolve (#832)](https://github.com/Nixitov/Riptide-Native/issues/839)
-- [#832 fix(verify): require a named DXIL entry point to resolve to a function](https://github.com/Nixitov/Riptide-Native/issues/832)
-- _... and 476 more._
+- _... and 478 more._
 <!-- dashboard:end -->
 
 ## The pipeline
