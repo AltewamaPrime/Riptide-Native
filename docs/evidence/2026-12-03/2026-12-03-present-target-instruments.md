@@ -3860,6 +3860,35 @@ the next wall is the stream Ps/Ms keys, then the erase wall.
 Class-erase off, skip off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen
 gate stay; #500 is draft.
 
+## Run 293-294: the stream Ps/Ms pack merged; CreateStream reaches 0
+
+**Inventory.** Run 292's stream Ps/Ms lines are 48 Ps occurrences = **33
+unique Ps keys** plus **2 Ms keys** (35 unique). All 35 are present in the
+run-291 dump (3,297 Ps, 1,569 Ms): no absent/irreducible key.
+
+**First merge.** `native_pack --merge-manifest
+<temp>/riptide-native-wave32-gfx143-stream-psms.hsh
+<temp>/riptide-native-wave32-gfx143-stream.hsh
+<temp>/stream-psms-292.tsv` reports `merged=35 failed=0 mismatch=0
+duplicate=0`; pack 660,990,468 bytes, SHA256
+`B2A1D9ACBE64DF6D7FC0E4D44342D6614D316EDED7792C3CA83A5AAE560E85A0` (temp).
+
+**Run 293.** `Device.CreateStream failed` drops to **2**; the remaining
+graphics misses are 2 **Ps** (`50e46aab...`, `ca70e25c...`), both present in the
+291 dump; `presents=116 draws=349`; first wall `+0x538d68e`.
+
+**Second merge.** The two new Ps keys are merged with the same path:
+`merged=2 failed=0 mismatch=0 duplicate=0`; pack 661,000,726 bytes, SHA256
+`5D1E425F3799364AB93408B15C3946ADBDBD89AD8E484B97B31DDF2BA2353947` (temp).
+
+**Run 294.** `Device.CreateStream failed` = **0**; Vs/Ps/Ms graphics misses all
+**0**; `presents=114 draws=343`; the first wall is still `+0x538d68e` (the
+erase), not the colour scene. The load screen does not reach a colour frame;
+the erase wall remains the first blocker.
+
+No game data in the repo; the packs are in temp. Class-erase off, skip off,
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
