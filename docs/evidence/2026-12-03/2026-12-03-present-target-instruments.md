@@ -2932,6 +2932,33 @@ Both are title-side; P1 is preferred only after the container class is proven.
 The type-5 table keeps the 0x20 sentinel/payload at `dest+0x20` (0x87) or the
 0x20 restore; vtable containers need their own init, not the 0x20 restore. The
 0x89 dynamic baseline stays.
+## Run 246: P1 resource-class skip is defined and byte-checked, but the generic erase entry does not expose the class
+
+**P1.** Site `0x538d410`, prologue bytes
+`41 57 41 56 41 55 41 54 56 57 55 53`; the resource/copy class vtables are
+`0x66314a8`, `0x66314b0`, `0x6631250`. The correct skip is the function's
+`ret` at `0x538d539` with `RAX=0` and the out fields `+0x30/+0x38` zeroed.
+The named deviation is `resource-container-class-mismatch`
+(`hle/resource_container.rs`, env `RIPTIDE_SKIP_RESOURCE_ERASE`), byte-checked
+against the 12-byte prologue; the focused test
+`only_the_resource_vtables_are_classified` passes.
+
+**Run 246.** With `RIPTIDE_PRESERVE_HEADER` and
+`RIPTIDE_SKIP_RESOURCE_ERASE`, the generic erase entry checks all show
+`table=0xdf94730f0` and a small/zero `begin` (`0xa0f0`, `0x0`, ...), class
+`0x0`: `resource=false`, no `RESOURCE-ERASE-SKIP`. The first wall is
+`+0x258b000` (`info1=0x0`, a null write), earlier than the resource erase;
+counters `presents=53 draws=154`. The `out+0x18` begin used by the probe is
+not the resource table for these calls, so P1 does not classify the resource
+container at this entry. The real class check needs the resource call site's
+table object/vtable, not the generic erase out record.
+
+**Status.** The probe is env-gated and off by default; real hash-table erases
+were not skipped (all checks `resource=false`), and the type-5 0x20 restore
+still passes its table in runs 242/244. Named limitation:
+`resource-container-class-mismatch`; removal when the title's erase path
+distinguishes container classes or the HLE exposes the container kind. The
+0x89 baseline and the type-5 0x20/0x87 design stay.
 ## Counters
 
 - pso=60676

@@ -137,6 +137,8 @@ mod windows_impl {
     static PRESERVE_8: AtomicUsize = AtomicUsize::new(0);
     static PRESERVE_10: AtomicUsize = AtomicUsize::new(0);
     static PRESERVE_18: AtomicUsize = AtomicUsize::new(0);
+    static RESOURCE_ERASE_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -169,6 +171,7 @@ mod windows_impl {
         let link_trace = std::env::var_os("RIPTIDE_LINK_TRACE").is_some();
         let prelink = std::env::var_os("RIPTIDE_PRELINK").is_some();
         let preserve = std::env::var_os("RIPTIDE_PRESERVE_HEADER").is_some();
+        let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
                 continue;
@@ -188,10 +191,28 @@ mod windows_impl {
             if index == 17 {
                 continue;
             }
-            if index == 18 && !preserve {
+            if index == 18 && !(preserve || skip_resource) {
                 continue;
             }
             let address = base + rva;
+            if index == 18 {
+                let expected = riptide_loader::hle::resource_container::ORIGINAL;
+                // SAFETY: the address is the mapped title image prologue.
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(address as *const u8, expected.len()) };
+                if bytes != expected {
+                    eprintln!(
+                        "RESOURCE-ERASE-SKIP refused id={} site={address:#x} found={} want={}",
+                        riptide_loader::hle::resource_container::ID,
+                        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                        expected
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>()
+                    );
+                    continue;
+                }
+            }
             // SAFETY: the mapped title image holds the byte.
             let original = unsafe { (address as *const u8).read_volatile() } as usize;
             HOOK_ADDRESS[index].store(address, Ordering::Release);
@@ -1134,33 +1155,75 @@ mod windows_impl {
                     }
                 }
                 if index == 18 {
-                    let dest = PRESERVE_DEST.swap(0, Ordering::AcqRel);
-                    if dest != 0 && readable_len(dest, 0x10) == 0x10 {
-                        let read = |address: usize| -> usize {
-                            if readable_len(address, 8) == 8 {
-                                // SAFETY: checked readable.
-                                unsafe { *(address as *const usize) }
-                            } else {
-                                0
-                            }
-                        };
-                        let old0 = read(dest);
-                        let old8 = read(dest.wrapping_add(8));
-                        let new0 = PRESERVE_0.load(Ordering::Acquire);
-                        let new8 = PRESERVE_8.load(Ordering::Acquire);
-                        let new10 = PRESERVE_10.load(Ordering::Acquire);
-                        let new18 = PRESERVE_18.load(Ordering::Acquire);
-                        // SAFETY: dest is the saved table node and the copy
-                        // header was captured before the copy.
-                        unsafe {
-                            std::ptr::write_unaligned(dest as *mut usize, new0);
-                            std::ptr::write_unaligned(dest.wrapping_add(8) as *mut usize, new8);
-                            std::ptr::write_unaligned(dest.wrapping_add(0x10) as *mut usize, new10);
-                            std::ptr::write_unaligned(dest.wrapping_add(0x18) as *mut usize, new18);
+                    // SAFETY: the context the system passes.
+                    let (table, out) = unsafe { ((*context).Rcx as usize, (*context).R8 as usize) };
+                    let read = |address: usize| -> usize {
+                        if readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
                         }
+                    };
+                    let begin = read(out.wrapping_add(0x18));
+                    let class = read(begin);
+                    let base = riptide_loader::boot::main_base().unwrap_or(0);
+                    let is_resource = base != 0
+                        && riptide_loader::hle::resource_container::is_resource_vtable(class, base);
+                    let checks = RESOURCE_ERASE_CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
+                    let skip_env = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
+                    let original_ok = HOOK_ORIGINAL[index].load(Ordering::Acquire) == 0x41;
+                    let skipped = is_resource && skip_env && original_ok && base != 0;
+                    if skipped {
+                        let skips = RESOURCE_ERASE_SKIPS.fetch_add(1, Ordering::Relaxed) + 1;
+                        if readable_len(out.wrapping_add(0x38), 8) == 8 {
+                            // SAFETY: the out record is on the caller stack.
+                            unsafe {
+                                std::ptr::write_unaligned(out.wrapping_add(0x30) as *mut usize, 0);
+                                std::ptr::write_unaligned(out.wrapping_add(0x38) as *mut usize, 0);
+                            }
+                        }
+                        // SAFETY: the erase returns the not-found path.
+                        unsafe { (*context).Rax = 0 };
+                        HOOK_REDIRECT.store(base + 0x538d539, Ordering::Release);
                         eprintln!(
-                            "HEADER-RESTORE dest={dest:#x} old0={old0:#x} old8={old8:#x} new0={new0:#x} new8={new8:#x} new10={new10:#x} new18={new18:#x}"
+                            "RESOURCE-ERASE-SKIP id={} site={:#x} begin={begin:#x} class={class:#x} table={table:#x} checks={checks} skips={skips} removal={}",
+                            riptide_loader::hle::resource_container::ID,
+                            riptide_loader::hle::resource_container::SITE,
+                            riptide_loader::hle::resource_container::REMOVAL
                         );
+                    } else if checks <= 8 {
+                        eprintln!(
+                            "RESOURCE-ERASE-CHECK begin={begin:#x} class={class:#x} table={table:#x} resource={is_resource} skip_env={skip_env} original_ok={original_ok} checks={checks}"
+                        );
+                    }
+                    if !skipped {
+                        let dest = PRESERVE_DEST.swap(0, Ordering::AcqRel);
+                        if dest != 0 && readable_len(dest, 0x10) == 0x10 {
+                            let old0 = read(dest);
+                            let old8 = read(dest.wrapping_add(8));
+                            let new0 = PRESERVE_0.load(Ordering::Acquire);
+                            let new8 = PRESERVE_8.load(Ordering::Acquire);
+                            let new10 = PRESERVE_10.load(Ordering::Acquire);
+                            let new18 = PRESERVE_18.load(Ordering::Acquire);
+                            // SAFETY: dest is the saved table node and the copy
+                            // header was captured before the copy.
+                            unsafe {
+                                std::ptr::write_unaligned(dest as *mut usize, new0);
+                                std::ptr::write_unaligned(dest.wrapping_add(8) as *mut usize, new8);
+                                std::ptr::write_unaligned(
+                                    dest.wrapping_add(0x10) as *mut usize,
+                                    new10,
+                                );
+                                std::ptr::write_unaligned(
+                                    dest.wrapping_add(0x18) as *mut usize,
+                                    new18,
+                                );
+                            }
+                            eprintln!(
+                                "HEADER-RESTORE dest={dest:#x} old0={old0:#x} old8={old8:#x} new0={new0:#x} new8={new8:#x} new10={new10:#x} new18={new18:#x}"
+                            );
+                        }
                     }
                 }
                 if index == 2 {
