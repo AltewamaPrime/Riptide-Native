@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 262** · **Closed issues: 437**
+**Merged PRs: 263** · **Closed issues: 437**
 
 **Merged PRs**
+- [#793 fix(tools): keep run-wall repeat labels without markers](https://github.com/Nixitov/Riptide-Native/pull/793)
 - [#791 fix(tools): fail run-wall invalid captures closed](https://github.com/Nixitov/Riptide-Native/pull/791)
 - [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
 - [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
@@ -47,8 +48,7 @@ starts from zero at N0.
 - [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
 - [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
 - [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
-- [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
-- _... and 252 more._
+- _... and 253 more._
 
 **Closed issues**
 - [#788 \[claim\] journal and NEXT backfill (#751)](https://github.com/Nixitov/Riptide-Native/issues/788)
