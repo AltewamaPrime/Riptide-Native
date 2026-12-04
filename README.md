@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-27..2026-12-04)
 
-**Merged PRs: 217** · **Closed issues: 371**
+**Merged PRs: 218** · **Closed issues: 372**
 
 **Merged PRs**
+- [#649 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/pull/649)
 - [#645 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/pull/645)
 - [#642 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/pull/642)
 - [#641 fix(pack): count and cache failed blob checks](https://github.com/Nixitov/Riptide-Native/pull/641)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#626 test(tools): cover the PE decoders with synthetic fixtures (#573)](https://github.com/Nixitov/Riptide-Native/pull/626)
 - [#635 fix(tools): require an explicit Boolean in the memory-row example](https://github.com/Nixitov/Riptide-Native/pull/635)
 - [#622 chore(ci): gate the remaining offline checks (#564 #565 #567 #568 #569 #574)](https://github.com/Nixitov/Riptide-Native/pull/622)
-- [#620 fix(shader): cap user-data indices at the root-constant limit (#590)](https://github.com/Nixitov/Riptide-Native/pull/620)
-- _... and 207 more._
+- _... and 208 more._
 
 **Closed issues**
+- [#644 fix(tools): validate dashboard markers before refreshing status](https://github.com/Nixitov/Riptide-Native/issues/644)
 - [#643 fix(tools): require finite dB values in capture reports](https://github.com/Nixitov/Riptide-Native/issues/643)
 - [#511 research: map the drawn format-28 target to the presented texture (run 50)](https://github.com/Nixitov/Riptide-Native/issues/511)
 - [#512 \[claim\] offline wave 1: loader probes, xmem failure paths, evidence CI, present-target analysis](https://github.com/Nixitov/Riptide-Native/issues/512)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#559 research: confirm the title pool size branch; retire or keep the end deviation](https://github.com/Nixitov/Riptide-Native/issues/559)
 - [#561 research: reconcile the 1,245,184-descriptor heap request with the 1M host cap](https://github.com/Nixitov/Riptide-Native/issues/561)
 - [#639 fix(tools): check measurement histogram extrema against their buckets](https://github.com/Nixitov/Riptide-Native/issues/639)
-- [#638 fix(pack): cache failed immutable blob checks](https://github.com/Nixitov/Riptide-Native/issues/638)
-- _... and 361 more._
+- _... and 362 more._
 <!-- dashboard:end -->
 
 ## The pipeline
