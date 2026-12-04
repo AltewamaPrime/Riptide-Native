@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pe_test_fixture import run_tool, write_pe_fixture
+from pe_test_fixture import run_tool, write_ordinal_pe_fixture, write_pe_fixture
 
 
 class PeCensusTest(unittest.TestCase):
@@ -12,6 +12,7 @@ class PeCensusTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = write_pe_fixture(Path(directory))
             report = run_tool("pe_census.py", fixture, "--full")
+            image = fixture.read_bytes()
 
         header, _, details = report.partition("\n== exports ==\n")
         exports, _, imports = details.partition("\n== full import census ==\n")
@@ -23,6 +24,24 @@ class PeCensusTest(unittest.TestCase):
         )
         self.assertEqual(
             imports.strip().splitlines(), ["[KERNEL32.dll]", "  GetCurrentProcessId"]
+        )
+        self.assertIn(b"\0\0GetCurrentProcessId\0", image)
+
+    def test_ordinal_only_import_is_reported_and_counted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_ordinal_pe_fixture(Path(directory))
+            default_report = run_tool("pe_census.py", fixture)
+            report = run_tool("pe_census.py", fixture, "--full")
+            image = fixture.read_bytes()
+
+        default_header = default_report.split("\n== memory-relevant imports ==\n", 1)[0]
+        header, _, details = report.partition("\n== exports ==\n")
+        _exports, _, imports = details.partition("\n== full import census ==\n")
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 0", default_header.splitlines())
+        self.assertIn("imported_symbols: 1", default_header.splitlines())
+        self.assertNotIn(b"GetCurrentProcessId", image)
+        self.assertEqual(
+            imports.strip().splitlines(), ["[KERNEL32.dll]", "  ordinal:123"]
         )
 
 
