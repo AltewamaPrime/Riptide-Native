@@ -131,5 +131,12 @@ jobs:
           VICTORY_STRICT_JOINS: "1"
         run: cargo test --locked -p riptide-shader --lib a_missing_value_stays_missing_through_two_live_joins -- --ignored
 
+      # Broken intra-doc links and stale doc examples across the workspace never
+      # fail CI otherwise (#575).
+      - name: Check the docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
+
       - name: Clippy host-buildable crates
         run: cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings
