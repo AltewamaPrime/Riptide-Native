@@ -341,6 +341,21 @@ impl Lowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.target.gep(block, source, base, indices)
             }
+            Op::AtomicRmw { op, ptr, value } => {
+                let ptr = self.value(ptr)?;
+                let value = self.value(value)?;
+                self.target.atomic(block, rmw(*op)?, ptr, value)
+            }
+            Op::CmpXchg {
+                ptr,
+                expected,
+                new,
+            } => {
+                let ptr = self.value(ptr)?;
+                let expected = self.value(expected)?;
+                let new = self.value(new)?;
+                self.target.cmpxchg(block, ptr, expected, new)
+            }
             Op::Load { ptr, .. } => self.target.load(block, self.value(ptr)?),
             Op::Store { ptr, value, .. } => {
                 let ptr = self.value(ptr)?;
@@ -673,6 +688,24 @@ fn binary(code: u8) -> Result<w::Bin, Error> {
         12 => w::Bin::Xor,
         other => {
             return Err(Error::Unsupported(format!("binary opcode {other}")));
+        }
+    })
+}
+
+fn rmw(code: u8) -> Result<w::Rmw, Error> {
+    Ok(match code {
+        0 => w::Rmw::Xchg,
+        1 => w::Rmw::Add,
+        2 => w::Rmw::Sub,
+        3 => w::Rmw::And,
+        5 => w::Rmw::Or,
+        6 => w::Rmw::Xor,
+        7 => w::Rmw::Max,
+        8 => w::Rmw::Min,
+        9 => w::Rmw::UMax,
+        10 => w::Rmw::UMin,
+        other => {
+            return Err(Error::Unsupported(format!("atomicrmw opcode {other}")));
         }
     })
 }
