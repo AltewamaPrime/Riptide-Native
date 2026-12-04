@@ -348,6 +348,13 @@ fn manifest_row(line: &str) -> Option<(PathBuf, u32, u32, Option<String>)> {
 /// miss the node-mask-1 compute PSOs. The expected key column is checked
 /// before insertion, so a mismatched translation is counted, not packed.
 fn merge_manifest(output: PathBuf, existing: PathBuf, manifest: PathBuf) {
+    // The translated entries join the pack key with the host's wave limit, and
+    // the runtime derives the same limit from its adapter, so the offline pack
+    // must be built for the host it will run on (as `merge_packs` and
+    // `single_pack` already do).
+    if riptide_render::host::configure_default().is_none() {
+        eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
+    }
     let mut builder = PackBuilder::default();
     let existing_bytes = match std::fs::read(&existing) {
         Ok(bytes) => bytes,
