@@ -31,3 +31,15 @@ The changed-only cases run in a temporary git repository: the base commit holds 
 invalid legacy note that stays untouched, then a committed added note, a modified valid
 note, a modified legacy note, and finally an unknown base revision. The exit codes are
 0, 1, 0, 1 and 2 respectively.
+
+The same command over this branch, based on `upstream/master`, checks only this entry:
+
+```text
+$ pwsh -NoProfile -File tools/evidence-check.ps1 -Changed upstream/master -Strict
+checked 1 evidence files in strict mode (changed since upstream/master); 0 missing
+exit=0
+```
+
+The local `origin` is the fork and its `master` is stale, so the local run uses
+`upstream/master`; CI checks out the upstream repository, where `origin/master` is the
+PR base and the Windows job runs the exact `-Changed origin/master -Strict` command.
