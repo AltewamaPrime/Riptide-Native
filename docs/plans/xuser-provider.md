@@ -1,6 +1,10 @@
 # XUser provider: serve one offline signed-in user
 
-Status: plan (not a rule change; a normal HLE addition)
+Status: implemented (`crates/riptide-loader/src/hle/xuser.rs`), env-gated
+`RIPTIDE_XUSER` (off by default), unit-tested, and exercised in a short capture
+(Run 463). It satisfies the player-select user prerequisite but is **not the
+gate**: with it enabled the title adds the user and reads the id, then still
+renders black and never prints `Game State`.
 Date: 2026-12-05
 
 ## Why

@@ -8786,6 +8786,50 @@ No colour. Offline only; no runtime translation; game data only in temp; probes
 off by default; hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 463: XUser is implemented and exercised - the title adds the user and reads the id, but it is not the gate
+
+Implemented `crates/riptide-loader/src/hle/xuser.rs`, served only when
+`RIPTIDE_XUSER` is set (off by default, so the baseline is unchanged): the XUser
+class and gamertag interface, one offline signed-in user (fixed XUID and local
+id, `SignedIn`=0, `Adult`=3, not guest, every privilege, `IsStoreUser`=true,
+gamertag `Player`/`RIPTIDE_GAMERTAG`), `XUserAddAsync` completing through XAsync
+with a handle, and offline failures for token/picture/resolve. A unit test
+covers add/id/local-id/state/guest/age/privilege/gamertag/duplicate/close; the
+loader suite is 274 pass, fmt 0, and clippy reports only the four pre-existing
+lints.
+
+### Short capture (90 s, `RIPTIDE_XUSER=1`)
+
+```text
+XUSER add-async first call -> offline user
+XUSER get-id first call          ; GetId succeeded -> the async add produced a valid handle
+```
+
+The title **does** call `XUserAddAsync` then `XUserGetId`, and `GetId` ran past
+its handle validity check, so the user add completed end-to-end. But:
+
+```text
+Game State: absent
+presents=154  draws=1058
+D3D12-PRESENT image nonzero=0 equal=true hash=0x7f2c361deb0f2325
+```
+
+`XUserGetGamertag` was **not** called, no `Game State` appears, and the present
+is still all-zero. So XUser is now a satisfied prerequisite (the player-select
+user can be added and its id read), but it is **not the gate**: the title
+consumes the user and still renders black without reaching the prompt/menu.
+
+### Conclusion
+
+The user-add path no longer fails, but the steady-state black persists. The gate
+is elsewhere - either the gamertag/prompt path is not reached, or the
+content/state past it. The XUser provider is a correct, tested, env-gated
+addition (default off), not a regression.
+
+No colour. Offline unit tests + one short capture; no long GPU run; no runtime
+translation; game data only in temp; probes off by default; hooks env-gated/off;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

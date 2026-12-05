@@ -9334,11 +9334,13 @@ fn present_copy_and_readback(
                     Ok(pixels) => {
                         let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
                         let rgb_nonzero = pixels
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .filter(|pixel| pixel[0] | pixel[1] | pixel[2] != 0)
                             .count();
                         let (mut max_r, mut max_g, mut max_b) = (0u8, 0u8, 0u8);
-                        for pixel in pixels.chunks_exact(4) {
+                        for pixel in pixels.as_chunks::<4>().0 {
                             max_r = max_r.max(pixel[0]);
                             max_g = max_g.max(pixel[1]);
                             max_b = max_b.max(pixel[2]);
