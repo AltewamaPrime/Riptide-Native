@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 311** · **Closed issues: 536**
+**Merged PRs: 312** · **Closed issues: 539**
 
 **Merged PRs**
+- [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
 - [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
 - [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
 - [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
 - [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
 - [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
-- [#888 fix: docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/pull/888)
-- _... and 301 more._
+- _... and 302 more._
 
 **Closed issues**
+- [#906 docs(plans): merge the two throughput plans and mark one superseded](https://github.com/Nixitov/Riptide-Native/issues/906)
+- [#934 \[claim\] mark N3-typed-load-writer historical (#909)](https://github.com/Nixitov/Riptide-Native/issues/934)
+- [#933 \[claim\] cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/issues/933)
 - [#914 test(loader): cover acphal shape-context error paths](https://github.com/Nixitov/Riptide-Native/issues/914)
 - [#927 \[claim\] cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/issues/927)
 - [#913 test(render): cover the oversized root table offset error](https://github.com/Nixitov/Riptide-Native/issues/913)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#911 fix(tools): include delay imports in the pe_census detail sections](https://github.com/Nixitov/Riptide-Native/issues/911)
 - [#923 \[claim\] cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/issues/923)
 - [#912 test(loader): cover the native pack decoder's named failures](https://github.com/Nixitov/Riptide-Native/issues/912)
-- [#907 docs(plans): mark N3-entry historical and link the current frontier](https://github.com/Nixitov/Riptide-Native/issues/907)
-- [#919 \[claim\] mark the N2 RegisterPagePool contract implemented (#905)](https://github.com/Nixitov/Riptide-Native/issues/919)
-- [#905 docs(plans): mark the N2 RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/issues/905)
-- _... and 526 more._
+- _... and 529 more._
 <!-- dashboard:end -->
 
 ## The pipeline
