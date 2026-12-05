@@ -5426,6 +5426,41 @@ probes stay off. No game data in the repo; dumps are in temp. Class-erase
 off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 351: the no-op keeps presenting but stays the zero composite; the first gate is the compute dispatch
+
+**Allocator limitation (recorded).** No validated begin source exists in the
+table (`q0=0x4d`, `q8=node`, `q18=0`, `q20=0xdfa130f850`, empty after +0x40),
+the out struct (`+0x18=0`), the caller frame (`[rsp+0xb8]=0`), or the SBA
+block descriptor (the `0x1000f983c430` candidate works for one page and not
+for `0xdf9ae9000`). The erase begin search is parked; all erase probes stay
+off by default.
+
+**Bounded no-op, long run.** `RIPTIDE_ERASE_NOOP` after=100, limit=200000,
+reset fix on, timeout 60 s: **59 presents, 172 draws**, no fault (timeout).
+Every `D3D12-PRESENT image` stays `nonzero=0 equal=true
+hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`; no colour/menu
+frame. The loop keeps presenting without a new fault, but the image never
+changes.
+
+**First gate.** The frame is a fullscreen **PS composite**, not a scene:
+every draw is `DrawInstanced vertices=3 stage=Ps from +0xbff06`
+(`D3D12-STREAM draws=172, dispatches=0, copies=0`), and
+`OFFSCREEN-PRODUCER rtv_draws=0 clears=0`. The title creates four COMPUTE
+queues/lists (`D3D12-QUEUE ... kind=2 (COMPUTE)`, `CreateCommandAllocator
+from +0x2478c3e`) and closes them, but **no Dispatch is recorded**
+(`dispatches=0`), and no `DrawIndexedInstanced` mesh draw occurs. The
+fullscreen composite samples an empty scene target, so the present is zero.
+The first gate is therefore the **compute dispatch / GPU-driven scene
+submit** (0 dispatches); its producer is the title's compute queue/list path
+(four COMPUTE queues, closed empty) and the compute PSO set. The present/UI
+composite producer is `+0xbff06`; it is downstream of the missing dispatch.
+
+No `+0x538d68e` pass was attempted in this run (the no-op skips the erase);
+the mask is the zero composite, not the erase. Memory was not measured; the
+no-op itself leaks up to its bound, so growth is the probe's. All probes are
+off by default; hooks env-gated/off; class-erase off; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
