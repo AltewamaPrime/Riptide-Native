@@ -12605,6 +12605,16 @@ fn resolve_scene(
         pipeline.cull_mode,
         pipeline.input_layout
     );
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    eprintln!(
+        "SCENE-RESOLVE viewport={viewport:?} scissor={scissor:?} topology={}",
+        LAST_TOPOLOGY.load(Ordering::Relaxed)
+    );
     if let Some(vs) = pipeline.vs.as_ref() {
         eprintln!(
             "SCENE-RESOLVE vs_decl user_data={:?} dwords={} cbvs={:?} srvs={:?} uavs={:?} indexed={:?}",

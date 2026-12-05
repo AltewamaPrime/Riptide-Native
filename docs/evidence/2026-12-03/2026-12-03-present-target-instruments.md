@@ -7997,6 +7997,35 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 439: the scene draw's viewport and scissor are full; the collapse is not clipping
+
+The scene probe now prints the viewport, scissor and topology. At the first
+3231-index, 3948, 4596 and 3765-index `vs=5441` draws:
+
+```text
+SCENE-RESOLVE indexed=true count=3231 first=96 vs=5441 ps=3032 stage=Ps
+  rtv=28 dsv=20 blend=true src=5 dst=6 mask=15 depth=false cull=1
+SCENE-RESOLVE viewport=[0.0, 0.0, 3840.0, 2160.0, 0.0, 1.0]
+  scissor=[0, 0, 3840, 2160] topology=4
+```
+
+The viewport and scissor are the full 3840×2160 target and the topology is a
+triangle list, so the draw is **not** clipped by the viewport. The subpixel
+collapse comes from the transform block/positions (Runs 418/429/434), not from
+the fixed-function viewport.
+
+**State.** The scene/UI draws are issued with a full viewport; their stable
+per-draw block is ~2e-7 scale with the degenerate block pair (`r13=r14`), so
+they collapse to a subpixel point. The Ms bank is never bound (Run 430), and a
+900 s run does not change it (Run 434). The remaining path is the slot-57
+graphics-native assembler (v2 metadata decoder now implemented, Run 437;
+signature/stage decode pair0/pair1 next) or the title content-state logic.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
