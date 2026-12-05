@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 328** · **Closed issues: 570**
+**Merged PRs: 329** · **Closed issues: 573**
 
 **Merged PRs**
+- [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
 - [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
 - [#954 fix(#950): docs(github): add a pull-request template with the one-variable and fr](https://github.com/Nixitov/Riptide-Native/pull/954)
 - [#973 fix(tools): match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/pull/973)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
 - [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
 - [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
-- [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
-- _... and 318 more._
+- _... and 319 more._
 
 **Closed issues**
+- [#979 \[claim\] gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/issues/979)
+- [#978 ci(evidence): gate new evidence headers and grandfather the 187 without one](https://github.com/Nixitov/Riptide-Native/issues/978)
+- [#974 \[claim\] add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/issues/974)
 - [#950 docs(github): add a pull-request template with the one-variable and frozen-path checks](https://github.com/Nixitov/Riptide-Native/issues/950)
 - [#971 \[claim\] match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/issues/971)
 - [#965 fix(tools): match GitHub's closing-reference grammar in claim-conflicts](https://github.com/Nixitov/Riptide-Native/issues/965)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#961 docs(contributing): give the PowerShell form of the dashboard refresh](https://github.com/Nixitov/Riptide-Native/issues/961)
 - [#967 \[claim\] report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/issues/967)
 - [#964 fix(tools): report a missing closing issue instead of aborting claim-conflicts --check](https://github.com/Nixitov/Riptide-Native/issues/964)
-- [#921 \[claim\] mark N3 typed-load writer plan historical](https://github.com/Nixitov/Riptide-Native/issues/921)
-- [#909 docs(plans): mark N3-typed-load-writer historical and link the ported front end](https://github.com/Nixitov/Riptide-Native/issues/909)
-- [#963 \[claim\] flag claim issues whose parent issue is already closed (#962)](https://github.com/Nixitov/Riptide-Native/issues/963)
-- _... and 560 more._
+- _... and 563 more._
 <!-- dashboard:end -->
 
 ## The pipeline
