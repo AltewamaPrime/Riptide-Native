@@ -9822,6 +9822,61 @@ No colour. Offline/one short capture; no runtime translation; game data only in
 temp; all providers off by default; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen
 gate off; #500 draft.
 
+## Run 480: 300 s default environment - the mesh-PSO precompile is finite (done by ~90 s); after it the title runs a steady draw/dispatch loop, but every present stays black
+
+One 300 s capture with the **default** environment: no `RIPTIDE_VINPUT`, no
+`RIPTIDE_XUSER`/`RIPTIDE_XGAMESAVE`/`RIPTIDE_XNETWORKING`; the pack and the
+current D3D12 flags are unchanged. No code change for behaviour; the counters
+were sampled every 30 s from the live `combined.log` (no second GPU run).
+
+### Per-30 s buckets
+
+| t (s) | presents | draws | dispatches | `Ms` PSOs | graphics PSOs | compute PSOs | present |
+|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 | 0 | 0 | - |
+| 30 | 69 | 202 | 0 | 18 | 50,608 | 2,788 | black |
+| 60 | 72 | 211 | 0 | 18 | 50,608 | 2,788 | black |
+| 90 | 177 | 1,239 | 104 | **2,930** | **58,020** | 2,788 | black |
+| 120 | 419 | 3,901 | 346 | 2,930 | 58,020 | 2,788 | black |
+| 150 | 657 | 6,508 | 583 | 2,930 | 58,020 | 2,788 | black |
+| 180 | 899 | 9,170 | 825 | 2,930 | 58,020 | 2,788 | black |
+| 210 | 1,139 | 11,810 | 1,065 | 2,930 | 58,020 | 2,788 | black |
+| 240 | 1,374 | 14,406 | 1,301 | 2,930 | 58,020 | 2,788 | black |
+| 270 | 1,613 | 17,024 | 1,539 | 2,930 | 58,020 | 2,788 | black |
+| 300 | **1,837** | **19,499** | **1,764** | 2,930 | 58,020 | 2,788 | black |
+
+Every bucket: `nonzero=0`, `hash=0x7f2c361deb0f2325`, `MESH-BIND=0`,
+`Game State` absent, device removal `0x887a0005` = **0**. The last PSO in each
+bucket is a graphics `stage=Vs` PSO: `first=4259 ps=1972 rtv=87 dsv=0 targets=1`
+at t=30/60, then `first=13207 ps=20335 rtv=29 dsv=20 targets=6` from t=90 on.
+
+### Where the PSO stage ends
+
+- The precompile is **finite**: `Ms` PSOs go `18 ? 2,930` and graphics PSOs
+  `50,608 ? 58,020` between t=60 and t=90; `compute` stays 2,788. After t=90 the
+  counters are **flat for the remaining 210 s** (0 new PSOs).
+- The title had a brief stall at t=30-60 (`+3` presents, `+9` draws, no PSOs),
+  then the 60-90 burst, then a **steady** loop: ~235-242 presents, ~2,475-2,662
+  draws and ~225-242 dispatches per 30 s.
+
+### Verdict: (a), with no non-black frame
+
+The title **leaves the Ms/PSO-precompile stage inside 300 s** (by ~90 s) and
+moves to a new, steady draw/dispatch stage - it is **not** stuck in the mesh-PSO
+stage and **not** loading slowly (the rate is flat, not rising/falling). But the
+new stage does **not bind Ms** (`MESH-BIND=0`) and **never produces a non-black
+present**: all **1,837** presents have `nonzero=0`, `equal=true`, hash
+`0x7f2c361deb0f2325`. There is therefore **no first non-black present** to
+report.
+
+Final counters: `presents=1837`, `draws=19499`, `dispatches=1764`, `pso=60735`
+(Ms 2,930 / graphics 58,020 / compute 2,788), `SetPipelineState=9027`,
+`translated=2671`, `native_refused=18`; `Game State` absent; device removal
+`0x887a0005` = 0 (no removal at any point in the 300 s).
+
+No code change for behaviour; no runtime translation; game data only in temp;
+all providers off by default; #500 draft.
+
 ## Counters
 
 - pso=60676
