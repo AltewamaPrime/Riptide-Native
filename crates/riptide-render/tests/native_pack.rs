@@ -26,6 +26,94 @@ fn single_input_output_alias_is_refused_before_reading() {
     let _ = fs::remove_dir_all(dir);
 }
 
+fn field<'a>(text: &'a str, name: &str) -> &'a str {
+    text.split_whitespace()
+        .find_map(|token| token.strip_prefix(name))
+        .unwrap_or_else(|| panic!("{name} missing from {text}"))
+}
+
+fn prefix(hash: &[u8; 32]) -> String {
+    hash.iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn a_synthetic_one_entry_pack_reports_match_and_mismatch() {
+    // The binary applies the default adapter's wave cap before it derives the
+    // profile. Learn that cap from the binary itself, then give this process the
+    // same cap so the synthetic pack is keyed at the same profile.
+    let profile = run(&["--fingerprint".as_ref()]);
+    assert_eq!(profile.status.code(), Some(0), "{:?}", profile.stderr);
+    let profile_text = String::from_utf8_lossy(&profile.stdout);
+    assert!(profile_text.starts_with("NATIVE-PACK fingerprint "));
+    assert_eq!(field(&profile_text, "source=").len(), 16);
+    for switch in field(&profile_text, "switches=").split(',') {
+        assert!(switch.starts_with("VICTORY_"), "{switch}");
+        assert!(switch.contains('='), "{switch}");
+    }
+    assert_eq!(field(&profile_text, "hex=").len(), 32);
+    assert!(field(&profile_text, "fp_len=").parse::<usize>().unwrap() > 32);
+    let wave: u32 = field(&profile_text, "wave=").parse().unwrap();
+    riptide_shader::emit::set_host_max_wave(wave);
+
+    let dir = temp_dir("fingerprint");
+    let source = b"synthetic one-entry container";
+    let source_path = dir.join("source.xsc");
+    fs::write(&source_path, source).unwrap();
+    let flags = riptide_render::roots::native_pack_flags(0, 0);
+    let mut builder = riptide_pack::PackBuilder::default();
+    let key = builder
+        .add(riptide_pack::Stage::Cs, source, &flags, vec![0xa5])
+        .unwrap();
+    let (bytes, _) = builder.build().unwrap();
+    let pack_path = dir.join("pack.hsh");
+    fs::write(&pack_path, bytes).unwrap();
+
+    let output = run(&[
+        "--fingerprint".as_ref(),
+        pack_path.as_os_str(),
+        source_path.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(field(&text, "first="), prefix(&key.hash));
+    assert_eq!(field(&text, "key="), prefix(&key.hash));
+    assert_eq!(field(&text, "match="), "true");
+
+    // A switch that joins the translation fingerprint changes the flags, so the
+    // pack's first key no longer matches the current profile.
+    let changed = if riptide_shader::emit::group_sync() == 0 {
+        "1"
+    } else {
+        "0"
+    };
+    let output = Command::new(env!("CARGO_BIN_EXE_native_pack"))
+        .args([
+            "--fingerprint".as_ref(),
+            pack_path.as_os_str(),
+            source_path.as_os_str(),
+        ])
+        .env("VICTORY_GROUP_SYNC", changed)
+        .output()
+        .expect("run native_pack");
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(field(&text, "first="), prefix(&key.hash));
+    assert_eq!(field(&text, "match="), "false");
+
+    // Without the source container the key cannot be re-derived, so the command
+    // still reports the pack's first key and a false match.
+    let output = run(&["--fingerprint".as_ref(), pack_path.as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(field(&text, "first="), prefix(&key.hash));
+    assert_eq!(field(&text, "key="), "-");
+    assert_eq!(field(&text, "match="), "false");
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn merge_output_aliasing_existing_or_container_is_refused() {
     let dir = temp_dir("merge");
