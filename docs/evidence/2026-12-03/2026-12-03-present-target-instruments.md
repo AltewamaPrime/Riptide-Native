@@ -8744,6 +8744,48 @@ No colour. Offline/state analysis only; no runtime translation; game data only
 in temp; probes off by default; hooks env-gated/off; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 462: the steady-state gate is XUser - the player-select prompt needs a signed-in user and gamertag
+
+Directed at the steady-state content/state (offline analysis; no GPU run).
+
+### The six missing providers, identified
+
+All queried from one site (`game_scarlett_master.exe+0x55de08c`), all
+`NOT_SUPPORTED`:
+
+| GUID | provider |
+|---|---|
+| 37e56907-2f10-41e8-b72f-36edb185331a | XNetworking |
+| **01acd177-91f9-4763-a38e-ccbb55ce32e0** | **XUser** |
+| af406016-e850-4aa8-a88d-2f3dcb9dac7e | XPackage |
+| f4faf4d4-2d04-4fce-b3e0-474a713a3e84 | XPersistentStorage |
+| 03f0fe74-fdd9-4e5c-b630-f9339c47acc5 | XDisplay |
+| 3e241977-6237-41e9-8559-102c2d9983f1 | XAccessibility |
+
+Names from the team reference `repos/mandy/runtime/shims/xgameruntime.cpp`.
+
+### Why XUser is the gate
+
+The reference `repos/mandy/docs/runtime_imports.md` states the title's
+**player-select prompt needs a signed-in `XUser` and reads its gamertag**; the
+reference serves one offline local user for exactly this. Without a user, the
+prompt cannot advance, so the title stays where we see it (near-black steady
+state, no `Game State`, no Ms bind, no mesh).
+
+### Plan
+
+Serving XUser offline is a normal HLE addition, not a rule change:
+`docs/plans/xuser-provider.md` specifies the 50-slot `IXUserImpl` vtable and the
+4-slot `IXUserGamertagImpl`, one signed-in local user (fixed non-zero ids, adult,
+all privileges, gamertag `Player`/`RIPTIDE_GAMERTAG`), `XUserAddAsync` completing
+through XAsync, and env-gating with `RIPTIDE_XUSER=1` so the stable baseline is
+unchanged. Verification: offline unit tests plus one short (?90 s) capture
+looking for the player-select prompt / `Game State`.
+
+No colour. Offline only; no runtime translation; game data only in temp; probes
+off by default; hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
