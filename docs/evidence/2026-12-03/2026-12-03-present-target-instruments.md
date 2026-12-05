@@ -10484,6 +10484,79 @@ No fix; `RIPTIDE_CENSUS` is off by default; no rendering/blend/present change; n
 runtime translation; game data only in temp; one capture, no second GPU run;
 #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 489: XNetworking level=internet - 98.02% of the QAPI poll, the poll rate is unchanged, and the world pass still does not start
+
+Added one off-by-default knob, TDD'd: `RIPTIDE_XNETWORK_LEVEL=internet|local`
+makes the XNetworking connectivity hint report that level (`internet=3`,
+`local=2`) with `initialized=1`; absent keeps the default `None=1`. The mapping
+test `the_connectivity_level_maps_the_knob` pins `None=1`, `internet=3`,
+`local=2`, `INTERNET=3`, `bogus=1`.
+
+One 120 s capture with `RIPTIDE_XUSER=1`, `RIPTIDE_XNETWORKING=1`,
+`RIPTIDE_XNETWORK_LEVEL=internet`, `RIPTIDE_CENSUS=1`,
+`RIPTIDE_STATE_TRACE=1`; no VINPUT, no CONTENT_TRACE, XGAMESAVE off. 412
+presents / 3,784 draws; device removal `0x887a0005` = 0. The hint log confirms
+`XNETWORK connectivity-hint n=... -> level 3, initialized`.
+
+### Per-provider QAPI at t=118 (late window sample)
+
+| provider | GUID | count | share |
+|---|---|---|---|
+| `QAPI.XNetworking` | `37e56907-.` / `bf2346b2-.` | **7,520** | **98.02%** |
+| `QAPI.XUser` | `01acd177-.` | 82 | 1.07% |
+| `QAPI.Other` | various | 67 | 0.87% |
+| `QAPI.XSystem` | - | 2 | 0.03% |
+| `QAPI.XGameSave` | `704c3f58-.` | 1 | 0.01% |
+| total `QAPI.Query` | - | **7,672** | 100% |
+
+### Before / after the level change (70..110 s QAPI delta)
+
+| run | hint | 70..110 QAPI delta | 70..118 |
+|---|---|---|---|
+| Run 488 (default, None) | level 1 | **+2,773** | - |
+| Run 489 (internet) | level 3 | **+2,820** | +3,378 |
+
+The rate is unchanged within ~2 %; the hint value does not change how often the
+title polls the provider (the hint count also crosses 7,000).
+
+### The same render counters
+
+- distinct bound PSOs: **6** (Vs 3035/2619/4481/4305/5441 + 1 Cs) - identical set.
+- `Bind.Ms` = **0**; `Bind.Vs` = 1,534; `Bind.Cs` = 329.
+- `DrawMeshTasks` / `DispatchMesh` = **absent** (`Dispatch` = 329 is the compute
+  dispatch, not mesh).
+- root constants: **1** distinct blob `slot=1 [00000000,00000000] all_zero=true`.
+- `Game State` absent; `presents=412`, `draws=3784`; present `nonzero=0`,
+  `hash=0x7f2c361deb0f2325`; device removal 0.
+- first call after the last content read: `Fence.GetCompletedValue`, `value=426`
+  (no error), 17.6 s after the last read.
+
+### Acceptance
+
+- **(a) The QAPI poll is the XNetworking provider query - 98.02% share** (7,520
+  of 7,672 at t=118); the hint itself is called 7,000+ times.
+- **(b) Changing the level to internet does *not* change the poll rate:**
+  +2,820 vs +2,773 over 70..110 s (~2 %).
+- **(c) The world pass does not start and the present stays black:** `Bind.Ms=0`,
+  no `DrawMeshTasks`/`DispatchMesh`, 6 bound PSOs, zero root constants,
+  `Game State` absent, same black hash.
+
+**The poll is not the gate.** The level answer (None vs internet) changes
+nothing. The next candidate is the **XNetworking vtable slot `0x20` (32)**: the
+log shows `runtime method not implemented area="XNetworking" slot=0x20`, while
+our vtable is **21 slots (0-20)** - the console interface is longer, so that call
+is unimplemented/out of range. The one bounded probe is a **per-slot XNetworking
+vtable census** (slot + HRESULT, change-detected) over one 60-120 s run, to
+confirm which slots beyond 20 the title calls and how often.
+
+(The late `MISSING-QAPI provider=704c3f58. iid=1bfff3af.` is XGameSave, which
+was deliberately off in this run; Run 485 with XGAMESAVE on had the same
+pre-content state, so it is not the gate.)
+
+No fix; the knob and diagnostics are off by default; no rendering/blend/present
+change; no runtime translation; game data only in temp; one capture, no second
+GPU run; #500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

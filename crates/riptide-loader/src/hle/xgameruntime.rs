@@ -138,6 +138,29 @@ extern "system" fn uninitialize_api_impl() {
     tracing::info!("UninitializeApiImpl");
 }
 
+/// A short name for the per-provider census (late-window QAPI share).
+type ProviderTable = &'static [(Guid, Guid, &'static Object)];
+
+fn provider_label(provider: &Guid) -> &'static str {
+    let tables: &[(&'static str, ProviderTable)] = &[
+        ("QAPI.XUser", super::xuser::INTERFACES),
+        ("QAPI.XGameSave", super::xgamesave::INTERFACES),
+        ("QAPI.XNetworking", super::xnetwork::INTERFACES),
+    ];
+    for (name, interfaces) in tables {
+        if interfaces.iter().any(|(p, _, _)| p == provider) {
+            return name;
+        }
+    }
+    if provider == &XSYSTEM_PROVIDER {
+        "QAPI.XSystem"
+    } else if provider == &ANALYTICS_PROVIDER {
+        "QAPI.Analytics"
+    } else {
+        "QAPI.Other"
+    }
+}
+
 /// A runtime area nobody implements yet. Logs the pair once, then fails with a
 /// non-success HRESULT; the object out pointer is cleared so a caller cannot
 /// mistake it for one.
@@ -156,6 +179,7 @@ extern "system" fn query_api_impl(
     else {
         return NOT_SUPPORTED;
     };
+    crate::hle::census::note(provider_label(&provider));
     // Uncached per-query trace (`RIPTIDE_QAPI_TRACE`): every QueryApiImpl in
     // order, including repeats, so the first query after a marker is visible.
     if std::env::var_os("RIPTIDE_QAPI_TRACE").is_some() {

@@ -73,13 +73,14 @@ extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut Connectivi
     }
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let level = configured_level();
     if n == 1 || n.is_multiple_of(1000) {
-        eprintln!("XNETWORK connectivity-hint n={n} -> level None, initialized");
+        eprintln!("XNETWORK connectivity-hint n={n} -> level {level}, initialized");
     }
     // SAFETY: caller passes room for the hint.
     unsafe {
         *hint = ConnectivityHint {
-            connectivity_level: 1, // None: stack up, nothing reachable
+            connectivity_level: level,
             connectivity_cost: 0,
             iana_interface_type: 0,
             network_initialized: 1,
@@ -89,6 +90,21 @@ extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut Connectivi
         }
     };
     S_OK
+}
+
+/// `GameInputConnectivityLevel`: None = 1, Local = 2, Internet = 3.
+fn level_for(spec: Option<&str>) -> u32 {
+    match spec.map(str::to_ascii_lowercase).as_deref() {
+        Some("internet") => 3,
+        Some("local") => 2,
+        _ => 1,
+    }
+}
+
+/// `RIPTIDE_XNETWORK_LEVEL=internet|local`; absent keeps the default None.
+fn configured_level() -> u32 {
+    let spec = std::env::var("RIPTIDE_XNETWORK_LEVEL").ok();
+    level_for(spec.as_deref())
 }
 
 extern "system" fn query_interface(
@@ -168,5 +184,14 @@ mod tests {
             E_NETWORK_UNREACHABLE
         );
         assert_eq!(port, 0);
+    }
+
+    #[test]
+    fn the_connectivity_level_maps_the_knob() {
+        assert_eq!(level_for(None), 1);
+        assert_eq!(level_for(Some("internet")), 3);
+        assert_eq!(level_for(Some("local")), 2);
+        assert_eq!(level_for(Some("INTERNET")), 3);
+        assert_eq!(level_for(Some("bogus")), 1);
     }
 }
