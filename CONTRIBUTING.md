@@ -59,7 +59,8 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
 
 ## Picking a task
 
-1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`.
+1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`; the vocabulary is in
+   [`docs/glossary.md`](docs/glossary.md).
 2. **Check the claims before you pick anything:**
    `powershell -File tools/claims.ps1` (or
    `gh issue list --state open --json number,title,labels` and inspect every issue
