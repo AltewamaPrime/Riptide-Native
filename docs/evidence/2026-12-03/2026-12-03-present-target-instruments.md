@@ -8581,6 +8581,44 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 457: the COLOR1 swizzle cannot be confirmed offline; the scene VS container is not in the dumps
+
+Directed offline at the last concrete correctness lead: does the console VS read
+`COLOR1.y` where the translated DXIL reads `.z`?
+
+### The translated signature and code
+
+`scene-pso-268/vs-5441.dxil` ISG1 (registers/masks):
+
+```text
+COLOR0  r0  mask 15  COLOR1  r1  mask 15  POSITION r2  mask 3
+SV_VertexID r3 mask 1  SV_InstanceID r4 mask 1
+```
+
+So the input signature declares `COLOR1` used `xyzw` (mask 15). The DXIL body
+reads `loadInput(row 1, col 2)` = `.z` only.
+
+### The console container is not available offline
+
+The gfx/stream dumps (`stream-vs-dump-291`, `riptide-gfx-dump-143s`) are **host
+DXBC** containers - parts `SFI0, ISG1, OSG1, PSV0, HASH, DXIL, PRIV` - i.e. the
+translated output, not the console source. There is no 3795-byte console
+container anywhere in temp, and a scan of the stream dump for a 5-input
+scene-like VS (`COLOR/POSITION/SV_VertexID/SV_InstanceID`) found none.
+
+### Consequence
+
+Whether the console shader reads `.y` or `.z` cannot be confirmed or ruled out
+from offline artifacts; the swizzle lead is **not a confirmed fix**. The
+translated signature's mask-15 does not decide it, and without the console
+container the question needs a bounded runtime dump (which the current
+constraint set excludes) or the ADR 0027 rule change.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
