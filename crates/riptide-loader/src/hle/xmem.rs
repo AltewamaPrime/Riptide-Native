@@ -166,9 +166,13 @@ pub fn query_page(address: u64) -> riptide_mem::PageState {
 /// The backing and byte offset of the page containing `address`, when the page
 /// is committed or mapped; `None` for a free or reserved page.
 pub fn query_backing(address: u64) -> Option<(riptide_mem::Backing, u64)> {
-    match space().query(address) {
+    // Hold one guard for both lookups: the Mapped arm used to call `space()`
+    // again while the match scrutinee's guard was still alive, which
+    // self-deadlocked a non-reentrant mutex on every mapped GPU VA.
+    let space = space();
+    match space.query(address) {
         riptide_mem::PageState::Committed { backing, offset } => Some((backing, offset)),
-        riptide_mem::PageState::Mapped { physical } => space().physical_backing(physical),
+        riptide_mem::PageState::Mapped { physical } => space.physical_backing(physical),
         riptide_mem::PageState::Free | riptide_mem::PageState::Reserved => None,
     }
 }
@@ -1625,6 +1629,43 @@ mod tests {
             assert_eq!((at as *const u8).read(), 0x5A);
             VirtualFree(at, 0, MEM_RELEASE);
         }
+    }
+
+    #[test]
+    fn query_backing_on_a_mapped_page_returns_without_relocking() {
+        let _guard = setup();
+        let mut count = 1usize;
+        let mut frame = 0usize;
+        assert_eq!(xmem_allocate_physical_pages(0, &mut count, &mut frame), 1);
+        assert_ne!(frame, 0);
+        let at = xmem_virtual_alloc(
+            std::ptr::null_mut(),
+            PAGE,
+            PAGES_64K | MEM_RESERVE,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!at.is_null(), "a 64 KiB placeholder");
+        assert_eq!(xmem_map_physical_pages(at, 1, &frame), at);
+        let address = at as u64;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = query_backing(address);
+            let _ = sender.send(result);
+        });
+        // The Mapped arm asks `physical_backing` on the same address space. A
+        // regression that re-takes the lock while the first guard is alive
+        // deadlocks here; fail the run instead of hanging the harness.
+        match receiver.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(result) => assert!(result.is_some(), "the mapped page has a backing"),
+            Err(_) => {
+                eprintln!("query_backing deadlocked on a mapped page");
+                std::process::exit(101);
+            }
+        }
+        assert!(worker.join().is_ok());
+        // SAFETY: the placeholder above, released once.
+        unsafe { VirtualFree(at, 0, MEM_RELEASE) };
     }
 
     #[test]

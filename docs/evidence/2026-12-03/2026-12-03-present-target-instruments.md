@@ -6234,6 +6234,69 @@ No colour; probe modes off by default and named; skip modes off by default;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 379: the query_backing self-deadlock is fixed; the title reaches the erase wall
+
+**The bug.** The run 378 unwind put the blocked thread at `xmem.rs:171`, the
+`space().physical_backing(physical)` arm of `query_backing`:
+
+```rust
+pub fn query_backing(address: u64) -> Option<(Backing, u64)> {
+    match space().query(address) {                 // guard held for the match
+        PageState::Mapped { physical } => space().physical_backing(physical), // re-lock
+        ...
+    }
+}
+```
+
+`space()` returns a non-reentrant `MutexGuard`; the scrutinee's temporary lives
+for the whole match, so the `Mapped` arm locks the same mutex again and
+self-deadlocks. That is why every mapped GPU VA in `host_buffer_address`
+(the IA-buffer path) hung the calling thread while it held the title lock the
+render thread wanted.
+
+**The fix.** One guard, used for both lookups:
+
+```rust
+pub fn query_backing(address: u64) -> Option<(Backing, u64)> {
+    let space = space();
+    match space.query(address) {
+        PageState::Committed { backing, offset } => Some((backing, offset)),
+        PageState::Mapped { physical } => space.physical_backing(physical),
+        PageState::Free | PageState::Reserved => None,
+    }
+}
+```
+
+**Regression test (TDD).** `query_backing_on_a_mapped_page_returns_without_relocking`
+maps a physical page, calls `query_backing` on it in a worker and waits 2 s; a
+regression deadlocks the worker and the test fails fast (`exit 101`) instead of
+hanging the harness. Red before the fix (`query_backing deadlocked on a mapped
+page`); green after. Loader suite: 271/271 serial, `riptide-mem` 1/1.
+
+**Run 379 (the fix as the only variable).** 82.99 s, 86 presents, 256 draws,
+pso 60,735, image `nonzero=0 hash=0x7f2c361deb0f2325`. The 30-second watchdog
+stall is gone. The run now ends at
+`game_scarlett_master.exe+0x5389fbe` with `info0=0 info1=0xffffffffffffffff`,
+the foreign-class erase wall that was latent behind the deadlock. Immediately
+before it the title's copy path logged a `_com_error` E_INVALIDARG
+(`0x80070057`) thrown by D3D12Core from our `transition_resource_to`
+(`d3d12_xs.rs:13330`, called at 13411/13412) after a `COPY-TEXTURE-X` whose
+source descriptor was garbage (`src_title=0x29f10000 182452224x1`), then
+`HEADER-RESTORE dest=0xdfa138720 .`.
+
+**Limitation / next.** The deadlock is fixed; the colour frame is now blocked
+by the parked foreign-class erase fault (`+0x5389fbe`) and the invalid
+`0xffffffffffffffff` resource in the copy/barrier path. Skip modes stay off by
+default and are not widened. The next single variable is the E_INVALIDARG
+source in `transition_resource_to` / `CopyTextureRegion` (why the copy's source
+descriptor is `182452224x1` and the post-copy barrier carries
+`0xffffffffffffffff`), which plausibly poisons the erase header and reaches
+`+0x5389fbe`.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676
