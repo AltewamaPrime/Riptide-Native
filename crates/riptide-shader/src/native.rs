@@ -984,7 +984,7 @@ pub fn assemble_slot57_with_signature(
         // for a heap). Root type 5 is `RootType::ResourceHeap`.
         let mut entry = [0u8; ENTRY_SIZE as usize];
         entry[0..4].copy_from_slice(&5u32.to_le_bytes());
-        entry[8..12].copy_from_slice(&1u32.to_le_bytes());
+        entry[8..12].copy_from_slice(&2u32.to_le_bytes());
         layout.extend_from_slice(&entry);
     }
 
@@ -1669,7 +1669,7 @@ mod tests {
             .find(|param| param.root == RootType::ResourceHeap)
             .expect("the directly indexed heap");
         assert_eq!(heap.user_data, 0);
-        assert_eq!(heap.sgprs, 1);
+        assert_eq!(heap.sgprs, 2);
         assert_eq!(heap.slot, 0);
         // Without the flag, no heap entry is added.
         let mut plain = vec![0u8; 0x20];
@@ -1695,11 +1695,11 @@ mod tests {
 
     #[test]
     #[ignore = "reads a slot-57 record and its root signature from the env"]
-    fn the_heap_indexed_ps_stops_at_the_packed_high_half() {
-        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_PS_RECORD") else {
+    fn the_heap_indexed_ps_translates_with_its_signature() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_HEAP_PS_RECORD") else {
             return;
         };
-        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_PS_SIGNATURE") else {
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_HEAP_PS_SIGNATURE") else {
             return;
         };
         let signature = std::fs::read(path).expect("signature blob");
@@ -1711,15 +1711,11 @@ mod tests {
             Some(&signature),
         )
         .expect("assemble");
-        // The signature's 0x800 flag puts the directly indexed heap at user 0,
-        // which resolves the "no root parameter" class; the record's code then
-        // derives the address high half with `s_bfe_u32 s13, s13` (0x34), which
-        // the tracer does not follow.
-        let error = crate::emit::translate(&container).expect_err("still refused");
-        assert!(
-            format!("{error}").contains("an untracked high half"),
-            "unexpected: {error}"
-        );
+        // The signature's 0x800 flag puts the directly indexed heap at user 0;
+        // the code copies `s[0:1]` and derives the high half with
+        // `s_bfe_u32 s13, s13` (0x34). The pair is one address.
+        let host = crate::emit::translate(&container).expect("translate");
+        assert_eq!(host.stage, HwStage::Ps);
     }
 
     #[test]

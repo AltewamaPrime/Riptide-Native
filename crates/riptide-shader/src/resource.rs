@@ -985,7 +985,15 @@ impl<'a> Tracer<'a> {
             .param_of(reg)
             .ok_or("an address not from a root parameter")?;
         let high = match self.layout[param].root {
-            RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap => None,
+            RootType::Table | RootType::SamplerHeap => None,
+            // A two-SGPR heap entry is the 64-bit heap base the console packs
+            // (the directly indexed CBV/SRV/UAV heap): its high half is the
+            // second user SGPR, like a root descriptor.
+            RootType::ResourceHeap if self.layout[param].sgprs >= 2 => {
+                let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
+                self.p.inputs.iter().find(|i| i.0 == high).map(|i| i.1)
+            }
+            RootType::ResourceHeap => None,
             RootType::Descriptor => {
                 let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
                 let input = self.p.inputs.iter().find(|i| i.0 == high);
@@ -1014,6 +1022,14 @@ impl<'a> Tracer<'a> {
         hi == want
             || matches!(hi, Term::Value(v) if self.sop2(v, &["s_addc_u32"]).is_some_and(
                 |(_, [a, b])| a == want && b == Term::Const(0) || b == want && a == Term::Const(0)
+            ))
+            // A field extracted from the high half's own word is still the same
+            // address: the console packs the directly indexed CBV/SRV/UAV heap
+            // base and its programs do `s_bfe_u32 s13, s13, lit` before using
+            // `s[12:13]`. Treating it as unattributable refused every such
+            // pipeline, so a bitfield extract of the expected half passes.
+            || matches!(hi, Term::Value(v) if self.sop2(v, &["s_bfe_u32"]).is_some_and(
+                |(_, [a, _])| a == want
             ))
     }
 

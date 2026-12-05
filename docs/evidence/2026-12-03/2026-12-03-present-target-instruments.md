@@ -11052,6 +11052,67 @@ unchanged (`0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8).
 No runtime translation; no runtime path; no pack change; dumps in temp; one
 capture; sample not the full corpus; #500 draft.
 
+## Run 497: the bfe high half is the same address - Ps 14/100 to 17/100, `untracked high half` 64 to 0, replaced by the stage-data export class (65); #775 absorbed cleanly
+
+**Run 496 first (restated).** Signature `178be3dd624a4978`, flags `0x801`
+(IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`): `s[0:1]` is the
+driver-supplied directly indexed heap base, not a root parameter. The
+assembler adds a `ResourceHeap` entry at user 0; the record then stopped at a
+new named limit, `an address with an untracked high half`.
+
+### The fix
+
+In `resource.rs`'s `Tracer::high_half`, a bitfield extract of the expected
+high half is the same address, not an unknown:
+`s_bfe_u32 s13, s13` (`0x34` in `008016ddcc47b045`) packs the console heap
+base. A two-SGPR `ResourceHeap` layout entry now exposes its second user SGPR
+as the high half (like a root descriptor), so the bfe is attributed to the
+same pair. TDD: `the_heap_indexed_ps_translates_with_its_signature` (record +
+captured blob, `#[ignore]`) failed with `offset: 72, an address with an
+untracked high half`, then passed after the change; the hermetic
+`a_heap_indexed_signature_adds_the_resource_heap_layout` now expects the
+two-SGPR heap entry. All 191 tests stay green.
+
+### Sample (same definition: 250 Vs, 100 Ps)
+
+| stage | Run 496 | Run 497 | delta |
+|---|---|---|---|
+| Vs | 3/250 (1.2 %) | **3/250 (1.2 %)** | 0 |
+| Ps | 14/100 (14.0 %) | **17/100 (17.0 %)** | **+3** |
+
+| class | Run 496 | Run 497 |
+|---|---|---|
+| `untracked high half` | 64 | **0** |
+| `a parameter export the stage data does not list` | 7 (part of other groups) | **65** |
+| `0x48 no root parameter` | 6 | 6 |
+| `0x1c8 a hardware SGPR input` | 4 | 4 |
+| `a8/two computed terms`, then others | 4 | 4 |
+
+`two computed terms` is untouched: **Vs 155/247**, **Ps 4/86**. No sample
+record regresses: the per-stage translated counts do not fall.
+
+The named record `008016ddcc47b045` no longer fails on the high half; it stops
+at `GFX10 code at 0x198: a parameter export the stage data does not list` -
+the six packets carry no PS input/export table, a missing container slice, not
+an address problem. A heap record that now translates end to end:
+`001c2870287c3f13` (same signature `178be3dd624a4978`) -> `Ok` stage Ps,
+`user_data` 12 dwords, DXIL 1,652 B, and `tools/dxil-validate.ps1` reports
+`Validation succeeded` (DXC v1.10.2611, exit 0).
+
+### #775 (`fix/735-native-pack-fail-closed`)
+
+The PR is from the fork `AltewamaPrime/Riptide-Native`; its head `04e483c2`
+is a merge of this branch and the fix content is `9af23bf9` (`fix(render):
+fail native_pack manifest merge closed (#735)`; `native_pack.rs` 424 lines,
+its tests 249, the evidence note). Absorbed by cherry-pick onto `e38af2c` as
+`4134360`; the only conflict was `docs/evidence/INDEX.md`, regenerated with
+`tools/evidence-index.ps1` (278 entries). **Landed cleanly.** Loader 292 tests
+pass; render 75 tests pass (32+13+1+15+9+3+1+0, the GPU-gated ones still
+ignored). The PR can be closed from our side.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; one
+sample, not the full corpus; #500 draft.
+
 ## Counters
 
 - pso=60676

@@ -94,33 +94,37 @@ record offset and the record hash; no default is filled.
 | VGPR count | **guessed** (default 28) | too low corrupts spills; the translator still emits DXIL |
 | root layout from the `0x41` records | **known for the observed root types** (Run 494): the user-SGPR count is the root type's width — table/resource heap/sampler heap `1` (32-bit heap address), descriptor `2` (64-bit address), root constants `dwords`, immediate sampler `0` (fixed in the root signature). The 0x41 `user_data` is the first user SGPR, `slot` the root slot, `table_offset` the range offset, `register` the base register | an unknown root type (none in this corpus: only 0, 1, 3, 4) fails as `Slot57Unknown` naming the type, the packet and the in-packet offset, and the record hash |
 | used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
-| the root descriptor the `0x41` records omit | **resolved (Run 496)**: it is not a root parameter. The pipeline's root signature is `178be3dd624a4978` (160 B; the three `s[0:1]` records share it), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`. Its parameters are only a descriptor table (2 ranges: SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the **directly indexed CBV/SRV/UAV heap base**, supplied by the driver, not a root parameter. `assemble_slot57_with_signature` reads `RTS0+0x14`; when bit `0x800` is set it adds a `ResourceHeap` layout entry at user SGPR 0 (one SGPR), which removes the "no root parameter" class | with the heap entry the record stops at `an address with an untracked high half`: its code derives the high half with `s_bfe_u32 s13, s13` (0x34), a translator heap-indexing/tracer gap, not a missing field |
+| the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining Ps refusal is the PS stage data (`a parameter export the stage data does not list`), not the address |
 | addresses with two computed terms | **translator capability gap**, not a container field: `resource.rs`'s tracer refuses an address formed from two computed terms. The layout now resolves the base; the terms are runtime values the tracer does not follow. Sample size: **Vs 155/247**, **Ps 4/86**; Vs per offset `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8, then 74 across 36 offsets; Ps `0xa8` 3, `0xac` 1. Not fixed here | `GFX10 code at 0xNN: an address with two computed terms is not supported` |
 | VS inputs/outputs, PS inputs | **unknown**; empty | a program reading an undeclared signature refuses (`a pixel ... input the signature lacks`) or loses the attribute |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-### Bounded sample (Runs 494-496)
+### Bounded sample (Runs 494-497)
 
 The first 250 unique Vs and 100 unique Ps from the dump, sorted by record
 name, with a program and decodable metadata:
 
-| stage | empty tables (494 baseline) | 0x41 layout (494) | + signature heap (496) |
-|---|---|---|---|
-| Vs | 3/250 (1.2 %) | 3/250 (1.2 %) | **3/250 (1.2 %)** |
-| Ps | 6/100 (6.0 %) | 14/100 (14.0 %) | **14/100 (14.0 %)** |
+| stage | empty (494) | 0x41 layout (494) | + heap entry (496) | + high-half (497) |
+|---|---|---|---|---|
+| Vs | 3/250 (1.2 %) | 3/250 (1.2 %) | 3/250 (1.2 %) | **3/250 (1.2 %)** |
+| Ps | 6/100 (6.0 %) | 14/100 (14.0 %) | 14/100 (14.0 %) | **17/100 (17.0 %)** |
 
-The signature was captured for 232/250 Vs and 93/100 Ps sample records. The
-heap decode did not change the count; it moved the Ps refusal class: the
-top message is now `0x48 an address with an untracked high half` **64** (was
-`0x48 no root parameter` 70) plus `0x48 no root parameter` 6, then `0x1c8 a
-hardware SGPR input` 4, `0xa8 two computed terms` 3, `0x54 no root parameter`
-2. Vs is unchanged: `0x3c two computed terms` 36, `0x58` 10, `0x60` 10,
-`0x44` 9, `0xa4` 9, `0x80` 8.
+The high-half fix (`s_bfe_u32` of the expected half is the same address) took
+the Ps `untracked high half` class from 64 to **0** and lifted Ps by 3. The
+class that replaces it is **`a parameter export the stage data does not list`:
+65 of 83 Ps refusals** — the six-packet record carries no PS input/export
+table, so a program that exports parameters needs the container's stage data.
+Next Ps messages: `0x48 no root parameter` 6, `0x1c8 a hardware SGPR input` 4,
+`0xa8 two computed terms` 3. Vs is unchanged (`0x3c two computed terms` 36,
+`0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8).
 
-The `two computed terms` class is **155/247** Vs refusals and **4/86** Ps
-refusals (unchanged). It is a translator address-tracing limit, not a
-container/signature field.
+`two computed terms` stays **155/247 Vs** and **4/86 Ps**, untouched.
+
+The named record `008016ddcc47b045` no longer fails on the high half; it now
+stops at `0x198: a parameter export the stage data does not list`. Record
+`001c2870287c3f13` (same signature) translates (`Ok` stage Ps, `user_data` 12
+dwords, DXIL 1,652 B) and validates with DXC v1.10.2611 (exit 0).
 
 ## Two records, end to end
 
