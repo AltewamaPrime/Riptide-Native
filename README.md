@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 313** · **Closed issues: 541**
+**Merged PRs: 314** · **Closed issues: 543**
 
 **Merged PRs**
+- [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
 - [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
 - [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
 - [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
 - [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
 - [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
-- [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
-- _... and 303 more._
+- _... and 304 more._
 
 **Closed issues**
+- [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
+- [#940 \[claim\] cover XAsync double-complete and cancel ordering (#931)](https://github.com/Nixitov/Riptide-Native/issues/940)
 - [#931 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/issues/931)
 - [#938 \[claim\] merge the two throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/issues/938)
 - [#906 docs(plans): merge the two throughput plans and mark one superseded](https://github.com/Nixitov/Riptide-Native/issues/906)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#914 test(loader): cover acphal shape-context error paths](https://github.com/Nixitov/Riptide-Native/issues/914)
 - [#927 \[claim\] cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/issues/927)
 - [#913 test(render): cover the oversized root table offset error](https://github.com/Nixitov/Riptide-Native/issues/913)
-- [#922 \[claim\] include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/issues/922)
-- [#911 fix(tools): include delay imports in the pe_census detail sections](https://github.com/Nixitov/Riptide-Native/issues/911)
-- _... and 531 more._
+- _... and 533 more._
 <!-- dashboard:end -->
 
 ## The pipeline
