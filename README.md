@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 293** · **Closed issues: 502**
+**Merged PRs: 294** · **Closed issues: 503**
 
 **Merged PRs**
+- [#887 test(tools): resolve the run-wall child cwd alias (#882)](https://github.com/Nixitov/Riptide-Native/pull/887)
 - [#883 docs(plans): retire README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/pull/883)
 - [#880 ci: run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/pull/880)
 - [#874 fix(tools): reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/pull/874)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
 - [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
 - [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
-- [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
-- _... and 283 more._
+- _... and 284 more._
 
 **Closed issues**
+- [#882 fix(tools): resolve the child cwd alias in run-wall.test.py (#869 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/882)
 - [#881 \[claim\] retire the README-progress Phase 1 note (#879)](https://github.com/Nixitov/Riptide-Native/issues/881)
 - [#879 docs(plans): retire the README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/issues/879)
 - [#873 \[claim\] run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/issues/873)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#866 \[claim\] CLI output survives legacy Windows code pages (#853)](https://github.com/Nixitov/Riptide-Native/issues/866)
 - [#853 fix(tools): make CLI output survive a legacy Windows code page](https://github.com/Nixitov/Riptide-Native/issues/853)
 - [#864 \[claim\] evidence-check unknown base on PowerShell 5.1 (#857)](https://github.com/Nixitov/Riptide-Native/issues/864)
-- [#857 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/issues/857)
-- _... and 492 more._
+- _... and 493 more._
 <!-- dashboard:end -->
 
 ## The pipeline
