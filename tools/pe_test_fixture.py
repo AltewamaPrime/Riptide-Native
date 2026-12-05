@@ -10,14 +10,19 @@ ORDINAL_IMPORT = 123
 
 
 def write_pe_fixture(
-    directory: Path, exports: bool = True, ordinal: int | None = None
+    directory: Path,
+    exports: bool = True,
+    ordinal: int | None = None,
+    direct_iat: bool = False,
 ) -> Path:
     """Write two export names, one import, and a small .text/.pdata pair.
 
     With exports=False the export directory entry is left zeroed, so the image
     has no export table; every other byte stays the same. With ordinal=N
     (1 <= N <= 0xFFFF) the single thunk is an import-by-ordinal entry instead of
-    the named import; the layout is unchanged.
+    the named import; the layout is unchanged. With direct_iat=True the code
+    makes RIP-relative calls through the IAT and through an address outside it
+    instead of using a jmp thunk.
     """
     file_alignment = 0x200
     section_rva = 0x1000
@@ -99,14 +104,21 @@ def write_pe_fixture(
         pack_into("<Q", data, 0xC0, thunk)
     put(0xD0, b"KERNEL32.dll\0")
 
-    # .text: an IAT thunk, a direct call to it, a console-slot call, and the
-    # x64 TLS load pattern (`65 48 8B 04 25 58 00 00 00`).
     text = bytearray(file_alignment)
-    pack_into("<Hi", text, 0, 0x25FF, rva(0xC0) - (text_rva + 6))
-    pack_into("<Bi", text, 6, 0xE8, text_rva - (text_rva + 11))
-    pack_into("<HI", text, 0xB, 0x90FF, 0x1C8)
-    text[0x11:0x1A] = b"\x65\x48\x8B\x04\x25\x58\x00\x00\x00"
-    text[0x1A] = 0xC3
+    if direct_iat:
+        # .text: a RIP-relative call outside the IAT (ignored), a direct
+        # `ff 15` call through the IAT (counted once), and a return.
+        pack_into("<Hi", text, 0, 0x15FF, rva(0x80) - (text_rva + 6))
+        pack_into("<Hi", text, 6, 0x15FF, rva(0xC0) - (text_rva + 12))
+        text[0xC] = 0xC3
+    else:
+        # .text: an IAT thunk, a direct call to it, a console-slot call, and the
+        # x64 TLS load pattern (`65 48 8B 04 25 58 00 00 00`).
+        pack_into("<Hi", text, 0, 0x25FF, rva(0xC0) - (text_rva + 6))
+        pack_into("<Bi", text, 6, 0xE8, text_rva - (text_rva + 11))
+        pack_into("<HI", text, 0xB, 0x90FF, 0x1C8)
+        text[0x11:0x1A] = b"\x65\x48\x8B\x04\x25\x58\x00\x00\x00"
+        text[0x1A] = 0xC3
     image[2 * file_alignment:3 * file_alignment] = text
 
     # One RUNTIME_FUNCTION covering the whole synthetic program.
@@ -122,6 +134,11 @@ def write_pe_fixture(
 def write_ordinal_pe_fixture(directory: Path) -> Path:
     """Write the same image with one import-by-ordinal IAT entry."""
     return write_pe_fixture(directory, ordinal=ORDINAL_IMPORT)
+
+
+def write_direct_iat_pe_fixture(directory: Path) -> Path:
+    """Write the same image with direct RIP-relative IAT calls instead of a thunk."""
+    return write_pe_fixture(directory, direct_iat=True)
 
 
 def run_tool(script: str, *args: str | Path) -> str:
