@@ -6,7 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pe_test_fixture import run_tool, write_ordinal_pe_fixture, write_pe_fixture
+from pe_test_fixture import (
+    run_tool,
+    write_delay_pe_fixture,
+    write_ordinal_pe_fixture,
+    write_pe_fixture,
+)
 
 TOOL = Path(__file__).resolve().with_name("pe_census.py")
 
@@ -62,7 +67,55 @@ class PeCensusTest(unittest.TestCase):
         self.assertEqual(
             imports.strip().splitlines(), ["[KERNEL32.dll]", "  GetCurrentProcessId"]
         )
+        self.assertNotIn("(delay)", report)
         self.assertIn(b"\0\0GetCurrentProcessId\0", image)
+
+    def test_delay_import_is_reported_in_detail_sections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_delay_pe_fixture(Path(directory))
+            default_report = run_tool("pe_census.py", fixture)
+            report = run_tool("pe_census.py", fixture, "--full")
+
+        header = default_report.split("\n== memory-relevant imports ==\n", 1)[0]
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 1", header.splitlines())
+        self.assertIn("imported_symbols: 1", header.splitlines())
+
+        memory = default_report.split("\n== memory-relevant imports ==\n", 1)[1]
+        memory = memory.split("\n== xmem.dll imports ==\n", 1)[0]
+        self.assertIn("  XMemAlloc", memory.splitlines())
+
+        xmem = default_report.split("\n== xmem.dll imports ==\n", 1)[1]
+        xmem = xmem.split("\n== d3d12 / xg / bvh imports ==\n", 1)[0]
+        self.assertEqual(
+            xmem.strip().splitlines(), ["[xmem.dll] (delay)", "  XMemAlloc"]
+        )
+
+        _exports, _, imports = report.partition("\n== full import census ==\n")
+        self.assertEqual(
+            imports.strip().splitlines(),
+            [
+                "[KERNEL32.dll]",
+                "  GetCurrentProcessId",
+                "",
+                "[xmem.dll] (delay)",
+                "  XMemAlloc",
+            ],
+        )
+
+    def test_delay_graphics_import_is_reported_in_graphics_section(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_delay_pe_fixture(
+                Path(directory), "d3d12.dll", "CreateDevice"
+            )
+            report = run_tool("pe_census.py", fixture)
+
+        graphics = report.split("\n== d3d12 / xg / bvh imports ==\n", 1)[1]
+        graphics = graphics.split("\n== exports ==\n", 1)[0]
+        self.assertEqual(
+            graphics.strip().splitlines(), ["[d3d12.dll] (delay)", "  CreateDevice"]
+        )
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 1", report.splitlines())
+        self.assertIn("imported_symbols: 1", report.splitlines())
 
     def test_ordinal_only_import_is_reported_and_counted(self):
         with tempfile.TemporaryDirectory() as directory:
