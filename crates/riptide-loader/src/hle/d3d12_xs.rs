@@ -14214,11 +14214,93 @@ missing_list!(list_begin_query, "List.BeginQuery");
 missing_list!(list_end_query, "List.EndQuery");
 missing_list!(list_resolve_query, "List.ResolveQueryData");
 missing_list!(list_graphics_constant, "List.SetGraphicsRoot32BitConstant");
-missing_list!(
-    list_graphics_constants,
-    "List.SetGraphicsRoot32BitConstants"
-);
 missing_list!(list_allocate_upload, "List.AllocateUploadMemory");
+
+/// The console `SetGraphicsRoot32BitConstants` range: a root parameter index
+/// in one byte and `dest + count` within D3D12's 64-dword limit.
+fn graphics_constants_range(slot: usize, dest: usize, count: usize) -> Result<(), &'static str> {
+    let end = dest.checked_add(count).ok_or("the dword range overflows")?;
+    if slot > u8::MAX as usize {
+        return Err("the root parameter index exceeds one byte");
+    }
+    if end > 64 {
+        return Err("the dword range exceeds the 64-dword root-constant limit");
+    }
+    Ok(())
+}
+
+/// Console slot 40: `SetGraphicsRoot32BitConstants`. The translated graphics
+/// pipeline reads the title's root constants through its `b0` user-data
+/// block, so record the dwords at the title's root parameter and refill
+/// `b0`; without a translated pipeline, forward the host method 1:1.
+extern "system" fn list_graphics_constants(
+    this: *mut ListObject,
+    slot: usize,
+    count: usize,
+    data: usize,
+    dest: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "SetGraphicsRoot32BitConstants");
+    if this.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    // SAFETY: checked non-null; the host list is live.
+    let host = unsafe { (*this).host };
+    if host.is_null() {
+        return E_NOTIMPL as u32 as u64;
+    }
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    if call < 8 || list_trace_enabled() {
+        eprintln!(
+            "D3D12-LIST graphics-constants call={call} root={slot} count={count} dest={dest} data={data:#x} from={}",
+            describe_caller()
+        );
+    }
+    if let Err(reason) = graphics_constants_range(slot, dest, count) {
+        eprintln!(
+            "D3D12-LIST SetGraphicsRoot32BitConstants root={slot} dest={dest} count={count} {reason} -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    if count > 0
+        && let Err(reason) = title_span(data, count, std::mem::size_of::<u32>())
+    {
+        eprintln!(
+            "D3D12-LIST SetGraphicsRoot32BitConstants data={data:#x} count={count} refused: {reason} -> E_INVALIDARG"
+        );
+        return E_INVALIDARG as u32 as u64;
+    }
+    let Some(native) = list_native(this)
+        .filter(|native| native.binding.pipeline.host.stage != riptide_shader::HwStage::Cs)
+    else {
+        let call = unsafe {
+            host_method::<HostSetGraphicsRoot32BitConstants>(
+                host,
+                pc::list::SET_GRAPHICS_ROOT_32BIT_CONSTANTS,
+            )
+        };
+        // SAFETY: a live host list; the title's data pointer and count.
+        unsafe {
+            call(
+                host,
+                slot as u32,
+                count as u32,
+                data as *const c_void,
+                dest as u32,
+            )
+        };
+        return S_OK as u32 as u64;
+    };
+    // SAFETY: title_span checked `count` readable dwords.
+    let values = unsafe { std::slice::from_raw_parts(data as *const u32, count) };
+    native
+        .binding
+        .record_constants(slot as u8, dest as u32, values);
+    set_translated_b0(this, native, "graphics constants", true)
+}
 
 /// A console barrier as the host lays it out: type, flags, resource and the
 /// transition/aliasing tail. The UAV barrier names no resource.
@@ -23631,5 +23713,27 @@ mod console_pipeline_tests {
         let (root, pairs) = console_pipeline_pairs(0, 4);
         assert_eq!(root, 0);
         assert!(pairs.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod graphics_constants_tests {
+    use super::*;
+
+    #[test]
+    fn a_root_parameter_with_its_dwords_is_in_range() {
+        assert!(graphics_constants_range(0, 0, 8).is_ok());
+        assert!(graphics_constants_range(255, 56, 8).is_ok());
+    }
+
+    #[test]
+    fn a_root_parameter_index_over_one_byte_is_refused() {
+        assert!(graphics_constants_range(256, 0, 1).is_err());
+    }
+
+    #[test]
+    fn a_range_past_the_sixty_four_dwords_is_refused() {
+        assert!(graphics_constants_range(0, 60, 8).is_err());
+        assert!(graphics_constants_range(0, usize::MAX, 1).is_err());
     }
 }

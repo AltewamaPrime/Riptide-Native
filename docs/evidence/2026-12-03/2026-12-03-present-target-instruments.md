@@ -5926,6 +5926,62 @@ The skip modes are `RIPTIDE_ERASE_SKIP_TABLE`/`_NODE`, `_MISMATCH`,
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 366: slot 40 `SetGraphicsRoot32BitConstants` works; the next wall is the IA console GPU VA
+
+**Slot 40 implemented.** `list_graphics_constants` now validates the call and
+forwards it to the host `SetGraphicsRoot32BitConstants` (PC slot 36), or
+records the dwords at the title's root parameter and refills the translated
+`b0` through `BindingState::record_constants`/`set_translated_b0`. The range
+check is `graphics_constants_range` (root parameter in one byte,
+`dest + count <= 64`, no overflow), the data span is checked with
+`title_span`, and a bad call fails by name with `E_INVALIDARG`. Three unit
+tests cover the range. Run 366 (signature skip table 0xdf94730f0, state 0xf7,
+key 0xa0):
+
+```text
+D3D12-LIST graphics-constants call=0..3 root=1 count=2 dest=0 data=0xd0422c208 from=+0x32472
+```
+
+No `MISSING-D3D12 List.SetGraphicsRoot32BitConstants` and no E_INVALIDARG for
+slot 40. The scene draws then record:
+
+```text
+D3D12-LIST DrawIndexedInstanced indices=3231/3948/4596/3765/... instances=1 from=+0x2748db
+NATIVE-BIND graphics table b0=[... 015bc4e0 ...]
+```
+
+**The next wall: the IA console GPU VA.** The scene's index/vertex buffers are
+at console GPU virtual addresses, and `host_buffer_address` does not resolve
+them:
+
+```text
+D3D12-LIST IASetIndexBuffer address=0xd04b22480 is not a registered title range or a host buffer -> E_INVALIDARG
+D3D12-LIST IASetVertexBuffers address=0xd04a02580 is not a registered title range or a host buffer -> E_INVALIDARG
+```
+
+16 refusals (5 index, 11 vertex). There is no `D3D12-RESOURCE request/backing`
+or `DESC-PLACED-RESOURCE` line at 0xd04a./0xd04b.; the loader's resources are
+at 0xd494./0xd4c., so this is a GPU-VA-to-host-buffer mapping gap, not a
+missing resource. The list then closes with E_INVALIDARG and the open-list
+reset fails:
+
+```text
+D3D12-LIST close ... kind=0 (DIRECT) hr=0x80070057
+D3D12-LIST reset close-open failed hr=0x80004005
+BREAKPOINT rip=+0x2474ce1
+```
+
+**Result.** 85 presents, 264 draws, pso=60735, image
+`nonzero=0 equal=true hash=0x7f2c361deb0f2325` - no colour present. The
+erase faults (+0x538d68e, +0x5389fbe) did not occur in this run; the
+signature skip avoided them. The erase limitation stays parked. The IA GPU-VA
+mapping (and the close failure it produces) is the next blocker; the foreign
+class erase is still latent behind the skip.
+
+The slot-40 change is the only production code change; the skip modes remain
+off by default and named. Hooks env-gated/off; class-erase off; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
