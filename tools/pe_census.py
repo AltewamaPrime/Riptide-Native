@@ -48,6 +48,12 @@ def main() -> int:
     for entry in getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", []):
         delay.setdefault(entry.dll.decode("utf-8", "replace"), []).extend(symbols(entry))
 
+    def import_groups():
+        """Yield (dll, names, marker): static groups first, then delay groups."""
+        for table, marker in ((imports, ""), (delay, " (delay)")):
+            for dll in sorted(table, key=str.lower):
+                yield dll, table[dll], marker
+
     print(f"file: {path}")
     print(f"machine: {pe.FILE_HEADER.Machine:#x}")
     print(f"image_base: {pe.OPTIONAL_HEADER.ImageBase:#x}")
@@ -61,25 +67,25 @@ def main() -> int:
         "xmem", "virtual", "heap", "map", "commit", "decommit", "protect",
         "allocate", "free", "section", "placeholder", "working", "transfer",
     )
-    for dll in sorted(imports, key=str.lower):
-        hits = [n for n in imports[dll] if any(k in n.lower() for k in keywords)]
+    for dll, names, marker in import_groups():
+        hits = [n for n in names if any(k in n.lower() for k in keywords)]
         if hits:
-            print(f"\n[{dll}]")
+            print(f"\n[{dll}]{marker}")
             for name in sorted(hits, key=str.lower):
                 print(f"  {name}")
 
     print("\n== xmem.dll imports ==")
-    for dll in sorted(imports, key=str.lower):
+    for dll, names, marker in import_groups():
         if "xmem" in dll.lower():
-            print(f"[{dll}]")
-            for name in sorted(imports[dll], key=str.lower):
+            print(f"[{dll}]{marker}")
+            for name in sorted(names, key=str.lower):
                 print(f"  {name}")
 
     print("\n== d3d12 / xg / bvh imports ==")
-    for dll in sorted(imports, key=str.lower):
+    for dll, names, marker in import_groups():
         if any(k in dll.lower() for k in ("d3d12", "xg_", "bvh")):
-            print(f"[{dll}]")
-            for name in sorted(imports[dll], key=str.lower):
+            print(f"[{dll}]{marker}")
+            for name in sorted(names, key=str.lower):
                 print(f"  {name}")
 
     print("\n== exports ==")
@@ -93,9 +99,9 @@ def main() -> int:
 
     if full:
         print("\n== full import census ==")
-        for dll in sorted(imports, key=str.lower):
-            print(f"\n[{dll}]")
-            for name in sorted(imports[dll], key=str.lower):
+        for dll, names, marker in import_groups():
+            print(f"\n[{dll}]{marker}")
+            for name in sorted(names, key=str.lower):
                 print(f"  {name}")
     return 0
 
