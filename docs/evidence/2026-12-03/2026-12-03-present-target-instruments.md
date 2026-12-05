@@ -6061,6 +6061,41 @@ limitation stays parked.
 No colour; skip modes off by default; hooks env-gated/off; class-erase off;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 369: the watchdog-branch patch; the retry-exhaustion assert is the path
+
+**The variable.** `RIPTIDE_WATCHDOG_PASS` NOPs the short `jae` at
+`+0x2215bdc` (bytes `73 2e` ? `90 90`), the inner-loop threshold branch to
+the assert setup at `+0x2215c0c`. Run 369 installed it
+(`WATCHDOG-PASS installed site=0x7ffead145bdc 732e -> 9090`) and kept the
+same settings and the signature skip.
+
+**It did not clear the assert.** The run still ends at 112.41 s, exit
+`0xC0000005` at `game_scarlett_master.exe+0x2215c35`, 82 presents, 243
+draws, `HOOK-RESUME total=105,122`, image `nonzero=0
+hash=0x7f2c361deb0f2325`.
+
+**The real path.** The disassembly names it: the inner `jae` is not the
+crash path. The retry loop at `+0x2215c5d` decrements `ebp` (0x1e) and, on
+exhaustion, `+0x2215c76 xor ebx,ebx; jmp +0x2215c16` - the **same** assert
+setup (`+0x2215c16` ? `+0x2215c27 call [assert handler]` ? `+0x2215c35
+mov dword ptr [0],0; int3`). The title retries 30× with a 1000 ms `Sleep`
+(`call 0x144e4ba80` clock, `call 0x14092eca0` Sleep) while it waits for the
+`0x89aee1d6` job check; the crash log (run 367) records `Streaming
+Requests: 0`, `GFX Queue: fb6d2b63`, Game Running 1m49s, Frame 850.
+
+**Conclusion/limitation.** The watchdog is the title's job/GPU-queue retry:
+the `0x89aee1d6` job (the GFX queue) does not advance in the loader's host
+queue, so the retries exhaust and the title `__fastfail`s. Patching the inner
+`jae` was the wrong branch. The IA binds, root constants and list closes now
+work; the next independent path is the title's GPU queue/job
+(`0xdd2b00000` WriteValue/WaitValue memory and the `0x89aee1d6` check), not
+the assert branch or the filter-hook log. No colour.
+
+The watchdog-pass diagnostic is off by default and named; the erase
+limitation stays parked; skip modes off; hooks env-gated/off; class-erase
+off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676

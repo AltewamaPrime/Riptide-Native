@@ -271,6 +271,33 @@ mod windows_impl {
         }
     }
 
+    /// `RIPTIDE_WATCHDOG_PASS`: the title's frame watchdog at +0x2215b80 fails
+    /// an entry when its elapsed time reaches the threshold (the short `jae`
+    /// at +0x2215bdc to the `__fastfail` at +0x2215c35). Two NOPs let the loop
+    /// continue, so the first colour can be seen behind the assert. Diagnostic
+    /// only; the bytes are checked before the patch.
+    fn install_watchdog_pass(base: usize) {
+        if std::env::var_os("RIPTIDE_WATCHDOG_PASS").is_none() {
+            return;
+        }
+        let site = base + 0x2215bdc;
+        // SAFETY: the mapped title image holds the two bytes.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, 2) };
+        if current != [0x73_u8, 0x2e].as_slice() {
+            eprintln!(
+                "WATCHDOG-PASS refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        set_byte(site, 0x90);
+        set_byte(site + 1, 0x90);
+        eprintln!("WATCHDOG-PASS installed site={site:#x} 732e -> 9090");
+    }
+
     /// Patches `int3` into the title's filter registration/filter body and,
     /// when `RIPTIDE_PHASE_PROBE` is set, the Game Init phase guard. The
     /// vectored handler restores the byte, single-steps it, and patches it back.
@@ -3872,6 +3899,7 @@ mod windows_impl {
         }
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
+        install_watchdog_pass(main.base());
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
