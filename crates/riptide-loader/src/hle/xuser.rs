@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn change_registration_succeeds() {
         let mut token = 0u64;
-        let callback = 1usize as *const core::ffi::c_void;
+        let callback = std::ptr::dangling::<core::ffi::c_void>();
         assert_eq!(
             user_register_change(
                 std::ptr::null(),

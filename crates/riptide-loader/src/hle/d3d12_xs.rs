@@ -22912,14 +22912,18 @@ mod tests {
         assert!(upload_committed_ia(std::ptr::null_mut(), "test", address, 16).is_none());
         // A Map shadow is sized from the description: a buffer by its byte
         // width, a texture by width*height*4; unknown shapes are refused.
-        let mut buffer = ResourceDesc::default();
-        buffer.dimension = 1;
-        buffer.width = 4096;
+        let buffer = ResourceDesc {
+            dimension: 1,
+            width: 4096,
+            ..Default::default()
+        };
         assert_eq!(desc_shadow_len(&buffer), Some(4096));
-        let mut texture = ResourceDesc::default();
-        texture.dimension = 3;
-        texture.width = 256;
-        texture.height = 1;
+        let texture = ResourceDesc {
+            dimension: 3,
+            width: 256,
+            height: 1,
+            ..Default::default()
+        };
         assert_eq!(desc_shadow_len(&texture), Some(1024));
         assert_eq!(desc_shadow_len(&ResourceDesc::default()), None);
         let mut views = HashSet::new();
