@@ -6556,6 +6556,46 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Runs 390-392: the Map shadow is retained; ~1000 frames, the present is still black
+
+**Run 390 (offscreen readback with the new pipeline).** With the title now
+running 1000+ frames, the offscreen target is still black:
+
+```text
+D3D12-PRESENT offscreen resource=0x1d6a92d2900 nonzero=4147200
+  first_rgba=Some([0,0,0,255]) covered=[0,0,0,0] uncovered=[0,0,0,255]
+  upper_u_gt_v=4147200 lower_u_le_v=0
+```
+
+The dump is `(0,0,0,0)` for every pixel. So the composite output is still black
+even though the title draws thousands of times.
+
+**Run 391 (400 s, default present).** Ended at 128 presents with
+`STATUS_HEAP_CORRUPTION` (`0xC0000374`) at ntdll. The first Map shadow dropped
+its `Vec` on Unmap; a pointer the title still held (or a title write past the
+shadow) then hit freed heap.
+
+**The fix (retained shadow).** `map_shadow` keeps the same allocation across
+Maps (reuses the `Vec`, re-reading it from the page-table backing; capped at 512
+distinct resources), so the returned pointer never dangles. `resource_unmap`
+writes back with `xmem::write` but keeps the buffer.
+
+**Run 392.** 992 presents, 10,267 draws, **no heap corruption** in the 200 s
+window (killed at the timeout), present still all-zero (`nonzero=0`, dump
+`rgb_nonzero=false`). So the Map shadow unblocks the pipeline and is stable
+when retained; the title renders ~1000 frames and the composite/present is
+still black.
+
+**Conclusion / next.** The black is no longer the 85-frame stall or a Map
+failure: the title renders a full pipeline (10k draws, 947 dispatches, depth
+planes) and still composites black. Next: read the scene's colour target
+(2560x1440, separate from the 3840x2160 composite) or name the composite's SRV
+to see whether the scene carries colour and the composite drops it.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676

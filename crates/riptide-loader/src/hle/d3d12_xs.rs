@@ -18602,14 +18602,14 @@ fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
     if len == 0 {
         return None;
     }
-    let mut bytes = vec![0u8; len];
-    if title != 0 {
-        // Best effort: an unbacked range stays zero.
-        crate::hle::xmem::read(title, &mut bytes);
-    }
     let mut shadows = mapped_shadows()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    if !shadows.contains_key(&(this as usize)) && shadows.len() >= 512 {
+        // Bound the retained shadow set; a title that maps hundreds of
+        // distinct resources keeps the old host-E_INVALIDARG behaviour.
+        return None;
+    }
     let entry = shadows
         .entry(this as usize)
         .or_insert_with(|| MappedShadow {
@@ -18617,7 +18617,15 @@ fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
             bytes: Vec::new(),
         });
     entry.title = title;
-    entry.bytes = bytes;
+    // Keep the same allocation alive across Maps so a pointer the title still
+    // holds after Unmap never dangles; only a size change reallocates.
+    if entry.bytes.len() != len {
+        entry.bytes = vec![0u8; len];
+    }
+    if title != 0 {
+        // Best effort: an unbacked range keeps its previous bytes.
+        crate::hle::xmem::read(title, &mut entry.bytes);
+    }
     Some(entry.bytes.as_mut_ptr() as *mut c_void)
 }
 
@@ -18701,13 +18709,13 @@ extern "system" fn resource_unmap(
     if let Some(shadow) = mapped_shadows()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .remove(&(this as usize))
+        .get(&(this as usize))
     {
         if shadow.title != 0 {
             crate::hle::xmem::write(shadow.title, &shadow.bytes);
         }
         eprintln!(
-            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={}",
+            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={} (retained)",
             shadow.title,
             shadow.bytes.len()
         );
