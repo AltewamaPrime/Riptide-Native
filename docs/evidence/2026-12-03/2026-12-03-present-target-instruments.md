@@ -6629,6 +6629,37 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 395: the WORLD (scene) pass output is black
+
+`RIPTIDE_READBACK_PRODUCER=3035` (the WORLD VS length from the run-393
+draw-bind dump) reads the WORLD pass's RTV immediately after its draw, before
+the composite:
+
+```text
+D3D12-POST-DRAW-ARM resource=0x2013ddc4ff0 width=3840 height=2160 format=28
+D3D12-POST-DRAW resource=0x20173c55650 bytes=33177600 nonzero=8294400
+  first_rgba=Some([0, 0, 0, 255]) hash=0xfe9ce3c77ab8a325
+```
+
+Every pixel is `(0,0,0,255)` - black opaque. This is the same image the
+offscreen/plane readbacks show, so the black originates in the **scene pass**,
+not the composite, the capture, the present source, or the frame pacing. The
+WORLD pass is a three-vertex fullscreen triangle (VS 3035 / PS 1983) with a root
+SRV at parameter 0; its sampled input is black (or its shader writes black).
+947 compute dispatches run in the window; the 18 wave64 compute PSOs are still
+refused.
+
+**Conclusion / next.** The loader runs the title stably (3257 frames over 500 s,
+35k draws) and the scene pass itself renders black. The next independent path
+is the scene pass's sampled input: the compute-produced texture the WORLD
+fullscreen triangle reads, and whether the refused wave64 compute passes are
+the stage that should have written it. No runtime shader translation and no
+game data, per the constraints.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
