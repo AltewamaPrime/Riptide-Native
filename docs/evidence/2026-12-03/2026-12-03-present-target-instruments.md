@@ -7926,6 +7926,46 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 436: slot-57 pair1 is the stage-signature blob; pair0 is the pipeline/stage state
+
+Dumping pair0/pair1 resolves the two remaining packets:
+
+```text
+pair1 (188 B) contains the signature blob:
+  +0x50: 0x00000009
+  +0x54: "POSI"  +0x58: "TION"   -> POSITION
+  +0x78: "COL"   +0x7c: "OR"     -> COLOR
+  +0x98: "TEXC"  +0x9c: "OORD"   -> TEXCOORD
+  with size/index fields around each record (0x1c, 0xc, 0x9, 0x54, 0x70...).
+pair0 (388 B) is pipeline/stage state, not the FSSM payload:
+  +0x00 0x4005d808, +0x04 4, +0x08 0x00100060, +0x0c 0x00020042,
+  +0x28 0x004c011c, +0x30 0x07ff0000, +0x38 0x082c0345, +0x3c 0x14,
+  +0x4c 0x022cc343, +0x50 0x14, +0x74 0x000201bc, +0xa0 0x00201a42,
+  +0xd0..0xec the repeated 0xe5040504, +0x100..0x11c the repeated 0x01540154.
+```
+
+So the six packets map as: **pair0** pipeline/stage register state, **pair1**
+the stage-signature blob (the semantic names and per-element masks/registers),
+**pair2/pair3** VS code + v2 resource/view/hash metadata, **pair4/pair5** PS code
++ v2 metadata. The signature strings make the FSSM VS inputs/outputs and PS
+inputs recoverable: pair1 must be decoded into the FSSM stage tables
+(usage/row/mask/VGPR for VS inputs, usage/row/parameter/slot for VS outputs,
+and the PS input rows), and pair0 into the FSSM record's code offset/size, flags,
+root layout, used table, VGPRs and stage specifics.
+
+**Next exact step.** Decode pair1's signature records (semantic string, index,
+mask, register, format) and pair0's stage fields, then write
+`fssm_from_graphics_packets(pair0..pair5)` building the FSSM payload (record +
+signature tables) and the `ACCC` wrapper, with a synthetic fixture. Translate
+one captured slot-57 record offline and add the pack key. This is the same
+assembler/fixture/pack shape as the slot-67 work but with the two-stage FSSM
+layout.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
