@@ -9810,7 +9810,9 @@ fn present_copy_and_readback(
         if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
             static DUMPED: AtomicU64 = AtomicU64::new(0);
             let rgb_nonzero = presented
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
             // Keep the first frame and the first frames that carry RGB colour.
             if (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
@@ -12256,11 +12258,11 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
         if resource_backing != backing || offset < resource_offset {
             continue;
         }
-        let within = address & ((riptide_mem::PAGE_SIZE as u64) - 1);
+        let within = address & (riptide_mem::PAGE_SIZE - 1);
         let resource_bytes = (offset - resource_offset) + within;
         if object.desc.dimension == 1
             && object.desc.width != 0
-            && resource_bytes >= u64::from(object.desc.width)
+            && resource_bytes >= object.desc.width
         {
             continue;
         }
@@ -20047,17 +20049,17 @@ extern "system" fn resource_map(
             device_removed_reason_name(reason)
         );
     }
-    if hr < 0 {
-        if let Some(shadow) = map_shadow(this) {
-            // SAFETY: checked non-null.
-            unsafe { out.write(shadow) };
-            // SAFETY: checked non-null.
-            let title = unsafe { (*this).title_address };
-            eprintln!(
-                "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} (host hr={hr:#x})"
-            );
-            return S_OK;
-        }
+    if hr < 0
+        && let Some(shadow) = map_shadow(this)
+    {
+        // SAFETY: checked non-null.
+        unsafe { out.write(shadow) };
+        // SAFETY: checked non-null.
+        let title = unsafe { (*this).title_address };
+        eprintln!(
+            "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} (host hr={hr:#x})"
+        );
+        return S_OK;
     }
     eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
     hr

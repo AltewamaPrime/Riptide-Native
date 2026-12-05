@@ -101,55 +101,78 @@ record offset and the record hash; no default is filled.
 | used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
 | the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining refusals are the missing stage tables: the vertex output parameters (`exp param*`, 157/250 Vs) and the pixel input interpolation (`9/100 Ps`), not the address |
 | addresses with two computed terms | **translator capability gap**, not a container field: `resource.rs`'s tracer refuses an address formed from two computed terms. The layout now resolves the base; the terms are runtime values the tracer does not follow. Sample size: **Vs 155/247**, **Ps 4/86**; Vs per offset `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8, then 74 across 36 offsets; Ps `0xa8` 3, `0xac` 1. Not fixed here | `GFX10 code at 0xNN: an address with two computed terms is not supported` |
-| VS inputs/outputs, PS inputs | **unknown**; empty | a program reading an undeclared signature refuses (`a pixel ... input the signature lacks`) or loses the attribute |
+| VS outputs, PS inputs | **guessed (synthesised, Run 499)**: vertex outputs from `exp param<n>`, pixel inputs from `v_interp attr<n>`, index-linked, names `TEXCOORD<n>`; VM inputs (IA layout) still unused | the console links by index; a title keying on semantics would get the right register flow and the wrong name; the DXIL validator cannot detect it |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-### Bounded sample (Runs 494-498)
+### Bounded sample (Runs 494-499)
 
 The first 250 unique Vs and 100 unique Ps from the dump, sorted by record
-name, with a program and decodable metadata. **Run 498 corrected the stage
-pairing** (pair2 pixel, pair4 vertex), so the earlier rows are re-labelled:
+name, with a program and decodable metadata:
 
-| stage | empty (494) | 0x41 layout (494) | heap (496) | high-half (497) | corrected stages (498) |
-|---|---|---|---|---|---|
-| Vs | 3/250* | 3/250* | 3/250* | 3/250* | **64/250 (25.6 %)** |
-| Ps | 6/100* | 14/100* | 14/100* | 17/100* | **1/100 (1.0 %)** |
+| stage | empty (494) | 0x41 layout (494) | heap (496) | high-half (497) | stage fix (498) | signatures (499) |
+|---|---|---|---|---|---|---|
+| Vs | 3/250* | 3/250* | 3/250* | 3/250* | 64/250 | **215/250 (86.0 %)** |
+| Ps | 6/100* | 14/100* | 14/100* | 17/100* | 1/100 | **3/100 (3.0 %)** |
 
-* Runs 494-497 labelled pair2 as Vs and pair4 as Ps. Those successes were
-the other stage: the "Vs" 3 were pixel code in the vertex slot, the "Ps" 17
-were vertex code in the pixel slot. With the corrected pairing the numbers
-above are the real ones.
+* Runs 494-497 labelled pair2 as Vs and pair4 as Ps; those counts were the
+other stage. The corrected pairing is Run 498.
 
-Refusals with the corrected stages:
+Refusals with the corrected stages and synthetic signatures:
 
 | class | Vs (250) | Ps (100) |
 |---|---|---|
-| `a parameter export the stage data does not list` (vertex outputs) | **157** | 0 |
-| `an address with two computed terms` | 12 | **61** |
-| `an interpolated attribute the stage data does not list` (pixel inputs) | 0 | 9 |
+| vertex param export / pixel interpolation | **0 / 0** (was 157 / 9) | — |
+| `an address with two computed terms` | 12 | 61 |
+| `a compressed export is not supported` | 0 | **4** |
 | `an address in an SGPR that is no root parameter` | 13 | 0 |
 | `untracked high half` | 0 | 0 |
+| pixel input with no vertex output (link) | — | 0 |
 
-The class the question named ("PS export table") does not exist: a pixel
-program's `exp mrt0` names its SV_Target from the export target byte (0..7),
-which the decoder already reads; pixels need no output table. The table the
-stage data lacks is the **vertex output parameter table** (`exp param*`,
-157/250 Vs) and, separately, the **pixel input interpolation table**
-(`exp`/`v_interp` reads, 9/100 Ps). Both are absent from the six packets.
+`two computed terms` is untouched (Vs 12, Ps 61) and stays the next variable.
+
+### Synthesised stage signatures — **GUESSED** (Run 499)
+
+The six packets name the export indices but no semantics: the vertex writes
+`exp param<n>` and the pixel interpolates `v_interp ... attr<n>`. The
+assembler now *synthesises* the FSSM stage tables from those indices:
+
+- vertex outputs: one per exported parameter, row = n, param = n, usage
+  generic (`TEXCOORD<n>` in the host signature; `exp pos0` is `SV_Position`
+  and needs no table);
+- pixel inputs: one per interpolated attribute, row = n, attr = n, mask
+  0xF, so the index correspondence with the vertex output holds; the pixel's
+  `SPI_PS_INPUT_ADDR` is the barycentric prefix covering the VGPRs the
+  interpolations read;
+- pixel outputs: `exp mrt<n>` stays `SV_Target<n>`, decoded from the
+  instruction, no table.
+
+**This is a guess, not a decode.** The console links the stages by index, so
+the indices are real; the *semantics* (`TEXCOORD<n>`) are invented. A title
+that keys on a semantic (a shader compiled against a specific
+`TEXCOORD`/`COLOR`/`SV_` name rather than the index) would get a module with
+the right register flow and the wrong name. The DXIL validator cannot detect
+that: it accepts any consistent name. A runtime draw with the pair, compared
+against the same draw with the container's real signature, is the check.
+
+The link rule is enforced: a pixel input with no vertex output at that index
+fails as `Slot57Unknown` (`pixel input attribute with no vertex output at
+that index`, the attribute index, the record hash). The error has not occurred
+in the sample.
 
 ## Two records, end to end
 
-With the corrected stages (Run 498):
+With the corrected stages and synthetic signatures (Runs 498/499):
 
-| stage | record | code hash | assembled | translator | validator |
-|---|---|---|---|---|---|
-| Ps | `0009cb617bc76511` | `2f316e1c2772b7d7` | — | `Ok`, stage `Ps`, DXIL 1,268 B | DXC v1.10.2611: **succeeded** |
-| Vs | `001c2870287c3f13` | `f2ee32943c516e7b` | — | `Ok`, stage `Vs`, `user_data` 12 dwords, DXIL 1,986 B | DXC v1.10.2611: **succeeded** |
-| Vs (export-limited) | `008016ddcc47b045` | `a60efb7db3b09fe4` | — | refused at `0x198: a parameter export the stage data does not list` (vertex outputs absent) | — |
+| stage | record | code hash | translator | validator |
+|---|---|---|---|---|
+| Ps | `0009cb617bc76511` | `2f316e1c2772b7d7` | `Ok`, stage `Ps`, DXIL 1,268 B | DXC v1.10.2611: **succeeded** |
+| Vs | `001c2870287c3f13` | `f2ee32943c516e7b` | `Ok`, stage `Vs`, `user_data` 12 dwords, DXIL 1,986 B | DXC v1.10.2611: **succeeded** |
+| Vs (param export, synthesised) | `008016ddcc47b045` | `a60efb7db3b09fe4` | `Ok`, stage `Vs`, `user_data` 12 dwords, DXIL 2,058 B | DXC v1.10.2611: **succeeded** |
+| Ps (interp, synthesised) | `0140fcfe769a8159` | — | `Ok`, stage `Ps`, `user_data` 16 dwords, DXIL 1,556 B | DXC v1.10.2611: **succeeded** |
 
-The earlier table's "Vs `0009cb…`" and "Ps `004192…`" rows were stage-swapped
-and are withdrawn; both codes still translate, under their real stages.
+The earlier "export-limited" row is withdrawn: with the synthetic vertex output
+table `008016ddcc47b045` translates.
 
 The validator is `tools/dxil-validate.ps1` (pinned DXC, `dxv.exe`); it runs
 without a GPU. Tests: `native::tests::assembling_a_slot57_record_preserves_its_code_and_metadata`,

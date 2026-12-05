@@ -11194,6 +11194,84 @@ the program's exports.
 No runtime translation; no runtime path; no pack change; dumps in temp; the
 sample is 250/100, not the full corpus; #500 draft.
 
+## Run 499: synthesised index-linked signatures take Vs from 64/250 to 215/250 and Ps from 1/100 to 3/100; the windows clippy wall is gone
+
+**Run 498 first (restated).** Stage pairing corrected: pair2 = pixel, pair4 =
+vertex; Vs 64/250 (param export 157, two terms 12, no root 13), Ps 1/100 (two
+terms 61, interpolated attribute 9). The missing export was the vertex output
+parameter table.
+
+### The synthesis (GUESSED, not decoded)
+
+The six packets name the export indices, not their semantics. The assembler
+now builds the FSSM stage tables from the indices:
+
+- **Vertex outputs**: one per `exp param<n>`, row = n, parameter = n, usage
+  generic (`TEXCOORD<n>`; `exp pos0` is `SV_Position` and needs no table).
+- **Pixel inputs**: one per `v_interp ... attr<n>`, row = n, attr = n, mask
+  0xF, so the index correspondence with the vertex output holds; the pixel's
+  `SPI_PS_INPUT_ADDR` is the barycentric prefix covering the VGPRs the
+  interpolations read (`io::barycentric_mask`).
+- **Pixel outputs**: `exp mrt<n>` stays `SV_Target<n>`, decoded from the
+  instruction; no table.
+- **Link rule**: a pixel input with no vertex output at that index fails as
+  `Slot57Unknown` (`pixel input attribute with no vertex output at that
+  index`, the attribute index and the record hash). Unit test
+  `a_pixel_attribute_without_a_vertex_output_is_named`; the sample never
+  triggers it (0).
+
+This is a guess: the console links the stages by index, so the indices are
+real, but the names are invented. A title that keys on a semantic would get
+the right register flow and the wrong name. **The DXIL validator cannot detect
+that** (it accepts any consistent name); a runtime draw with the pair,
+compared with the same draw under the container's real signature, is the check.
+
+### Sample (250 Vs, 100 Ps, corrected stages)
+
+| stage | Run 498 | Run 499 | delta |
+|---|---|---|---|
+| Vs | 64/250 (25.6 %) | **215/250 (86.0 %)** | **+151** |
+| Ps | 1/100 (1.0 %) | **3/100 (3.0 %)** | **+2** |
+
+| class | Vs (498 -> 499) | Ps (498 -> 499) |
+|---|---|---|
+| vertex param export / pixel interpolation | 157 -> **0** | 9 -> **0** |
+| `an address with two computed terms` | 12 -> 12 | 61 -> 61 |
+| `a compressed export is not supported` | 0 -> 0 | 0 -> **4** |
+| `an address in an SGPR that is no root parameter` | 13 -> 13 | 0 -> 0 |
+| `untracked high half` | 0 -> 0 | 0 -> 0 |
+| pixel input without vertex output (link) | - | 0 |
+
+`two computed terms` is untouched (Vs 12, Ps 61). The new Ps class is the
+compressed export (`exp mrt0 ... compr`), a separate translator limitation.
+
+### Acceptance shaders
+
+- **Vertex from the param-export class**: `008016ddcc47b045`, code
+  `a60efb7db3b09fe4`, now `Ok` stage `Vs` with `user_data` 12 dwords, DXIL
+  2,058 B, **validated** (DXC v1.10.2611, exit 0).
+- **Pixel from the interpolation class**: `0140fcfe769a8159`, `Ok` stage `Ps`
+  with `user_data` 16 dwords, DXIL 1,556 B, **validated** (exit 0).
+
+### Housekeeping: the windows clippy wall
+
+Fixed the four pre-existing lints in `d3d12_xs.rs` with no behaviour change:
+
+- `presented.chunks_exact(4)` -> `presented.as_chunks::<4>().0.iter()`
+  (the present-image RGB scan);
+- `(riptide_mem::PAGE_SIZE as u64) - 1` -> `riptide_mem::PAGE_SIZE - 1`
+  (the address-within-page test);
+- `u64::from(object.desc.width)` -> `object.desc.width` (the same test);
+- the nested `if hr < 0 { if let Some(shadow) = map_shadow(this) { ... } }`
+  -> `if hr < 0 && let Some(shadow) = ...` (the UMA shadow-map fallback).
+
+`cargo clippy -p riptide-loader --lib -- -D warnings` is now **clean** (0
+lints); loader 314 tests pass. With the shader crate also clean (0) the
+research branch's windows check can go green for #500 and its children.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
 ## Counters
 
 - pso=60676

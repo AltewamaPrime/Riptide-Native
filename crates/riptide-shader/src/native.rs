@@ -750,15 +750,95 @@ impl std::fmt::Display for Slot57Unknown {
 
 impl std::error::Error for Slot57Unknown {}
 
-/// An FSSM stage data with no semantics and every export patch absent. The
-/// six packets carry no signature tables; this is the empty form, and a
-/// program that reads a root parameter or an input the translator cannot
-/// recover refuses with the translator's own named error.
-fn slot57_stage_data() -> Vec<u8> {
+/// The export indices the console code names: vertex parameter slots
+/// (`exp param<n>`), pixel attribute indices (`v_interp ... attr<n>`) and the
+/// VGPRs the interpolations read. The six packets carry no semantics, only
+/// the indices; the console links the two stages by index.
+#[derive(Debug, Default)]
+struct Slot57Exports {
+    params: Vec<u8>,
+    attrs: Vec<u8>,
+    bary_vgprs: Vec<u16>,
+}
+
+fn slot57_exports(code: &[u8]) -> Slot57Exports {
+    let mut exports = Slot57Exports::default();
+    let Ok(instructions) = crate::gfx10::decode(code) else {
+        return exports;
+    };
+    for instruction in instructions {
+        match instruction.fields(true) {
+            crate::gfx10::Fields::Exp { target, .. } => {
+                if (32..=63).contains(&target) {
+                    exports.params.push(target - 32);
+                }
+            }
+            crate::gfx10::Fields::Vintrp { src, attr, .. } => {
+                if let crate::gfx10::Operand::Attr { index, .. } = attr {
+                    exports.attrs.push(index);
+                }
+                if let crate::gfx10::Operand::Vector { reg, .. } = src {
+                    exports.bary_vgprs.push(reg);
+                }
+            }
+            _ => {}
+        }
+    }
+    exports.params.sort_unstable();
+    exports.params.dedup();
+    exports.attrs.sort_unstable();
+    exports.attrs.dedup();
+    exports
+}
+
+/// The first pixel attribute with no vertex output at the same index. The
+/// console links the two stages by index; a mismatch cannot be assembled.
+fn slot57_missing_output(attrs: &[u8], params: &[u8]) -> Option<u8> {
+    attrs.iter().copied().find(|attr| !params.contains(attr))
+}
+
+/// An FSSM stage data. The six packets carry no signature tables, so the
+/// export indices are *synthesised* into them (Run 499): a vertex output per
+/// `exp param<n>` (`TEXCOORD<n>`, row n), a pixel input per interpolated
+/// attribute (`TEXCOORD<n>`, row n, so the index correspondence holds), and
+/// the pixel's barycentric VGPR mask covering the VGPRs the code reads. The
+/// names are not in any packet; the console links the stages by index.
+fn slot57_stage_data(stage: HwStage, exports: &Slot57Exports) -> Vec<u8> {
     let mut data = vec![0; PS_PATCHES + MRTS * PATCH_BYTES];
     for mrt in 0..MRTS {
         let at = PS_PATCHES + mrt * PATCH_BYTES;
         data[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    match stage {
+        HwStage::Vs => {
+            for (index, &param) in exports.params.iter().enumerate() {
+                let at = VS_OUTPUTS + 6 * index;
+                data[at] = 0;
+                data[at + 1] = param;
+                data[at + 2] = param;
+                data[at + 3] = param;
+                data[at + 4] = 0;
+                data[at + 5] = 0;
+            }
+            data[VS_OUTPUT_COUNT..VS_OUTPUT_COUNT + 4]
+                .copy_from_slice(&(exports.params.len() as u32).to_le_bytes());
+        }
+        HwStage::Ps => {
+            for (index, &attr) in exports.attrs.iter().enumerate() {
+                let at = PS_INPUTS + 8 * index;
+                data[at] = 0;
+                data[at + 1] = attr;
+                data[at + 2] = 0xF;
+                data[at + 3] = attr;
+                data[at + 6] = attr;
+            }
+            data[PS_INPUT_COUNT..PS_INPUT_COUNT + 4]
+                .copy_from_slice(&(exports.attrs.len() as u32).to_le_bytes());
+            let max = exports.bary_vgprs.iter().copied().max().unwrap_or(0);
+            data[PS_INPUT_ADDR..PS_INPUT_ADDR + 4]
+                .copy_from_slice(&crate::io::barycentric_mask(max).to_le_bytes());
+        }
+        _ => {}
     }
     data
 }
@@ -955,6 +1035,21 @@ pub fn assemble_slot57_with_signature(
         false
     };
 
+    let exports = slot57_exports(code);
+    if stage == Slot57Stage::Pixel && !pairs[4].is_empty() {
+        // A pixel input with no vertex output at that index cannot be linked.
+        let vertex = slot57_exports(pairs[4]);
+        if let Some(attr) = slot57_missing_output(&exports.attrs, &vertex.params) {
+            return Err(Slot57Unknown {
+                record,
+                field: "pixel input attribute with no vertex output at that index".to_owned(),
+                offset: 0x28,
+                size: code.len(),
+                in_packet: usize::from(attr),
+            });
+        }
+    }
+
     let mut layout = Vec::with_capacity(meta.resources.len() + 1);
     for (index, resource) in meta.resources.iter().enumerate() {
         let Some(sgprs) = slot57_sgprs(resource.root, resource.dwords) else {
@@ -995,7 +1090,7 @@ pub fn assemble_slot57_with_signature(
     }
     let record_at = payload.len() as u64;
     payload.resize(payload.len() + RECORD_SIZE as usize, 0);
-    payload.extend_from_slice(&slot57_stage_data());
+    payload.extend_from_slice(&slot57_stage_data(stage.hw(), &exports));
     let layout_at = payload.len() as u64;
     payload.extend_from_slice(&layout);
     let code_at = payload.len() as u64;
@@ -1713,6 +1808,13 @@ mod tests {
         let parsed = crate::dxbc::Container::parse(container).expect("container");
         let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
         native_programs(dxil.data).expect("programs").remove(0)
+    }
+
+    #[test]
+    fn a_pixel_attribute_without_a_vertex_output_is_named() {
+        assert_eq!(slot57_missing_output(&[0, 2], &[0, 1]), Some(2));
+        assert_eq!(slot57_missing_output(&[0, 1], &[0, 1, 2]), None);
+        assert_eq!(slot57_missing_output(&[], &[]), None);
     }
 
     #[test]
