@@ -64,15 +64,10 @@ ALLOWLIST = {
     ),
 }
 
-# This test cannot run on this Windows host because objdump is missing. It is
-# executed and named here; Linux CI runs the same loop and fails on a real
-# regression.
-KNOWN_WINDOWS_FAILURES = {
-    "tls-boundary-check.test.py": (
-        "Its fixtures call objdump, which is not on this Windows host; Linux CI "
-        "installs it."
-    ),
-}
+# Known Windows-only failures are still executed and counted. Their nonzero
+# exit is reported but not treated as a coverage failure on Windows only;
+# Linux CI still fails if one of them breaks. This list is intentionally empty.
+KNOWN_WINDOWS_FAILURES = {}
 
 RAN_PATTERN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 TEST_REPORT_PATTERN = re.compile(r"^(?:PASS|ok)\b", re.MULTILINE)
