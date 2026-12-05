@@ -7966,6 +7966,37 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 437: the version-2 graphics metadata decoder (code + fixture)
+
+Implemented `native::graphics_metadata_v2`: the 16-byte header (version 2,
+`len - 0x0c`, `0x76`, `0x40 | first_user | count | 0`) and the 32-byte records
+from `+0x10` - `0x41` resources (kind/root/table/register/dwords/user/slot),
+`0x42` view declarations (class/kind/register) and the `0x43` 16-byte hash.
+It validates the header, the record count and the size, and returns the typed
+records; a synthetic six-record fixture (3 resources, 2 views, hash) parses back
+and a misframed size is rejected.
+
+The captured pair3/pair5 match the decoder's framing exactly: pair3 (208 B) is
+`0x10 + 6*32` with tags `41,41,41,42,42,43`; pair5 (176 B) is `0x10 + 5*32`
+with `41,41,42,42,43`. The first real resource decodes as resource_type 1,
+root_type 4, table 0, register 14, descriptor dwords 4, root slot 2, and the
+first view as class 0, kind 0x0c, register 13.
+
+`riptide-shader` 186 tests pass (3 ignored), fmt 0, clippy 0.
+
+**Next exact step.** Decode pair1 (the stage-signature blob: `POSITION`,
+`COLOR`, `TEXCOORD` with masks/registers) and pair0 (pipeline/stage state) into
+the FSSM stage tables and record, then `fssm_from_graphics_packets(pair0..pair5)`
+builds the FSSM payload + `ACCC`, with a synthetic fixture; translate one
+captured slot-57 record offline and add the pack key. The translator source
+hash changed again, so a runtime pack must be rebuilt at this source before any
+in-game run.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
