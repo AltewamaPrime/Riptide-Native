@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 329** · **Closed issues: 573**
+**Merged PRs: 330** · **Closed issues: 575**
 
 **Merged PRs**
+- [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
 - [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
 - [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
 - [#954 fix(#950): docs(github): add a pull-request template with the one-variable and fr](https://github.com/Nixitov/Riptide-Native/pull/954)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
 - [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
 - [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
-- [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
-- _... and 319 more._
+- _... and 320 more._
 
 **Closed issues**
+- [#980 \[claim\] write the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/issues/980)
+- [#975 docs(plans): write the GameInput provider contract](https://github.com/Nixitov/Riptide-Native/issues/975)
 - [#979 \[claim\] gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/issues/979)
 - [#978 ci(evidence): gate new evidence headers and grandfather the 187 without one](https://github.com/Nixitov/Riptide-Native/issues/978)
 - [#974 \[claim\] add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/issues/974)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#965 fix(tools): match GitHub's closing-reference grammar in claim-conflicts](https://github.com/Nixitov/Riptide-Native/issues/965)
 - [#970 \[claim\] add the PowerShell dashboard refresh to CONTRIBUTING (#961)](https://github.com/Nixitov/Riptide-Native/issues/970)
 - [#961 docs(contributing): give the PowerShell form of the dashboard refresh](https://github.com/Nixitov/Riptide-Native/issues/961)
-- [#967 \[claim\] report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/issues/967)
-- [#964 fix(tools): report a missing closing issue instead of aborting claim-conflicts --check](https://github.com/Nixitov/Riptide-Native/issues/964)
-- _... and 563 more._
+- _... and 565 more._
 <!-- dashboard:end -->
 
 ## The pipeline
