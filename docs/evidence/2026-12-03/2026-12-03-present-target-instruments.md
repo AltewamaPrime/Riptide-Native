@@ -8521,6 +8521,66 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 456: the vs=5441 draws output opaque near-black because their TEXCOORD blocks are selected by the constant-zero COLOR1.z
+
+Directed at the content path, the black UI draws are now explained at the shader
+level.
+
+### VS 5441 -> PS 3032 linkage is correct
+
+```text
+VS out: COLOR0 r0, COLOR1 r1, TEXCOORD0 r2, TEXCOORD1 r3, SV_Position r4
+PS in : COLOR0 r0, COLOR1 r1, TEXCOORD0 r2, TEXCOORD1 r3
+```
+
+Semantics and registers match, so this is not a linkage error.
+
+### The PS is near-black by construction with these CBV blocks
+
+The PS (3032) computes:
+
+```text
+out.rgb = saturate(COLOR0.rgb * TEXCOORD1.rgb + TEXCOORD0.rgb)
+out.a   = saturate(COLOR0.w * TEXCOORD1.w + TEXCOORD0.w) * COLOR1.w
+```
+
+The VS builds `TEXCOORD0` from CBV register **0** and `TEXCOORD1` from register
+**1**, selected by `COLOR1.z` (`%114=(i32)(z*2047.009+0.1)`, `%115=+1.1`). With
+`COLOR1.z = 0`:
+
+```text
+reg0 = 343e8000 343e8000 343e8000 3f800000 = [0.0002, 0.0002, 0.0002, 1.0]
+reg1 = 00000000 00000000 00000000 00000000 = [0, 0, 0, 0]
+```
+
+So `out.rgb = 1*0 + 0.0002 = 0.0002` (quantises to 0) and `out.a = 1*0+1.0` x
+`COLOR1.w(1) = 1`. The draws are **opaque near-black overlays**, which is exactly
+the black frame where they cover.
+
+### The recurring root suspect: the `COLOR1.z` selector
+
+`COLOR1` is R8G8B8A8_UNORM at offset 4, and its bytes are `[00,44,00,ff]`,
+`[00,29,00,ff]`, ... - the per-vertex-varying byte is **green**, while the shader
+selects the transform/TEXCOORD block with `.z` (blue), which is **0 for every
+vertex** (Run 446). A format swap cannot move `.z` onto the green byte (`.z` is
+byte 0 or 2, green is byte 1 in either RGBA or BGRA), so either the vertex data
+is genuinely constant-0 in blue (and these draws are intentionally near-black),
+or the **translator emitted `.z` where the console code read `.y`** (a swizzle
+translation defect).
+
+### Next exact step
+
+Decode the console VS container's GFX10 load of `COLOR1` (its component
+swizzle/`.y` vs `.z`) and compare with the translated `loadInput(..., row 1,
+col 2)` in vs-5441. If the console reads `.y`, fix the translator's input
+swizzle offline and rebuild the pack; that is a translation-correctness fix, not
+runtime translation.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
