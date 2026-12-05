@@ -145,6 +145,8 @@ docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 
 ## Before you mark a PR ready
 
+If your change produces a new measurement worth showing, publish a `## Counters` block in `docs/evidence/` (see [where the headline comes from](docs/evidence/README.md#where-the-readme-headline-comes-from)); do not edit the `[progress]` table in `docs/STATUS.md`.
+
 If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
 push. The dashboard job runs `bash tools/dashboard-commit.sh`, which runs these three
 generators; run them from the repository root and commit the regenerated `README.md`

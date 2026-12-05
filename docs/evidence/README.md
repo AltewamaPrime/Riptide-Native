@@ -27,6 +27,58 @@ result: all 42 tests pass
 `tools/evidence-check.ps1 -Changed <rev> -Strict` checks only entries added or
 modified since `<rev>`, so untouched legacy notes are left alone.
 
+## Where the README headline comes from
+
+The README `PSOs · draws · presents · tests` block is generated. Its source is the
+newest evidence file that carries a `## Counters` block:
+
+1. **Select.** `python tools/status-refresh.py` loads `tools/status-check.py` and
+   calls `latest_report()` (`tools/status-refresh.py:66-68`). `latest_report()`
+   scans `docs/evidence/**/*.md`, keeps every file that has a `## Counters` block
+   with `- name=value` lines, and picks the largest `(report_date(path), path)` key
+   (`tools/status-check.py:67-82`). `report_date()` returns the first `YYYY-MM-DD`
+   in a path segment, or `""` when there is none (`tools/status-check.py:59-64`).
+2. **Copy.** The selected block's `pso`, `draws` and `presents` are written into
+   the `[progress]` table in `docs/STATUS.md` (`tools/status-refresh.py:35-62`). A
+   missing or non-integer counter is left unchanged, not zeroed
+   (`tools/status-refresh.py:46-49`).
+3. **Render.** The same run regenerates `docs/status.svg` and the README progress
+   block from `docs/STATUS.md` (`tools/status-refresh.py:76-89`;
+   `tools/progress.py:101-191`). The standalone command is
+   `python tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md`.
+4. **Publish.** The Dashboard workflow runs on every push to `master` (except a
+   push that changes only `README.md` or `docs/status.svg`) and runs
+   `bash tools/dashboard-commit.sh` (`.github/workflows/dashboard.yml:3-13,33-36`).
+   That script runs the generators, commits `docs/STATUS.md`, `README.md` and
+   `docs/status.svg` when they change, and pushes them
+   (`tools/dashboard-commit.sh:13-14,71-80,100-113`).
+
+A counters file is authoritative when it is a valid evidence entry: the four
+header fields `command:`, `date:`, `host:` and `result:`
+([Required header](#required-header)) plus a `## Counters` block. `date:` is
+required by that contract and is checked by `tools/evidence-check.ps1`, but it
+does not control selection: `report_date()` reads only the path
+(`tools/status-check.py:59-64`). `tests` is not copied from a counters file; it
+is the value already in `[progress]`.
+
+Two ways to get a wrong headline:
+
+- **Hand-editing `STATUS.md` does not stick.** The next refresh rewrites the three
+  run counters from the selected block
+  (`tools/status-refresh.py:51-58,84-85`), and the Dashboard commit publishes the
+  result.
+- **A counters file whose path has no date is silently skipped.** If no
+  `YYYY-MM-DD` path segment exists, `report_date()` returns `""`
+  (`tools/status-check.py:59-64`) regardless of any `date:` header; the key
+  sorts before every dated entry (`tools/status-check.py:77-79`), so the file is
+  never selected. The headline changes only when a newer dated counters file is
+  published to `master`; until then the Dashboard keeps republishing the old
+  counters. In the `2026-12-05-steady-state-counters.md` incident, the 300 s
+  counters existed on `upstream/research/483-pso-gap` at `38da4dd` without
+  `date:`, and did not land on `master` until `98d5a0e`; the dashboard read the
+  crashed run 63 until then. Adding `date:` fixed the separate evidence-header
+  violation (the #978 gate), not the selection.
+
 ## Header allowlist
 
 `header-allowlist.txt` grandfathers entries that predate the four-field contract
