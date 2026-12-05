@@ -949,6 +949,70 @@ mod windows_impl {
         );
     }
 
+    /// Sign-extend the negative `(state << 4) - key` delta at its shifts.
+    ///
+    /// `shr rax,8` at `0x538d5f0` and `shr rbp,4` at `0x538d5f4` treat the
+    /// negative delta as unsigned, putting 2^56 into the bitmap word index.
+    /// `sar` is identical for the positive delta and sign-extends the negative
+    /// one. Enabled by `RIPTIDE_ERASE_DELTA_SIGNED`; off by default.
+    fn install_erase_delta_signed(base: usize) {
+        if std::env::var_os("RIPTIDE_ERASE_DELTA_SIGNED").is_none() {
+            return;
+        }
+        let sites: [(usize, [u8; 4], [u8; 4]); 2] = [
+            (
+                base + 0x538d5f0,
+                [0x48, 0xc1, 0xe8, 0x08],
+                [0x48, 0xc1, 0xf8, 0x08],
+            ),
+            (
+                base + 0x538d5f4,
+                [0x48, 0xc1, 0xed, 0x04],
+                [0x48, 0xc1, 0xfd, 0x04],
+            ),
+        ];
+        for (site, original, _patched) in sites {
+            let current = unsafe { std::slice::from_raw_parts(site as *const u8, 4) };
+            if current != original {
+                eprintln!(
+                    "ERASE-DELTA-SIGNED refused site={site:#x} found={}",
+                    current
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                );
+                return;
+            }
+        }
+        for (site, original, patched) in sites {
+            let mut old = 0u32;
+            // SAFETY: the site is title .text; make it writable for the patch.
+            let changed = unsafe {
+                windows_sys::Win32::System::Memory::VirtualProtect(
+                    site as *const _,
+                    4,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                    &mut old,
+                )
+            };
+            if changed == 0 {
+                eprintln!("ERASE-DELTA-SIGNED refused: VirtualProtect at {site:#x}");
+                return;
+            }
+            // SAFETY: the four bytes are writable and hold the original shift.
+            unsafe {
+                std::ptr::copy_nonoverlapping(patched.as_ptr(), site as *mut u8, original.len());
+                windows_sys::Win32::System::Memory::VirtualProtect(
+                    site as *const _,
+                    4,
+                    old,
+                    &mut old,
+                );
+            }
+            eprintln!("ERASE-DELTA-SIGNED patched site={site:#x} -> sar");
+        }
+    }
+
     /// Temporary event trace: log the caller of `SetEvent` and the handle the
     /// game loop waits on, so the exit trigger can be named without touching
     /// the teardown. Enabled by `RIPTIDE_EVENT_TRACE`.
@@ -3590,6 +3654,7 @@ mod windows_impl {
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
+        install_erase_delta_signed(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
         let deviations = unsafe { riptide_loader::hle::image_patch::apply(main.base()) };

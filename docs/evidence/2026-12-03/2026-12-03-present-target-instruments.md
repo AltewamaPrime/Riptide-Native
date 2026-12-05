@@ -5201,6 +5201,42 @@ No game data in the repo; dumps are in temp. All probes off by default;
 hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 342-343: signed shifts pass the erase fault, then the +0x181fba lookup
+
+**Fix.** `RIPTIDE_ERASE_DELTA_SIGNED` (off by default) patches
+`0x538d5f0` (`shr rax,8`, `48 c1 e8 08`) and `0x538d5f4` (`shr rbp,4`,
+`48 c1 ed 04`) to `sar` (`48 c1 f8 08`, `48 c1 fd 04`). Run 342 refused
+because the expected second-site bytes were wrong (`found=48c1ed04`); the
+byte check was corrected and run 343 patched both sites.
+
+**Result.** Run 343 reaches **122 presents, 367 draws**; the `+0x538d68e`
+erase fault is **gone**. The next fault is `+0x181fba`
+(`cmp qword [rcx + r10*8], r9`, a small-table lookup) with
+`info0=0, info1=0xffffffffffffffff`. `+0x13360a3`/`+0x1884a` never returned;
+no colour/menu frame (presents stay the uniform mask); real erases still
+happen; memory was not measured. The generic ERASE-FAULT block printed stale
+registers for the non-erase fault and is not used here.
+
+**Expected vs computed.** For the fault node `node=0xdf983cc40`,
+`begin=out[0x18]=0xdf983c440`, `node-begin=0x800` ? expected index **0x80**
+(word 0x8). The original unsigned shifts produced `r9=0x100000000000008`
+(2^56+8). `sar` removes the immediate AV, but the run is not clean: it hits
+the `+0x181fba` lookup, and the sar index was not confirmed as 0x80 on a
+clean pass. The node-position form `(node ? out[0x18]) >> 4` is the correct
+computation for the negative-delta case; the signed-shift probe is a useful
+diagnostic but not proven as the correct index.
+
+**Verdict.** The signed-shift probe passes the erase fault but exposes the
+next wall at `+0x181fba`. Per the instruction (if sar does not match 0x80,
+stop and report the expected-vs-computed values), the probe stays off by
+default and named/removable. The next variable is the `+0x181fba` small-table
+lookup (`r9`/`r10`/`rcx`), and the erase fix should use the node-position
+form.
+
+No game data in the repo; dumps are in temp. All probes off by default;
+hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
