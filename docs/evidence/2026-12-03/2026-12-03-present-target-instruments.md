@@ -5273,6 +5273,43 @@ happen; memory not measured. All probes off by default; hooks env-gated/off;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 345: the fill site does not carry the real begin; stop
+
+**Fill + signed (run 345).** `RIPTIDE_ERASE_FILL_BEGIN=1`,
+`RIPTIDE_ERASE_DELTA_SIGNED=1`, `RIPTIDE_ERASE_TRACE=1`:
+
+```
+ERASE-FILL counters enabled=true fills=0 nonzero=98508 no_caller=4988
+ERASE-SIGNED n=103494 node=0xdf9ae9180 begin=0x0 caller_begin=0x0
+  fill=true key=0xa0 delta=-144 rbp=-9 r13=0xdf9ae918 r9=0xdf9ae90
+  expected_bit=0x36 expected_word=0x3
+```
+
+The fill did **not** fire: the caller frame's `[rsp+0xb8]` is **0** at the
+guard site, not `0xdf9ff0c80`. The negative node this run is `0xdf9ae9180`
+(an earlier run had `0xdf9ff0fe0`), and its `out+0x18` is also 0. The signed
+computation still yields a huge `r13` (`node>>4`) and `r9=0xdf9ae90`. The run
+reaches **76 presents, 226 draws** and faults at `+0x515b22d` (the type-5
+insert/lookup area), not the erase.
+
+**Why the fill cannot work here.** The real pool begin `0xdf9ff0c80` seen in
+the earlier fault stack is not present at the erase guard's `[rsp+0xb8]`; the
+guard's caller frame carries 0 for these negative nodes. The begin source is
+therefore not the guard's `[rsp+0xb8]` (or it is written after the guard, by
+the unlink/lookup calls). The fill candidate has no source to copy.
+
+**Verdict.** Per the instruction, if the caller frame does not carry the real
+begin at the fill site, dump the real source and stop. The fill+signed
+combination does not fire and does not fix the index; both stay off by
+default and named/removable. The next variable is the real begin source for
+the negative node (`out+0x18=0` and `[rsp+0xb8]=0` at the guard; the earlier
+`0xdf9ff0c80` appears only later) and the index, not `+0x181fba`.
+
+No colour/menu frame; `+0x13360a3`/`+0x1884a` never returned; real erases still
+happen; memory not measured. All probes off by default; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

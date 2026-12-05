@@ -633,8 +633,10 @@ mod windows_impl {
                     let rbp = delta >> 4;
                     let r13 = ((node as i64 - begin as i64) >> 4) as u64;
                     let r9 = ((rbp + r13 as i64 - 1) as u64) >> 4;
+                    let caller_begin = ERASE_TRACE_BEGIN.load(Ordering::Relaxed);
                     eprintln!(
-                        "ERASE-SIGNED n={n} node={node:#x} begin={begin:#x} key={key:#x} delta={delta} rbp={rbp} r13={r13:#x} r9={r9:#x} expected_bit=0x80 expected_word=0x8 tid={}",
+                        "ERASE-SIGNED n={n} node={node:#x} begin={begin:#x} caller_begin={caller_begin:#x} fill={} key={key:#x} delta={delta} rbp={rbp} r13={r13:#x} r9={r9:#x} expected_bit=0x36 expected_word=0x3 tid={}",
+                        ERASE_FILL_BEGIN_ENABLED.load(Ordering::Relaxed),
                         unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                     );
                 }
