@@ -6,7 +6,10 @@
    from the title is supplied by the user at runtime or produced locally into a path
    outside this repository. A pull request that adds a `.bin`, `.xvd`, extracted
    texture, shader dump, frame capture or screenshot containing title content is
-   rejected. Logs with addresses and counts are fine; dumps of title memory are not.
+   rejected. `python tools/payload-guard.py --diff-from <base-rev>` checks a branch
+   for the named payload extensions, files over 5 MB and renamed PE or archive
+   blobs; CI runs its self-test and scans each PR's changed files. Logs with
+   addresses and counts are fine; dumps of title memory are not.
 2. **No DRM circumvention.** Do not add code whose purpose is to break copy
    protection. Loading a user-supplied executable for interoperability is the scope;
    anything beyond that is out.

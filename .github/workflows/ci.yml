@@ -67,6 +67,15 @@ jobs:
       - name: Self-test the offline tools
         run: python tools/tool-coverage.test.py
 
+      # The guard rejects game/derived extensions, files over 5 MB and
+      # renamed PE/archive blobs in the changed paths (#942).
+      - name: Self-test the payload guard
+        run: python tools/payload-guard.test.py
+
+      - name: Check this PR's changed files
+        if: github.event_name == 'pull_request'
+        run: python tools/payload-guard.py --diff-from origin/master
+
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
