@@ -8654,6 +8654,53 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 459-460: the console scene VS reads COLOR1.z - the swizzle hypothesis is disproven (short bounded capture)
+
+The authorized short capture (75 s, `RIPTIDE_SCENE_VS_CONTAINER`) wrote the scene
+VS console container and its translated host:
+`scene-vs-container.bin` = 1460 B, `scene-vs.dxil` = 5441 B.
+
+### Console GFX10 (`riptide-shader inspect`)
+
+```text
+stage=Vs wave64=true vgprs=26
+inputs: row0 COLOR0 -> vgpr 4 | row1 COLOR1 -> vgpr 8 | row2 POSITION -> vgpr 12
+code=384
+005c: buffer_load_dwordx4 v[0:3],  v0,  s[0:3], ...   ; block at 2.1
+0064: buffer_load_dwordx4 v[14:17], v14, s[0:3], ...  ; block at 3.1
+0094: buffer_load_dwordx4 v[18:21], v2,  s[0:3], ...  ; block at 0.1
+009c: buffer_load_dwordx4 v[22:25], v16, s[0:3], ...  ; block at 1.1
+```
+
+and the index math is on **v10 = COLOR1.z** (vgpr 8 + 2):
+
+```text
+v_fma_f32 v0,  v10, s4(0x447f028f = 2047.01), 0x40066666 (2.1)
+v_fma_f32 v1,  v10, s4,                       0x40466666 (3.1)
+v_fma_f32 v2,  v10, s4,                       0x3dcccccd (0.1)
+v_fma_f32 v16, v10, s4,                       0x3f8ccccd (1.1)
+```
+
+Position uses `v12` (POSITION.x) and `v13` (POSITION.y). The four block indices
+(2.1/3.1/0.1/1.1) and `COLOR1.z` match the translated host IR exactly.
+
+### Conclusion
+
+The console scene VS reads **COLOR1.z**, the same component the translated host
+reads; the swizzle translation is correct and the `.z` vs `.y` hypothesis is
+**disproven**. The near-black output (blocks 0/1) and the degenerate transform
+(`COLOR1.z = 0`) are intrinsic to the vertex data as read - not a translator
+defect. The last offline correctness lead is closed.
+
+`RIPTIDE_SCENE_VS_CONTAINER` is env-gated and off by default; it writes the
+already-in-memory console container and host DXIL once. No behaviour change
+otherwise. `riptide-shader` restored to HEAD; loader tests unchanged.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676

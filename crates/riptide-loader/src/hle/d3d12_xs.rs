@@ -3663,6 +3663,29 @@ fn stream_pipeline(
             );
         }
     }
+    // A targeted dump of the scene VS (host DXIL 5441): its console container
+    // and translated DXIL, so the console's input component can be read offline.
+    if let Ok(dir) = std::env::var("RIPTIDE_SCENE_VS_CONTAINER")
+        && first.dxil.len() == 5441
+    {
+        static SCENE_DUMPED: AtomicBool = AtomicBool::new(false);
+        if !SCENE_DUMPED.swap(true, Ordering::Relaxed) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                std::path::Path::new(&dir).join("scene-vs-container.bin"),
+                first_container,
+            );
+            let _ = std::fs::write(
+                std::path::Path::new(&dir).join("scene-vs.dxil"),
+                &first.dxil,
+            );
+            eprintln!(
+                "SCENE-VS-CONTAINER container={} dxil={}",
+                first_container.len(),
+                first.dxil.len()
+            );
+        }
+    }
     // A depth-only pass (shadow/depth prepass) has no pixel shader.
     let ps = match ps_container {
         Some(bytes) => match crate::hle::shader::prepare_with_state(bytes, 0, 0) {

@@ -45,7 +45,7 @@ is unchanged.
 |---|---|
 | Offline pack of the full slot-57 corpus | corpus non-converging (~1:1 new code late); no finite set; also the standing rule excludes it |
 | Blind reuse of the cached host PSO | crashes: C++ EH `0xe06d7363` after 2 presents (Run 443); wrong pipelines are used |
-| **Fix the translator input swizzle (`.z` vs `.y`) and rebuild the pack** | **investigated offline, not confirmed.** The translated input signature declares `COLOR1` used `xyzw` (mask 15) and the DXIL reads component 2 (`.z`); no offline artifact (the gfx/stream dumps are host DXIL, not the console container) shows a `.y` read, so it cannot be confirmed or ruled out offline. Needs the console container at runtime, which is outside small offline analysis. |
+| **Fix the translator input swizzle (`.z` vs `.y`) and rebuild the pack** | **disproven (Runs 459-460).** The captured console scene VS GFX10 reads `v10 = COLOR1.z` for all four block indices (`2.1/3.1/0.1/1.1`), the same component the translated host reads; no swizzle defect. The `.z = 0` near-black is intrinsic to the vertex data. |
 | Fabricate/stub a PSO per call | violates "nothing fabricates a PSO"; wrong pipeline use is fatal |
 | Hybrid translate-on-first-use + temp cache | still runtime translation, but bounded and cacheable; a narrower form of the proposed change |
 
@@ -75,12 +75,9 @@ is unchanged.
 
 ## Follow-up
 
-1. Swizzle lead investigated offline (`README`/Run 457): the scene VS input
-   signature declares `COLOR1` used `xyzw` (mask 15) and the DXIL reads
-   component 2; the console container is not in the offline dumps (they are host
-   DXIL), so a `.y` read can be neither confirmed nor ruled out without a runtime
-   console dump. It is not a confirmed offline fix.
-2. Because no offline correctness fix is confirmed, the remaining path is to
-   obtain the console containers (a bounded runtime dump) and either prove the
-   swizzle or accept this ADR and implement the opt-in cached runtime
-   translation path.
+1. The swizzle lead is resolved (**disproven**, Runs 459-460): the console scene
+   VS GFX10 reads `v10 = COLOR1.z`, matching the translated host; the `.z=0`
+   near-black is intrinsic to the vertex data, not a translation defect.
+2. With the last offline correctness lead closed, the remaining path is to
+   accept this ADR and implement the opt-in cached runtime translation path (or
+   keep investigating the title's pre-game content state without it).
