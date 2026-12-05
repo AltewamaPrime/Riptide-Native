@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 315** · **Closed issues: 545**
+**Merged PRs: 316** · **Closed issues: 547**
 
 **Merged PRs**
+- [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
 - [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
 - [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
 - [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
 - [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
 - [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
-- [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
-- _... and 305 more._
+- _... and 306 more._
 
 **Closed issues**
+- [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
+- [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
 - [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
 - [#946 \[claim\] cover hle::files console-path mapping and refusals (#943)](https://github.com/Nixitov/Riptide-Native/issues/946)
 - [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#938 \[claim\] merge the two throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/issues/938)
 - [#906 docs(plans): merge the two throughput plans and mark one superseded](https://github.com/Nixitov/Riptide-Native/issues/906)
 - [#934 \[claim\] mark N3-typed-load-writer historical (#909)](https://github.com/Nixitov/Riptide-Native/issues/934)
-- [#933 \[claim\] cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/issues/933)
-- [#914 test(loader): cover acphal shape-context error paths](https://github.com/Nixitov/Riptide-Native/issues/914)
-- _... and 535 more._
+- _... and 537 more._
 <!-- dashboard:end -->
 
 ## The pipeline
