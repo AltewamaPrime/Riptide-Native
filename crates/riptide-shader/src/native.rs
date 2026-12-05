@@ -729,19 +729,21 @@ impl Default for Slot57AssembleOptions {
 pub struct Slot57Unknown {
     /// The six-packet record's hash (blake3 prefix, the unique-dump name).
     pub record: String,
-    pub field: &'static str,
+    pub field: String,
     /// Byte offset of the packet in the 0x68-byte descriptor.
     pub offset: usize,
     /// Packet size, 0 when the packet is absent.
     pub size: usize,
+    /// Byte offset of the field inside the packet at `offset`.
+    pub in_packet: usize,
 }
 
 impl std::fmt::Display for Slot57Unknown {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "slot57 record {}: {} at +0x{:02x} ({} B) is not decoded",
-            self.record, self.field, self.offset, self.size
+            "slot57 record {}: {} at +0x{:02x}+0x{:02x} ({} B) is not decoded",
+            self.record, self.field, self.offset, self.in_packet, self.size
         )
     }
 }
@@ -759,6 +761,21 @@ fn slot57_stage_data() -> Vec<u8> {
         data[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     }
     data
+}
+
+/// The user SGPRs a root parameter occupies, from the root type's width:
+/// a table or heap is the 32-bit heap address (1), a descriptor the 64-bit
+/// address (2), root constants one per dword, an immediate sampler none
+/// (it lives in the root signature). `None` for a root type with no known
+/// width: the assembler then names the record and the field.
+fn slot57_sgprs(root: u8, dwords: u8) -> Option<u32> {
+    Some(match root {
+        3 | 5 | 6 => 1,
+        1 => 2,
+        0 => u32::from(dwords),
+        4 => 0,
+        _ => return None,
+    })
 }
 
 fn slot57_slot(stage: HwStage) -> usize {
@@ -869,26 +886,53 @@ pub fn assemble_slot57(
     if code.is_empty() {
         return Err(Slot57Unknown {
             record,
-            field: "program code (pair2/pair4)",
+            field: "program code (pair2/pair4)".to_owned(),
             offset: stage.code_offset(),
             size: 0,
+            in_packet: 0,
         });
     }
     let metadata = pairs[meta_index];
     if metadata.is_empty() {
         return Err(Slot57Unknown {
             record,
-            field: "stage metadata (kind-2 blob, pair3/pair5)",
+            field: "stage metadata (kind-2 blob, pair3/pair5)".to_owned(),
             offset: meta_offset,
             size: 0,
+            in_packet: 0,
         });
     }
     let meta = graphics_metadata_v2(metadata).map_err(|_| Slot57Unknown {
         record: record.clone(),
-        field: "version-2 graphics metadata",
+        field: "version-2 graphics metadata".to_owned(),
         offset: meta_offset,
         size: metadata.len(),
+        in_packet: 0,
     })?;
+
+    let mut layout = Vec::with_capacity(meta.resources.len());
+    for (index, resource) in meta.resources.iter().enumerate() {
+        let Some(sgprs) = slot57_sgprs(resource.root, resource.dwords) else {
+            return Err(Slot57Unknown {
+                record,
+                field: format!(
+                    "root parameter SGPR count (0x41 root type {})",
+                    resource.root
+                ),
+                offset: meta_offset,
+                size: metadata.len(),
+                in_packet: FSPX_HEADER + FSPX_RECORD * index + 5,
+            });
+        };
+        let mut entry = [0u8; ENTRY_SIZE as usize];
+        entry[0..4].copy_from_slice(&u32::from(resource.root).to_le_bytes());
+        entry[4..8].copy_from_slice(&resource.table_offset_dwords.to_le_bytes());
+        entry[8..12].copy_from_slice(&sgprs.to_le_bytes());
+        entry[12..16].copy_from_slice(&resource.register.to_le_bytes());
+        entry[16] = resource.user_data;
+        entry[17] = resource.slot;
+        layout.extend_from_slice(&entry);
+    }
 
     let mut payload = GRAPHICS_SLOT_COUNT.to_le_bytes().to_vec();
     payload.resize(slot57_slot(HwStage::Cs) + 8, 0);
@@ -898,6 +942,8 @@ pub fn assemble_slot57(
     let record_at = payload.len() as u64;
     payload.resize(payload.len() + RECORD_SIZE as usize, 0);
     payload.extend_from_slice(&slot57_stage_data());
+    let layout_at = payload.len() as u64;
+    payload.extend_from_slice(&layout);
     let code_at = payload.len() as u64;
     payload.extend_from_slice(code);
     let at = record_at as usize;
@@ -905,12 +951,16 @@ pub fn assemble_slot57(
     payload[at + 8..at + 16].copy_from_slice(&(code.len() as u64).to_le_bytes());
     let flags = if wave32 { FLAG_WAVE32 } else { 0 };
     payload[at + RECORD_FLAGS..at + RECORD_FLAGS + 4].copy_from_slice(&flags.to_le_bytes());
-    // The root layout and used tables have no FSSM mapping in the six
-    // packets; a guessed mapping changed the translated module (Run 492), so
-    // both counts stay 0 and the raw metadata rides in the `SP57` part.
-    payload[at + RECORD_LAYOUT..at + RECORD_LAYOUT + 8].copy_from_slice(&0u64.to_le_bytes());
+    // The root layout comes from the 0x41 records' root type: the count of
+    // user SGPRs follows the root type's width (see `slot57_sgprs`). The used
+    // table has no FSSM mapping (the v2 0x41 fields after the table offset are
+    // register/view dimension, not lower bound/stride), so it stays empty and
+    // the raw metadata rides in the `SP57` part.
+    payload[at + RECORD_LAYOUT..at + RECORD_LAYOUT + 8].copy_from_slice(&layout_at.to_le_bytes());
     payload[at + RECORD_USED..at + RECORD_USED + 8].copy_from_slice(&0u64.to_le_bytes());
-    payload[at + RECORD_COUNTS..at + RECORD_COUNTS + 8].copy_from_slice(&0u64.to_le_bytes());
+    payload[at + RECORD_COUNTS..at + RECORD_COUNTS + 4]
+        .copy_from_slice(&((layout.len() / ENTRY_SIZE as usize) as u32).to_le_bytes());
+    payload[at + RECORD_COUNTS + 4..at + RECORD_COUNTS + 8].copy_from_slice(&0u32.to_le_bytes());
     payload[at + RECORD_REGS..at + RECORD_REGS + 4]
         .copy_from_slice(&u32::from(options.vgprs).to_le_bytes());
     let slot = slot57_slot(stage.hw());
@@ -1381,8 +1431,16 @@ mod tests {
             .find(|program| program.stage == HwStage::Vs)
             .expect("the VS program");
         assert_eq!(blake3::hash(&vs.code), blake3::hash(&pairs[2]));
-        assert!(vs.used.is_empty(), "no invented used table");
-        assert!(vs.layout.is_empty(), "no invented root layout");
+        assert!(vs.used.is_empty(), "the v2 used table is not decoded");
+        assert_eq!(vs.layout.len(), metadata.resources.len());
+        for (got, want) in vs.layout.iter().zip(&metadata.resources) {
+            assert_eq!(got.root, RootType::from_raw(want.root.into()));
+            assert_eq!(got.table_offset_dwords, want.table_offset_dwords);
+            assert_eq!(got.base_register, want.register);
+            assert_eq!(got.user_data, want.user_data);
+            assert_eq!(got.slot, want.slot);
+            assert_eq!(got.sgprs, slot57_sgprs(want.root, want.dwords).unwrap());
+        }
         let hash = parsed.part(crate::dxbc::FourCC::HASH).expect("HASH");
         assert_eq!(hash.data, metadata.hash.as_slice());
         let carried = parsed
@@ -1452,6 +1510,83 @@ mod tests {
         assert_eq!(decoded.resources[0].kind, 1);
         assert_eq!(decoded.resources[0].root, 4);
         assert_eq!(decoded.hash, [9u8; 16]);
+    }
+
+    fn v2_metadata(resources: &[(u8, u8, u8, u32, u8)]) -> Vec<u8> {
+        // (root, user, dwords, register, slot)
+        let count = resources.len() + 1;
+        let len = 0x10 + 32 * count;
+        let mut metadata = Vec::new();
+        metadata.extend_from_slice(&2u32.to_le_bytes());
+        metadata.extend_from_slice(&((len - 0x0c) as u32).to_le_bytes());
+        metadata.extend_from_slice(&0x36u32.to_le_bytes());
+        metadata.extend_from_slice(&[0x40, 0, count as u8, 0]);
+        for &(root, user, dwords, register, slot) in resources {
+            let mut record = [0u8; 32];
+            record[0] = 0x41;
+            record[5] = root;
+            record[12..16].copy_from_slice(&register.to_le_bytes());
+            record[20] = dwords;
+            record[21] = user;
+            record[22] = slot;
+            metadata.extend_from_slice(&record);
+        }
+        let mut hash = [0u8; 32];
+        hash[0] = 0x43;
+        hash[4..20].copy_from_slice(&[9u8; 16]);
+        metadata.extend_from_slice(&hash);
+        metadata
+    }
+
+    #[test]
+    fn the_root_layout_sgpr_count_follows_the_root_type() {
+        let metadata = v2_metadata(&[
+            (3, 8, 4, 1, 0),   // table: the 32-bit heap address, one SGPR
+            (1, 0, 2, 3, 2),   // descriptor: the 64-bit address, two SGPRs
+            (0, 9, 4, 500, 1), // root constants: one user SGPR per dword
+            (4, 12, 1, 0, 3),  // immediate sampler: in the root signature
+        ]);
+        let code = [1u8, 2, 3, 4];
+        let empty: &[u8] = &[];
+        let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
+        let container = assemble_slot57(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .expect("assemble");
+        let parsed = crate::dxbc::Container::parse(&container).expect("container");
+        let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
+        let program = native_programs(dxil.data).expect("programs").remove(0);
+        let counts: Vec<u32> = program.layout.iter().map(|param| param.sgprs).collect();
+        assert_eq!(counts, [1, 2, 4, 0]);
+        assert_eq!(program.layout[0].root, RootType::Table);
+        assert_eq!(program.layout[0].base_register, 1);
+        assert_eq!(program.layout[0].user_data, 8);
+        assert_eq!(program.layout[0].slot, 0);
+        assert_eq!(program.layout[1].root, RootType::Descriptor);
+        assert_eq!(program.layout[2].root, RootType::Constants);
+        assert_eq!(program.layout[3].root, RootType::ImmediateSampler);
+        assert!(program.used.is_empty(), "the v2 used table is not decoded");
+    }
+
+    #[test]
+    fn an_unknown_root_type_names_the_packet_offset() {
+        let metadata = v2_metadata(&[(7, 8, 4, 0, 0)]);
+        let code = [1u8, 2, 3, 4];
+        let empty: &[u8] = &[];
+        let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
+        let error = assemble_slot57(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.field, "root parameter SGPR count (0x41 root type 7)");
+        assert_eq!(error.offset, SLOT57_VS_META);
+        assert_eq!(error.in_packet, 0x10 + 0x05);
+        assert_eq!(error.size, metadata.len());
+        assert_eq!(error.record.len(), 16);
     }
 
     #[test]

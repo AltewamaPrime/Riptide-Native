@@ -10864,6 +10864,76 @@ tests pass with the env, fmt clean, clippy clean.
 No runtime translation, no runtime path, no pack change; dumps stay in temp; one
 shader pair only; diagnostics off by default; #500 draft. No GPU run this turn.
 
+## Run 494: the root layout from the v2 records lifts Ps 6/100 -> 14/100; the omitted root descriptor is the exact unknown
+
+**Pair result first (Run 493, restated).** Vs `0009cb617bc76511` -> 851 B
+container -> translator `Ok` stage Vs (DXIL 1,456 B) -> DXC validator
+succeeded; Ps `004192231dd73fd8` -> 876 B -> `Ok` stage Ps (DXIL 1,352 B) ->
+validator succeeded. Two corrections from that run stand: the metadata header
+word at `+0x08` is not the constant `0x76` (the corpus has `0x36, 0x46, 0x66,
+0x76, 0x86, ...`; read and ignored), and a guessed FSSM root/used mapping
+broke translation (0/4,000).
+
+**This run: the root layout, derived, not guessed.** The translator's
+`Tracer::param_of` maps an SGPR input to a root parameter by
+`user_data..user_data + sgprs`, so the layout must state, per `0x41` record,
+the root type and the width of its user-SGPR range. The width follows the root
+type's own definition (`RootType` in `native.rs`): a table or heap is the
+32-bit heap address (1), a descriptor the 64-bit address (2), root constants
+one per dword (`dwords`), an immediate sampler none (it lives in the root
+signature). The whole corpus' `0x41` records use only root types `3` (290,249),
+`4` (40,370), `0` (15,638) and `1` (549) - no unknown type. The layout entry
+also carries `user_data`, `slot`, `table_offset` and `base_register` from the
+record.
+
+`slot57_sgprs` implements the width; an unknown root type returns
+`Slot57Unknown` naming `root parameter SGPR count (0x41 root type N)`, the
+packet offset (`+0x38`/`+0x58`), the in-packet record offset
+(`0x10 + 32*index + 5`) and the record hash. Tests:
+`the_root_layout_sgpr_count_follows_the_root_type` and
+`an_unknown_root_type_names_the_packet_offset`. The used table stays empty: the
+v2 fields after the table offset are the register and view dimension, not the
+FSSM lower bound/stride, and writing them changed the translation.
+
+**Bounded sample (first 250 unique Vs, 100 unique Ps; sorted by record name;
+a program and decodable metadata).**
+
+| stage | empty tables | root layout from 0x41 | change |
+|---|---|---|---|
+| Vs | 3/250 (1.2 %) | **3/250 (1.2 %)** | none; the formerly "no root parameter" shaders now hit `two computed terms` |
+| Ps | 6/100 (6.0 %) | **14/100 (14.0 %)** | **2.3x**, 8 more translate, all reading root parameters |
+
+Top refusals after (exact messages, counts):
+
+| stage | message | count |
+|---|---|---|
+| Vs | `GFX10 code at 0x3c: an address with two computed terms is not supported` | 36 |
+| Vs | `GFX10 code at 0x58: an address with two computed terms is not supported` | 10 |
+| Vs | `GFX10 code at 0x60: an address with two computed terms is not supported` | 10 |
+| Ps | `GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported` | 70 |
+| Ps | `GFX10 code at 0x1c8: a hardware SGPR input is not supported` | 4 |
+| Ps | `GFX10 code at 0xa8: an address with two computed terms is not supported` | 3 |
+
+**The exact field still unknown.** The Ps top refusal is a 64-bit root
+descriptor in user SGPRs 0:1 that no `0x41` record names. Record
+`008016ddcc47b045`: the Ps code loads from `s[0:1]`
+(`0x30 s_mov_b64 s[12:13], s[0:1]`, `0x48 s_load_dwordx4 s[12:15], s[12:13],
+null`) while its `pair5` has one `0x41` record naming user 8 only (`kind=2`,
+root=3, table=8, reg=1, dwords=4, user=8, slot=0). The root descriptor's
+user-SGPR assignment is not in the six packets; it is not filled with a
+plausible value. This is the next slice (state blob or root signature decode),
+not a register guess.
+
+**Acceptance shader that addresses a root parameter.** Ps record
+`001ec4d603bcb2f8`, code `ff84fb3bcfe7aea9`: with empty tables refused at
+`GFX10 code at 0x34: an address in an SGPR that is no root parameter`; with
+the layout it translates (`Ok`, stage Ps, `user_data` 12 dwords, DXIL 1,636 B),
+and `tools/dxil-validate.ps1` reports `Validation succeeded` (DXC v1.10.2611,
+exit 0).
+
+No runtime translation; no runtime path; no pack change; dumps in temp; one
+sampled 250/100, not the full 11,331; diagnostics off by default; #500 draft.
+
 ## Counters
 
 - pso=60676

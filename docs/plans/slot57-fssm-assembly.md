@@ -69,12 +69,17 @@ DXBC
   SP57  the stage blob verbatim (decoded by graphics_metadata_v2)
 ```
 
-The root layout and used tables are written with **count 0**: the six packets
-carry no FSSM mapping for them. A guessed mapping (v2 `register` as base
-register, `dwords` as user SGPRs, resources as used entries) was tried in Run
-492 and changed the translation: 0 of 4,000 records translated, against 3 of
-220 VS and 3 of 70 PS with the empty tables. The raw metadata therefore rides in
-`SP57`, which the translator ignores.
+The root layout is filled from the stage blob's `0x41` records: one entry per
+record, `root` = the record's root type, `sgprs` = the root type's width in
+user SGPRs (`slot57_sgprs`), `user_data`/`slot`/`table_offset`/`base_register`
+as decoded. The used table stays empty: the v2 fields after the table offset
+are the register and the view dimension, not the FSSM lower bound and stride,
+and writing them as used entries changed the translation (0 of 4,000 records,
+Run 492). The raw metadata also rides in `SP57`, which the translator ignores.
+
+An unknown root type (none in the corpus: only `0`, `1`, `3`, `4`) fails as
+`Slot57Unknown`, naming the type, the packet at `+0x38`/`+0x58`, the in-packet
+record offset and the record hash; no default is filled.
 
 ## What is known, guessed and unknown
 
@@ -87,14 +92,28 @@ register, `dwords` as user SGPRs, resources as used entries) was tried in Run
 | metadata +0x08 word | **unknown meaning**; ignored | not read; a value outside the observed set changes nothing |
 | wave32 per stage | **guessed** (`Slot57AssembleOptions`, default VS wave64, PS wave32) | wrong wave size changes lane masks; the translator still emits DXIL |
 | VGPR count | **guessed** (default 28) | too low corrupts spills; the translator still emits DXIL |
-| root layout / used tables | **unknown**; left empty | a program that addresses a root parameter refuses: `GFX10 code at 0xNN: an address in an SGPR that is no root parameter is not supported` |
+| root layout from the `0x41` records | **known for the observed root types** (Run 494): the user-SGPR count is the root type's width — table/resource heap/sampler heap `1` (32-bit heap address), descriptor `2` (64-bit address), root constants `dwords`, immediate sampler `0` (fixed in the root signature). The 0x41 `user_data` is the first user SGPR, `slot` the root slot, `table_offset` the range offset, `register` the base register | an unknown root type (none in this corpus: only 0, 1, 3, 4) fails as `Slot57Unknown` naming the type, the packet and the in-packet offset, and the record hash |
+| used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
+| root descriptors the `0x41` records omit | **unknown**: the Ps sample's top refusal, 70/86, is a 64-bit root descriptor in user SGPRs 0:1 that no `0x41` record names (e.g. record `008016ddcc47b045`: code reads `s[0:1]`, metadata names user 8 only) | `GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported` |
+| addresses with two computed terms | **not a mapping field**: a lowering limit the layout exposes once the SGPR class is fixed | `GFX10 code at 0x3c: an address with two computed terms is not supported` (Vs top refusal, 36/247) |
 | VS inputs/outputs, PS inputs | **unknown**; empty | a program reading an undeclared signature refuses (`a pixel ... input the signature lacks`) or loses the attribute |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-Observed translation rate with the empty tables (Run 492 sampling, only
-records whose metadata decodes): 3/220 VS and 3/70 PS. The rest refuse on root
-parameters or signatures, not on framing.
+### Bounded sample (Run 494)
+
+The first 250 unique Vs and 100 unique Ps from the Run 492 dump, sorted by
+record name, with a program and decodable metadata:
+
+| stage | empty tables | root layout from 0x41 | rate |
+|---|---|---|---|
+| Vs | 3/250 (1.2 %) | **3/250 (1.2 %)** | unchanged; the freed shaders hit `two computed terms` |
+| Ps | 6/100 (6.0 %) | **14/100 (14.0 %)** | 2.3×; 8 more translate |
+
+Top refusals after the mapping: Vs — `0x3c two computed terms` (36),
+`0x58 two computed terms` (10), `0x60 two computed terms` (10); Ps —
+`0x48 no root parameter` (70, the omitted root descriptor), `0x1c8 a hardware
+SGPR input` (4), `0xa8 two computed terms` (3).
 
 ## Two records, end to end
 
@@ -102,6 +121,7 @@ parameters or signatures, not on framing.
 |---|---|---|---|---|---|
 | Vs | `0009cb617bc76511` | `2f316e1c2772b7d7` | 851 B | `Ok`, stage `Vs`, DXIL 1,456 B | DXC v1.10.2611: **succeeded** |
 | Ps | `004192231dd73fd8` | `97b27b841290a0d5` | 876 B | `Ok`, stage `Ps`, DXIL 1,352 B | DXC v1.10.2611: **succeeded** |
+| Ps, root-addressing | `001ec4d603bcb2f8` | `ff84fb3bcfe7aea9` | — | `Ok` **only with the layout** (`user_data` 12 dwords), DXIL 1,636 B; empty tables refuse at `0x34 no root parameter` | DXC v1.10.2611: **succeeded** |
 
 The validator is `tools/dxil-validate.ps1` (pinned DXC, `dxv.exe`); it runs
 without a GPU. Tests: `native::tests::assembling_a_slot57_record_preserves_its_code_and_metadata`,
