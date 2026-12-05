@@ -7484,6 +7484,60 @@ No colour. Offline only; no runtime translation; no game data in the repo;
 env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 420: the mesh draws are gated by console-pipeline creation, not by a missing dispatch HLE
+
+Counts from the stable 200 s log and the 40 s `RIPTIDE_PSO67_DUMP` run:
+
+```text
+stage=Ms PSOs created                 2930
+DrawMeshTasks / DispatchMesh          0
+ExecuteIndirect / DISPATCH_MESH       0
+D3D12-LIST unknown (unmapped slot)    0
+D3D12-PSO slot67 calls                8       (native console pipelines, +0x24800db)
+Device.ConsolePipeline E_NOTIMPL      2       (one logged per method)
+slot57 "no match"                     5       (vs/ps fragments vs the translated cache)
+Device.CreateGraphicsPipelineStateX   2       (E_NOTIMPL, +0x247757e)
+D3D12-PSO graphics failed             0
+```
+
+So the title **does not call a mesh dispatch at all**; there is no missing
+dispatch slot to exercise. The mesh path is gated earlier, at pipeline
+creation:
+
+- The 8 `slot67` calls carry raw console GFX10 program words (pair sizes
+  `[28, 20, 704, 408]`, `[28, 20, 384, 280]`, ...; pair2 magic `d5800c92`,
+  `d58033ca`, ...). The loader refuses them as "console machine code (native
+  translator required)".
+- The `slot57` `CreateGraphicsPipelineStateX` calls carry 384-768-byte
+  written-stream fragments (`vs_code`/`ps_code`) that do not match the cached
+  translated PSO, so they return `E_NOTIMPL`.
+
+The dumped `pair2` blobs are not DXBC containers: the offline
+`riptide-shader translate` tool (built in the same session) reports
+
+```text
+TRANSLATE-ERROR not a DXBC container
+```
+
+pair2 head `92 0c 80 d5 ...`; pair0 is 28 bytes of pipeline state
+(`00 cf 05 40 ...`), pair1 20 bytes, pair3 344 bytes of metadata. A runtime
+translation is forbidden by the standing constraint, so the loader correctly
+refuses.
+
+**Verdict.** The 2,930 `stage=Ms` PSOs are created but never drawn because the
+title's console native/written-stream pipelines (slot67 `Device.ConsolePipeline`
+and slot57 `CreateGraphicsPipelineStateX`) are refused; the title does not reach
+the mesh dispatch. This is the condition that gates the mesh draws.
+
+**Next independent path.** Extend the *offline* translation/pack to the slot67
+raw GFX10 program + metadata (a native-program front end and a pack key the
+loader's slot67 path can look up), then re-run and count the mesh dispatch.
+No runtime translation, no game data in the repository.
+
+No colour. Offline only; no runtime translation; `widen` unused; erase
+limitation parked; probes off by default; hooks env-gated/off; class-erase off;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
