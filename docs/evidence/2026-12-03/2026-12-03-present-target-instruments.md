@@ -10025,6 +10025,87 @@ No fix; no rendering, blend, viewport, clear or present change. One capture, no
 second GPU run; no runtime translation; game data only in temp; gates off by
 default; #500 draft.
 
+## Run 483: draw #2's zero is the title's own root-constant blob; the vertex buffer is nonzero and our upload hash matches
+
+Mined from the existing Run 482 frame-180 log; **no new GPU run**.
+
+Draw #2 of frame 180: `vs=5441 / ps=3032`, indexed, 60 indices, `first=32`,
+target `0x21d2ba506a0`, viewport `[0,0,3840,2160]`, scissor `[0,0,3840,2160]`.
+
+### The title's CPU-side root-constant blob is zero
+
+The draw-bind dump records the `TitleRoot::Constants` values the title passed to
+`SetGraphicsRoot32BitConstants` (not our translated copy):
+
+```text
+DRAW-BIND WORLD constants slot=1 values=["00000000", "00000000"]
+```
+
+Our translated root constants for the same draw (the `b0` the host receives):
+
+```text
+DRAW-BIND WORLD b0=["00000000","00000000","00000000","00000000",
+                    "00000000","00000000","00000000","00000000",
+                    "0219dbe0","00000000","00000000","00000000"]
+```
+
+Slots 0-7 and 9-11 are **`0x00000000`**, matching the title's zero blob; slot 8
+is the descriptor-table pointer (`0x0219dbe0`), which the VS declares as its
+user data (`UserData { index: 8, slot: 0, root: Table }`). The zero is therefore
+the title's own value, not a dropped copy.
+
+### The console vertex buffer is nonzero and our upload matches
+
+Draw #2's vertex buffer (`IASetVertexBuffers address=0x3d0ce220`) is uploaded as:
+
+```text
+IA-UPLOAD IASetVertexBuffers address=0x3d0ce220 location=0x15c7e220
+          host=0x218b4bde1d0 offset=0x167e220 size=4080 hash=0xa9994e0771d49cc
+```
+
+The same hash's console bytes (the `D3D12-IA` line for the identical buffer) are
+nonzero - `bytes=256 nonzero=30`:
+
+```text
+D3D12-IA IASetVertexBuffers address=0x3ba8ef30 ... stride=24 ... bytes=256 nonzero=30
+all=000080bf0000803f00000000ffffffff0000000000000000000080bf000080bf00000000ffffffff...
+```
+
+First vertices at stride 24 (6 dwords; the `vs=5441` layout is COLOR0@0,
+COLOR1@4, POSITION@8):
+
+```text
+v0 = 000080bf 0000803f 00000000 ffffffff 00000000 00000000
+v1 = 00000000 000080bf 000080bf 00000000 ffffffff 00000000
+v2 = 0000803f 0000803f 000080bf 00000000 ffffffff 0000803f
+v3 = 0000803f 00000000 00000000 00000000 00000000 00000000
+```
+
+The upload hash `0xa9994e0771d49cc` equals the console buffer's hash, so the
+vertex bytes are served, not dropped. The index buffer is bound:
+`IASetIndexBuffer address=0xd04b22480` -> `IA-COMMITTED ... gpu=0x487800000
+size=393216`; the draw uses 60 indices from `first=32`. There is no CBV for this
+draw (`cbvs=[]` in both the VS and PS dumps), so the CBV-upload question does
+not apply.
+
+### Verdict: (a) the title's own data is zero (the constants)
+
+- The **root constants** are `0x00000000, 0x00000000` in the title's own
+  CPU-side blob, and our translated `b0` is zero in the same slots - the shim
+  is not dropping them.
+- The **vertex buffer** is nonzero and our upload hash matches the console
+  hash - the shim is not dropping it either.
+- There is no CBV, and the index buffer is committed/bound.
+
+So this is **not a shim bug**: the title submits a nonzero vertex buffer with a
+**zero root-constant blob** (slot 1) for draw #2. The next question is what game
+state makes the title pass zero constants (and a near-black content draw) on
+this frame.
+
+No fix; no rendering/blend/viewport/clear/present change; no new GPU run; device
+removal from Run 482 was `0x887a0005` = 0; game data only in temp; gates off by
+default; #500 draft.
+
 ## Counters
 
 - pso=60676
