@@ -8701,6 +8701,49 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 461: the PSO creation is a finite, deterministic load burst (60,735 objects in the first ~100 presents), not an endless stream - correctness correction
+
+This corrects the "~26 PSOs/frame / non-converging / endless compile" reading that
+ADR 0027 was built on.
+
+### Measurement
+
+`D3D12-PSO graphics object=` (successful `CreateGraphicsPipelineState`, the
+written-stream path):
+
+```text
+Run 450  426 presents (120 s) : graphics-object = 58011
+Run 454 2284 presents (360 s) : graphics-object = 58011   (identical)
+first at line 4398, last at line 189676 of 470536
+at line 200000: accepted presents = 103
+```
+
+The wall report's `pso=60735` is graphics 58,011 + compute PSO objects (~2,724);
+it is identical across both runs. So the **entire** PSO creation is a finite,
+deterministic burst that completes within roughly the first 100 presents; after
+that, no new graphics PSOs are created for the remaining ~2,184 presents.
+
+### Why the earlier reading was wrong
+
+The `RIPTIDE_PSO57_DISTINCT` runs that looked "non-converging" (Runs 444/449)
+crashed at ~128 presents - i.e. **during** this load burst - so the ~1:1 novel
+signature was sampled mid-burst, not in steady state. It does not show the
+corpus keeps growing forever.
+
+### Consequence
+
+The title reaches a steady state after ~100 presents and then renders ~10 UI
+draws/frame near-black (`rgb_nonzero=0`), never printing `Game State`, never
+binding an Ms PSO, never dispatching mesh. The gate is the **steady-state
+content/state**, not a missing pipeline: the 60,735 PSOs (including the scene
+path) already exist. This weakens ADR 0027's premise (a non-converging corpus
+that must be translated at runtime) and means runtime translation would not by
+itself change the steady-state black.
+
+No colour. Offline/state analysis only; no runtime translation; game data only
+in temp; probes off by default; hooks env-gated/off; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

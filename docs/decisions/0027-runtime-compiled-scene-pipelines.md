@@ -1,6 +1,6 @@
 # 0027: Runtime translation of the runtime-compiled scene pipelines
 
-- Status: proposed
+- Status: proposed (premise corrected by Run 461; re-evaluate before accepting)
 - Date: 2026-12-05
 - Deciders: maintainer, lead engineer
 - Supersedes: -
@@ -11,25 +11,30 @@ The title does not render its scene/menu content. The evidence localizes the
 gate to console slot-57 `CreateGraphicsPipelineStateX`, the title's continuous,
 runtime-compiled graphics-pipeline path:
 
-- ~13,340 slot-57 creation calls in 90 s; ~26 PSO creations/frame;
-  `pso=60735` over 2,284 presents (`docs/evidence/2026-12-03/...`, Run 449-454,
-  `resources` in the run-wall reports).
-- Every slot-57 call currently returns `E_NOTIMPL` (no host PSO).
-- The code corpus does not converge: distinct `(VS,PS)` blake3 pairs grow ~1:1
-  late (`dU/dT` 0.93-0.99), VS blobs up to 31 KB; runs truncate at
-  `0xC0000374` before any plateau.
+- The PSO creation is a **finite, deterministic load burst**: `pso=60735`
+  (graphics 58,011 + compute) is identical in a 426-present (120 s) and a
+  2,284-present (360 s) run, all inside the first ~100 presents (Run 461); after
+  it the title runs steady and creates no new graphics PSOs.
+- Every slot-57 call returns `E_NOTIMPL` (no host PSO). ~13,340 were counted in
+  90 s, but that window is **inside** the load burst (the distinct runs crashed
+  ~128 presents), so it does not show an endless stream.
+- The earlier "corpus non-converging (~1:1 late)" reading is **corrected** (Run
+  461): it was sampled mid-burst. The finite burst already produces the scene
+  path (host DXIL 5441 is created 408x), so runtime translation is not required
+  to finish the load.
 - The title creates 2,930 `stage=Ms` PSOs but never binds one and never
   dispatches mesh (`MESH-BIND=0`, 0 `DrawMeshTasks` over 2,284 presents), and
   never prints its own `Game State` marker. The frame is ~10 UI draws plus an
   opaque near-black overlay (Runs 451/456).
 
-Consequently an offline pack cannot cover the scene pipelines: the corpus is
-non-converging, so there is no finite set to pre-translate. The only way to
-create these pipelines correctly is to translate the console code when the
-title asks for it. The existing translator (`riptide-shader`) already does this
-offline; the restriction at issue is **when** it runs, not its capability.
-`UNVERIFIED`: whether a smaller translator correctness defect (see below)
-already explains the black, making a rule change unnecessary.
+With the burst finite and the scene path already built, the title reaches steady
+state and still renders near-black, never printing `Game State`, never binding
+an Ms PSO, never dispatching mesh (Runs 451/461). So the gate is the
+**steady-state content/state**, not a missing pipeline, and runtime translation
+would not by itself change the black. The swizzle correctness lead is resolved
+(**disproven**, Runs 459-460). This ADR is therefore **not ready to accept**: a
+runtime-translation rule change would not address the observed steady-state
+black, and its original "non-converging corpus" premise is corrected.
 
 ## Decision (proposed)
 
@@ -53,8 +58,8 @@ is unchanged.
 
 | claim | source |
 |---|---|
-| slot-57 is continuous, ~26 PSOs/frame, 60,735 PSOs / 2,284 presents | Run 454 wall report (`pso=60735 presents=2284`) |
-| corpus non-converging, ~1:1 new code late | Run 449 `SCENE`/`RIPTIDE_PSO57_DISTINCT` log |
+| PSO creation is a finite burst (graphics 58,011 + compute = 60,735), identical at 426 and 2,284 presents, inside the first ~100 presents | Run 461: `D3D12-PSO graphics object=` count + `pso=60735` |
+| "non-converging corpus" reading | corrected: sampled mid-burst (Runs 444/449 crashed ~128 presents) — Run 461 |
 | all slot-57 calls return E_NOTIMPL | `crates/riptide-loader/src/hle/d3d12_xs.rs` `create_graphics_pipeline_state_x_inner` |
 | 2,930 Ms PSOs, 0 binds, 0 mesh dispatch | Runs 453-455, `RIPTIDE_MESH_BIND` |
 | frame is opaque near-black | Runs 451/456 (`rgb_nonzero=0`; PS `saturate(COLOR0*TEXCOORD1+TEXCOORD0)` with blocks 0/1) |
@@ -62,8 +67,8 @@ is unchanged.
 
 ## Risks
 
-- Performance: translating while the title creates pipelines adds CPU cost to
-  an already load-bound process (it creates ~26 PSOs/frame).
+- Performance: translating during the load-burst phase adds CPU cost up front
+  (the title creates ~60,735 PSOs in the first ~100 presents, not per frame).
 - Correctness/crash: runtime translation must be deterministic and cache-hit
   stable; a wrong pipeline is fatal (Run 443), so per-shader validation matters.
 - Executing generated code at runtime (same translator as offline, but a live
@@ -79,5 +84,10 @@ is unchanged.
    VS GFX10 reads `v10 = COLOR1.z`, matching the translated host; the `.z=0`
    near-black is intrinsic to the vertex data, not a translation defect.
 2. With the last offline correctness lead closed, the remaining path is to
-   accept this ADR and implement the opt-in cached runtime translation path (or
-   keep investigating the title's pre-game content state without it).
+   understand the title's steady-state content/state (it renders near-black and
+   never reaches `Game State`/mesh after the finite load burst).
+3. **Correction (Run 461):** the PSO creation is a finite deterministic burst
+   (60,735 objects in the first ~100 presents); the title then runs steady and
+   still renders near-black without `Game State`/mesh. The runtime-translation
+   premise is weakened; do not accept this ADR until the steady-state
+   content/state gate is understood.
