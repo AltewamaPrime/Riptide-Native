@@ -2875,6 +2875,48 @@ extern "system" fn create_console_pipeline(
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     let (root, pairs) = console_pipeline_pairs(desc as usize, 4);
+    // `RIPTIDE_PSO67_DUMP=<folder>`: the first eight records as the title
+    // gave them (outside the repository: the title's bytes). The root
+    // signature blob is written when `RIPTIDE_ROOT_SIG_DUMP` kept it.
+    if let Ok(folder) = std::env::var("RIPTIDE_PSO67_DUMP")
+        && call <= 8
+    {
+        let dir = std::path::Path::new(&folder);
+        let _ = std::fs::create_dir_all(dir);
+        if desc_readable(desc as usize, 0x60) {
+            // SAFETY: checked readable.
+            let bytes = unsafe { std::slice::from_raw_parts(desc as *const u8, 0x60) };
+            let _ = std::fs::write(dir.join(format!("{call:02}-desc.bin")), bytes);
+        }
+        let word = |index: usize| -> u64 {
+            let at = (desc as usize).wrapping_add(index * 8);
+            if desc_readable(at, 8) {
+                // SAFETY: checked readable.
+                unsafe { *(at as *const u64) }
+            } else {
+                0
+            }
+        };
+        let words: Vec<u64> = (0..12).map(word).collect();
+        let _ = std::fs::write(
+            dir.join(format!("{call:02}-words.txt")),
+            format!("{words:016x?}\nroot={root:#x}\n"),
+        );
+        for (index, &(at, len)) in pairs.iter().enumerate() {
+            if desc_readable(at, len) {
+                // SAFETY: checked readable.
+                let bytes = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
+                let _ = std::fs::write(dir.join(format!("{call:02}-pair{index}.bin")), bytes);
+            }
+        }
+        if let Some(blob) = root_signature_blobs()
+            .lock()
+            .ok()
+            .and_then(|blobs| blobs.get(&(root as usize)).cloned())
+        {
+            let _ = std::fs::write(dir.join(format!("{call:02}-root.bin")), blob);
+        }
+    }
     let mut shader = String::new();
     let mut dxbc = false;
     if let Some(&(address, length)) = pairs.get(2)

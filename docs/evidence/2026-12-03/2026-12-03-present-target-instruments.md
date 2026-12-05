@@ -5627,6 +5627,122 @@ behavior-neutral fix (still `E_NOTIMPL`, now named) with unit tests.
 No game data in the repo; dumps and packs are in temp. Class-erase off, slot
 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 358: slot 67 is a split FSPX compute program; the front end translates 8/8, the host PSO is the next wall
+
+**The record, dumped completely.** `RIPTIDE_PSO67_DUMP` (with
+`RIPTIDE_ROOT_SIG_DUMP`) wrote the first eight records. Each is 96 bytes: the
+root signature and four `{address, length}` pairs, then two addresses and a
+64-bit hash (the reference's description, 0x218, says the same 96 bytes).
+Call 02:
+
+```text
+words: root=0x1f27b8f0100
+  pair0 0x0d04d4ab40 len 28
+  pair1 0x0d04d4b18c len 20
+  pair2 0x0d4940b100 len 832
+  pair3 0x0d04d4b1a0 len 472
+  then 0x0d074a5e40, 0x0d074c1ae0, 0xe320815a5c0a8b5b
+```
+
+The four pairs are the four `FSPX` entries in order, not a pipeline stream:
+
+- pair0 is kind 0, the 28-byte pipeline packet: thread group `(8, 8, 1)`,
+  flags `0x0000` (bit 4 clear: **wave64**), COMPUTE_PGM_RSRC1
+  `0x402c0343/0x402c0345`, RSRC2 `0xb8a`.
+- pair1 is kind 1, the 20-byte pipeline hash.
+- pair2 is kind 6, the **GFX10 machine code** (`gfx10::decode`:
+  `v_nop`, `s_inst_prefetch`, `s_mov_b32`, `s_load_dwordx4/dwordx16`, ...).
+- pair3 is kind 7, the program metadata: `0x403`, `size - 0x14`, code dwords;
+  then the 0x41/0x42/0x43 records (resources, view declarations, hash).
+
+The root signature blob is 1304 bytes and is a **PC-serialized D3D12 root
+signature** (`DXBC`/`RTS0`), so the host object the HLE already created is
+usable; the record is not missing a root-signature translation.
+
+**Parsing and translation already exist.** The four slices were assembled into
+an `FSPX` blob and an `ACCC` container in `%TEMP%\opencode\pso67-rebuilt`
+(outside the repository):
+
+```text
+inspect 02: stage=Cs wave64=true vgprs=24
+  layout=[Table base 266 user_data 4 slot 0]
+  used: immediate sampler s3, SRV/UAV x4/CBV descriptor tables (offsets 0..40)
+  io=Cs(threads [8, 8, 1])
+native_pack 01..08: NATIVE-PACK ok stage=Cs dxil=2636, 4608, 4132, 3396,
+  3540, 2640, 3780, 4056; keys d4e56afa.., 627fddaf.., 3575d21c..,
+  75059c9e.., 08b6a23f.., e7808d12.., a3389136.., dba45a99..
+```
+
+So `riptide_shader::native::fspx_program` and `emit::translate` already parse
+and translate this code; **8 of 8** records translate. The refusal is not a
+missing translator, and it is not the wave64 lowering: these FSPX programs
+lower and translate, while the 18 Cs of the merge fail separately with
+`no wave32 lowering`.
+
+**The host PSO is the next wall.** The ignored ADR-0026 vertical slice was run
+on the synthesized container (a 568-byte Cs container is the control):
+
+```text
+control (60105ff94c592b4f.bin):
+  NATIVE-PSO ok stage=Cs dxil=1256 user_data_dwords=0 ... pso=0x270c28dfc80
+record 02 (FSPX):
+  translate ok, verify ok, root signature ok
+  CreateComputePipelineState -> E_INVALIDARG (0x80070057)
+   with the translated root signature and with the title's dumped
+   serialized root signature alike
+```
+
+The control proves the slice and device are sound; the record's translated
+DXIL (`DXBC`, 4244 bytes; 8 user-data dwords, one static sampler, no root
+CBV/SRV/UAV, no indexed views) is rejected at PSO validation. The next
+diagnostic is the D3D12 debug layer's `ID3D12InfoQueue` on this one record,
+to separate a root-binding mismatch from a DXIL validity limit, before any
+runtime handler is written.
+
+**Reference tree.** `%USERPROFILE%\Desktop\VIctory-research\public-v082`
+(`victory-gpu`): device slot `0x218` is
+`unknown_pipeline::<0x218>` (`device.rs`), diagnostics only; its comment says
+the description is 96 bytes and that 2,038 of 2,048 calls are followed on the
+same thread by a creation through a written method, so the title makes those
+pipelines the other way. There is **no** console-pipeline translator there;
+`pipeline/host.rs` is the fuller host pipeline/root-signature builder (with
+descriptor-table/root-SRV handling and `host.log_messages()`); `pipeline.rs`
+consumes `victory_shader::emit::translate` on a container, exactly as this
+tree does. Nothing has to be ported for the translation.
+
+**Scope of the minimal offline path (no implementation yet).**
+
+1. `fspx_from_packets(pair0, pair1, pair2, pair3)`: the `FSPX` header and four
+   16-byte entries around the four slices. `fspx_program` already consumes the
+   result; a synthetic fixture (four buffers) tests it without a GPU.
+2. `riptide_dxbc::repack::build(&[(ACCC, &fspx)])` and the offline
+   `native_pack` (already run, 8/8); merge the eight entries as one variable.
+3. Runtime: the slot-62 translated compute body
+   (`prepare/lookup -> create_root_signature -> ComputePipelineDesc ->
+   create_compute_pipeline -> register_pso`) fed from the assembled container;
+   the title's root-signature object is already a host object.
+4. First concrete step: the debug-layer `InfoQueue` on the ignored
+   `native_pso` test for record 02, which names the `E_INVALIDARG` before any
+   handler is wired.
+
+Estimate: the assembler and fixture ~0.5 day; the offline pack merge and the
+runtime handler ~1 day; the `E_INVALIDARG` diagnosis/fix 0.5-2 days (it may be
+a root-binding or DXIL validity limit in the emitter). No wave32 work is
+needed for slot 67. The 18 Cs stay separate and their paired-lane port has
+not been started. The reference also says slot 67 is a preload the title
+falls back from, so a working slot 67 may still not change the frame; the
+dump and translation now say exactly what the missing adapter is.
+
+Run 358 (the dump run, 14 s) is a loading slice: `presents=1`, `draws=4`,
+`SetPipelineState=4`, `pso=50878`, `translated=357`, image `nonzero=0
+equal=true hash=0x7f2c361deb0f2325`, no fault. Run 357 remains the frame
+reference (`presents=65`, `draws=190`, `dispatches=0`).
+
+No game data in the repository; the dumps, the assembled FSPX/containers and
+the packs are in `%TEMP%\opencode`. All probes are off by default (the new
+dump requires `RIPTIDE_PSO67_DUMP`); hooks env-gated/off; class-erase off;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
