@@ -206,6 +206,12 @@ mod windows_impl {
     static ERASE_LAST_BEGIN: AtomicUsize = AtomicUsize::new(0);
     static ERASE_LAST_OUT: AtomicUsize = AtomicUsize::new(0);
     static ERASE_LAST_KEY: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_N0: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_N8: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_DELTA_GUARD_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_DELTA_HITS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_DELTA_NORMALS: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -576,6 +582,26 @@ mod windows_impl {
                 ERASE_FILL_NONZERO.fetch_add(1, Ordering::Relaxed);
             }
         }
+        let n0 = read(node);
+        let n8 = read(node.wrapping_add(8));
+        ERASE_LAST_N0.store(n0, Ordering::Relaxed);
+        ERASE_LAST_N8.store(n8, Ordering::Relaxed);
+        if ERASE_DELTA_GUARD_ENABLED.load(Ordering::Acquire) {
+            let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
+            let state = (((n8 & 0xf) << 4) | (n0 & 0xf)) as usize;
+            let delta = (state << 4) as isize - key as isize;
+            if delta < 0 {
+                let n = ERASE_DELTA_HITS.fetch_add(1, Ordering::Relaxed);
+                if n < 8 {
+                    eprintln!(
+                        "ERASE-DELTA-GUARD n={n} node={node:#x} n0={n0:#x} n8={n8:#x} state={state:#x} key={key:#x} delta={delta} table={table:#x} tid={}",
+                        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    );
+                }
+                return 1;
+            }
+            ERASE_DELTA_NORMALS.fetch_add(1, Ordering::Relaxed);
+        }
         let begin = read(out.wrapping_add(0x18));
         let end = read(out.wrapping_add(0x20));
         if ERASE_TRACE_ENABLED.load(Ordering::Acquire) {
@@ -658,13 +684,15 @@ mod windows_impl {
         let begin_guard = std::env::var_os("RIPTIDE_ERASE_BEGIN_GUARD").is_some();
         let trace = std::env::var_os("RIPTIDE_ERASE_TRACE").is_some();
         let fill_begin = std::env::var_os("RIPTIDE_ERASE_FILL_BEGIN").is_some();
-        if !guard && !noop && !begin_guard && !trace && !fill_begin {
+        let delta_guard = std::env::var_os("RIPTIDE_ERASE_DELTA_GUARD").is_some();
+        if !guard && !noop && !begin_guard && !trace && !fill_begin && !delta_guard {
             return;
         }
         ERASE_GUARD_ENABLED.store(guard, Ordering::Release);
         ERASE_BEGIN_GUARD_ENABLED.store(begin_guard, Ordering::Release);
         ERASE_TRACE_ENABLED.store(trace, Ordering::Release);
         ERASE_FILL_BEGIN_ENABLED.store(fill_begin, Ordering::Release);
+        ERASE_DELTA_GUARD_ENABLED.store(delta_guard, Ordering::Release);
         eprintln!("ERASE-BEGIN-GUARD enabled={begin_guard} trace={trace} id=erase-begin-guard");
         if noop {
             let limit = std::env::var("RIPTIDE_ERASE_NOOP_LIMIT")
@@ -2886,6 +2914,12 @@ mod windows_impl {
                     ERASE_FILL_NONZERO.load(Ordering::Relaxed),
                     ERASE_FILL_NO_CALLER.load(Ordering::Relaxed)
                 );
+                eprintln!(
+                    "ERASE-DELTA-GUARD counters enabled={} hits={} normals={}",
+                    ERASE_DELTA_GUARD_ENABLED.load(Ordering::Relaxed),
+                    ERASE_DELTA_HITS.load(Ordering::Relaxed),
+                    ERASE_DELTA_NORMALS.load(Ordering::Relaxed)
+                );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };
                 if !context.is_null() {
@@ -2964,7 +2998,7 @@ mod windows_impl {
                         let erase_n800 = erase_node.wrapping_sub(0x800);
                         let erase_n360 = erase_node.wrapping_sub(0x360);
                         eprintln!(
-                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} class={erase_class:#x} class0={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} guard_node={:#x} guard_begin={:#x} guard_out={:#x} guard_key={:#x} node-800={erase_n800:#x} at-800={:#x} node-360={erase_n360:#x} at-360={:#x} node+800={:#x} at+800={:#x} rax={:#x} rbp={:#x} r9={:#x}",
+                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} class={erase_class:#x} class0={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} guard_node={:#x} guard_begin={:#x} guard_out={:#x} guard_key={:#x} guard_n0={:#x} guard_n8={:#x} node-800={erase_n800:#x} at-800={:#x} node-360={erase_n360:#x} at-360={:#x} node+800={:#x} at+800={:#x} rax={:#x} rbp={:#x} r9={:#x}",
                             read(erase_node),
                             read(erase_node.wrapping_add(8)),
                             read(erase_node.wrapping_add(0x10)),
@@ -2980,6 +3014,8 @@ mod windows_impl {
                             ERASE_LAST_BEGIN.load(Ordering::Relaxed),
                             ERASE_LAST_OUT.load(Ordering::Relaxed),
                             ERASE_LAST_KEY.load(Ordering::Relaxed),
+                            ERASE_LAST_N0.load(Ordering::Relaxed),
+                            ERASE_LAST_N8.load(Ordering::Relaxed),
                             read(erase_n800),
                             read(erase_n360),
                             erase_node.wrapping_add(0x800),

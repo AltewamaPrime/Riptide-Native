@@ -5123,6 +5123,54 @@ happen (`nonzero=99658`). The fill/trace/begin guard and no-op/copy shift are
 off by default. No game data in the repo; dumps are in temp. Class-erase off,
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 340: the index formula and the 2^56 high bits
+
+**Formula (0x538d444..0x538d68e).** With `node = rsi`, `key = r15`,
+`out = rbx`, `table = r14`:
+
+```
+state = ((node[8] & 0xf) << 4) | (node[0] & 0xf)
+exact-key test: (state << 4) == key            ; 0x538d48e `sub rax,r15`
+mismatch:      rax = (state << 4) - key        ; 64-bit, zero-extended state
+               hb  = rax >> 8                  ; 0x538d5f0
+               rbp = rax >> 4                  ; 0x538d5f4
+node slot:     r13 = node + key
+unlink:        writes node[key], node[key+8], node[key-0x10], node[key-8]
+after 0x515b1d0:
+  r13 = (node - out[0x18]) >> 4                 ; 0x538d65f
+  r9  = ((rbp + r13) - 1) >> 4                  ; 0x538d66b..0x538d687
+  bitmap = out[0x10]; and dword [bitmap + r9*4], ~(3 << 2*(...))
+```
+
+At the fault: `node=0xdf983cc40`, `begin=out[0x18]=0xdf983c440`,
+`key=0xb0`, `node-begin=0x800`, expected index `0x80`, expected word
+index `0x8`. The computed `r9=0x100000000000008` (2^56+8) comes from
+**`shr rbp,4` / `shr rax,8` on a negative `(state<<4)-key` difference**:
+the sign bit is shifted into the high bits, so `rbp` becomes `0x0fff...`
+and the `lea r9,[rbp+r13-1]` carries 2^56 into the word index. The node is
+inside `[0xdf983c440,0xdf983d440)`; its low bits are tagged
+(`node0=0xdf983ccf6`, `node8=0xffffffffffffff`), so the correct node/link
+mask is `& ~0xf`. The bug is treating the negative key delta as an unsigned
+offset before the index.
+
+**Test (run 340).** `RIPTIDE_ERASE_DELTA_GUARD` (off by default) returns
+not-found when `(state<<4) < key` at the guard. It recorded no hits and the
+run reached 68 presents, then hit a different wall: breakpoint `+0x2474ce1`
+with `rsi=0x80004005` (E_FAIL), paths `appdata0.rpf`/`ppdata0.rpf`/
+`pdata0.rpf`/`data0.rpf`. The guard-site metadata did not produce the
+negative delta the fault sees later (the unlink rewrites the links), so the
+guard is not the fix and stays off.
+
+**Verdict.** The exact defect is the unsigned shift of the negative
+`(state<<4)-key` value (`shr` at 0x538d5f0/0x538d5f4) feeding `r9`; the
+correct index is 0x80 for the fault node. The next variable is the mismatch
+branch: handle the negative delta (signed/insert/not-found) instead of
+shifting it into the bitmap index. The delta guard is off/named/removable.
+
+No colour/menu frame; `+0x13360a3`/`+0x1884a` never returned. Fill/trace/
+begin/no-op/copy shift/delta guard are off; class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
