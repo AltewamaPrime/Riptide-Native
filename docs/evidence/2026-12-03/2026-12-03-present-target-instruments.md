@@ -4841,6 +4841,53 @@ The tick-return and frame-tick traces are env-gated (`RIPTIDE_TICK_RETURN`,
 Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 326-327: the metadata guard hits the type-5 table and stalls; state 0..3 is not the hash contract
+
+**Guard implemented.** `install_erase_metadata_guard` (`RIPTIDE_ERASE_GUARD`,
+off by default, id `hash-metadata-guard`) patches the five bytes at
+`0x538d444` (`mov ecx,[rsi+8]; mov eax,[rsi]`) with a trampoline. The
+trampoline computes `state = ((node8 & 0xf) << 4) | (node0 & 0xf)`; when
+`state > 3` it logs the state/node/table/caller and returns the not-found path
+`0x538d526` with `rsi=0` (no value read, no bucket index, no bitmap clear).
+Valid nodes execute the original two instructions and resume at `0x538d449`.
+The pure classifier is in
+`crates/riptide-loader/src/hle/resource_container.rs` (`hash_state`,
+`is_hash_metadata`, with a unit test).
+
+**Measurement.** The guard fires immediately in the type-5 table, not at the
+present-path fault:
+
+```
+ERASE-GUARD n=0 state=0x45 node=0xdf947f010 n0=0xdf947e465 n8=0xdf947e464
+  n10=0xdf947d450 table=0xdf94730f0 t0=0x8000000000000000 t10=0 t18=0
+ERASE-GUARD n=1 state=0x46 node=0xdf9480010 ...
+ERASE-GUARD n=2 state=0x47 node=0xdf9481010 ...
+... n=7 state=0x4c
+```
+
+The node links are ordinary heap links (`0xdf947e465`/`0xdf947e464`), not the
+fault node's `n0=0x7ffeb84e01b7`, `n8=0x00ffffffffffffff`; the low nibbles are
+the node metadata, and the state for these valid nodes is `0x45..0x4c`, not
+`0..3`. Returning not-found for them stalls the load: the run timed out after
+60 s with `presents=1`, `draws=0`, never reached the present path or
+`+0x538d68e`, and did not reach `+0x13360a3`/`+0x1884a`. No colour/menu frame
+appeared and there were no frames to measure for memory growth.
+
+**Verdict.** `state 0..3` is not the valid hash metadata contract. The
+observed valid type-5 nodes use `0x45..0x4c`; the fault node differs in its
+**link values**, not merely its state: its `n8` is `0x00ffffffffffffff` (a
+mask, not a heap pointer) and its `n0` is `0x7ffeb84e01b7` (a title-image
+address). The metadata guard as specified is too broad and must stay off. Per
+the stop rule, the guard hit another class/table (`0xdf94730f0`, nodes
+`0xdf947f010`..) and is not widened. The next variable is the link-pointer
+validity of the fault node (a node whose masked link is not in the table's
+pool), not the low-nibble range.
+
+The guard is `hash-metadata-guard`; removal is documented in
+`resource_container.rs`. All other traces stay env-gated/off. No game data in
+the repo; dumps are in temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

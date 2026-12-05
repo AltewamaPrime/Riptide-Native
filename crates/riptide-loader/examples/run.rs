@@ -177,6 +177,8 @@ mod windows_impl {
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_GUARD_NORMALS: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -473,6 +475,171 @@ mod windows_impl {
         }
         eprintln!(
             "RESOURCE-ERASE-TRAMPOLINE installed site={site:#x} trampoline={page:#x} bytes={} skips={skip_counter:#x} normals={normal_counter:#x}",
+            code.len()
+        );
+    }
+
+    /// Diagnostic metadata guard at the generic hash erase `0x538d410`.
+    ///
+    /// A found node whose low link nibbles encode a state above 3 is not a
+    /// hash node (the observed pointer-map node encodes 0xf7). The trampoline
+    /// returns the not-found path without reading the value or touching the
+    /// bitmap. Valid hash nodes execute the original two instructions and
+    /// continue. Enabled by `RIPTIDE_ERASE_GUARD`; removable with the
+    /// `hash-metadata-guard` deviation.
+    extern "system" fn erase_guard_hit(state: usize, node: usize, table: usize, caller: usize) {
+        let n = ERASE_GUARD_HITS.fetch_add(1, Ordering::Relaxed);
+        if n < 8 {
+            let read = |address: usize| -> usize {
+                if address >= 0x1000 && readable_len(address, 8) == 8 {
+                    // SAFETY: checked readable.
+                    unsafe { *(address as *const usize) }
+                } else {
+                    0
+                }
+            };
+            let n0 = read(node);
+            let n8 = read(node.wrapping_add(8));
+            let n10 = read(node.wrapping_add(0x10));
+            let t0 = read(table);
+            let t10 = read(table.wrapping_add(0x10));
+            let t18 = read(table.wrapping_add(0x18));
+            eprintln!(
+                "ERASE-GUARD n={n} id={} state={state:#x} node={node:#x} n0={n0:#x} n8={n8:#x} n10={n10:#x} table={table:#x} t0={} t10={t10:#x} t18={t18:#x} caller={} normals={} tid={}",
+                riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                riptide_loader::boot::describe(t0),
+                riptide_loader::boot::describe(caller),
+                ERASE_GUARD_NORMALS.load(Ordering::Relaxed),
+                unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+            );
+        }
+    }
+
+    fn install_erase_metadata_guard(base: usize) {
+        if std::env::var_os("RIPTIDE_ERASE_GUARD").is_none() {
+            return;
+        }
+        // `mov ecx,[rsi+8]; mov eax,[rsi]` at the found-node path.
+        let site = base + 0x538d444;
+        let original = [0x8b, 0x4e, 0x08, 0x8b, 0x06];
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "ERASE-GUARD refused id={} site={site:#x} found={} want=8b4e088b06",
+                riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut page = 0usize;
+        for delta in [0x2000_0000usize, 0x3000_0000, 0x4000_0000, 0x1000_0000] {
+            let candidate = base.wrapping_add(delta);
+            // SAFETY: requests a private RWX page near the title.
+            let p = unsafe {
+                windows_sys::Win32::System::Memory::VirtualAlloc(
+                    candidate as *const _,
+                    0x1000,
+                    windows_sys::Win32::System::Memory::MEM_COMMIT
+                        | windows_sys::Win32::System::Memory::MEM_RESERVE,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                page = p as usize;
+                break;
+            }
+        }
+        if page == 0 {
+            eprintln!(
+                "ERASE-GUARD refused id={} no page near {base:#x}",
+                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+            );
+            return;
+        }
+        let normal_counter = (&ERASE_GUARD_NORMALS as *const AtomicUsize) as usize;
+        let helper = erase_guard_hit as *const () as usize;
+        let resume = base + 0x538d449;
+        let notfound = base + 0x538d526;
+        let mut code: Vec<u8> = Vec::new();
+        // state = ((node8 & 0xf) << 4) | (node0 & 0xf)
+        code.extend_from_slice(&[0x4c, 0x8b, 0x46, 0x08]); // mov r8,[rsi+8]
+        code.extend_from_slice(&[0x8b, 0x06]); // mov eax,[rsi]
+        code.extend_from_slice(&[0x44, 0x89, 0xc1]); // mov ecx,r8d
+        code.extend_from_slice(&[0xc1, 0xe1, 0x04]); // shl ecx,4
+        code.extend_from_slice(&[0x83, 0xe0, 0x0f]); // and eax,0xf
+        code.extend_from_slice(&[0x0f, 0xb6, 0xc9]); // movzx ecx,cl
+        code.extend_from_slice(&[0x09, 0xc1]); // or ecx,eax
+        code.extend_from_slice(&[0x83, 0xf9, 0x03]); // cmp ecx,3
+        let ja = code.len();
+        code.extend_from_slice(&[0x0f, 0x87, 0, 0, 0, 0]); // ja invalid
+        // Valid hash node: count, run the original two instructions, resume.
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&normal_counter.to_le_bytes());
+        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]); // lock inc [rax]
+        code.extend_from_slice(&[0x8b, 0x4e, 0x08]); // mov ecx,[rsi+8]
+        code.extend_from_slice(&[0x8b, 0x06]); // mov eax,[rsi]
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+        code.extend_from_slice(&resume.to_le_bytes());
+        // Invalid: log (state, node, class), return the not-found path.
+        let invalid = code.len();
+        code.extend_from_slice(&[0x89, 0xc8]); // mov eax,ecx
+        code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
+        code.extend_from_slice(&[0x48, 0x89, 0xf2]); // mov rdx,rsi
+        code.extend_from_slice(&[0x4d, 0x89, 0xf0]); // mov r8,r14 (table)
+        code.extend_from_slice(&[0x4c, 0x8b, 0x0c, 0x24]); // mov r9,[rsp] (caller)
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&helper.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        code.extend_from_slice(&[0x31, 0xc0]); // xor eax,eax
+        code.extend_from_slice(&[0x31, 0xf6]); // xor esi,esi
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+        code.extend_from_slice(&notfound.to_le_bytes());
+        let relative = invalid as i32 - (ja as i32 + 6);
+        code[ja + 2..ja + 6].copy_from_slice(&relative.to_le_bytes());
+        // SAFETY: the page is RWX and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        let relative = page as i64 - (site as i64 + 5);
+        if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
+            eprintln!(
+                "ERASE-GUARD refused id={} trampoline {page:#x} out of rel32 range",
+                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+            );
+            return;
+        }
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make it writable for the 5-byte jmp.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                5,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!(
+                "ERASE-GUARD refused id={} VirtualProtect at {site:#x}",
+                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+            );
+            return;
+        }
+        // SAFETY: the 5 bytes are writable and the trampoline page is mapped.
+        unsafe {
+            *(site as *mut u8) = 0xe9;
+            std::ptr::copy_nonoverlapping(
+                (relative as i32).to_le_bytes().as_ptr(),
+                (site + 1) as *mut u8,
+                4,
+            );
+            windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
+        }
+        eprintln!(
+            "ERASE-GUARD installed id={} site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x} notfound={notfound:#x} normals={normal_counter:#x}",
+            riptide_loader::hle::resource_container::METADATA_GUARD_ID,
             code.len()
         );
     }
@@ -2530,6 +2697,12 @@ mod windows_impl {
                     TRAMPOLINE_SKIPS.load(Ordering::Relaxed),
                     TRAMPOLINE_NORMALS.load(Ordering::Relaxed)
                 );
+                eprintln!(
+                    "ERASE-GUARD counters id={} hits={} normals={}",
+                    riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                    ERASE_GUARD_HITS.load(Ordering::Relaxed),
+                    ERASE_GUARD_NORMALS.load(Ordering::Relaxed)
+                );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };
                 if !context.is_null() {
@@ -3072,6 +3245,7 @@ mod windows_impl {
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
         install_resource_erase_trampoline(main.base());
+        install_erase_metadata_guard(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
         let deviations = unsafe { riptide_loader::hle::image_patch::apply(main.base()) };
