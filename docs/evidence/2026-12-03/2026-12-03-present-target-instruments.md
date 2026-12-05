@@ -6917,6 +6917,71 @@ No runtime translation; no game data in the repo; erase limitation parked;
 probes off; hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off by default; #500 is draft.
 
+## Run 403: the pair-mode skeleton and a fixture that reproduces the `#854` reason; the two-pass loop is not exact
+
+Implemented:
+- `Lowered.pair` and `Lower.pair_mode` record the exact pair-mode candidate.
+  It is chosen when the program is `wave64`, the host wave max is 32, the
+  group is over 32 threads, and the program has LDS. The choice is set in
+  `Lower::new` after the existing wave decision, so it does not change any
+  wave size by itself and does not touch `widen`.
+
+Fixture (`crates/riptide-shader/src/emit/lower.rs` tests):
+- `GROUP_64_LDS_WORDS` is a group 8x8x1 wave64 compute in the `#854` shape:
+  `v_cmp_gt_u32 vcc, v0, s0` + `s_and_saveexec_b64`, an `s_cbranch_execz`
+  around `ds_write_b32 v3, v0` and `ds_read_b32 v0, v3` (both in the same
+  lane-branch region, no barrier between them), then a UAV
+  `buffer_store_dword` and `s_endpgm`.
+- `lower_group()` lowers it with an explicit thread-group size.
+- `a_group_64_wave64_lds_kernel_keeps_64_lanes_on_a_32_lane_host` asserts the
+  lowering keeps `wave_size = Some(64)` and sets the pair candidate. With
+  `VICTORY_WAVE_WHY=1` it prints exactly the real reason:
+
+```text
+WAVE64-WHY group=64 lds=true [LDS in a group over 32, an LDS read and write in one lane-branch region]
+```
+
+That is the same reason the real `#854` keys give, so the fixture pins the
+wall rather than an adjacent one. `emit::supported` then refuses
+`wave == Some(64)` on a 32-lane host with
+`"no wave32 lowering for this wave64 program"`.
+
+Result: `cargo test -p riptide-shader --lib` -> 184 passed, 0 failed,
+3 ignored; `cargo fmt --all -- --check` -> 0. The new test is the
+characterisation (red on the desired behaviour, green on today's), and the
+pair test is `#[ignore]`d as WIP with the remaining assertion noted.
+
+**Key finding: the scoped two-iteration loop is not exact.** The scope said
+"each thread runs the console body twice, `wave_base = pair`". That cannot
+preserve console semantics. A console wave64 executes instructions in program
+order across all 64 lanes. If a lane in 32..63 reads LDS at instruction `i`
+and any lane in 0..31 writes LDS at a later instruction `j > i`, the console
+read sees only writes before `i`. A two-pass loop (pass 0 runs the whole body
+for lanes 0..31, then pass 1 the whole body for lanes 32..63) would let that
+read observe the later write: a reverse program-order hazard. There is no
+barrier to insert -- the failing case has the LDS read and write in one
+lane-branch region precisely because no barrier separates them.
+
+The exact pair form therefore has to interleave the two lane sets **per
+instruction**: evaluate each instruction once for console lane `n` and once
+for `n + 32` in the same program order, with LDS reads and writes in that
+order, `exec`/lane masks per console lane, and the host `numthreads` halved
+per axis (8x8x1 -> 8x4x1, flattened host id equals console lane `mod 32` for
+a 64-thread group). That is a lane-doubled body transform of the whole
+emitter, not a loop around it. It is the exact remaining step, and it is not
+sound to skip it with a loop or with the `widen` allowlist.
+
+Per item 4, the skeleton and the faithfully failing fixture are committed and
+the one-key verification is not claimed. The one-key release merge is
+unchanged by construction (`pair_mode` only records a flag; the lowering still
+returns `wave = 64`), so it still refuses at `WAVE-HOST wave_max=32` as
+recorded in Run 401.
+
+No colour. Offline only; no runtime translation; no game data in the repo;
+`widen` not used; erase limitation parked; probes off; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 draft.
+
 ## Counters
 
 - pso=60676
