@@ -11113,6 +11113,87 @@ ignored). The PR can be closed from our side.
 No runtime translation; no runtime path; no pack change; dumps in temp; one
 sample, not the full corpus; #500 draft.
 
+## Run 498: the missing table is the vertex output signature, not a PS export; the slots are pair2 = pixel, pair4 = vertex; sample re-measured 64/250 Vs and 1/100 Ps
+
+**Run 497 first (restated).** The high-half fix took `untracked high half`
+from 64 to 0 and Ps from 14 to 17/100 under the labels then in use; the class
+that replaced it was `a parameter export the stage data does not list` (65).
+
+### The stage pairing was swapped
+
+Disassembling the record's two code pairs settles it:
+
+```text
+008016ddcc47b045 pair2 (512 B): exp mrt0, v14, v14, v12, v12 done compr vm   (0x124)
+008016ddcc47b045 pair4 (640 B): exp pos0, v15, v19, v28, v29 done            (0x188)
+                                exp param0, v3, v8, v9, v10                  (0x190)
+                                exp param1, v11, v24, v25, v26              (0x198)
+                                exp param2, v27, v23, v7, off               (0x1a0)
+```
+
+`0009cb617bc76511` (pair2 only) also exports `mrt0`; `001c2870287c3f13`,
+`004192231dd73fd8` and `008016ddcc47b045` put `mrt0` in pair2 and
+`pos0`/`param*` in pair4. So **pair2/pair3 are the pixel stage and pair4/pair5
+the vertex stage** - the opposite of Runs 493-497. Those runs assembled pixel
+code in the vertex slot and vertex code in the pixel slot; the DXIL validator
+accepted both, so the mislabelling was silent. The assembler mapping is
+corrected (`Slot57Stage::Pixel` -> pair2/3, `Vertex` -> pair4/5) under the
+test `the_stage_pairing_is_pixel_a_and_vertex_b`.
+
+### What the missing export is
+
+- The export at `0x198` is `exp param1` in **pair4, the vertex shader**. Its
+  table is the vertex output parameter table (usage, row, param).
+- (a) Not derivable from a decoded packet field: pair5 is the vertex stage's
+  v2 metadata and holds one `0x41` resource (`41 00 00 00 02 03 00 00 08 00
+  00 00 01 00 00 00 00 00 00 00 04 08 00 00`, a table range at user 8); pair1
+  is the IA input layout; pair0 the state blob; none lists outputs.
+- (b) Not derivable from the pipeline call: the RTV count and formats name
+  pixel SV_Targets. The pixel program already names its own targets with
+  `exp mrt0` (target 0..7, decoded from the instruction); pixels need no
+  output table. Vertex outputs are interpolants, unrelated to RTV formats.
+- (c) **Genuinely absent.** No packet carries the vertex output table; the
+  same holds for the pixel input interpolation table (`v_interp` rows), which
+  is the other new class (9/100 Ps).
+
+No synthesis is implemented: (b) does not apply, and inventing the vertex
+output table from RTVs would be wrong. The named errors stand.
+
+### Sample with the corrected stages (250 Vs, 100 Ps)
+
+| stage | Runs 494-497 (swapped) | Run 498 (corrected) |
+|---|---|---|
+| Vs | 3/250 | **64/250 (25.6 %)** |
+| Ps | 14-17/100 | **1/100 (1.0 %)** |
+
+| refusal class (corrected stages) | Vs | Ps |
+|---|---|---|
+| `a parameter export the stage data does not list` (vertex outputs) | **157** | 0 |
+| `an address with two computed terms` | 12 | **61** |
+| `an interpolated attribute the stage data does not list` (pixel inputs) | 0 | 9 |
+| `an address in an SGPR that is no root parameter` | 13 | 0 |
+| `untracked high half` | **0** | **0** |
+
+The `two computed terms` code is untouched; its size moved between the
+samples only because the stage labels were wrong (Vs 155/247 and Ps 4/86 under
+the swapped labels; Vs 12/250 and Ps 61/100 with the real stages).
+
+End to end with the corrected stages: `0009cb617bc76511` as Ps (code
+`2f316e1c2772b7d7`, DXIL 1,268 B) and `001c2870287c3f13` as Vs (code
+`f2ee32943c516e7b`, `user_data` 12 dwords, DXIL 1,986 B) both translate and
+`tools/dxil-validate.ps1` reports `Validation succeeded` (DXC v1.10.2611, exit
+0).
+
+**Detection of a silently wrong module.** The DXIL validator cannot catch a
+stage-swapped module: it accepted pixel code in a vertex slot and vertex code
+in a pixel slot for five runs. The export opcodes are the detector
+(`exp mrt*` = pixel, `exp pos*`/`param*` = vertex), and that is exactly how the
+pairing was corrected; a render-side check would be a bound PSO stage against
+the program's exports.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
 ## Counters
 
 - pso=60676

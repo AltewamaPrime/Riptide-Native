@@ -23,14 +23,19 @@ The 0x68-byte descriptor (measured in Runs 427/435/436; the reference agrees):
 | `+0x00` | root signature pointer | — | no (pointer) |
 | `+0x08` | state blob | 380..464 B | no |
 | `+0x18` | input layout (D3D12 input elements) | 80..224 B | no |
-| `+0x28` | program A (VS code by pairing) | 256..1,600 B | **yes** (GFX10) |
+| `+0x28` | program A: **pixel** code (`exp mrt*`) | 256..1,600 B | **yes** (GFX10) |
 | `+0x38` | stage blob A (kind-2 graphics) | 104..1,040 B | **yes** (v2 records) |
-| `+0x48` | program B (PS code by pairing) | 0..1,600 B | **yes** (GFX10) |
+| `+0x48` | program B: **vertex** code (`exp pos0/param*`) | 0..1,600 B | **yes** (GFX10) |
 | `+0x58` | stage blob B (kind-2 graphics) | 0..1,040 B | **yes** (v2 records) |
 
-Program A pairs with stage blob A and program B with stage blob B. A record
-with no program B is a depth-only pipeline (11,833 of 25,208); 1,317 have no
-program A.
+Program A (pixel) pairs with stage blob A and program B (vertex) with stage
+blob B. The slots are fixed: `0009cb617bc76511`, `001c2870287c3f13`,
+`004192231dd73fd8` and `008016ddcc47b045` all put `exp mrt0` in pair2 and
+`exp pos0`/`exp param*` in pair4 (Run 498). A record with no program B is a
+pixel-only preload (11,833 of 25,208); 1,317 have no program A. The earlier
+"VS/PS by pairing" labels were swapped; Runs 493-497 assembled pair2 as a
+vertex and pair4 as a pixel, which is why their validated modules were
+stage-mislabelled.
 
 ### Stage blob (version-2 graphics metadata)
 
@@ -94,45 +99,57 @@ record offset and the record hash; no default is filled.
 | VGPR count | **guessed** (default 28) | too low corrupts spills; the translator still emits DXIL |
 | root layout from the `0x41` records | **known for the observed root types** (Run 494): the user-SGPR count is the root type's width — table/resource heap/sampler heap `1` (32-bit heap address), descriptor `2` (64-bit address), root constants `dwords`, immediate sampler `0` (fixed in the root signature). The 0x41 `user_data` is the first user SGPR, `slot` the root slot, `table_offset` the range offset, `register` the base register | an unknown root type (none in this corpus: only 0, 1, 3, 4) fails as `Slot57Unknown` naming the type, the packet and the in-packet offset, and the record hash |
 | used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
-| the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining Ps refusal is the PS stage data (`a parameter export the stage data does not list`), not the address |
+| the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining refusals are the missing stage tables: the vertex output parameters (`exp param*`, 157/250 Vs) and the pixel input interpolation (`9/100 Ps`), not the address |
 | addresses with two computed terms | **translator capability gap**, not a container field: `resource.rs`'s tracer refuses an address formed from two computed terms. The layout now resolves the base; the terms are runtime values the tracer does not follow. Sample size: **Vs 155/247**, **Ps 4/86**; Vs per offset `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8, then 74 across 36 offsets; Ps `0xa8` 3, `0xac` 1. Not fixed here | `GFX10 code at 0xNN: an address with two computed terms is not supported` |
 | VS inputs/outputs, PS inputs | **unknown**; empty | a program reading an undeclared signature refuses (`a pixel ... input the signature lacks`) or loses the attribute |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-### Bounded sample (Runs 494-497)
+### Bounded sample (Runs 494-498)
 
 The first 250 unique Vs and 100 unique Ps from the dump, sorted by record
-name, with a program and decodable metadata:
+name, with a program and decodable metadata. **Run 498 corrected the stage
+pairing** (pair2 pixel, pair4 vertex), so the earlier rows are re-labelled:
 
-| stage | empty (494) | 0x41 layout (494) | + heap entry (496) | + high-half (497) |
-|---|---|---|---|---|
-| Vs | 3/250 (1.2 %) | 3/250 (1.2 %) | 3/250 (1.2 %) | **3/250 (1.2 %)** |
-| Ps | 6/100 (6.0 %) | 14/100 (14.0 %) | 14/100 (14.0 %) | **17/100 (17.0 %)** |
+| stage | empty (494) | 0x41 layout (494) | heap (496) | high-half (497) | corrected stages (498) |
+|---|---|---|---|---|---|
+| Vs | 3/250* | 3/250* | 3/250* | 3/250* | **64/250 (25.6 %)** |
+| Ps | 6/100* | 14/100* | 14/100* | 17/100* | **1/100 (1.0 %)** |
 
-The high-half fix (`s_bfe_u32` of the expected half is the same address) took
-the Ps `untracked high half` class from 64 to **0** and lifted Ps by 3. The
-class that replaces it is **`a parameter export the stage data does not list`:
-65 of 83 Ps refusals** — the six-packet record carries no PS input/export
-table, so a program that exports parameters needs the container's stage data.
-Next Ps messages: `0x48 no root parameter` 6, `0x1c8 a hardware SGPR input` 4,
-`0xa8 two computed terms` 3. Vs is unchanged (`0x3c two computed terms` 36,
-`0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8).
+* Runs 494-497 labelled pair2 as Vs and pair4 as Ps. Those successes were
+the other stage: the "Vs" 3 were pixel code in the vertex slot, the "Ps" 17
+were vertex code in the pixel slot. With the corrected pairing the numbers
+above are the real ones.
 
-`two computed terms` stays **155/247 Vs** and **4/86 Ps**, untouched.
+Refusals with the corrected stages:
 
-The named record `008016ddcc47b045` no longer fails on the high half; it now
-stops at `0x198: a parameter export the stage data does not list`. Record
-`001c2870287c3f13` (same signature) translates (`Ok` stage Ps, `user_data` 12
-dwords, DXIL 1,652 B) and validates with DXC v1.10.2611 (exit 0).
+| class | Vs (250) | Ps (100) |
+|---|---|---|
+| `a parameter export the stage data does not list` (vertex outputs) | **157** | 0 |
+| `an address with two computed terms` | 12 | **61** |
+| `an interpolated attribute the stage data does not list` (pixel inputs) | 0 | 9 |
+| `an address in an SGPR that is no root parameter` | 13 | 0 |
+| `untracked high half` | 0 | 0 |
+
+The class the question named ("PS export table") does not exist: a pixel
+program's `exp mrt0` names its SV_Target from the export target byte (0..7),
+which the decoder already reads; pixels need no output table. The table the
+stage data lacks is the **vertex output parameter table** (`exp param*`,
+157/250 Vs) and, separately, the **pixel input interpolation table**
+(`exp`/`v_interp` reads, 9/100 Ps). Both are absent from the six packets.
 
 ## Two records, end to end
 
+With the corrected stages (Run 498):
+
 | stage | record | code hash | assembled | translator | validator |
 |---|---|---|---|---|---|
-| Vs | `0009cb617bc76511` | `2f316e1c2772b7d7` | 851 B | `Ok`, stage `Vs`, DXIL 1,456 B | DXC v1.10.2611: **succeeded** |
-| Ps | `004192231dd73fd8` | `97b27b841290a0d5` | 876 B | `Ok`, stage `Ps`, DXIL 1,352 B | DXC v1.10.2611: **succeeded** |
-| Ps, root-addressing | `001ec4d603bcb2f8` | `ff84fb3bcfe7aea9` | — | `Ok` **only with the layout** (`user_data` 12 dwords), DXIL 1,636 B; empty tables refuse at `0x34 no root parameter` | DXC v1.10.2611: **succeeded** |
+| Ps | `0009cb617bc76511` | `2f316e1c2772b7d7` | — | `Ok`, stage `Ps`, DXIL 1,268 B | DXC v1.10.2611: **succeeded** |
+| Vs | `001c2870287c3f13` | `f2ee32943c516e7b` | — | `Ok`, stage `Vs`, `user_data` 12 dwords, DXIL 1,986 B | DXC v1.10.2611: **succeeded** |
+| Vs (export-limited) | `008016ddcc47b045` | `a60efb7db3b09fe4` | — | refused at `0x198: a parameter export the stage data does not list` (vertex outputs absent) | — |
+
+The earlier table's "Vs `0009cb…`" and "Ps `004192…`" rows were stage-swapped
+and are withdrawn; both codes still translate, under their real stages.
 
 The validator is `tools/dxil-validate.ps1` (pinned DXC, `dxv.exe`); it runs
 without a GPU. Tests: `native::tests::assembling_a_slot57_record_preserves_its_code_and_metadata`,

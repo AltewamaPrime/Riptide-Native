@@ -698,8 +698,8 @@ pub fn graphics_metadata_v2(part: &[u8]) -> Result<GraphicsMetadata, ShaderError
 /// The descriptor offsets of the six slot-57 packets (Run 435/436 map).
 /// Only the two metadata offsets and the code slots are used here; pair0
 /// (state) and pair1 (input layout) are recorded in the plan doc, not decoded.
-const SLOT57_VS_META: usize = 0x38;
-const SLOT57_PS_META: usize = 0x58;
+const SLOT57_PS_META: usize = 0x38;
+const SLOT57_VS_META: usize = 0x58;
 
 /// An option the six packets do not carry. Every field is an assumption the
 /// caller states, not a decoded field; `docs/plans` lists them.
@@ -840,9 +840,9 @@ fn slot57_container(parts: &[(crate::dxbc::FourCC, &[u8])]) -> Vec<u8> {
 /// Which program of the record to assemble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot57Stage {
-    /// pair2 code with pair3 metadata.
+    /// pair4 code with pair5 metadata (`exp pos0/param*`).
     Vertex,
-    /// pair4 code with pair5 metadata.
+    /// pair2 code with pair3 metadata (`exp mrt*`).
     Pixel,
 }
 
@@ -856,8 +856,8 @@ impl Slot57Stage {
 
     fn code_offset(self) -> usize {
         match self {
-            Self::Vertex => 0x28,
-            Self::Pixel => 0x48,
+            Self::Vertex => 0x48,
+            Self::Pixel => 0x28,
         }
     }
 }
@@ -903,8 +903,8 @@ pub fn assemble_slot57_with_signature(
     let record = hasher.finalize().to_hex()[..16].to_string();
 
     let (code_index, meta_index, meta_offset, wave32) = match stage {
-        Slot57Stage::Vertex => (2usize, 3usize, SLOT57_VS_META, options.vs_wave32),
-        Slot57Stage::Pixel => (4, 5, SLOT57_PS_META, options.ps_wave32),
+        Slot57Stage::Vertex => (4usize, 5usize, SLOT57_VS_META, options.vs_wave32),
+        Slot57Stage::Pixel => (2, 3, SLOT57_PS_META, options.ps_wave32),
     };
     let code = pairs[code_index];
     if code.is_empty() {
@@ -1424,14 +1424,10 @@ mod tests {
         let metadata = [0u8; 8];
         let empty: &[u8] = &[];
         let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
-        let error = assemble_slot57(
-            &pairs,
-            Slot57Stage::Vertex,
-            Slot57AssembleOptions::default(),
-        )
-        .unwrap_err();
+        let error = assemble_slot57(&pairs, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+            .unwrap_err();
         assert_eq!(error.field, "version-2 graphics metadata");
-        assert_eq!(error.offset, SLOT57_VS_META);
+        assert_eq!(error.offset, SLOT57_PS_META);
         assert_eq!(error.size, 8);
         assert_eq!(error.record.len(), 16);
     }
@@ -1465,25 +1461,22 @@ mod tests {
     #[test]
     #[ignore = "reads a slot-57 record from RIPTIDE_SLOT57_VS_RECORD"]
     fn assembling_a_slot57_record_preserves_its_code_and_metadata() {
-        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_VS_RECORD") else {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_PS_RECORD") else {
             return;
         };
-        assert!(!pairs[2].is_empty(), "a real VS code pair");
+        assert!(!pairs[2].is_empty(), "a real PS code pair");
         let metadata = graphics_metadata_v2(&pairs[3]).expect("v2 metadata");
         let parts = slot57_parts(&pairs);
-        let container = assemble_slot57(
-            &parts,
-            Slot57Stage::Vertex,
-            Slot57AssembleOptions::default(),
-        )
-        .expect("assemble");
+        let container =
+            assemble_slot57(&parts, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+                .expect("assemble");
         let parsed = crate::dxbc::Container::parse(&container).expect("container");
         let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
         let programs = native_programs(dxil.data).expect("programs");
         let vs = programs
             .iter()
-            .find(|program| program.stage == HwStage::Vs)
-            .expect("the VS program");
+            .find(|program| program.stage == HwStage::Ps)
+            .expect("the PS program");
         assert_eq!(blake3::hash(&vs.code), blake3::hash(&pairs[2]));
         assert!(vs.used.is_empty(), "the v2 used table is not decoded");
         assert_eq!(vs.layout.len(), metadata.resources.len());
@@ -1512,11 +1505,16 @@ mod tests {
         let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_VS_RECORD") else {
             return;
         };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_VS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
         let parts = slot57_parts(&pairs);
-        let container = assemble_slot57(
+        let container = assemble_slot57_with_signature(
             &parts,
             Slot57Stage::Vertex,
             Slot57AssembleOptions::default(),
+            Some(&signature),
         )
         .expect("assemble");
         let host = crate::emit::translate(&container).expect("translate");
@@ -1603,12 +1601,9 @@ mod tests {
         let code = [1u8, 2, 3, 4];
         let empty: &[u8] = &[];
         let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
-        let container = assemble_slot57(
-            &pairs,
-            Slot57Stage::Vertex,
-            Slot57AssembleOptions::default(),
-        )
-        .expect("assemble");
+        let container =
+            assemble_slot57(&pairs, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+                .expect("assemble");
         let parsed = crate::dxbc::Container::parse(&container).expect("container");
         let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
         let program = native_programs(dxil.data).expect("programs").remove(0);
@@ -1630,14 +1625,10 @@ mod tests {
         let code = [1u8, 2, 3, 4];
         let empty: &[u8] = &[];
         let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
-        let error = assemble_slot57(
-            &pairs,
-            Slot57Stage::Vertex,
-            Slot57AssembleOptions::default(),
-        )
-        .unwrap_err();
+        let error = assemble_slot57(&pairs, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+            .unwrap_err();
         assert_eq!(error.field, "root parameter SGPR count (0x41 root type 7)");
-        assert_eq!(error.offset, SLOT57_VS_META);
+        assert_eq!(error.offset, SLOT57_PS_META);
         assert_eq!(error.in_packet, 0x10 + 0x05);
         assert_eq!(error.size, metadata.len());
         assert_eq!(error.record.len(), 16);
@@ -1655,7 +1646,7 @@ mod tests {
         let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
         let container = assemble_slot57_with_signature(
             &pairs,
-            Slot57Stage::Vertex,
+            Slot57Stage::Pixel,
             Slot57AssembleOptions::default(),
             Some(&signature),
         )
@@ -1677,7 +1668,7 @@ mod tests {
         let plain = crate::dxbc::build(&[(crate::dxbc::FourCC(*b"RTS0"), &plain)]);
         let container = assemble_slot57_with_signature(
             &pairs,
-            Slot57Stage::Vertex,
+            Slot57Stage::Pixel,
             Slot57AssembleOptions::default(),
             Some(&plain),
         )
@@ -1695,18 +1686,18 @@ mod tests {
 
     #[test]
     #[ignore = "reads a slot-57 record and its root signature from the env"]
-    fn the_heap_indexed_ps_translates_with_its_signature() {
-        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_HEAP_PS_RECORD") else {
+    fn the_heap_indexed_vs_translates_with_its_signature() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_HEAP_VS_RECORD") else {
             return;
         };
-        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_HEAP_PS_SIGNATURE") else {
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_HEAP_VS_SIGNATURE") else {
             return;
         };
         let signature = std::fs::read(path).expect("signature blob");
         let parts = slot57_parts(&pairs);
         let container = assemble_slot57_with_signature(
             &parts,
-            Slot57Stage::Pixel,
+            Slot57Stage::Vertex,
             Slot57AssembleOptions::default(),
             Some(&signature),
         )
@@ -1715,7 +1706,39 @@ mod tests {
         // the code copies `s[0:1]` and derives the high half with
         // `s_bfe_u32 s13, s13` (0x34). The pair is one address.
         let host = crate::emit::translate(&container).expect("translate");
-        assert_eq!(host.stage, HwStage::Ps);
+        assert_eq!(host.stage, HwStage::Vs);
+    }
+
+    fn program_of(container: &[u8]) -> NativeProgram {
+        let parsed = crate::dxbc::Container::parse(container).expect("container");
+        let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
+        native_programs(dxil.data).expect("programs").remove(0)
+    }
+
+    #[test]
+    fn the_stage_pairing_is_pixel_a_and_vertex_b() {
+        let ps_code = [1u8, 1, 1, 1];
+        let vs_code = [2u8, 2, 2, 2];
+        let ps_metadata = v2_metadata(&[(3, 8, 4, 1, 0)]);
+        let vs_metadata = v2_metadata(&[(0, 9, 4, 500, 1)]);
+        let empty: &[u8] = &[];
+        let pairs: [&[u8]; 6] = [empty, empty, &ps_code, &ps_metadata, &vs_code, &vs_metadata];
+        let vertex = assemble_slot57(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .expect("assemble vertex");
+        let program = program_of(&vertex);
+        assert_eq!(program.stage, HwStage::Vs);
+        assert_eq!(program.code, vs_code.to_vec());
+        assert_eq!(program.layout[0].root, RootType::Constants);
+        let pixel = assemble_slot57(&pairs, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+            .expect("assemble pixel");
+        let program = program_of(&pixel);
+        assert_eq!(program.stage, HwStage::Ps);
+        assert_eq!(program.code, ps_code.to_vec());
+        assert_eq!(program.layout[0].root, RootType::Table);
     }
 
     #[test]
