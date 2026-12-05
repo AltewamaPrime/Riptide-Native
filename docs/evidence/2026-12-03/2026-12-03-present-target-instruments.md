@@ -6438,6 +6438,48 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 387: the steady-state draws are three black fullscreen triangles
+
+**The trace.** `RIPTIDE_DRAW_TRACE` only printed the first 40 draws, which are
+early loading. A new `RIPTIDE_DRAW_TRACE_FROM` skips to a later draw index, so
+the steady-state frames' pass order is visible. Draws 150-173 (a three-pass
+cycle repeated every frame):
+
+```text
+#150 dsv=0  rtv=28 vs=4481 ps=3237 vertices=3 first=0 target=0x23c350fe2c0
+     title=0x0 dim=3 3840x2160 fmt=28 layout=[POSITION,COLOR,TEXCOORD]
+     blend=true src=ONE dst=INV_SRC_ALPHA depth=false cull=1
+#151 dsv=20 rtv=28 vs=3035 ps=1983 vertices=3 target=0x23ec1fa9330
+     title=0xd5cd70000 dim=3 3840x2160 fmt=28 layout=[] depth=false cull=1
+#152 dsv=20 rtv=28 vs=2619 ps=2873 vertices=3 target=0x23ec1fa9330
+     title=0xd5cd70000 dim=3 3840x2160 fmt=28 layout=[POSITION,COLOR,TEXCOORD]
+     cull=3
+```
+
+Every pass is a three-vertex fullscreen triangle at 3840x2160, RGB format 28.
+
+**The output is black.** `RIPTIDE_READBACK_OFFSCREEN` on `title=0x1062120000`
+reports `first_rgba=[0,0,0,255]`, `covered=[0,0,0,0]`,
+`uncovered=[0,0,0,255]`, `upper_u_gt_v=4147200`: the fullscreen triangle's
+coverage with black RGB and an alpha mask. The earlier `ROOT-SRV-VERT` for the
+same geometry showed the positions `[-1,1,0],[-1,-3,0],[3,1,0]` and the second
+attribute `[0,0,0,1]` (black opaque).
+
+**Run 387.** 780 presents in the 200 s window, image `nonzero=0`, no crash
+before the timeout. The draws are a black fullscreen overlay, not the menu.
+
+**Conclusion / next.** The steady-state passes composite a black opaque
+fullscreen triangle; the colour frame needs the title's content (scene/menu) to
+be sampled or loaded, which is still gated by the allocator fault and the
+black loading phase. The next independent path is the fullscreen triangle's
+SRV/vertex colour: confirm whether the sampled texture is the unloaded (black)
+scene or whether the IA/vertex colour is being misread, before treating this as
+the title's genuine black phase.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676

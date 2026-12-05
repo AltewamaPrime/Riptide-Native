@@ -12094,7 +12094,11 @@ fn trace_draw(
     }
     static TRACED: AtomicU64 = AtomicU64::new(0);
     let n = TRACED.fetch_add(1, Ordering::Relaxed);
-    if n >= 40 {
+    let from = std::env::var("RIPTIDE_DRAW_TRACE_FROM")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if n < from || n >= from.saturating_add(40) {
         return;
     }
     let (title, dimension, width, height, format) = resource_by_host(target)
