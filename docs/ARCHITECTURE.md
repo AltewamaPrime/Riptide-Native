@@ -191,6 +191,13 @@ cache into the only path:
 - The swapchain is ours in live mode; offline mode renders to a texture and reads it
   back for comparison.
 
+Named console deviations are tracked in ADR 0028: the newer-list slot 85
+`CopyTextureRegionX`, the type-5 copy `0x89` page-remainder and `0x20` sentinel
+policy, and the `RIPTIDE_PRESENT_OFFSCREEN` diagnostic. The ADR is proposed
+until #500 lands; its citations are pinned to #500 head `98b8287` and are
+rechecked on merge. See
+[ADR 0028](decisions/0028-slot-85-copy-size-present-offscreen.md).
+
 ## Data flow: one frame, offline (N4)
 
 ```
