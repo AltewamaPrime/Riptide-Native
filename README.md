@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 316** · **Closed issues: 547**
+**Merged PRs: 317** · **Closed issues: 550**
 
 **Merged PRs**
+- [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
 - [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
 - [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
 - [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
 - [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
 - [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
-- [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
-- _... and 306 more._
+- _... and 307 more._
 
 **Closed issues**
+- [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
+- [#952 \[claim\] add a pull-request template (#950)](https://github.com/Nixitov/Riptide-Native/issues/952)
+- [#949 \[claim\] document the dashboard refresh and fork approval in CONTRIBUTING (#944)](https://github.com/Nixitov/Riptide-Native/issues/949)
 - [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
 - [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
 - [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
 - [#940 \[claim\] cover XAsync double-complete and cancel ordering (#931)](https://github.com/Nixitov/Riptide-Native/issues/940)
 - [#931 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/issues/931)
-- [#938 \[claim\] merge the two throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/issues/938)
-- [#906 docs(plans): merge the two throughput plans and mark one superseded](https://github.com/Nixitov/Riptide-Native/issues/906)
-- [#934 \[claim\] mark N3-typed-load-writer historical (#909)](https://github.com/Nixitov/Riptide-Native/issues/934)
-- _... and 537 more._
+- _... and 540 more._
 <!-- dashboard:end -->
 
 ## The pipeline
