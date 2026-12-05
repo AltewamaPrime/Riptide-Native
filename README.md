@@ -20,7 +20,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60676; draws: 370; presents: 123; tests: not measured. Snapshot: 2026-12-05.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: not measured. Snapshot: 2026-12-05.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
@@ -36,33 +36,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 318** · **Closed issues: 552**
+**Merged PRs: 324** · **Closed issues: 563**
 
 **Merged PRs**
+- [#969 fix(tools): report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/pull/969)
+- [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
+- [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
+- [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
+- [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
+- [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
 - [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
 - [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
 - [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
 - [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
-- [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
-- [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
-- [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
-- [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
-- [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
-- [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
-- _... and 308 more._
+- _... and 314 more._
 
 **Closed issues**
+- [#964 fix(tools): report a missing closing issue instead of aborting claim-conflicts --check](https://github.com/Nixitov/Riptide-Native/issues/964)
+- [#921 \[claim\] mark N3 typed-load writer plan historical](https://github.com/Nixitov/Riptide-Native/issues/921)
+- [#909 docs(plans): mark N3-typed-load-writer historical and link the ported front end](https://github.com/Nixitov/Riptide-Native/issues/909)
+- [#963 \[claim\] flag claim issues whose parent issue is already closed (#962)](https://github.com/Nixitov/Riptide-Native/issues/963)
+- [#962 tools: flag claim issues whose parent issue is already closed](https://github.com/Nixitov/Riptide-Native/issues/962)
+- [#824 \[claim\] reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/issues/824)
+- [#814 fix(tools): reject an XMem trace record without fn](https://github.com/Nixitov/Riptide-Native/issues/814)
+- [#959 \[claim\] flag a PR that closes an issue claimed by someone else (#957)](https://github.com/Nixitov/Riptide-Native/issues/959)
 - [#957 ci(tools): flag a PR that closes an issue claimed by someone else](https://github.com/Nixitov/Riptide-Native/issues/957)
 - [#956 \[claim\] a capped log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/issues/956)
-- [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
-- [#952 \[claim\] add a pull-request template (#950)](https://github.com/Nixitov/Riptide-Native/issues/952)
-- [#949 \[claim\] document the dashboard refresh and fork approval in CONTRIBUTING (#944)](https://github.com/Nixitov/Riptide-Native/issues/949)
-- [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
-- [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
-- [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
-- [#946 \[claim\] cover hle::files console-path mapping and refusals (#943)](https://github.com/Nixitov/Riptide-Native/issues/946)
-- [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
-- _... and 542 more._
+- _... and 553 more._
 <!-- dashboard:end -->
 
 ## The pipeline
