@@ -61,12 +61,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 23] = [
+    const HOOK_RVAS: [usize; 25] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0,
+        0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
     ];
-    const HOOK_NAMES: [&str; 23] = [
+    const HOOK_NAMES: [&str; 25] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -90,8 +90,12 @@ mod windows_impl {
         "caller-object",
         "class-point",
         "state-point",
+        "quit-point",
+        "app-state",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 23] = [
+    static HOOK_ADDRESS: [AtomicUsize; 25] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -116,7 +120,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 23] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 25] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -164,10 +170,17 @@ mod windows_impl {
     static EXIT_EVENT_HANDLE: AtomicUsize = AtomicUsize::new(0);
     static EVENT_TRACE_HITS: AtomicUsize = AtomicUsize::new(0);
     static EVENT_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
+    static PUMP_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
     static NT_QUERY_OBJECT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_CREATE_SEM_EX: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_CREATE_SEM: AtomicUsize = AtomicUsize::new(0);
     static SEM_CREATE_HITS: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_CREATE_THREAD: AtomicUsize = AtomicUsize::new(0);
+    static CREATE_THREAD_HITS: AtomicUsize = AtomicUsize::new(0);
+    static RELEASE_870: AtomicUsize = AtomicUsize::new(0);
+    static RELEASE_874: AtomicUsize = AtomicUsize::new(0);
+    static RELEASE_878: AtomicUsize = AtomicUsize::new(0);
+    static RELEASE_87C: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -208,6 +221,8 @@ mod windows_impl {
         CLASS_ERASE_ENABLED.store(class_erase, Ordering::Release);
         let class_point = std::env::var_os("RIPTIDE_CLASS_POINT").is_some();
         let state_point = std::env::var_os("RIPTIDE_STATE_POINT").is_some();
+        let quit_point = std::env::var_os("RIPTIDE_QUIT_POINT").is_some();
+        let app_state = std::env::var_os("RIPTIDE_APP_STATE").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -241,6 +256,12 @@ mod windows_impl {
                 continue;
             }
             if index == 22 && !state_point {
+                continue;
+            }
+            if index == 23 && !quit_point {
+                continue;
+            }
+            if index == 24 && !app_state {
                 continue;
             }
             let address = base + rva;
@@ -466,6 +487,45 @@ mod windows_impl {
 
     extern "system" fn event_wait_hook(handle: usize, timeout: u32) -> u32 {
         let original = ORIGINAL_WAIT_SINGLE.load(Ordering::Acquire);
+        let result = if original != 0 {
+            // SAFETY: the saved IAT value is the original WaitForSingleObject.
+            let call: extern "system" fn(usize, u32) -> u32 =
+                unsafe { std::mem::transmute(original) };
+            call(handle, timeout)
+        } else {
+            0x102
+        };
+        {
+            // Trace the game loop's per-frame wait: the handle can change after
+            // the loop entry (the state-point dump only sees the first value).
+            let base = riptide_loader::boot::main_base().unwrap_or(0);
+            let pump = base + 0x23cf0f8;
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            if base != 0
+                && frames.iter().take(captured).any(|f| *f as usize == pump)
+                && PUMP_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 16
+            {
+                eprintln!(
+                    "EVENT-WAIT-PUMP handle={handle:#x} timeout={timeout:#x} result={result:#x} tid={} stack={}",
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    frames
+                        .iter()
+                        .take(captured)
+                        .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                        .collect::<Vec<_>>()
+                        .join(" <- ")
+                );
+            }
+        }
         if EXIT_EVENT_HANDLE.load(Ordering::Acquire) == 0
             && EVENT_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 1_000_000
         {
@@ -527,19 +587,26 @@ mod windows_impl {
                 }
             }
         }
-        if original != 0 {
-            // SAFETY: the saved IAT value is the original WaitForSingleObject.
-            let call: extern "system" fn(usize, u32) -> u32 =
-                unsafe { std::mem::transmute(original) };
-            return call(handle, timeout);
-        }
-        0x102
+        result
     }
 
     extern "system" fn event_release_hook(handle: usize, count: i32, previous: *mut i32) -> i32 {
         let original = ORIGINAL_RELEASE_SEM.load(Ordering::Acquire);
         let exit = EXIT_EVENT_HANDLE.load(Ordering::Acquire);
-        if exit != 0 && handle == exit {
+        // The title init creates 0x870/0x874/0x878/0x87c. Log the first few
+        // releases of each so the shutdown release of 0x870 is not crowded
+        // out by the game loop's per-frame 0x874 release.
+        let group = match handle {
+            0x870 => Some(&RELEASE_870),
+            0x874 => Some(&RELEASE_874),
+            0x878 => Some(&RELEASE_878),
+            0x87c => Some(&RELEASE_87C),
+            _ => None,
+        };
+        let group_log = group
+            .map(|counter| counter.fetch_add(1, Ordering::Relaxed) < 3)
+            .unwrap_or(false);
+        if group_log || (exit != 0 && handle == exit) {
             let mut frames = [std::ptr::null_mut(); 16];
             // SAFETY: the array has room; the call only records return addresses.
             let captured = unsafe {
@@ -556,7 +623,10 @@ mod windows_impl {
                 .map(|frame| riptide_loader::boot::describe(*frame as usize))
                 .collect::<Vec<_>>()
                 .join(" <- ");
-            eprintln!("EVENT-RELEASE handle={handle:#x} count={count} stack={stack}");
+            eprintln!(
+                "EVENT-RELEASE handle={handle:#x} count={count} tid={} stack={stack}",
+                unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+            );
         }
         if original != 0 {
             // SAFETY: the saved IAT value is the original ReleaseSemaphore.
@@ -649,6 +719,67 @@ mod windows_impl {
         handle
     }
 
+    /// CreateThread from api-ms-win-core-processthreads-l1-1-0. Logs the
+    /// requested start RVA and parameter, the returned handle, and the OS
+    /// thread id so each title thread's body can be matched to its presents.
+    extern "system" fn create_thread_hook(
+        attrs: *mut c_void,
+        stack_size: usize,
+        start: *mut c_void,
+        parameter: *mut c_void,
+        flags: u32,
+        thread_id: *mut u32,
+    ) -> isize {
+        let original = ORIGINAL_CREATE_THREAD.load(Ordering::Acquire);
+        let handle = if original != 0 {
+            // SAFETY: the saved IAT value is the original CreateThread.
+            let call: extern "system" fn(
+                *mut c_void,
+                usize,
+                *mut c_void,
+                *mut c_void,
+                u32,
+                *mut u32,
+            ) -> isize = unsafe { std::mem::transmute(original) };
+            call(attrs, stack_size, start, parameter, flags, thread_id)
+        } else {
+            0
+        };
+        let n = CREATE_THREAD_HITS.fetch_add(1, Ordering::Relaxed);
+        if n < 64 {
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            let stack = frames
+                .iter()
+                .take(captured)
+                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                .collect::<Vec<_>>()
+                .join(" <- ");
+            // SAFETY: the OS wrote the id when a non-null pointer was passed.
+            let tid = match thread_id {
+                p if !p.is_null() => unsafe { *p },
+                _ => unsafe {
+                    windows_sys::Win32::System::Threading::GetThreadId(handle as *mut c_void)
+                },
+            };
+            eprintln!(
+                "CREATE-THREAD handle={handle:#x} start={} param={:#x} flags={flags:#x} tid={tid} creator_tid={} stack={stack}",
+                riptide_loader::boot::describe(start as usize),
+                parameter as usize,
+                unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+            );
+        }
+        handle
+    }
+
     fn install_event_hooks(base: usize) {
         if std::env::var_os("RIPTIDE_EVENT_TRACE").is_none() {
             return;
@@ -661,6 +792,7 @@ mod windows_impl {
         let iat_page = base + 0x6793b00;
         let create_ex_slot = base + 0x6793ac8;
         let create_w_slot = base + 0x6793ee8;
+        let create_thread_slot = base + 0x67934a0;
         // SAFETY: the slots are the title's bound IAT entries (readable).
         let original_release = unsafe { std::ptr::read_volatile(release_slot as *const usize) };
         let original_set = unsafe { std::ptr::read_volatile(set_slot as *const usize) };
@@ -692,11 +824,15 @@ mod windows_impl {
         // CreateSemaphoreExW / CreateSemaphoreW slots (separate pages).
         let original_create_ex = unsafe { std::ptr::read_volatile(create_ex_slot as *const usize) };
         let original_create_w = unsafe { std::ptr::read_volatile(create_w_slot as *const usize) };
+        let original_create_thread =
+            unsafe { std::ptr::read_volatile(create_thread_slot as *const usize) };
         ORIGINAL_CREATE_SEM_EX.store(original_create_ex, Ordering::Release);
         ORIGINAL_CREATE_SEM.store(original_create_w, Ordering::Release);
+        ORIGINAL_CREATE_THREAD.store(original_create_thread, Ordering::Release);
         for (slot, handler) in [
             (create_ex_slot, create_sem_ex_hook as *const () as usize),
             (create_w_slot, create_sem_hook as *const () as usize),
+            (create_thread_slot, create_thread_hook as *const () as usize),
         ] {
             let mut old2 = 0u32;
             // SAFETY: the slot is a title IAT entry; make it writable.
@@ -717,7 +853,7 @@ mod windows_impl {
             }
         }
         eprintln!(
-            "EVENT-TRACE installed release={release_slot:#x} set={set_slot:#x} wait={wait_slot:#x} create_ex={create_ex_slot:#x} create_w={create_w_slot:#x} original_release={original_release:#x} original_set={original_set:#x} original_wait={original_wait:#x} original_create_ex={original_create_ex:#x} original_create_w={original_create_w:#x}"
+            "EVENT-TRACE installed release={release_slot:#x} set={set_slot:#x} wait={wait_slot:#x} create_ex={create_ex_slot:#x} create_w={create_w_slot:#x} create_thread={create_thread_slot:#x} original_release={original_release:#x} original_set={original_set:#x} original_wait={original_wait:#x} original_create_ex={original_create_ex:#x} original_create_w={original_create_w:#x} original_create_thread={original_create_thread:#x}"
         );
         // Resolve ntdll!NtQueryObject for the exit handle's type log.
         let ntdll = unsafe {
@@ -1969,6 +2105,72 @@ mod windows_impl {
                         read(rsi.wrapping_add(0x30)),
                         read(rsi.wrapping_add(0x38)),
                     );
+                }
+                if index == 23 {
+                    static QUIT_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = QUIT_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        let base = riptide_loader::boot::main_base().unwrap_or(0);
+                        // `mov byte [rip+0x515da5d], 1` at 0x23caa20.
+                        let quit_address = base + 0x23caa27 + 0x515da5d;
+                        let before = if quit_address >= 0x1000 && readable_len(quit_address, 1) == 1
+                        {
+                            // SAFETY: readable_len checked the byte.
+                            unsafe { *(quit_address as *const u8) }
+                        } else {
+                            0xff
+                        };
+                        let mut frames = [std::ptr::null_mut(); 20];
+                        // SAFETY: the array has room; the call only records addresses.
+                        let captured = unsafe {
+                            RtlCaptureStackBackTrace(
+                                0,
+                                frames.len() as u32,
+                                frames.as_mut_ptr(),
+                                std::ptr::null_mut(),
+                            )
+                        } as usize;
+                        eprintln!(
+                            "QUIT-POINT n={n} before={before} quit={quit_address:#x} tid={} stack={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                            frames
+                                .iter()
+                                .take(captured)
+                                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                                .collect::<Vec<_>>()
+                                .join(" <- ")
+                        );
+                    }
+                }
+                if index == 24 {
+                    static APP_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = APP_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        let base = riptide_loader::boot::main_base().unwrap_or(0);
+                        // SAFETY: the context the system passes; 0x661f0 compares eax.
+                        let state = unsafe { (*context).Rax as u32 };
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        // `mov rax, [rip+0x1999199]` at 0x4eacc80.
+                        let dispatcher_global = base + 0x4eacc87 + 0x1999199;
+                        let dispatcher = read(dispatcher_global);
+                        // The timing object passed by 0x661e0 to 0x53ebea0.
+                        let clock = base + 0x7122da0;
+                        eprintln!(
+                            "APP-STATE n={n} state={state:#x} dispatcher={} clock+8={:#x} clock+10={:#x} clock+12={:#x} tid={}",
+                            riptide_loader::boot::describe(dispatcher),
+                            read(clock.wrapping_add(8)),
+                            read(clock.wrapping_add(0x10)) & 0xffff,
+                            read(clock.wrapping_add(0x12)) & 0xffff,
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
                 }
                 if index == 2 {
                     // SAFETY: the context the system passes.

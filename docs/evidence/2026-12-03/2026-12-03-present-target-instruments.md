@@ -4555,6 +4555,116 @@ The sem-create/event/state hooks are env-gated and off by default. No game
 data in the repo; the dumps and packs are in temp. Class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 318-321: the 0x870 producer is the shutdown function, and the loop exits on a separate quit byte
+
+**Correction to the earlier polarity.** `0x5441be0` is
+`sub rsp,0x28; xor edx,edx; call [WaitForSingleObject]; test eax,eax; sete al`,
+so it returns 1 when the wait is signaled and 0 on timeout. The game loop
+`0x23cf0fa jne 0x23cf106` therefore leaves when `[rsi+0x28] = 0x870` is
+**signaled**: `0x870` is a stop signal, not a work/ready gate. The new pump
+trace shows every sampled wait timing out:
+`EVENT-WAIT-PUMP handle=0x870 timeout=0x0 result=0x102 tid=<game loop>` at
+`+0x5441bec <- +0x23cf0f8`. The loop renders while `0x870` is not signaled.
+
+**Who produces 0x870.** The semaphore is created and stored by
+`0x5ca7b50` at global `0xa210ce0` (`mov [rip+0x456917c],rax`, the first of four
+`CreateSemaphoreExW(NULL,0,32767,NULL,0,0x100002)` calls). The only code that
+releases it is `0x23cf5d0`:
+
+```
+0x23cf5d0 push rsi; sub rsp,0x20
+0x23cf5d5 mov rcx,[0xa210ce0]        ; sem A = 0x870
+0x23cf5dc mov edx,1
+0x23cf5e1 lea rsi,[0xa210ce0]
+0x23cf5e8 call 0x4daa220             ; ReleaseSemaphore(0x870,1,NULL)
+0x23cf5ed call 0x1f6e540
+0x23cf5f2 mov rcx,[0xa210d08]        ; the created game-loop thread handle
+0x23cf5f9 call 0x5b32780             ; WaitForSingleObject(thread, INFINITE)
+```
+
+The function is called only from `0x26059ab`, inside the shutdown dispatcher
+`0x2605980` mode 1 (`cmp ecx,1`). `0x2605980` has no direct, indirect, or
+relocated caller in the image, so this path is not reached in the run. **No
+`ReleaseSemaphore(0x870)` occurs**; the narrowed release hook now logs the
+first three releases of each of `0x870/0x874/0x878/0x87c` and shows none for
+`0x870`.
+
+**The threads all exist.** The `CreateThread` IAT hook (`0x67934a0`) logs every
+title thread with its start RVA, parameter, handle and OS tid:
+
+```
+CREATE-THREAD start=+0x55e8b00  tid=20600 creator=15364   (title game/main thread)
+CREATE-THREAD start=+0x23cefb0  tid=19000 creator=15364   (via 0x23cef1f; game-loop body 0x23cefe0)
+CREATE-THREAD start=+0x23cf4f2  tid=14288 creator=19000   (render/present thread; PRESENT image tid=14288)
+CREATE-THREAD start=+0x2215ea0  tid=19172..22496 creator=15364 (CRT worker thunks)
+```
+
+`tid=15364` is the loader-spawned title entry thread (stack `0x56a1e5a` then
+`run.exe` then `BaseThreadInitThunk`). The game loop is the `0x23cefb0` thread;
+the presents are on the `0x23cf4f2` thread. Nothing is skipped or failed.
+
+**xg_xs/chad do not signal it.** `xg_xs.dll` is imported for only
+`XGCreateTextureComputer` and `XGSuggestSwizzleMode`; `chad.dll` for
+`XDspActivate/ConnectWithMaximumStreamLimit/Deactivate/Disconnect/SubmitCommand`.
+Neither imports a thread or semaphore API, so neither can release `0x870`.
+
+**The actual exit is a separate quit byte.** The frame body consumes a global
+quit byte at the end of every frame:
+
+```
+0x23cf2d8 xor eax,eax
+0x23cf2da xchg byte [rip+0x51591a4],al   ; global 0x7528484
+0x23cf2e0 test al,al
+0x23cf2e2 jne 0x23cf323                  ; nonzero -> teardown
+0x23cf2e4 ret                            ; normal frame
+```
+
+`0x23cf323` sets `[TLS+0x121a4]=1`, calls `0x9796d0`/`0x5eb2a00`, and enters
+`0x4fd1ad0` engine shutdown -> `0x4fd1d80` -> CRT exit `0x124760`/`0x22d3c20`
+-> manager teardown -> the `+0x538d68e` erase AV. This is the path the run
+takes (presents stop after ~117 frames; fault `tid=16132`, the game-loop
+thread, at `+0x538d68e`).
+
+**Who sets the quit byte.** The new `QUIT-POINT` hook at the write
+`0x23caa20` (`mov byte [rip+0x515da5d],1`) fires once, with `before=0`, on
+`tid=6148` (the title entry/main thread):
+
+```
+QUIT-POINT before=0 quit=0x7ffeb3a98484 tid=6148
+  +0x23caa20 <- +0x22572bc <- +0x21b8999 <- +0x81b2e8
+  <- +0x53ec05e <- +0x53ebf3a <- +0x661f0 <- +0x1d109c9
+  <- +0x5a91c0d <- +0x56a1e5a <- run.exe <- BaseThreadInitThunk
+```
+
+`0x22571e0` calls `0x23ca960` (the staged shutdown request); `0x23ca960` runs
+the `0x23caa02`/`0x23caa20` stage that sets the quit byte. `0x23ca960` is
+reached from `0x81b270` (a CRT exit/`atexit` destructor) via `0x21b8960`, on
+the main thread's exit path. The `APP-STATE` hook at `0x661f0` shows the run
+loop at `0x4eacc70` is still on its default dispatcher `0x661e0`
+(`dispatcher=+0x661e0`, `state=0x1`, timing object `0x7122da0` zero), and the
+quit is taken from inside that lifecycle/exit call.
+
+**The init handshake is not waiting on 0x870.** `0x23ceed0` waits on
+`[0xa210ce8] = 0x874` (`0x23cef37`), and the game loop releases `0x874` at
+`0x23cf0e0` once at loop entry:
+`EVENT-RELEASE handle=0x874 count=1 tid=19000 stack=+0x23cf0e5 <- +0x2215eca`.
+So the startup handshake completes; it is not the missing producer.
+
+**Verdict.** The producer of `0x870` is the shutdown function `0x23cf5d0`, on a
+mode-1 shutdown path that is never taken. The game loop cannot leave the
+`0x870` wait through that producer in this run; it leaves through the separate
+global quit byte `0x7528484`, set by the title's own main-thread lifecycle /
+CRT-exit path (`0x81b270 -> 0x21b8960 -> 0x22571e0 -> 0x23ca960 -> 0x23caa20`).
+The observed process exit is therefore a separate lifecycle/exit path, not a
+missing thread, a missing DLL release, or the `0x870` producer. The teardown
+AV is the consequence of that quit, not the cause.
+
+The `CreateThread`, group-release, `QUIT-POINT` and `APP-STATE` traces are all
+env-gated (`RIPTIDE_EVENT_TRACE`, `RIPTIDE_QUIT_POINT`, `RIPTIDE_APP_STATE`)
+and off by default. No game data in the repo; dumps/packs are in temp.
+Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676
