@@ -300,6 +300,20 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_table_offset_fails_without_a_remap() {
+        let host = host_shader(vec![data(4, 3, RootType::Table, 0)]);
+        let offset = u64::from(u32::MAX) + 1;
+        let roots = [None, None, None, Some(TitleRoot::Table { offset })];
+        let result = map_user_data(&host, &roots);
+        assert_eq!(
+            result,
+            Err(RootMapError::TableOffsetTooLarge { slot: 3, offset })
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("does not fit 32 bits"));
+    }
+
+    #[test]
     fn the_title_cbv_is_a_descriptor_not_a_user_data_offset() {
         // #53's image_sample instruction has its unorm bit clear, so the
         // title's CBV holds the inverse dimensions; the binding must pass the

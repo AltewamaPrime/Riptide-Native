@@ -1,9 +1,57 @@
 # Throughput v2 — parallel execution plan
 
 Status: **proposed** 2026-12-03. No dispatch until the maintainer approves.
-The goal, evidence rules and safety constraints in
-`docs/plans/parallel-throughput.md` still apply; this file changes how the
-work is executed.
+This plan supersedes `docs/plans/parallel-throughput.md`. The goal, evidence
+rules and safety constraints are inherited below and remain current; this
+file changes how the work is executed.
+
+## Inherited from parallel-throughput
+
+`docs/plans/parallel-throughput.md` is superseded by this plan. Its still-true
+goal, evidence rules and safety constraints are restated below without
+changing them; they remain current. The historical rationale, first batch and
+metrics stay in the original, which now points here.
+
+The goal is unchanged: double the rate of named walls cleared per day without
+weakening the evidence rules. ([source](parallel-throughput.md#goal))
+
+The evidence and safety constraints are also unchanged:
+
+- **One live run at a time.** One live game instance and one GPU test at a
+  time; subagents are static or offline only. A second live session would
+  contend and produce ambiguous evidence.
+  ([source](parallel-throughput.md#concurrency-rules))
+- **One variable per build.** Each build changes one thing, so the result is
+  attributable. ([source](parallel-throughput.md#goal))
+- **Evidence counter: a counter that proves the mechanism fired.** The counter
+  must show it; a plausible story is not evidence.
+  ([source](parallel-throughput.md#goal))
+- **No fabricated GPU objects.** Fabricated GPU objects are forbidden.
+  ([source](parallel-throughput.md#goal))
+- **No game data in the repo.** The repository carries no game data.
+  ([source](parallel-throughput.md#goal))
+
+### Skill routing
+
+Inherited unchanged from
+[parallel-throughput.md](parallel-throughput.md#skill-routing). This is the
+table `docs/agent-process.md` item 12 reads.
+
+| Task | Skills to load |
+| --- | --- |
+| Plan or design | `brainstorming`, `writing-plans`, `dispatching-parallel-agents` |
+| Execute a written plan | `subagent-driven-development` or `executing-plans` |
+| A failing wall or test | `systematic-debugging`, `investigate-first` |
+| Behaviour change | `test-driven-development`, `verification-before-completion` |
+| Review | `requesting-code-review`, `receiving-code-review` |
+| Narrow fix | `surgical-patch`, `lean-build` |
+| Structuring or moving code | `safe-refactor`, `migration` |
+| Title or reference binary | `ida-reverse` or `radare2` or `ghidra-reverse` or `binary-ninja-reverse`, `reverse-engineering` |
+| Diffing two builds | `binary-diff`, `patch-diff-exploit` |
+| Custom VM or bytecode | `vm-and-bytecode-reverse` |
+| Symbolic challenge | `symbolic-execution-tools` |
+| Evidence or docs | `docs-generator`, `antislop`, `antislop-copywriting` |
+| Security/pentest skills | not applicable to the port; do not load |
 
 ## Diagnosis
 
@@ -82,8 +130,8 @@ skill use is evidenced rather than asserted.
   each changed.
 - **Native session:** at the start of every wall and after every compaction,
   load `systematic-debugging`, `verification-before-completion`, and the domain
-  skills the slice needs from the routing table in
-  `docs/plans/parallel-throughput.md`. A title or reference binary gets
+  skills the slice needs from the inherited routing table above. A title or
+  reference binary gets
   `reverse-engineering` plus the disassembler in use (`ida-reverse`,
   `radare2`, `ghidra-reverse`, or `binary-ninja-reverse`); GFX10 ISA/container
   work adds `vm-and-bytecode-reverse`; behaviour changes add

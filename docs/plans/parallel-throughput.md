@@ -1,8 +1,14 @@
 # Parallel Throughput Plan
 
-Status: approved 2026-12-03. The read-only batch is running, and the first code
-task (the run harness) is on a branch. Code changes stay on branches until
-reviewed.
+Status: superseded by docs/plans/throughput-v2.md (2026-12-05). The current
+execution rules, inherited goal, evidence rules and safety constraints live in
+[throughput-v2.md](throughput-v2.md). This file is the historical record of
+the first parallel throughput plan; its rationale, first batch and metrics
+stay below unchanged.
+
+Historical status: approved 2026-12-03. The read-only batch was running, and
+the first code task (the run harness) was on a branch. Code changes stayed on
+branches until reviewed.
 
 ## Goal
 
