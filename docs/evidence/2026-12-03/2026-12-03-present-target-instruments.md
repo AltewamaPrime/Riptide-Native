@@ -6786,6 +6786,68 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default.
 
+## Run 401 (offline): the paired-lane form is not present; the one-key merge refuses at the host wave limit
+
+**The container.** `18d957e62926ed3e.bin` (temp `cs-400`), inspected as
+`stage=Cs wave64=true vgprs=73 threads=[8,8,1]` (group 64), UAV outputs. Its
+debug `riptide-shader translate` (no host limit, `host_max_wave=0`) succeeds:
+`TRANSLATE ok stage=Cs dxil=60144` (the wave64 form).
+
+**The one-key merge on the real host.** The release `native_pack
+--merge-manifest` calls `configure_default()` and reports
+`WAVE-HOST vendor=0x10de wave_max=32`; it refuses the container:
+
+```text
+NATIVE-PACK manifest translate ...\18d957e62926ed3e.bin line 1:
+  GFX10 code at 0x0: no wave32 lowering for this wave64 program is not supported
+merged=0 failed=1 mismatch=0 duplicate=0
+```
+
+The decision points are exact:
+
+- `crates/riptide-shader/src/emit/lower.rs:1940-1963`: a console wave64 keeps
+  `wave = 64` when `group > 32` with LDS and the cross-lane / LDS-meeting checks
+  fail. Those are exactly the `#854` keys.
+- `crates/riptide-shader/src/emit/mod.rs:1042-1046`: `supported` turns that into
+  `Unsupported { what: "no wave32 lowering for this wave64 program" }` when
+  `host_max_wave() == 32`.
+
+So the wall is the missing lowering, not the pack, the key, or the runtime.
+
+**Why the existing paths do not cross it.**
+
+- `emit/lower.rs` already has a two-host-wave form (`halves`, `exchange`,
+  `split_lds`, lines 2006-2015, 2063-2077), but only when the LDS order checks
+  pass. Forcing it for `group > 32` without the checks risks a host barrier that
+  not every lane reaches (a hang / wrong result).
+- The repo's current mechanism for group-64 refusals is the **approximate
+  `widen` allowlist** (`emit/mod.rs:853-876`, keyed by container digest, used for
+  the particle emitters, "widened they translate (5, 4, 6 and 2 branches taken
+  wave-wide)"). It changes semantics (branches taken wave-wide); it is not the
+  `#854` form and needs approval before use.
+- The `#854` form itself ("one host thread carries console lanes n and n+32",
+  host group 32, `WaveSize=32`, exchange of the two halves) is a **new body
+  transform**: the program must run twice per host thread (lane n and n+32) with
+  the LDS exchange between iterations, and `s_mov_b64 exec` / lane masks must
+  reflect the console lane number. The emitter has no `pair` mode today.
+
+**Status.** Per the instruction, the paired-lane form is not present and the
+one-key verification fails, so this stops here and records the limitation rather
+than shipping an approximate or barrier-unsafe form. The synthetic fixture
+(group 8x8x1, one LDS exchange, one UAV store) is the right first artifact of the
+port; it pins the same `no wave32 lowering` red before the transform exists.
+
+**Next single variable.** Either (a) implement the `pair` mode in
+`emit/lower.rs` (one host group of 32, two lane iterations, exchange in LDS) plus
+the synthetic fixture, or (b) with approval, add this digest to the approximate
+`widen` allowlist as a one-key semantics experiment. (a) is the `#854` form; (b)
+is the repo's existing approximate path.
+
+No colour; erase limitation parked; offline only, no runtime translation; no
+game data in the repo; skip modes off by default and named; class-erase off; slot
+85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump off by default; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
