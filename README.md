@@ -11,10 +11,11 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 [![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
 [![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
 
-> **Status: N0 complete; nothing renders yet.** The title boots with our loader and
-> creates its own host `ID3D12Device`, real queues, fences, allocators, command lists,
-> descriptor heaps and resources. The generated progress panel below records the
-> current PSO/draw/present counts and the next wall.
+> **Status: N3 in progress; native pack live.** The title creates its own host
+> `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
+> and resources, and its submitted work reaches real draws and presents. The generated
+> [STATUS scoreboard](docs/STATUS.md) records
+> **60676 PSO objects, 370 draws, 123 presents**; the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
@@ -79,50 +80,34 @@ flowchart LR
   classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
   classDef todo fill:#57606a,color:#fff,stroke:#57606a;
   class A,B done;
-  class C,D,E active;
-  class F,G todo;
+  class C,D,E,F,G active;
 ```
 
-## Shader chain (current frontier)
+## Current state
 
-```mermaid
-flowchart LR
-  S[Console DXBC / XDAT] --> R[LLVM 3.7 reader]
-  R --> T[Typed module]
-  T --> W[DXIL 3.7 writer #91]
-  W --> P[Host-valid 49th PSO]
-
-  classDef done fill:#1f883d,color:#fff,stroke:#1f883d;
-  classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
-  classDef blocked fill:#cf222e,color:#fff,stroke:#cf222e;
-  class S,R done;
-  class T active;
-  class W,P blocked;
-```
-
-| wall | issue | state |
-|---|---|---|
-| LLVM 3.7 bitstream reader | #77 | **done** — the real 24,804-byte module parses end to end |
-| typed module (types, constants, functions, `!dx.*`) | #77 | **active** |
-| generic DXIL 3.7 writer | #91 | **open for a contributor** |
-| record / indirect / census modules | #100, #97, #99 | **merged**, ready to wire |
-| first `ExecuteCommandLists` | #56 | **blocked** on the writer |
-| first draw | — | after the submit |
+N3 is the active milestone. The native pack is live: the loader looks up each
+translated pipeline by key, decodes and verifies it, and does not translate at runtime
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-pack-live.md)). Queue submit and
+present are real
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)),
+and the [STATUS scoreboard](docs/STATUS.md) records the draw and present counters,
+with the snapshot behind the counters above.
 
 ## Progress
 
 The progress panel above is generated from [`docs/STATUS.md`](docs/STATUS.md). The
 detailed milestone acceptance criteria and evidence remain in [`docs/PLAN.md`](docs/PLAN.md)
-and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block below is generated from
-GitHub. Nothing in this README is a hand-maintained counter.
+and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block above is generated from
+GitHub. The counters in the headline are quoted from the same STATUS snapshot.
 
 ## How to help
 
 - Read the pinned **[work board #12](https://github.com/Nixitov/Riptide-Native/issues/12)**.
 - Every slice is **claimed first**: a `[claim]` issue with the `claim` label, owner, scope,
   files, acceptance and a stop condition. Check the claims before starting.
-- Good offline first tasks: the parser, cache and barrier modules; the writer port (#91)
-  is the big one.
+- Good offline first tasks: the parser, cache and barrier modules; the open
+  [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  name the current slices.
 - No game files, no derived binaries, no assets; no DRM circumvention.
 
 Contributors so far: [@Quat3rnion](https://github.com/Quat3rnion),
