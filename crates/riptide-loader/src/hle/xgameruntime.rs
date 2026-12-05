@@ -174,6 +174,11 @@ extern "system" fn query_api_impl(
             .iter()
             .find(|(p, i, _)| *p == provider && *i == iid)
     {
+        static QUERY_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(true);
+        if QUERY_LOGGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("XUSER query iid={iid}");
+        }
         if out.is_null() {
             return super::xasync::E_INVALIDARG;
         }

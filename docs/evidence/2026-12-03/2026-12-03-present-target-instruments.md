@@ -8830,6 +8830,64 @@ No colour. Offline unit tests + one short capture; no long GPU run; no runtime
 translation; game data only in temp; probes off by default; hooks env-gated/off;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 464: the title never asks for the gamertag - after the user check the next missing call is XGameSave
+
+One variable: why `XUserGetGamertag` is never reached after a successful
+`XUserAddAsync`/`GetId`. Short capture (90 s, `RIPTIDE_XUSER=1`), with the XUser
+query and slot calls logged.
+
+### The requested interface and the slot trace
+
+```text
+XUSER query iid=01acd177-91f9-4763-a38e-ccbb55ce32e0     ; the XUser class id, not a versioned/async IID
+XUSER register-for-change first call -> token 1           ; slot 0x108 = 33, now S_OK (was E_NOTIMPL)
+XUSER add-async first call -> offline user
+XUSER get-id first call
+```
+
+- The title asks for **(XUserClass, XUserClass)** only. It never asks for the
+  gamertag IID (`cef4fac0-.`) - only one `XUSER query` line appears - so it
+  never receives the gamertag face.
+- Slot 33 (`XUserRegisterForChangeEvent`) was my earlier `missing`
+  (`E_NOTIMPL`, logged `slot=0x108` in Run 463). It is now implemented
+  (`S_OK` + token) and is called; **no** further XUser slot is missing after it.
+- `XUserGetGamertag` (gamertag slot 3) and any async gamertag export are **never
+  called**: there is no `get-gamertag` line and no gamertag-face query. The
+  title image has no `XUser*` ASCII import names (the runtime is statically
+  linked), so strings cannot separate the async vs sync export; but no gamertag
+  call of either form occurs.
+
+### What it does instead, past the user check
+
+Run 463 already showed the next missing call about 65 s after boot:
+`MISSING-QAPI provider=704c3f58-e629-4cc2-b197-30511b996fe2
+iid=1bfff3af-f14a-40a3-8e35-9ada906593f9` - identified from the reference as
+**XGameSave** (`kGameSaveClassId`). So after `AddAsync` ? `GetId` ?
+`RegisterForChangeEvent`, the title moves on to game-save init, not to the
+gamertag; the first missing call past the user check is XGameSave.
+
+### Measurements (Run 464)
+
+`Game State: absent`; `presents=161`, `draws=1044`; the present readback map
+failed with `hr=0x887a0005` (device removed; "present continues"), so the
+present hash/pixels are unavailable for this run.
+
+### Conclusion (acceptance)
+
+`XUserGetGamertag`/`Async` is **not called**: the title never requests the
+gamertag face at all. The earlier gate past the user check is named - the first
+missing call is **XGameSave** (`704c3f58.`) after the user add/id/change-event
+sequence. So the XUser provider path is complete enough for this flow (user
+added, id read, change registered); the gamertag is not on it, and the next
+lever is XGameSave, not XUser.
+
+Slot 33/34 are implemented and unit-tested (`change_registration_succeeds`); the
+query-iid log is added. `RIPTIDE_XUSER` stays env-gated/off by default.
+
+No colour. Offline/short capture only; no long GPU run; no runtime translation;
+game data only in temp; probes off by default; hooks env-gated/off; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

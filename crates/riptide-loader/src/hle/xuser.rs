@@ -379,6 +379,35 @@ extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi:
     1
 }
 
+extern "system" fn user_register_change(
+    _: *const Object,
+    _queue: *mut core::ffi::c_void,
+    _context: *mut core::ffi::c_void,
+    callback: *const core::ffi::c_void,
+    token: *mut u64,
+) -> HResult {
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if callback.is_null() || token.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for the registration token.
+    unsafe { *token = 1 };
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!(
+            "XUSER register-for-change first call -> token 1 (never fires: the user never changes)"
+        );
+    }
+    S_OK
+}
+
+extern "system" fn user_unregister_change(_: *const Object, _token: u64, _wait: u8) -> u8 {
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER unregister-for-change first call -> true");
+    }
+    1
+}
+
 extern "system" fn fail(_: *const Object) -> HResult {
     E_FAIL
 }
@@ -472,56 +501,56 @@ static GAMERTAG_VTABLE: Methods<4> = Methods([
 ]);
 
 static VTABLE: Methods<50> = Methods([
-    query_interface as *const (),       // 0  QueryInterface
-    add_ref as *const (),               // 1  AddRef
-    add_ref as *const (),               // 2  Release (static)
-    user_duplicate as *const (),        // 3  XUserDuplicateHandle
-    user_close as *const (),            // 4  XUserCloseHandle
-    user_compare as *const (),          // 5  XUserCompare
-    user_max_users as *const (),        // 6  XUserGetMaxUsers
-    user_add_async as *const (),        // 7  XUserAddAsync
-    user_add_result as *const (),       // 8  XUserAddResult
-    user_get_local_id as *const (),     // 9  XUserGetLocalId
-    user_find_by_local_id as *const (), // 10 XUserFindUserByLocalId
-    user_get_id as *const (),           // 11 XUserGetId
-    user_find_by_id as *const (),       // 12 XUserFindUserById
-    user_is_guest as *const (),         // 13 XUserGetIsGuest
-    user_state as *const (),            // 14 XUserGetState
-    missing::<15> as *const (),         // 15 unknown in the docs
-    fail as *const (),                  // 16 XUserGetGamerPictureAsync
-    fail as *const (),                  // 17 ...ResultSize
-    fail as *const (),                  // 18 ...Result
-    user_age_group as *const (),        // 19 XUserGetAgeGroup
-    user_check_privilege as *const (),  // 20 XUserCheckPrivilege
-    missing::<21> as *const (),         // 21 XUserResolvePrivilegeWithUiAsync
-    missing::<22> as *const (),         // 22 ...Result
-    fail as *const (),                  // 23 XUserGetTokenAndSignatureAsync
-    fail as *const (),                  // 24 ...ResultSize
-    fail as *const (),                  // 25 ...Result
-    fail as *const (),                  // 26 ...Utf16Async
-    fail as *const (),                  // 27 ...Utf16ResultSize
-    fail as *const (),                  // 28 ...Utf16Result
-    fail as *const (),                  // 29 XUserResolveIssueWithUiAsync
-    fail as *const (),                  // 30 ...Result
-    fail as *const (),                  // 31 ...Utf16Async
-    fail as *const (),                  // 32 ...Utf16Result
-    missing::<33> as *const (),         // 33 XUserRegisterForChangeEvent
-    missing::<34> as *const (),         // 34 XUserUnregisterForChangeEvent
-    missing::<35> as *const (),         // 35 XUserGetSignOutDeferral
-    missing::<36> as *const (),         // 36 XUserCloseSignOutDeferralHandle
-    missing::<37> as *const (),         // 37 XUserAddByIdWithUiAsync (2)
-    missing::<38> as *const (),         // 38 ...Result (2)
-    fail as *const (),                  // 39 XUserGetMsaTokenSilentlyAsync (3)
-    fail as *const (),                  // 40 ...Result (3)
-    fail as *const (),                  // 41 ...ResultSize (3)
-    user_is_store_user as *const (),    // 42 XUserIsStoreUser (4)
-    fail as *const (),                  // 43 PC remote connect (5)
-    fail as *const (),                  // 44 PC remote connect (5)
-    fail as *const (),                  // 45 PC spop (5)
-    fail as *const (),                  // 46 PC spop (5)
-    signout_present as *const (),       // 47 XUserIsSignOutPresent (6)
-    missing::<48> as *const (),         // 48 XUserSignOutAsync (6)
-    missing::<49> as *const (),         // 49 XUserSignOutResult (6)
+    query_interface as *const (),        // 0  QueryInterface
+    add_ref as *const (),                // 1  AddRef
+    add_ref as *const (),                // 2  Release (static)
+    user_duplicate as *const (),         // 3  XUserDuplicateHandle
+    user_close as *const (),             // 4  XUserCloseHandle
+    user_compare as *const (),           // 5  XUserCompare
+    user_max_users as *const (),         // 6  XUserGetMaxUsers
+    user_add_async as *const (),         // 7  XUserAddAsync
+    user_add_result as *const (),        // 8  XUserAddResult
+    user_get_local_id as *const (),      // 9  XUserGetLocalId
+    user_find_by_local_id as *const (),  // 10 XUserFindUserByLocalId
+    user_get_id as *const (),            // 11 XUserGetId
+    user_find_by_id as *const (),        // 12 XUserFindUserById
+    user_is_guest as *const (),          // 13 XUserGetIsGuest
+    user_state as *const (),             // 14 XUserGetState
+    missing::<15> as *const (),          // 15 unknown in the docs
+    fail as *const (),                   // 16 XUserGetGamerPictureAsync
+    fail as *const (),                   // 17 ...ResultSize
+    fail as *const (),                   // 18 ...Result
+    user_age_group as *const (),         // 19 XUserGetAgeGroup
+    user_check_privilege as *const (),   // 20 XUserCheckPrivilege
+    missing::<21> as *const (),          // 21 XUserResolvePrivilegeWithUiAsync
+    missing::<22> as *const (),          // 22 ...Result
+    fail as *const (),                   // 23 XUserGetTokenAndSignatureAsync
+    fail as *const (),                   // 24 ...ResultSize
+    fail as *const (),                   // 25 ...Result
+    fail as *const (),                   // 26 ...Utf16Async
+    fail as *const (),                   // 27 ...Utf16ResultSize
+    fail as *const (),                   // 28 ...Utf16Result
+    fail as *const (),                   // 29 XUserResolveIssueWithUiAsync
+    fail as *const (),                   // 30 ...Result
+    fail as *const (),                   // 31 ...Utf16Async
+    fail as *const (),                   // 32 ...Utf16Result
+    user_register_change as *const (),   // 33 XUserRegisterForChangeEvent
+    user_unregister_change as *const (), // 34 XUserUnregisterForChangeEvent
+    missing::<35> as *const (),          // 35 XUserGetSignOutDeferral
+    missing::<36> as *const (),          // 36 XUserCloseSignOutDeferralHandle
+    missing::<37> as *const (),          // 37 XUserAddByIdWithUiAsync (2)
+    missing::<38> as *const (),          // 38 ...Result (2)
+    fail as *const (),                   // 39 XUserGetMsaTokenSilentlyAsync (3)
+    fail as *const (),                   // 40 ...Result (3)
+    fail as *const (),                   // 41 ...ResultSize (3)
+    user_is_store_user as *const (),     // 42 XUserIsStoreUser (4)
+    fail as *const (),                   // 43 PC remote connect (5)
+    fail as *const (),                   // 44 PC remote connect (5)
+    fail as *const (),                   // 45 PC spop (5)
+    fail as *const (),                   // 46 PC spop (5)
+    signout_present as *const (),        // 47 XUserIsSignOutPresent (6)
+    missing::<48> as *const (),          // 48 XUserSignOutAsync (6)
+    missing::<49> as *const (),          // 49 XUserSignOutResult (6)
 ]);
 
 #[cfg(test)]
@@ -590,5 +619,23 @@ mod tests {
         assert!(!valid(handle));
         // Closing again is a no-op.
         user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn change_registration_succeeds() {
+        let mut token = 0u64;
+        let callback = 1usize as *const core::ffi::c_void;
+        assert_eq!(
+            user_register_change(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                callback,
+                &mut token
+            ),
+            S_OK
+        );
+        assert_eq!(token, 1);
+        assert_eq!(user_unregister_change(std::ptr::null(), token, 0), 1);
     }
 }

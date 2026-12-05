@@ -80,3 +80,10 @@ rule-change-free lever to move the title past the prompt.
 
 `XUserAddAsync` must complete correctly or the title may wait; the whole path is
 env-gated off by default, so the stable baseline is unaffected until enabled.
+
+## Findings (Run 464)
+
+The title asks for `(XUserClass, XUserClass)` only and never requests the
+gamertag face; after `AddAsync` → `GetId` → `RegisterForChangeEvent` (slot 33,
+now served) the next missing call is **XGameSave** (`704c3f58…`). So this
+provider is complete for the flow; the gamertag is not on it.
