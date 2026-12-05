@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 332** · **Closed issues: 578**
+**Merged PRs: 333** · **Closed issues: 581**
 
 **Merged PRs**
+- [#993 docs: add HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/pull/993)
 - [#989 docs(evidence): document how the README headline is sourced (#982)](https://github.com/Nixitov/Riptide-Native/pull/989)
 - [#985 ci: run each Python tool self-test in one job (#976)](https://github.com/Nixitov/Riptide-Native/pull/985)
 - [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#973 fix(tools): match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/pull/973)
 - [#972 docs(contributing): add the PowerShell dashboard refresh](https://github.com/Nixitov/Riptide-Native/pull/972)
 - [#969 fix(tools): report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/pull/969)
-- [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
-- _... and 322 more._
+- _... and 323 more._
 
 **Closed issues**
+- [#991 \[claim\] add the HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/issues/991)
+- [#990 docs: add a glossary for the HLE, PSO and milestone vocabulary](https://github.com/Nixitov/Riptide-Native/issues/990)
+- [#988 \[claim\] document how the README headline counters are sourced (#982)](https://github.com/Nixitov/Riptide-Native/issues/988)
 - [#982 docs(evidence): write down how the README headline counters are sourced](https://github.com/Nixitov/Riptide-Native/issues/982)
 - [#983 \[claim\] run each Python tool self-test in exactly one CI job (#976)](https://github.com/Nixitov/Riptide-Native/issues/983)
 - [#976 ci(tools): run each Python tool self-test in exactly one job](https://github.com/Nixitov/Riptide-Native/issues/976)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#975 docs(plans): write the GameInput provider contract](https://github.com/Nixitov/Riptide-Native/issues/975)
 - [#979 \[claim\] gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/issues/979)
 - [#978 ci(evidence): gate new evidence headers and grandfather the 187 without one](https://github.com/Nixitov/Riptide-Native/issues/978)
-- [#974 \[claim\] add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/issues/974)
-- [#950 docs(github): add a pull-request template with the one-variable and frozen-path checks](https://github.com/Nixitov/Riptide-Native/issues/950)
-- [#971 \[claim\] match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/issues/971)
-- _... and 568 more._
+- _... and 571 more._
 <!-- dashboard:end -->
 
 ## The pipeline
