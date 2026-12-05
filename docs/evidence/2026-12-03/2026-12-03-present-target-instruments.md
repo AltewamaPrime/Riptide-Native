@@ -8026,6 +8026,39 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 440: the slot-57 code is not any dumped container's native code
+
+A prefix search of record 01's VS/PS code (`pair2` 512 B, `pair4` 512 B) over
+the three console-container dumps (`stream-vs-dump-291`,
+`riptide-gfx-dump-143s`, `riptide-gfx-dump-138`: 24,891 containers, 11,989
+parsed native programs) found **0 matches at 4, 8, 12 or 16 bytes**. So the
+slot-57 code is not the native code of any dumped container, not even a
+relocated variant with the same first instruction. It is a different or
+runtime-compiled shader.
+
+Consequences:
+
+- The offline slot-57 path cannot reuse a pack container/translation by code
+  match. It must translate the raw GFX10 code with the pair0/pair1 stage state
+  and signatures (the FSSM assembler), which is a multi-step reverse-engineering
+  feature: pair1's 36-byte `POSITION`/`COLOR`/`TEXCOORD` records must be decoded
+  into the FSSM VS inputs/outputs and PS inputs, and pair0 into the FSSM record's
+  code offset/size, flags, root layout, used table, VGPRs and stage specifics.
+- The Ms bank is still created and never bound (Run 430), and a 900 s run does
+  not change the frame (Run 434). The title's content state, not a shader-pack
+  miss, remains the gate for the scene.
+
+**Limitation.** No one-variable loader fix remains in the current evidence. The
+two large paths are the slot-57 graphics-native assembler (v2 metadata decoder
+done, Run 437; pair0/pair1 stage/signature decode + FSSM payload + fixture +
+offline pack next) and the title content-state logic that would bind the Ms bank
+and issue `DrawMeshTasks`.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
