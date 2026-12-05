@@ -6176,6 +6176,64 @@ No colour; all skip modes off by default and named; hooks env-gated/off;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Runs 377-378: the unwind names a lock/CV deadlock, with the erase thread inside the loader
+
+**The safe unwind mode.** `RIPTIDE_STALL_UNWIND` installs only the one-shot
+retry hook (`+0x2215c76`) and the table sampler. Runs 375 and 377 ended early
+at 61-62 presents with `STATUS_SINGLE_STEP` (`0x80000004`); the hot beat
+(`+0x22159f0`) and per-entry (`+0x2215bdc`) breakpoints share one global
+single-step reinsert slot, so two threads can race it. The one-shot mode avoids
+that race and run 378 reached the normal retry assert (112.8 s, 83 presents,
+246 draws, same `0xC0000005` at `+0x2215c35`).
+
+**Proper unwind.** `log_thread_stacks` now walks each suspended thread's stack
+with `RtlLookupFunctionEntry` + `RtlVirtualUnwind` instead of scanning raw
+qwords. Run 378 unwound 78 threads (the title image is
+`riptide-image-b99f876b74d4a77f.dll` at `0x7ffeaaf30000`; the same 79-thread
+dump is in the title's Breakpad minidump under
+`cache\temp\<uuid>.dmp`, parsed with the Python `minidump` package).
+
+The two threads that matter:
+
+```text
+render (last presenter tid 14260):
+  ntdll+0x166464, KERNELBASE+0x1427f, title+0x56a0d (WaitForSingleObject),
+  title+0x4e7f358, title+0x6259, title+0x2481f73, title+0x2215eca, ...
+resource/erase (tid 14436):
+  ntdll+0x16a054, ntdll+0x88fd3, KERNELBASE+0xddce8,
+  run.exe+0x1b65e4, run.exe+0xbdc16, run.exe+0x9496d, run.exe+0x84848,
+  title+0x328be, title+0x274861, title+0x6fed50, title+0x5391150,
+  title+0x538a5ad, title+0x538a46c, title+0x5389f22, title+0x5389e4e, title+0x5389dcc
+```
+
+**What the two stacks say.** The render thread is not waiting on a GPU fence:
+`title+0x2481e90` is an MSVC SRW-lock/condition-variable acquire (`lock
+cmpxchg` on `[r12]`, `pause`, `call 0x140006180`, the same shape as
+`+0x9d3e70`), and `+0x2481f73` is the `test al,al` after that wait. So the
+render thread waits to take a lock/CV. The resource thread, meanwhile, is
+blocked inside our loader (`run.exe+0x84848` . `+0x1b65e4`) under the title's
+erase/release path (`+0x328be`, `+0x274861`, and the `+0x5389dcc`-`+0x5391150`
+erase cluster). A thread blocked inside an HLE call while holding the lock the
+render thread needs is a deadlock, and it stops the heartbeat that the watchdog
+then fails.
+
+This connects the parked erase limitation to the frame stall: the erase path
+runs, enters the loader, and does not return, while the render thread waits on
+the same lock/CV. The earlier "frame-sync event" wait on `0x8a4` was the next
+turn of the same stall, not an independent GPU problem.
+
+**Limitation / next.** The colour frame is blocked by this lock/CV deadlock,
+repeated since run 368; it is recorded. The next single variable is to name the
+lock owner and the HLE call the erase thread is inside: instrument
+`title+0x2481e90` (or the `roll-back` at `+0x2481f95`) to log the holder, and
+classify the erase thread's `run.exe+0x84848` frame (which HLE entry and wait).
+That tells us whether the erased-node skip leaves a lock held and how to
+release it without re-enabling the parked fault.
+
+No colour; probe modes off by default and named; skip modes off by default;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

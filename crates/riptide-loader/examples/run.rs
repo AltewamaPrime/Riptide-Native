@@ -342,6 +342,9 @@ mod windows_impl {
         let frame_tick = std::env::var_os("RIPTIDE_FRAME_TICK").is_some();
         let tick_return = std::env::var_os("RIPTIDE_TICK_RETURN").is_some();
         let stall_probe = std::env::var_os("RIPTIDE_STALL_PROBE").is_some();
+        // `RIPTIDE_STALL_UNWIND` installs only the one-shot retry hook and the
+        // table sampler, so no hot hook races another thread's single-step.
+        let stall_unwind = std::env::var_os("RIPTIDE_STALL_UNWIND").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -395,7 +398,10 @@ mod windows_impl {
             if index == 28 && !tick_return {
                 continue;
             }
-            if (29..=32).contains(&index) && !stall_probe {
+            if index == 30 && !(stall_probe || stall_unwind) {
+                continue;
+            }
+            if (index == 29 || index == 31 || index == 32) && !stall_probe {
                 continue;
             }
             let address = base + rva;
@@ -1911,6 +1917,43 @@ mod windows_impl {
         counter as u64
     }
 
+    /// The kernel object type name for `handle` (Event, Semaphore, Thread,
+    /// Mutant, ...), or `?`/a status when it cannot be queried. Diagnostic
+    /// only; reads this process's handle table.
+    fn object_type_name(handle: usize) -> String {
+        let query = NT_QUERY_OBJECT.load(Ordering::Acquire);
+        if query == 0 || handle == 0 {
+            return "?".to_string();
+        }
+        let mut buffer = [0u8; 512];
+        let mut returned = 0u32;
+        // SAFETY: NtQueryObject(ObjectTypeInformation) writes the type name
+        // into the local buffer and does not take ownership of the handle.
+        let call: unsafe extern "system" fn(usize, u32, *mut u8, u32, *mut u32) -> i32 =
+            unsafe { std::mem::transmute(query) };
+        let status = unsafe {
+            call(
+                handle,
+                2,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut returned,
+            )
+        };
+        if status != 0 {
+            return format!("status={status:#x}");
+        }
+        let len = u16::from_le_bytes([buffer[0], buffer[1]]) as usize;
+        let pointer = u64::from_le_bytes(buffer[8..16].try_into().unwrap_or_default()) as usize;
+        if len == 0 || len > 200 || pointer == 0 || readable_len(pointer, len) != len {
+            return "?".to_string();
+        }
+        // SAFETY: readable_len checked the UTF-16 bytes.
+        String::from_utf16_lossy(unsafe {
+            std::slice::from_raw_parts(pointer as *const u16, len / 2)
+        })
+    }
+
     /// Diagnostic: dump the RIP and the return addresses on every other
     /// thread's stack. Called just before the title's stall watchdog
     /// `__fastfail`s so the call the main loop is blocked in is named. Each
@@ -1920,7 +1963,8 @@ mod windows_impl {
     fn log_thread_stacks() {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Diagnostics::Debug::{
-            CONTEXT, CONTEXT_CONTROL_AMD64, GetThreadContext,
+            CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext, RtlLookupFunctionEntry,
+            RtlVirtualUnwind, UNWIND_HISTORY_TABLE,
         };
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -1952,36 +1996,77 @@ mod windows_impl {
                         if !handle.is_null() {
                             let mut rip = 0usize;
                             let mut rsp = 0usize;
-                            let mut stack = [0usize; 48];
+                            let mut stack = [0usize; 24];
+                            let mut depth = 0usize;
                             if SuspendThread(handle) != u32::MAX {
                                 let mut context: CONTEXT = std::mem::zeroed();
-                                context.ContextFlags = CONTEXT_CONTROL_AMD64;
+                                context.ContextFlags = CONTEXT_FULL_AMD64;
                                 if GetThreadContext(handle, &mut context) != 0 {
                                     rip = context.Rip as usize;
                                     rsp = context.Rsp as usize;
-                                    for (index, slot) in stack.iter_mut().enumerate() {
-                                        let address = rsp.wrapping_add(index * 8);
-                                        if readable_len(address, 8) != 8 {
+                                    // Unwind with the module's .pdata instead of
+                                    // scanning raw qwords, which mixes old stack
+                                    // slots into the chain.
+                                    let mut walk = context;
+                                    let mut history: UNWIND_HISTORY_TABLE = std::mem::zeroed();
+                                    for slot in stack.iter_mut() {
+                                        let pc = walk.Rip as usize;
+                                        if pc < 0x1000 {
                                             break;
                                         }
-                                        *slot = std::ptr::read_volatile(address as *const usize);
+                                        *slot = pc;
+                                        depth += 1;
+                                        let mut image_base = 0u64;
+                                        let entry = RtlLookupFunctionEntry(
+                                            walk.Rip,
+                                            &mut image_base,
+                                            &mut history,
+                                        );
+                                        if entry.is_null() {
+                                            if readable_len(walk.Rsp as usize, 8) != 8 {
+                                                break;
+                                            }
+                                            let ret =
+                                                std::ptr::read_volatile(walk.Rsp as *const usize);
+                                            if ret == 0 {
+                                                break;
+                                            }
+                                            walk.Rip = ret as u64;
+                                            walk.Rsp += 8;
+                                        } else {
+                                            let mut handler: *mut c_void = std::ptr::null_mut();
+                                            let mut establisher = 0u64;
+                                            RtlVirtualUnwind(
+                                                0,
+                                                image_base,
+                                                walk.Rip,
+                                                entry,
+                                                &mut walk,
+                                                &mut handler,
+                                                &mut establisher,
+                                                std::ptr::null_mut(),
+                                            );
+                                        }
+                                        if walk.Rip == 0 {
+                                            break;
+                                        }
                                     }
                                 }
                                 ResumeThread(handle);
                             }
                             CloseHandle(handle);
                             let mut frames = Vec::new();
-                            for slot in stack {
-                                if slot < 0x1000 {
+                            for slot in stack.iter().take(depth) {
+                                if *slot < 0x1000 {
                                     continue;
                                 }
-                                if let Some((base, name)) = module_at(slot) {
+                                if let Some((base, name)) = module_at(*slot) {
                                     frames.push(format!(
                                         "{}+{:#x}",
                                         name.rsplit('\\').next().unwrap_or(&name),
-                                        slot - base
+                                        *slot - base
                                     ));
-                                    if frames.len() >= 10 {
+                                    if frames.len() >= 16 {
                                         break;
                                     }
                                 }
@@ -3398,6 +3483,14 @@ mod windows_impl {
                             "STALL-RETRY hit={hit} last={last:#x} tick={tick:#x} counter={counter} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
+                        let wait_handle = WAIT_STUCK_HANDLE.load(Ordering::Relaxed);
+                        let wait_start = WAIT_STUCK_START.load(Ordering::Relaxed);
+                        eprintln!(
+                            "STALL-WAIT handle={wait_handle:#x} kind={} active={} age_ticks={}",
+                            object_type_name(wait_handle),
+                            WAIT_STUCK_ACTIVE.load(Ordering::Relaxed),
+                            qpc_now().saturating_sub(wait_start),
+                        );
                         if hit == 1 {
                             log_thread_stacks();
                         }
@@ -4229,7 +4322,9 @@ mod windows_impl {
         // `RIPTIDE_STALL_PROBE` names the stale record/entry and whether the
         // scan (mode != 0) or the retry path (mode == 0) is the one firing.
         // Read-only; no title bytes change.
-        if std::env::var_os("RIPTIDE_STALL_PROBE").is_some() {
+        if std::env::var_os("RIPTIDE_STALL_PROBE").is_some()
+            || std::env::var_os("RIPTIDE_STALL_UNWIND").is_some()
+        {
             let base = main.base();
             std::thread::spawn(move || {
                 let mut frequency = 0i64;
