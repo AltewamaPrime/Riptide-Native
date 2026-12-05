@@ -1,8 +1,16 @@
 # N3: typed-load lowering through a generic DXIL 3.7 writer (2026-12-02, #77)
 
+- Status: historical: the 2026-12-02 route decision and experiment log for
+  typed-load lowering. The writer port is in `crates/riptide-dxil-writer`, the
+  reader/converter in `crates/riptide-dxil`, and the native shader front end in
+  `crates/riptide-shader`
+  ([ADR 0026](../decisions/0026-native-shader-front-end-port.md)); the current N3
+  row is [`docs/STATUS.md:163`](../STATUS.md). The dated sections below, including
+  their `Next:` lines, are historical observations, not current instructions.
+
 The 7.0.1 control proved no stock `llvm-as` emits the host's `BC C0 DE 21 0C`
-format. The translator's `emit/bitcode.rs` does. This plan numbers the two
-routes and picks one before any port.
+format. The translator's `emit/bitcode.rs` does. The original note numbered the
+two routes that were weighed before the port.
 
 ## 1. Writer inventory (`victory-shader/src/emit/bitcode.rs`, 1,279 lines)
 
@@ -64,7 +72,10 @@ the front-end-specific piece I own).
 - Total: **~900-1,800 lines**, mine, one-off; preserves the console
   `dxil-ms-xb2` triple and metadata; no front-end/converter.
 
-## 4. Decision
+## 4. Decision (2026-12-02, historical)
+
+The route below was selected on 2026-12-02; the decision text is preserved as
+written. The current port state is in the status banner above.
 
 **Take (a)**, because the writer is a discrete, generic DXIL 3.7 writer and its
 port can proceed in parallel with the converter; the converter is the
