@@ -12546,16 +12546,20 @@ fn maybe_scene_probe(
     let Ok(spec) = std::env::var("RIPTIDE_SCENE_RESOLVE") else {
         return;
     };
-    let (want, minimum) = match spec.split_once(':') {
-        Some((want, minimum)) => (
-            want.parse::<usize>().ok(),
-            minimum.parse::<u32>().unwrap_or(0),
-        ),
-        None => (spec.parse::<usize>().ok(), 0),
-    };
-    let Some(want) = want else {
+    // `<vs>[:<minimum draw count>[:<matching draws to skip>]]`: the skip
+    // samples a later frame, e.g. `5441:3000:4000`.
+    let fields: Vec<&str> = spec.split(':').collect();
+    let Some(want) = fields.first().and_then(|value| value.parse::<usize>().ok()) else {
         return;
     };
+    let minimum = fields
+        .get(1)
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    let skip = fields
+        .get(2)
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
     if count < minimum {
         return;
     }
@@ -12570,7 +12574,8 @@ fn maybe_scene_probe(
         return;
     }
     static SEEN: AtomicU64 = AtomicU64::new(0);
-    if SEEN.fetch_add(1, Ordering::Relaxed) < 4 {
+    let seen = SEEN.fetch_add(1, Ordering::Relaxed);
+    if seen >= skip && seen < skip.saturating_add(4) {
         resolve_scene(this, native, count, first, indexed);
     }
 }

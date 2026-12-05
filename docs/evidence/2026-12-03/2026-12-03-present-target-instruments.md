@@ -7700,6 +7700,50 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 429: the scene transform is stable late in the run; no new gate in input/streaming
+
+The scene probe now accepts `<vs>[:<minimum count>[:<matching draws to skip>]]`
+so a later frame can be sampled. `RIPTIDE_SCENE_RESOLVE=5441:3000:1500` (about
+frame 375 of 1,036) gives the same vertices and block as the early sample:
+
+```text
+SCENE-VERT n=0 idx=0 color0=ffffffff color1=ff004400 z=0 r13=2 r14=2
+  pos=[-5157,-31992] blk13=[2.4075257e-7, -7.492451e-15, 0.74801224]
+  clip=[0.7467707,0.7467707]
+SCENE-VERT n=2 idx=4 color1=ff00f000 ... clip=[0.7465251,0.7465251]
+```
+
+`COLOR1` varies only in the G byte (`0x44`, `0x29`, `0xf0`, `0x9f`, ...);
+`COLOR1.z` (the register selector) is always 0, `r13=r14=2`, the block is the
+same ~2.4e-7 scale, and `x' == y'` at ~0.747. The per-draw CBV bytes at the
+late sample are the same regimes as the early one. So the transform is **stable
+across the run**, not a fade/animation.
+
+**Other gates checked, no new one.**
+
+- GameInput: only `RegisterDeviceCallback` is called (once) and never polled;
+  no `GetCurrentReading`/`GetNextReading` calls. Input is not a per-frame gate.
+- DStorage: the eleven RPFs open (`appdata0`, `common`, `movies`, `shaders`,
+  `anim`, `data`, `levels`, `navmeshes`, `packs`, `textures`, `audio`,
+  `script`), the request/status/complete path runs, and the UI ttdb files open;
+  the load is not I/O-stalled.
+- The boot error surface is six distinct `MISSING-QAPI` providers (once each)
+  plus the GameInput callback; none repeats.
+
+**Limitation.** The scene/UI draws are issued with a valid PSO, packed IA data,
+valid R16 indices and a valid transform chain, but the per-draw blocks are
+~2e-7 scale and the block pair is degenerate (`r13=r14`), so they collapse to a
+subpixel point. This is stable for the whole run; the title is in the same
+loading/UI state. The remaining independent paths are large: the graphics-native
+`FSSM` assembler for the slot-57 six packets (code not in the existing dumps),
+or the title's content-state logic that would issue the Ms draw. No PSO creation
+failure blocks the Ms path.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
