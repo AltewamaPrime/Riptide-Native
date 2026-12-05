@@ -7776,6 +7776,45 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 431: the slot-57 graphics metadata is a version-2 form, not the FSSM record layout
+
+The six slot-57 packets are not an `FSSM` container: pair2/pair4 are the VS/PS
+GFX10 code, but pair3/pair5 use a metadata header that differs from the FSPX
+(slot-67) header. Record 01:
+
+```text
+pair3 (VS meta, 208 B):
+  +0x00  u32 2            (version, where FSPX uses 0x403)
+  +0x04  u32 0xc4         (size - 0x14 shape)
+  +0x08  u32 0x76
+  +0x0c  u8 0x40, u8 0x04, u8 0x03, u8 0x00
+  +0x10  u32 0x41 ...     (records; three of them per the 0x03 count)
+pair5 (PS meta, 176 B):
+  +0x00  u32 2, u32 0xa4, u32 0x76
+  +0x0c  u8 0x40, u8 0x84, u8 0x02, u8 0x00
+  +0x10  u32 0x41 ...     (two records per the 0x02 count)
+```
+
+So the graphics metadata is a **version 2** form: the `0x40` marker plus two
+bytes (first user-data dword / `0x41` record count), then `0x41` records from
+`+0x10`, not the FSPX `0x403` header with 32-byte records from `+0x18`. The
+FSSM record layout (u64 code offset, u64 code size at `+0x00`) is not present
+either, so a graphics-native assembler has to map this v2 metadata to the FSSM
+stage data (VS inputs/outputs, PS inputs) before the front end can translate it.
+
+**Scoped step / next exact step.** Write the v2 metadata decoder for
+pair3/pair5 (the `0x41` record fields and the VS/PS signature tables), then an
+`fssm_from_graphics_packets(pair0..pair5)` that builds the FSSM payload and
+wraps it in `ACCC`; a synthetic fixture proves the round trip, then one captured
+slot-57 record is translated offline and the offline pack key is added. This is
+the same shape as the slot-67 work (assembler, fixture, pack key) but with the
+multi-stage FSSM layout, so it is a multi-step feature.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
