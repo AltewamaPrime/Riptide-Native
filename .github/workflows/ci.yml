@@ -60,6 +60,13 @@ jobs:
         shell: pwsh
         run: ./tools/evidence-check.ps1 -Changed origin/master -Strict
 
+      # The full strict check uses header-allowlist.txt: a new entry missing a
+      # field fails, and a listed entry that has been completed fails as stale (#978).
+      - name: Check evidence headers
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: ./tools/evidence-check.ps1 -Check -Strict
+
       # The offline Python tools run on Windows too. The gate reports the known
       # Windows-only failures without failing; any unlisted failure fails the
       # job (#869).
