@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 322** · **Closed issues: 562**
+**Merged PRs: 323** · **Closed issues: 562**
 
 **Merged PRs**
+- [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
 - [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
 - [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
 - [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
 - [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
 - [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
-- [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
-- _... and 312 more._
+- _... and 313 more._
 
 **Closed issues**
 - [#921 \[claim\] mark N3 typed-load writer plan historical](https://github.com/Nixitov/Riptide-Native/issues/921)
