@@ -10934,6 +10934,51 @@ exit 0).
 No runtime translation; no runtime path; no pack change; dumps in temp; one
 sampled 250/100, not the full 11,331; diagnostics off by default; #500 draft.
 
+## Run 495: the un-named root descriptor is in the root signature, which no dumped packet carries; the sample is unchanged and `two computed terms` is 155/247 Vs
+
+**Run 494 first (restated).** The derived root layout (root type width: table/heaps 1 SGPR, descriptor 2, constants `dwords`, immediate sampler 0) moved Ps from 6/100 to 14/100 (2.3x); Vs stayed 3/250. The named remaining unknown: record `008016ddcc47b045` reads `s[0:1]`, but no `0x41` record names user 0:1.
+
+### Where user 0:1 could come from
+
+| candidate | result |
+|---|---|
+| pair3/pair5 metadata | **no user 0 or 1 record**. Record `008016ddcc47b045` pair5 has one `0x41`: `41 00 00 00 02 03 00 00 08 00 00 00 01 00 00 00 00 00 00 00 04 08 00 00 ff ff ff ff 00 00 00 00` = kind CBV, root Table, table offset 8, register 1, dwords 4, **user 8**, slot 0. pair3 has two: user 8 (table, register 2) and user 9 (constants, register 500). |
+| pair0 state blob | 396 B, magic `0x4005d808`, family 4. Its words match the reference's measured graphics registers (`+0x02c=2`, `+0x074=0x060201bc`, `+0x07c=0x00cc0010`, `+0x0d0.. = 0xe5010504` repeats). No root-parameter table: no `RDEF`, `RTS0`, `DXBC`, `FSPX`, `XBCH`, `FSSM` or `SHDR` magic occurs in any of the six packets of the first 3,000 records (0 hits). |
+| pair1 input layout / pair2, pair4 code | input elements and GFX10 code; no root layout. |
+| the root signature the pipeline carries | **the missing blob**. The descriptor's `+0x00` is `ID3D12RootSignature*`; the unique dump writes the six pairs from `+0x08..+0x60`, so `+0x00` is not in any `.rec`. The code reads `0x30 s_mov_b64 s[12:13], s[0:1]` and `0x48 s_load_dwordx4 s[12:15], s[12:13], null`, so s[0:1] is a 64-bit root descriptor; the SGPR assignment is a property of the root signature the title created with `CreateRootSignature`, whose serialized blob is not part of the six packets. |
+
+No decode is implemented and no value is filled: the field is absent, not
+merely unknown. Capturing the root signature blob (`CreateRootSignature`) or
+the descriptor word at `+0x00` is a runtime-dump change for another turn.
+
+### Bounded sample, same definition (250 unique Vs, 100 unique Ps)
+
+| stage | Run 494 (layout) | Run 495 | delta |
+|---|---|---|---|
+| Vs | 3/250 (1.2 %) | **3/250 (1.2 %)** | 0 |
+| Ps | 14/100 (14.0 %) | **14/100 (14.0 %)** | 0 |
+
+Top refusals (Run 495): Vs `0x3c two computed terms` (36), `0x58` (10),
+`0x60` (10), `0x44` (9), `0xa4` (9), `0x80` (8); Ps `0x48 no root parameter`
+(70), `0x1c8 a hardware SGPR input` (4), `0xa8 two computed terms` (3),
+`0x54 no root parameter` (2).
+
+### `two computed terms` class
+
+- Vs: **155 of 247 refusals**. Offsets: `0x3c` 36, `0x58` 10, `0x60` 10,
+  `0x44` 9, `0xa4` 9, `0x80` 8, `0x38` 7, `0x5c` 7, `0x64` 7, `0x68` 9, then
+  53 across 31 further offsets (41 distinct offsets).
+- Ps: **4 of 86 refusals**: `0xa8` 3, `0xac` 1.
+- This is a **translator capability gap**, not a container or signature
+  problem: `resource.rs` refuses an address formed from two computed terms
+  (`an address with two computed terms`); the base now comes from the layout,
+  and the two terms are runtime values the tracer does not follow. Not fixed
+  in this build.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; diagnostics off by default; #500
+draft.
+
 ## Counters
 
 - pso=60676

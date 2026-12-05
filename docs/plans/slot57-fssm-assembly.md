@@ -94,26 +94,35 @@ record offset and the record hash; no default is filled.
 | VGPR count | **guessed** (default 28) | too low corrupts spills; the translator still emits DXIL |
 | root layout from the `0x41` records | **known for the observed root types** (Run 494): the user-SGPR count is the root type's width — table/resource heap/sampler heap `1` (32-bit heap address), descriptor `2` (64-bit address), root constants `dwords`, immediate sampler `0` (fixed in the root signature). The 0x41 `user_data` is the first user SGPR, `slot` the root slot, `table_offset` the range offset, `register` the base register | an unknown root type (none in this corpus: only 0, 1, 3, 4) fails as `Slot57Unknown` naming the type, the packet and the in-packet offset, and the record hash |
 | used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
-| root descriptors the `0x41` records omit | **unknown**: the Ps sample's top refusal, 70/86, is a 64-bit root descriptor in user SGPRs 0:1 that no `0x41` record names (e.g. record `008016ddcc47b045`: code reads `s[0:1]`, metadata names user 8 only) | `GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported` |
-| addresses with two computed terms | **not a mapping field**: a lowering limit the layout exposes once the SGPR class is fixed | `GFX10 code at 0x3c: an address with two computed terms is not supported` (Vs top refusal, 36/247) |
+| root descriptors the `0x41` records omit | **not in any dumped packet** (Run 495): the Ps sample's top refusal, 70/86, is a 64-bit root descriptor in user SGPRs 0:1 that no `0x41` record names. Record `008016ddcc47b045` reads `s[0:1]` (`0x30 s_mov_b64 s[12:13], s[0:1]`, `0x48 s_load_dwordx4 s[12:15], s[12:13], null`); its pair5 record names user 8 (`41 00 00 00 02 03 00 00 08 00 00 00 01 00 00 00 00 00 00 00 04 08 00 00`), pair3 names users 8 and 9. No `RDEF`, `RTS0`, `DXBC`, `FSPX`, `XBCH`, `FSSM` or `SHDR` occurs in any of the six packets of 3,000 records, and the descriptor's `+0x00` `ID3D12RootSignature*` is outside the six dumped pairs. The mapping is in the root signature object the pipeline carries; the unique dump does not include it | `GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported` |
+| addresses with two computed terms | **translator capability gap**, not a container field: `resource.rs`'s tracer refuses an address formed from two computed terms. The layout now resolves the base; the terms are runtime values the tracer does not follow. Sample size: **Vs 155/247**, **Ps 4/86**; Vs per offset `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8, then 74 across 36 offsets; Ps `0xa8` 3, `0xac` 1. Not fixed here | `GFX10 code at 0xNN: an address with two computed terms is not supported` |
 | VS inputs/outputs, PS inputs | **unknown**; empty | a program reading an undeclared signature refuses (`a pixel ... input the signature lacks`) or loses the attribute |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-### Bounded sample (Run 494)
+### Bounded sample (Runs 494 and 495)
 
 The first 250 unique Vs and 100 unique Ps from the Run 492 dump, sorted by
-record name, with a program and decodable metadata:
+record name, with a program and decodable metadata. Run 495 changed no code
+(the omitted root descriptor is not in any packet), so the sample is unchanged:
 
 | stage | empty tables | root layout from 0x41 | rate |
 |---|---|---|---|
 | Vs | 3/250 (1.2 %) | **3/250 (1.2 %)** | unchanged; the freed shaders hit `two computed terms` |
-| Ps | 6/100 (6.0 %) | **14/100 (14.0 %)** | 2.3×; 8 more translate |
+| Ps | 6/100 (6.0 %) | **14/100 (14.0 %)** | 2.3x; 8 more translate |
 
-Top refusals after the mapping: Vs — `0x3c two computed terms` (36),
-`0x58 two computed terms` (10), `0x60 two computed terms` (10); Ps —
-`0x48 no root parameter` (70, the omitted root descriptor), `0x1c8 a hardware
-SGPR input` (4), `0xa8 two computed terms` (3).
+Top refusals after the mapping (Run 494 = Run 495): Vs `0x3c two computed
+terms` (36), `0x58` (10), `0x60` (10), `0x44` (9), `0xa4` (9), `0x80` (8);
+Ps `0x48 no root parameter` (70, the omitted root descriptor), `0x1c8 a
+hardware SGPR input` (4), `0xa8 two computed terms` (3), `0x54 no root
+parameter` (2).
+
+The `two computed terms` class is **155 of 247** Vs refusals and **4 of 86**
+Ps refusals. Per Vs offset: `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4`
+9, `0x80` 8, `0x38` 7, `0x5c` 7, `0x64` 7, `0x68` 9, then 53 across 31 further
+offsets; Ps: `0xa8` 3, `0xac` 1. It is a translator address-tracing limit
+(`resource.rs` refuses a sum of two computed terms), not a container or
+signature field: the base is now known, the terms are runtime values.
 
 ## Two records, end to end
 
