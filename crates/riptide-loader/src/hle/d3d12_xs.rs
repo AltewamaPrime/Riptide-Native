@@ -12944,7 +12944,7 @@ fn resolve_scene(
                                 let (px, py) = (f32::from_bits(word(2)), f32::from_bits(word(3)));
                                 let z = ((color1 >> 16) & 0xff) as f32 / 255.0;
                                 let r13 = (z * 2047.009 + 2.1) as i32;
-                                let r14 = (z * 2047.009 + 2.4) as i32;
+                                let r14 = (z * 2047.009 + 3.1) as i32;
                                 let component = |reg: i32, comp: usize| -> f32 {
                                     let off = (reg as usize) * 16 + comp * 4;
                                     if reg >= 0 && off + 4 <= cbv.len() {
@@ -12981,6 +12981,7 @@ fn resolve_scene(
                                     let (mut pxmin, mut pxmax) = (f32::INFINITY, f32::NEG_INFINITY);
                                     let (mut pymin, mut pymax) = (f32::INFINITY, f32::NEG_INFINITY);
                                     let (mut cxmin, mut cxmax) = (f32::INFINITY, f32::NEG_INFINITY);
+                                    let (mut cymin, mut cymax) = (f32::INFINITY, f32::NEG_INFINITY);
                                     let mut read = 0u32;
                                     for n in 0..want / width {
                                         let index = if width == 4 {
@@ -13018,7 +13019,7 @@ fn resolve_scene(
                                         zs.insert(zb);
                                         let z = f32::from(zb) / 255.0;
                                         let r13 = (z * 2047.009 + 2.1) as i32;
-                                        let r14 = (z * 2047.009 + 2.4) as i32;
+                                        let r14 = (z * 2047.009 + 3.1) as i32;
                                         pairs.insert((r13, r14));
                                         let px = f32::from_bits(word(2));
                                         let py = f32::from_bits(word(3));
@@ -13041,10 +13042,15 @@ fn resolve_scene(
                                             + component(r13, 3);
                                         cxmin = cxmin.min(cx);
                                         cxmax = cxmax.max(cx);
+                                        let cy = px * component(r14, 0)
+                                            + py * component(r14, 1)
+                                            + component(r14, 3);
+                                        cymin = cymin.min(cy);
+                                        cymax = cymax.max(cy);
                                         read += 1;
                                     }
                                     eprintln!(
-                                        "SCENE-SPREAD indices={} read={read} z_unique={} z=[{},{}] r13r14_unique={} pos_x=[{pxmin},{pxmax}] pos_y=[{pymin},{pymax}] clip_x=[{cxmin},{cxmax}]",
+                                        "SCENE-SPREAD indices={} read={read} z_unique={} z=[{},{}] r13r14_unique={} pos_x=[{pxmin},{pxmax}] pos_y=[{pymin},{pymax}] clip_x=[{cxmin},{cxmax}] clip_y=[{cymin},{cymax}]",
                                         want / width,
                                         zs.len(),
                                         zs.iter().next().copied().unwrap_or(0),

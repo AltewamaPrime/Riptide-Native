@@ -8280,6 +8280,77 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 448: the scene transform is NOT degenerate - x uses reg[2], y uses reg[3]; the probe's `+2.4` was the wrong constant
+
+The exported `vs=5441` DXIL disassembly (`C:\...\Temp\opencode\vs5441-ir.txt`)
+settles the transform, and it corrects Runs 417/418/419/446.
+
+### The shader math (from the IR)
+
+```text
+%7  = loadInput(row 1, col 2)                 ; COLOR1.z
+%11 = fma(%7, 2047.009, +2.1)                 ; 0x4000CCCCC0000000
+%12 = fma(%7, 2047.009, +3.1)                 ; 0x4008CCCCC0000000  <-- 3.1, not 2.4
+%13 = (i32)%11 = 2      %14 = (i32)%12 = 3    ; for COLOR1.z = 0
+...
+SV_Position.x = POSITION.x*reg[2].c0 + POSITION.y*reg[2].c1 + reg[2].c3
+SV_Position.y = POSITION.x*reg[3].c0 + POSITION.y*reg[3].c1 + reg[3].c3
+```
+
+Two CBVs: a root-bound `b0` (`createHandleFromBinding`, reg index 2) only
+fetches the descriptor-heap index (`%18 >> 5`); the transform itself is a
+**descriptor-heap CBV** (`createHandleFromHeap`). `x` reads `reg[2]`, `y` reads
+`reg[3]` - different registers, so `x'` and `y'` are independent.
+
+### The CBV bytes (from the Run 446 log)
+
+```text
+reg0 = 343e8000 343e8000 343e8000 3f800000
+reg1 = 00000000 00000000 00000000 00000000
+reg2 = 348140c8 a806f8d5 00000000 3f3f7dbb   x: c0=2.4075e-7 c1=-7.49e-15 c3=0.7480
+reg3 = 00000000 b52597f3 00000000 bf6bb6d4   y: c0=0.0      c1=-6.1688e-7 c3=-0.9208
+```
+
+Corrected `SV_Position` span over the 512 vertices:
+
+```text
+clip_x = [0.7406163, 0.75584465]   span 0.0152
+clip_y = [-0.940492, -0.90054625]  span 0.0399
+screen_x = [3342, 3371]  (29 px)
+screen_y = [2053, 2096]  (43 px)      bottom-right corner
+```
+
+This is a small ~29x43 px quad in the bottom-right, not a point and not a line.
+
+### Correction of the record
+
+Runs 417/418/419 (and my Run 446) computed the second index with `+2.4`
+instead of the real `+3.1`, which forced `(r13,r14)=(2,2)` and produced the
+false "x'==y', degenerate block pair, collapse to a subpixel point"
+conclusion. With the correct constant the pair is `(2,3)` and the transform is
+a proper 2D affine. The probe is now fixed (constants `2.4 -> 3.1`, and it
+prints `clip_y`).
+
+### Consequence for the frame
+
+The `vs=5441` content draws are small bottom-right UI quads, not the
+full-screen scene. The transform is therefore not why the present is black:
+these draws legitimately cover ~29x43 px. The world/menu content path remains
+the slot-57 runtime-compiled pipelines (never created in stable runs) and the
+never-dispatched mesh path.
+
+Run 448 (corrected probe): `SCENE-VERT` shows `r13=2 r14=3
+blk14=[0.0,-6.1688e-7,-0.9208] clip=[0.7468,-0.9010]`; `SCENE-SPREAD clip_x=
+[0.7406,0.7558] clip_y=[-0.9405,-0.9005]`, matching the offline computation;
+236 presents, no crash. `riptide-shader` restored to HEAD; loader tests 273
+pass except the known flaky `a_clear_maps_the_rtv_and_transitions_once`
+(3/4 runs); fmt 0; clippy the same four pre-existing lints.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
