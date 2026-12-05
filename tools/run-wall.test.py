@@ -332,7 +332,8 @@ class RunWallTest(unittest.TestCase):
         for number in range(1, 6):
             self.assertIn(f"- run {number}: Device.G", report)
             stdout = (out / f"run-{number:02d}" / "stdout.log").read_text(encoding="utf-8")
-            self.assertEqual(Path(stdout.rstrip("\n")), cwd.resolve())
+            # The child can keep an 8.3 or subst alias for its cwd; resolve both.
+            self.assertEqual(Path(stdout.rstrip("\n")).resolve(), cwd.resolve())
         for line in (f"- cwd: `{cwd.resolve()}`", "- per-run timeout: 7.25s"):
             with self.subTest(line=line):
                 self.assertIn(line, report.splitlines())
