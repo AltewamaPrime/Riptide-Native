@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 314** · **Closed issues: 543**
+**Merged PRs: 315** · **Closed issues: 545**
 
 **Merged PRs**
+- [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
 - [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
 - [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
 - [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
 - [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
 - [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
-- [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
-- _... and 304 more._
+- _... and 305 more._
 
 **Closed issues**
+- [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
+- [#946 \[claim\] cover hle::files console-path mapping and refusals (#943)](https://github.com/Nixitov/Riptide-Native/issues/946)
 - [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
 - [#940 \[claim\] cover XAsync double-complete and cancel ordering (#931)](https://github.com/Nixitov/Riptide-Native/issues/940)
 - [#931 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/issues/931)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#934 \[claim\] mark N3-typed-load-writer historical (#909)](https://github.com/Nixitov/Riptide-Native/issues/934)
 - [#933 \[claim\] cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/issues/933)
 - [#914 test(loader): cover acphal shape-context error paths](https://github.com/Nixitov/Riptide-Native/issues/914)
-- [#927 \[claim\] cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/issues/927)
-- [#913 test(render): cover the oversized root table offset error](https://github.com/Nixitov/Riptide-Native/issues/913)
-- _... and 533 more._
+- _... and 535 more._
 <!-- dashboard:end -->
 
 ## The pipeline
