@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::xasync::{
-    AsyncBlock, E_INVALIDARG, OP_BEGIN, OP_DO_WORK, OP_GET_RESULT, ProviderData, XAsyncBegin,
-    XAsyncComplete, XAsyncGetResult, XAsyncSchedule,
+    AsyncBlock, E_INVALIDARG, OP_BEGIN, OP_CLEANUP, OP_DO_WORK, OP_GET_RESULT, ProviderData,
+    XAsyncBegin, XAsyncComplete, XAsyncGetResult, XAsyncSchedule,
 };
 use super::xgameruntime::{Guid, Methods, Object, add_ref, missing};
 
@@ -204,21 +204,40 @@ fn init_identity() -> *const c_void {
 extern "system" fn init_provider(op: u32, data: *const ProviderData) -> HResult {
     // SAFETY: the runtime passes valid provider data.
     let data = unsafe { &*data };
+    let block = data.block;
     match op {
-        OP_BEGIN => XAsyncSchedule(data.block, 0),
+        OP_BEGIN => {
+            let hr = XAsyncSchedule(block, 0);
+            // SAFETY: a block in flight is valid.
+            let (queue, callback) = unsafe { ((*block).queue, (*block).callback.is_some()) };
+            eprintln!(
+                "XGAMESAVE init-provider BEGIN queue={queue:p} callback={callback} schedule_hr={hr:#x}"
+            );
+            hr
+        }
         OP_DO_WORK => {
-            XAsyncComplete(data.block, S_OK, std::mem::size_of::<usize>());
+            XAsyncComplete(block, S_OK, std::mem::size_of::<usize>());
+            eprintln!("XGAMESAVE init-provider DO-WORK complete");
             S_OK
         }
         OP_GET_RESULT => {
             if data.buffer.is_null() || data.buffer_size < std::mem::size_of::<usize>() {
                 return E_INVALIDARG;
             }
+            let handle = make_provider();
             // SAFETY: checked the buffer holds one handle.
-            unsafe { *(data.buffer as *mut usize) = make_provider() };
+            unsafe { *(data.buffer as *mut usize) = handle };
+            eprintln!("XGAMESAVE init-provider GET-RESULT handle={handle:#x}");
             S_OK
         }
-        _ => S_OK,
+        OP_CLEANUP => {
+            eprintln!("XGAMESAVE init-provider CLEANUP");
+            S_OK
+        }
+        other => {
+            eprintln!("XGAMESAVE init-provider op={other}");
+            S_OK
+        }
     }
 }
 
@@ -249,13 +268,17 @@ extern "system" fn save_init_async(
         return E_POINTER;
     }
     eprintln!("XGAMESAVE init (async)");
-    XAsyncBegin(
+    let hr = XAsyncBegin(
         block,
         std::ptr::null_mut(),
         init_identity(),
         c"XGameSaveInitializeProviderAsync".as_ptr().cast(),
         Some(init_provider),
-    )
+    );
+    // SAFETY: a block in flight is valid.
+    let (queue, callback) = unsafe { ((*block).queue, (*block).callback.is_some()) };
+    eprintln!("XGAMESAVE init-async queue={queue:p} callback={callback} begin_hr={hr:#x}");
+    hr
 }
 
 extern "system" fn save_init_result(
@@ -268,13 +291,17 @@ extern "system" fn save_init_result(
     }
     // SAFETY: caller passes room for a handle.
     unsafe { *out = 0 };
-    XAsyncGetResult(
+    let hr = XAsyncGetResult(
         block,
         init_identity(),
         std::mem::size_of::<usize>(),
         out.cast(),
         std::ptr::null_mut(),
-    )
+    );
+    // SAFETY: checked non-null.
+    let handle = unsafe { *out };
+    eprintln!("XGAMESAVE init-result hr={hr:#x} handle={handle:#x}");
+    hr
 }
 
 extern "system" fn save_close_provider(_: *const Object, provider: usize) {

@@ -8954,6 +8954,65 @@ No colour. Offline unit tests + one short capture; no long GPU run; no runtime
 translation; game data only in temp; both providers env-gated/off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 466: XGameSaveInitializeProviderAsync completes end-to-end; the title then makes no further save call and does not advance
+
+One variable: whether the XGameSave async init actually completes, and what the
+title waits on after it. Instrumented slot 4, the provider's XAsync
+BEGIN/DO-WORK/GET-RESULT/CLEANUP, the block's queue and callback, and slot 5.
+
+### The async path completes
+
+Short capture (90 s, `RIPTIDE_XUSER=1` + `RIPTIDE_XGAMESAVE=1`):
+
+```text
+XGAMESAVE init (async)
+XGAMESAVE init-provider BEGIN queue=0x1f1528549c0 callback=true schedule_hr=0x0
+XGAMESAVE init-async queue=0x1f1528549c0 callback=true begin_hr=0x0
+XGAMESAVE init-provider DO-WORK complete
+XGAMESAVE init-provider GET-RESULT handle=0x1000
+XGAMESAVE init-provider CLEANUP
+XGAMESAVE init-result hr=0x0 handle=0x1000
+```
+
+So:
+
+- slot 4 `XGameSaveInitializeProviderAsync` is called; the block has a callback
+  and a valid queue; `XAsyncSchedule` returns `0x0` (the queue accepts the work);
+- the provider's DO-WORK runs and completes; GET-RESULT writes a provider handle
+  (`0x1000`);
+- **slot 5 `XGameSaveInitializeProviderResult` is called and returns `S_OK` with
+  handle `0x1000`**; cleanup runs.
+
+The XAsync completion dispatch reaches the title's callback/queue - the same
+XTaskQueue/XAsync path that `XUserAddAsync` uses - so that mechanism needs no
+fix. The async init is **not** a wait.
+
+### After the init completes: no advance
+
+After `init-result hr=0`:
+
+- **no further XGameSave slot** (no enumerate/read/write; the only XGAMESAVE
+  lines are the init path above);
+- **no new provider request** (the `MISSING-QAPI` list is still the boot set:
+  Networking, Package, PersistentStorage, Display, Accessibility);
+- `Game State: absent`; `presents=170`, `draws=1183`; present
+  `nonzero=0 hash=0x7f2c361deb0f2325` (still black);
+- device removal: **0 lines** (Run-464's intermittent `0x887a0005` did not recur).
+
+### Conclusion (acceptance)
+
+The async init **completes** (slot 5 called, `S_OK`, valid handle), so it is not
+the wait and the dispatch mechanism is fine. The title then does not use the
+save provider and does not advance: it returns to the black render loop without
+requesting another save slot or provider. The gate is therefore past the save
+provider, not in the XGameSave async path - the next thing to instrument is the
+title's state after init (or one of the still-`NOT_SUPPORTED` boot providers,
+XPackage/XPersistentStorage), not the save slot.
+
+No colour. Offline instrumentation + one short capture; no long GPU run; no
+runtime translation; game data only in temp; both providers env-gated/off by
+default; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
