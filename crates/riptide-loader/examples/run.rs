@@ -680,6 +680,25 @@ mod windows_impl {
                         }
                         eprintln!("ERASE-NODE n={n} node-0x20..+0x20={nrow}");
                     }
+                    let page2 = node & !0xfff;
+                    let mut blocks = String::new();
+                    for a in (page2.wrapping_add(0x10)..page2.wrapping_add(0x1000)).step_by(0x10) {
+                        let q = read(a);
+                        let size = q >> 32;
+                        let low = q & 0xffffffff;
+                        if size >= 0x10
+                            && size <= 0x100000
+                            && low == (a & 0xffffffff)
+                            && a <= node
+                            && node < a + size
+                        {
+                            blocks.push_str(&format!(
+                                "addr={a:#x} size={size:#x} begin={:#x} ",
+                                a.wrapping_add(0x10)
+                            ));
+                        }
+                    }
+                    eprintln!("ERASE-BLOCK n={n} node={node:#x} page={page2:#x} matches={blocks}");
                 }
             }
         }

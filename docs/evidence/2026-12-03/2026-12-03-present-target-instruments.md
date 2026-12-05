@@ -5394,6 +5394,38 @@ The probes stay off by default and named/removable. No colour/menu frame;
 draws. No game data in the repo; dumps are in temp. Class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 350: the SBA block descriptor does not validate across pages
+
+**Block scan (run 350).** The classifier scans the node's page for a
+self-pointing block descriptor: a qword `q` at address `a` where
+`(q & 0xffffffff) == (a & 0xffffffff)`, `size = q >> 32` is plausible, and
+`a <= node < a + size`; the payload begin would be `a + 0x10`.
+
+```
+ERASE-BLOCK n=103496 node=0xdf9ae9180 page=0xdf9ae9000 matches=
+```
+
+For node `0xdf9ae9180` the scan found **no matches**. The earlier candidate
+`page 0xdf983c000`, `page+0x430=0x1000f983c430` (size 0x1000, start
+0xdf983c430, begin 0xdf983c440) is therefore not a universal block format:
+the node's page uses a different descriptor layout, or the descriptor is not
+self-pointing/at the scanned alignment.
+
+**Table/out/caller.** The table at `0xdf94730f0` still has no begin
+(`q0=0x4d`, `q8=node`, `q18=0`, `q20=0xdfa130f850`), `out+0x18=0`, and the
+caller's `[rsp+0xb8]=0`.
+
+**Verdict.** The block lookup cannot be validated across nodes; per the
+instruction, stop and record the allocator limitation. Do not implement the
+block candidate. The run reaches 77 presents, 229 draws and faults at
+`+0x538d68e`; no `+0x13360a3`/`+0x1884a`, no colour/menu frame; real erases
+still happen; memory not measured.
+
+The block scan is part of the off-by-default `RIPTIDE_ERASE_TRACE`; all
+probes stay off. No game data in the repo; dumps are in temp. Class-erase
+off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676
