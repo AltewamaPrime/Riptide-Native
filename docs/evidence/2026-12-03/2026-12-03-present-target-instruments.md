@@ -4401,6 +4401,43 @@ No game data in the repo; the dumps and packs are in temp. The teardown probe
 stays reverted; class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 308-311: the exit is a title semaphore handshake, not WM_QUIT
+
+**The hooks.** `RIPTIDE_EVENT_TRACE` patches the title's bound IAT slots for
+`SetEvent` (`0x6793b18`), `WaitForSingleObject` (`0x6793b20`) and
+`ReleaseSemaphore` (`0x6793b08`) after `bind_imports`, logs each caller's
+stack, and resolves `NtQueryObject` to name the waited handle's type.
+
+**The wait.** `EVENT-WAIT exit-handle=0x874 timeout=0 caller=+0x5441bec`;
+`NtQueryObject` reports the handle as a **Semaphore**. The game loop
+`+0x23cf0f3` calls `WaitForSingleObject([rsi+0x28], 0)` through the wrapper
+`0x5441be0` and exits when it returns `WAIT_OBJECT_0` (`+0x23cf0fa`).
+
+**The release.** `EVENT-RELEASE handle=0x874 count=1
+stack=game_scarlett_master.exe+0x23cf0e5 <- +0x2215eca <- BaseThreadInitThunk
+<- RtlUserThreadStart`. The release is from the game thread's timing/frame
+function `0x4daa220` (a clock/sleep loop: `ebx += edx; cmp ebx,r8d; call
+0x4daa2b0; vucomiss`) at the return address `+0x23cf0e5`. The `SetEvent` log
+(handles `0x77c..0x7c0`, stacks `+0x4da42b6`/`+0x23cf0ef`/`+0x2215eca`) is the
+per-frame events, not the exit; no `SetEvent(0x874)` occurs.
+
+**Verdict.** The exit is a **title-internal semaphore handshake**: the game
+thread releases semaphore `0x874` (`+0x23cf0e5`, from the `0x4daa220` timing
+function) and the loop's `WaitForSingleObject(0x874, 0)` succeeds, so the loop
+exits and runs the engine shutdown (`0x4fd1ad0`). It is not
+`WM_QUIT`/`PostQuitMessage` (the title does not import it), not the harness
+(`run-wall.py` only `taskkill`s on timeout; `run.rs` has no exit event or
+budget), and not a device/PSO error. The high-level function is the game
+thread `0x23cf...` (worker thunk `0x2215ea0`), and the state is the semaphore
+count `0x874`. The next single variable is the game thread's exit decision
+around `0x4daa220`/`0x23cf0e0` (why it releases the semaphore before the
+menu), not the teardown.
+
+The event trace is env-gated and off by default. No game data in the repo; the
+dumps and packs are in temp. The teardown probe stays reverted; class-erase
+off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
+draft.
+
 ## Counters
 
 - pso=60676

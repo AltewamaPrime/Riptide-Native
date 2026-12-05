@@ -154,6 +154,13 @@ mod windows_impl {
     static RESOURCE_ERASE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
+    static EXIT_EVENT_HANDLE: AtomicUsize = AtomicUsize::new(0);
+    static EVENT_TRACE_HITS: AtomicUsize = AtomicUsize::new(0);
+    static EVENT_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
+    static NT_QUERY_OBJECT: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -407,6 +414,203 @@ mod windows_impl {
             "RESOURCE-ERASE-TRAMPOLINE installed site={site:#x} trampoline={page:#x} bytes={} skips={skip_counter:#x} normals={normal_counter:#x}",
             code.len()
         );
+    }
+
+    /// Temporary event trace: log the caller of `SetEvent` and the handle the
+    /// game loop waits on, so the exit trigger can be named without touching
+    /// the teardown. Enabled by `RIPTIDE_EVENT_TRACE`.
+    extern "system" fn event_set_hook(handle: usize) -> i32 {
+        let original = ORIGINAL_SET_EVENT.load(Ordering::Acquire);
+        let mut frames = [std::ptr::null_mut(); 16];
+        // SAFETY: the array has room; the call only records return addresses.
+        let captured = unsafe {
+            RtlCaptureStackBackTrace(
+                0,
+                frames.len() as u32,
+                frames.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        } as usize;
+        let n = EVENT_TRACE_HITS.fetch_add(1, Ordering::Relaxed);
+        let exit = EXIT_EVENT_HANDLE.load(Ordering::Acquire);
+        if n < 64 || (exit != 0 && handle == exit) {
+            let stack = frames
+                .iter()
+                .take(captured)
+                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                .collect::<Vec<_>>()
+                .join(" <- ");
+            eprintln!(
+                "EVENT-SET handle={handle:#x} exit={exit:#x} match={} stack={stack}",
+                handle == exit
+            );
+        }
+        if original != 0 {
+            // SAFETY: the saved IAT value is the original SetEvent.
+            let call: extern "system" fn(usize) -> i32 = unsafe { std::mem::transmute(original) };
+            return call(handle);
+        }
+        0
+    }
+
+    extern "system" fn event_wait_hook(handle: usize, timeout: u32) -> u32 {
+        let original = ORIGINAL_WAIT_SINGLE.load(Ordering::Acquire);
+        if EXIT_EVENT_HANDLE.load(Ordering::Acquire) == 0
+            && EVENT_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 4096
+        {
+            let base = riptide_loader::boot::main_base().unwrap_or(0);
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            // 0x5441bec is the return address after the loop's
+            // `WaitForSingleObject([rsi+0x28], 0)`.
+            let pump = base + 0x5441bec;
+            if base != 0 && frames.iter().take(captured).any(|f| *f as usize == pump) {
+                let previous = EXIT_EVENT_HANDLE.swap(handle, Ordering::AcqRel);
+                if previous == 0 {
+                    eprintln!(
+                        "EVENT-WAIT exit-handle={handle:#x} timeout={timeout:#x} caller=+0x5441bec"
+                    );
+                    let query = NT_QUERY_OBJECT.load(Ordering::Acquire);
+                    if query != 0 {
+                        let mut buf = [0u8; 512];
+                        let mut ret = 0u32;
+                        // SAFETY: NtQueryObject(ObjectTypeInformation) writes the
+                        // type name into the buffer; the buffer is local and sized.
+                        let call: unsafe extern "system" fn(
+                            usize,
+                            u32,
+                            *mut u8,
+                            u32,
+                            *mut u32,
+                        ) -> i32 = unsafe { std::mem::transmute(query) };
+                        let status = unsafe {
+                            call(handle, 2, buf.as_mut_ptr(), buf.len() as u32, &mut ret)
+                        };
+                        if status == 0 {
+                            let len = u16::from_le_bytes([buf[0], buf[1]]) as usize;
+                            let ptr = u64::from_le_bytes(buf[8..16].try_into().unwrap_or_default())
+                                as usize;
+                            if len > 0 && len <= 200 && ptr != 0 && readable_len(ptr, len) == len {
+                                // SAFETY: readable_len checked the UTF-16 bytes.
+                                let name = String::from_utf16_lossy(unsafe {
+                                    std::slice::from_raw_parts(ptr as *const u16, len / 2)
+                                });
+                                eprintln!("EVENT-WAIT handle={handle:#x} type={name}");
+                            } else {
+                                eprintln!(
+                                    "EVENT-WAIT handle={handle:#x} type_len={len} type_ptr={ptr:#x}"
+                                );
+                            }
+                        } else {
+                            eprintln!("EVENT-WAIT handle={handle:#x} type_status={status:#x}");
+                        }
+                    }
+                }
+            }
+        }
+        if original != 0 {
+            // SAFETY: the saved IAT value is the original WaitForSingleObject.
+            let call: extern "system" fn(usize, u32) -> u32 =
+                unsafe { std::mem::transmute(original) };
+            return call(handle, timeout);
+        }
+        0x102
+    }
+
+    extern "system" fn event_release_hook(handle: usize, count: i32, previous: *mut i32) -> i32 {
+        let original = ORIGINAL_RELEASE_SEM.load(Ordering::Acquire);
+        let exit = EXIT_EVENT_HANDLE.load(Ordering::Acquire);
+        if exit != 0 && handle == exit {
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            let stack = frames
+                .iter()
+                .take(captured)
+                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                .collect::<Vec<_>>()
+                .join(" <- ");
+            eprintln!("EVENT-RELEASE handle={handle:#x} count={count} stack={stack}");
+        }
+        if original != 0 {
+            // SAFETY: the saved IAT value is the original ReleaseSemaphore.
+            let call: extern "system" fn(usize, i32, *mut i32) -> i32 =
+                unsafe { std::mem::transmute(original) };
+            return call(handle, count, previous);
+        }
+        0
+    }
+
+    fn install_event_hooks(base: usize) {
+        if std::env::var_os("RIPTIDE_EVENT_TRACE").is_none() {
+            return;
+        }
+        // SetEvent, WaitForSingleObject and ReleaseSemaphore IAT slots in the
+        // title's bound IAT.
+        let release_slot = base + 0x6793b08;
+        let set_slot = base + 0x6793b18;
+        let wait_slot = base + 0x6793b20;
+        let iat_page = base + 0x6793b00;
+        // SAFETY: the slots are the title's bound IAT entries (readable).
+        let original_release = unsafe { std::ptr::read_volatile(release_slot as *const usize) };
+        let original_set = unsafe { std::ptr::read_volatile(set_slot as *const usize) };
+        let original_wait = unsafe { std::ptr::read_volatile(wait_slot as *const usize) };
+        ORIGINAL_RELEASE_SEM.store(original_release, Ordering::Release);
+        ORIGINAL_SET_EVENT.store(original_set, Ordering::Release);
+        ORIGINAL_WAIT_SINGLE.store(original_wait, Ordering::Release);
+        let mut old = 0u32;
+        // SAFETY: the IAT page is the title's; make the three slots writable.
+        let ok = unsafe {
+            VirtualProtect(
+                iat_page as *const _,
+                0x28,
+                windows_sys::Win32::System::Memory::PAGE_READWRITE,
+                &mut old,
+            )
+        };
+        if ok == 0 {
+            eprintln!("EVENT-TRACE refused: VirtualProtect at {iat_page:#x}");
+            return;
+        }
+        // SAFETY: the slots are writable and hold the bound imports.
+        unsafe {
+            *(release_slot as *mut usize) = event_release_hook as *const () as usize;
+            *(set_slot as *mut usize) = event_set_hook as *const () as usize;
+            *(wait_slot as *mut usize) = event_wait_hook as *const () as usize;
+        }
+        let _ = unsafe { VirtualProtect(iat_page as *const _, 0x28, old, &mut old) };
+        eprintln!(
+            "EVENT-TRACE installed release={release_slot:#x} set={set_slot:#x} wait={wait_slot:#x} original_release={original_release:#x} original_set={original_set:#x} original_wait={original_wait:#x}"
+        );
+        // Resolve ntdll!NtQueryObject for the exit handle's type log.
+        let ntdll = unsafe {
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(b"ntdll.dll\0".as_ptr())
+        };
+        if !ntdll.is_null()
+            && let Some(proc) = unsafe {
+                windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+                    ntdll,
+                    b"NtQueryObject\0".as_ptr(),
+                )
+            }
+        {
+            NT_QUERY_OBJECT.store(proc as usize, Ordering::Release);
+        }
     }
 
     fn hook_at(rip: usize) -> Option<usize> {
@@ -2415,6 +2619,10 @@ mod windows_impl {
                 .with_context(|| format!("binding {name}"))?;
             title_reports.push((name.clone(), report));
         }
+
+        // The IAT slots are bound now; the event trace must be installed after
+        // `bind_imports` or the binding would overwrite it.
+        install_event_hooks(main.base());
 
         let report_path = cache.join("loader-report.txt");
         let mut report = File::create(&report_path)?;
