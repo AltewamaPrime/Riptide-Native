@@ -9290,6 +9290,54 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 472: the title reads keyboard keys (GetKeyState, 2 keys) but does not advance - scan codes are likely the mismatch (PS/2 vs USB HID)
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking),
+serving the reading's *requested* kind (`GetInputKind` = the queried `0x10`) plus
+a keyboard key face (`GetKeyCount`/`GetKeyState`, Enter+Space from 2 s) and the
+gamepad state.
+
+### What the title did
+
+```text
+VINPUT register-device -> connected pad (Start+A from 2 s)   (x2)
+VINPUT get-current-reading first call kind=0x10
+VINPUT get-next-reading first call
+VINPUT get-key-state first call count=2 keys=2
+```
+
+So the title **does** call `GetKeyCount`/`GetKeyState`: it sized a 2-entry array
+and we returned 2 keys (Enter+Space). The callback survived (no crash), and
+`0x10` is the keyboard kind this title reads.
+
+### It still does not advance
+
+```text
+Game State: absent
+presents=698  draws=2095
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+```
+
+The Run-471 flow change **persists**: with a virtual input device the title runs
+~700 presents (vs ~171 without) and creates **no** mesh PSOs (`stage=Ms 0` vs
+2930). So the input device moves the title into a different, interactive-looking
+state (faster frame loop, no PSO precompile), but it does not reach `Game State`,
+bind Ms, or draw a non-black pixel.
+
+### The next exact mismatch
+
+Our `GameInputKeyState.scanCode` values are **PS/2 set-1** (`Enter 0x1C`,
+`Space 0x39`). GameInput's `scanCode` is the **USB HID usage** (Enter `0x28`,
+Space `0x2C`, W `0x1A`, A `0x04`). The title read 2 keys but likely did not
+recognise them, so no confirm happened. Next fix: emit HID usage scan codes
+(and, if still no advance, a press/release transition rather than a hold). The
+press sequence was **not** changed this build, per instruction.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

@@ -171,6 +171,22 @@ fn scripted_buttons(elapsed: u64) -> u32 {
     }
 }
 
+const KEYBOARD_KIND: u32 = 0x0000_0010;
+
+/// The kind the title last asked for; `GetInputKind` reports it so the reading
+/// matches the query (the console enum differs from the PC v0 one).
+static REQUESTED_KIND: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(KEYBOARD_KIND);
+
+/// Enter and Space held from 2 s on (scanCode, codePoint), for the keyboard face.
+fn scripted_keys(elapsed: u64) -> &'static [(u32, u32)] {
+    if elapsed >= 2000 {
+        &[(0x1C, 0x0D), (0x39, 0x20)]
+    } else {
+        &[]
+    }
+}
+
 #[repr(C)]
 struct GamepadState {
     buttons: u32,
@@ -227,7 +243,7 @@ fn vinput_info() -> &'static VInputInfo {
         name[4..8].copy_from_slice(&((NAME.len() - 1) as u32).to_le_bytes());
         name[8..16].copy_from_slice(&(NAME.as_ptr() as usize as u64).to_le_bytes());
         info[0..4].copy_from_slice(&320u32.to_le_bytes()); // infoSize
-        info[104..108].copy_from_slice(&GAMEINPUT_KIND_GAMEPAD.to_le_bytes()); // supportedInput
+        info[104..108].copy_from_slice(&(GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND).to_le_bytes()); // supportedInput
         info[256..264].copy_from_slice(&(gamepad.as_ptr() as usize as u64).to_le_bytes());
         info[272..280].copy_from_slice(&(ui.as_ptr() as usize as u64).to_le_bytes());
         info[296..304].copy_from_slice(&(name.as_ptr() as usize as u64).to_le_bytes());
@@ -292,8 +308,8 @@ fn reading_object() -> *const Object {
                     reading_count0 as *const () as usize,          // 11 button state
                     reading_count0 as *const () as usize,          // 12 switch count
                     reading_count0 as *const () as usize,          // 13 switch state
-                    reading_count0 as *const () as usize,          // 14 key count
-                    reading_count0 as *const () as usize,          // 15 key state
+                    reading_key_count as *const () as usize,       // 14 key count
+                    reading_key_state as *const () as usize,       // 15 key state
                     reading_false as *const () as usize,           // 16 mouse
                     reading_count0 as *const () as usize,          // 17 touch count
                     reading_count0 as *const () as usize,          // 18 touch state
@@ -332,7 +348,8 @@ extern "system" fn reading_query_interface(
     E_NOINTERFACE
 }
 extern "system" fn reading_input_kind(_: *const Object) -> u32 {
-    GAMEINPUT_KIND_GAMEPAD
+    let kind = REQUESTED_KIND.load(std::sync::atomic::Ordering::Relaxed);
+    if kind == 0 { KEYBOARD_KIND } else { kind }
 }
 extern "system" fn reading_sequence(_: *const Object, _kind: u32) -> u64 {
     0
@@ -351,6 +368,32 @@ extern "system" fn reading_raw_report(_: *const Object, _out: *mut *mut c_void) 
 }
 extern "system" fn reading_count0(_: *const Object, _a: u32, _b: *mut c_void) -> u32 {
     0
+}
+extern "system" fn reading_key_count(_: *const Object) -> u32 {
+    scripted_keys(elapsed_ms()).len() as u32
+}
+extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_void) -> u32 {
+    let keys = scripted_keys(elapsed_ms());
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!(
+            "VINPUT get-key-state first call count={count} keys={}",
+            keys.len()
+        );
+    }
+    if out.is_null() || count == 0 {
+        return 0;
+    }
+    let n = (count as usize).min(keys.len());
+    for (index, &(scan, code)) in keys.iter().take(n).enumerate() {
+        // SAFETY: the caller asked for `count` entries; each is scanCode+codePoint.
+        unsafe {
+            let at = out.cast::<u8>().add(index * 8);
+            std::ptr::copy_nonoverlapping(scan.to_le_bytes().as_ptr(), at, 4);
+            std::ptr::copy_nonoverlapping(code.to_le_bytes().as_ptr(), at.add(4), 4);
+        }
+    }
+    n as u32
 }
 extern "system" fn reading_false(_: *const Object, _out: *mut c_void) -> u8 {
     0
@@ -432,6 +475,7 @@ extern "system" fn virt_current_reading(
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("VINPUT get-current-reading first call kind={_kind:#x}");
     }
+    REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: checked non-null.
     unsafe { *out = reading_object() as *mut c_void };
     S_OK
@@ -454,6 +498,7 @@ extern "system" fn virt_next_reading(
     if NEXT_FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("VINPUT get-next-reading first call");
     }
+    REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: checked non-null.
     unsafe { *out = reading_object() as *mut c_void };
     S_OK
@@ -647,7 +692,8 @@ mod tests {
             right_y: 0.0,
         };
         assert_eq!(reading_gamepad(std::ptr::null(), &mut state), 1);
-        assert_eq!(reading_input_kind(std::ptr::null()), GAMEINPUT_KIND_GAMEPAD);
+        REQUESTED_KIND.store(KEYBOARD_KIND, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reading_input_kind(std::ptr::null()), KEYBOARD_KIND);
         assert_eq!(device_get_status(std::ptr::null()), DEVICE_CONNECTED);
         assert!(!device_get_info(std::ptr::null()).is_null());
     }
@@ -684,7 +730,7 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 320);
         assert_eq!(
             u32::from_le_bytes(bytes[104..108].try_into().unwrap()),
-            GAMEINPUT_KIND_GAMEPAD
+            GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND
         );
         for offset in [256usize, 272, 296] {
             let value = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
@@ -709,7 +755,16 @@ mod tests {
         let reading = READING_VTABLE.get().expect("reading vtable");
         assert_eq!(reading.len(), 25);
         assert_eq!(reading[3], reading_input_kind as *const () as usize);
+        assert_eq!(reading[14], reading_key_count as *const () as usize);
+        assert_eq!(reading[15], reading_key_state as *const () as usize);
         assert_eq!(reading[22], reading_gamepad as *const () as usize);
         assert_eq!(reading[24], reading_ui_nav as *const () as usize);
+    }
+
+    #[test]
+    fn the_scripted_keys_press_enter_and_space_after_two_seconds() {
+        assert!(scripted_keys(0).is_empty());
+        assert!(scripted_keys(1999).is_empty());
+        assert_eq!(scripted_keys(2000), &[(0x1C, 0x0D), (0x39, 0x20)]);
     }
 }
