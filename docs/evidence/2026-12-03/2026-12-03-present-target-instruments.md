@@ -5310,6 +5310,38 @@ happen; memory not measured. All probes off by default; hooks env-gated/off;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 346: the table's first 0x48 bytes do not carry the pool begin
+
+**Table dump at the negative node (run 346, trace only).**
+
+```
+ERASE-SIGNED n=103484 node=0xdf9ff0fe0 begin=0x0 caller_begin=0x0
+  fill=false key=0xa0 delta=-144 rbp=-9 r13=0xdf9ff0fe r9=0xdf9ff0f
+  expected_bit=0x36 expected_word=0x3
+  table=0xdf94730f0 t0=0x4d t8=0xdf9ff0fe0 t10=0x0
+  t18=0xdfa140f80 t20=0xdfa130850 t28=0x0 t30=0x0
+  t38=0xdf9ae9870 t40=0x0
+```
+
+The table object at `0xdf94730f0` contains the node itself at `t8`
+(`0xdf9ff0fe0`), `t0=0x4d`, and other pointers (`t18`, `t20`, `t38`), but
+**no field equals or derives the real pool begin `0xdf9ff0c80`**. The node is
+`0xdf9ff0fe0`; `node ? 0xdf9ff0c80 = 0x360` (index 0x36, word 3). The
+candidate `t18/t20/t38` ranges do not contain the node, and `t8` is the node
+pointer, not the begin. `out+0x18` is 0 and the caller's `[rsp+0xb8]` is 0.
+
+**Verdict.** No begin source exists in the table's first 0x48 bytes, the out
+struct, or the caller frame at the guard. Per the instruction, stop and report
+the exact object dump; do not guess. The next variable is the full table
+object beyond 0x48 (bucket header/pool descriptor) and the insertion record;
+the begin may live there. The signed/fill probes stay off by default and
+named/removable.
+
+The run reaches 77 presents, 229 draws and faults at `+0x538d68e`; no
+`+0x13360a3`/`+0x1884a`, no colour/menu frame. All probes off by default;
+hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

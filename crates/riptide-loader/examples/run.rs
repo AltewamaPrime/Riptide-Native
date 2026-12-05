@@ -634,9 +634,19 @@ mod windows_impl {
                     let r13 = ((node as i64 - begin as i64) >> 4) as u64;
                     let r9 = ((rbp + r13 as i64 - 1) as u64) >> 4;
                     let caller_begin = ERASE_TRACE_BEGIN.load(Ordering::Relaxed);
+                    let t = |off: usize| read(table.wrapping_add(off));
                     eprintln!(
-                        "ERASE-SIGNED n={n} node={node:#x} begin={begin:#x} caller_begin={caller_begin:#x} fill={} key={key:#x} delta={delta} rbp={rbp} r13={r13:#x} r9={r9:#x} expected_bit=0x36 expected_word=0x3 tid={}",
+                        "ERASE-SIGNED n={n} node={node:#x} begin={begin:#x} caller_begin={caller_begin:#x} fill={} key={key:#x} delta={delta} rbp={rbp} r13={r13:#x} r9={r9:#x} expected_bit=0x36 expected_word=0x3 table={table:#x} t0={:#x} t8={:#x} t10={:#x} t18={:#x} t20={:#x} t28={:#x} t30={:#x} t38={:#x} t40={:#x} tid={}",
                         ERASE_FILL_BEGIN_ENABLED.load(Ordering::Relaxed),
+                        t(0),
+                        t(8),
+                        t(0x10),
+                        t(0x18),
+                        t(0x20),
+                        t(0x28),
+                        t(0x30),
+                        t(0x38),
+                        t(0x40),
                         unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                     );
                 }
