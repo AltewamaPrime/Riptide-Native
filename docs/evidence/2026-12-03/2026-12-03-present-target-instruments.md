@@ -10325,6 +10325,75 @@ No behaviour change; `RIPTIDE_CONTENT_TRACE` is off by default; no
 rendering/blend/present change; no runtime translation; game data only in temp;
 one capture, no second GPU run; #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 487: uncapped aggregates - the title DOES read world content; the "world read never issued" conclusion is withdrawn
+
+One 120 s default capture with `RIPTIDE_CONTENT_TRACE=1` (no providers, no
+VINPUT); the aggregates are uncapped. 424 presents / 3,985 draws / 356
+dispatches; `Game State` absent; present black (`0x7f2c361deb0f2325`); device
+removal `0x887a0005` = 0.
+
+### DStorage (uncapped, final tick)
+
+```text
+CONTENT-AGG enqueues=9767 source_bytes=407595832 dest_bytes=682015691 largest=18412913
+off=[shader=434/2686968B small=989/27994315B mid=1163/54628316B other=7181/322286233B]
+submits=344 max_batch=3677 complete=[ok=344 pending=9880793 err=0]
+```
+
+The 256-cap was hiding the run: the title issues **9,767 requests, 407.6 MB**
+source, largest **18,412,913 B (18.4 MB)**. Only **434 requests / 2.7 MB** are in
+the shader range (274.2-276.2 MB); **7,181 requests / 322.3 MB** are in the
+"other" (?277 MB) range, plus **989 / 28.0 MB** small and **1,163 / 54.6 MB** mid.
+All 344 status completions are `hr=0x0`; no errors.
+
+### Plain file reads (`ReadFile`, bypassing DStorage)
+
+**24,267 plain reads**, by path:
+
+| path | reads | bytes |
+|---|---|---|
+| `G:\shaders.rpf` | 22,955 | 381,546,496 |
+| `G:\movies.rpf` | 7 | 84,865,024 |
+| `G:\data.rpf` | 388 | 12,574,720 |
+| `G:\audio.rpf` | 552 | 4,538,368 |
+| `G:\anim.rpf` | 49 | 2,088,960 |
+| `G:\packs.rpf` | 41 | 1,818,624 |
+| `G:\common.rpf` | 152 | 819,200 |
+| `G:\.\data\ttdb\maps\ttdb_maps_0_7.ttpf` . `_5_7` | 2 each | ~0.39 MB each |
+
+The world packs are read here too (the `ttdb_maps` range and the other `ttdb_*`
+packs), so a world load is not invisible.
+
+### Resource creation (every create path)
+
+| path | count | detail |
+|---|---|---|
+| `CreateCommittedResource` | **30** | 2 × `dim=3 3840x2160 fmt=28` (textures); buffers `19680x1`×4, `768x1`×4, `98304`, `245760`, `352`, `115200` (541,408 B of buffer widths) |
+| `D3D12-RESOURCE request` (on-demand placed) | **7,275** | 1,682 textures: 110× `dim=4 17x17x17 fmt=10`, 77× `512x512 fmt=53`, 76× `128x128x6 fmt=53`, 76× `256x256x3 fmt=53`, 32× `64x64 fmt=50`, 26× `1024x1024 fmt=53`, . ; dim=1 buffer widths sum **1,117,911,030 B** |
+| `CreatePlacedResourceX` literal call log | 30 | only the view-triggered path; the on-demand path above is the bulk |
+
+So the earlier "35 resources" was **wrong**: the count came from the capped
+`CONTENT resource` (5) plus the literal `CreatePlacedResourceX` lines (30). The
+real total is **7,305 resources** (7,275 on-demand placed + 30 committed),
+including **1,684 textures**. The 60,735 number is **PSOs (shader pipelines)**,
+not resources; the placed path (`D3D12-RESOURCE request`) is the one logged
+separately. The ratio is not a contradiction.
+
+### Acceptance
+
+**Yes - the title ever issues reads in world-pack offset ranges.** The previous
+"world read never issued" conclusion is **withdrawn**: DStorage alone reads
+407.6 MB (322.3 MB in the ?277 MB range, largest 18.4 MB), and the plain
+`ReadFile` path reads the world packs (`ttdb_*`, `data.rpf` 12.6 MB, `movies.rpf`
+84.9 MB, `audio.rpf` 4.5 MB). The content chain is active from archives through
+reads, completions and 7,305 resources (1,684 textures). The remaining gate is
+later in the chain: the content reaches resources but **no Ms PSO is bound and no
+mesh dispatch is issued** - the world/scene bind is the stage that never starts.
+
+No behaviour change; `RIPTIDE_CONTENT_TRACE` is off by default; no
+rendering/blend/present change; no runtime translation; game data only in temp;
+one capture, no second GPU run; #500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676
