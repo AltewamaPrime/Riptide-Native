@@ -5086,6 +5086,43 @@ The trace/begin guard are env-gated/off; the no-op and copy shift remain off.
 No game data in the repo; dumps are in temp. Class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 338-339: the out+0x18 fill does not fire; begin was never 0 at the erase
+
+**Fill candidate.** `RIPTIDE_ERASE_FILL_BEGIN` (off by default) writes the
+caller frame's `[rsp+0xb8]` into `out+0x18` when `out+0x18 == 0` and the caller
+value is nonzero. It counts fills, existing-nonzero and no-caller cases. Run
+338/339 recorded `fills=0 nonzero=99658 no_caller=4419`: the fill never
+applied, and the run still faults at `+0x538d68e` (`presents=122`, `draws=367`).
+
+**The real erase values (ERASE-FAULT, run 339).**
+
+```
+ERASE-FAULT node=0xdf983cc40 begin=0xdf983c440 end=0xdf983d440
+  bucket=0xdf983cfb0 class=0x7ffeb2ba14a8 begin0=0x7ffeb2ba14a8
+  begin8=0xd00000001 begin10=0x0 begin18=0x200000000
+  guard_node=0xdf983cc40 guard_begin=0x0 guard_out=0xe81c2ff240 guard_key=0xb0
+  rax=0xdf983cfb0 rbp=0xffffffffffffff6 r9=0x100000000000008
+```
+
+`out+0x18` is **0xdf983c440**, not 0; the node is inside
+`[0xdf983c440, 0xdf983d440)`. The guard's `[rsp+0xb8]` (`guard_begin`) is 0,
+so the fill condition (`out+0x18 == 0 && caller != 0`) is false. The earlier
+`INSERT-FAULT begin=0` was a register mix-up: that log read `out` from `r14`
+(the table) instead of `rbx` (the out struct). The `INSERT-FAULT` now reads
+`rbx` for `out`; the `ERASE-FAULT` values above are the correct erase values.
+
+**Verdict.** The begin=0 theory is retracted: the erase's pool begin is
+nonzero and the node is inside the pool. The fault is the **bitmap index**:
+`r9=0x100000000000008` (2^56+8) is used as `[rax + r9*4]`, far outside the
+bitmap, with `rax=0xdf983cfb0` (the bucket). The fill candidate is not the fix
+and stays off/named/removable. The next variable is the index computation
+(`r9`/`r13`/`rbp` and the key `0xb0`), not the out begin.
+
+No colour/menu frame; `+0x13360a3`/`+0x1884a` never returned; real erases still
+happen (`nonzero=99658`). The fill/trace/begin guard and no-op/copy shift are
+off by default. No game data in the repo; dumps are in temp. Class-erase off,
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

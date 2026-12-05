@@ -197,6 +197,15 @@ mod windows_impl {
     static ERASE_TRACE_END: AtomicUsize = AtomicUsize::new(0);
     static ERASE_TRACE_COUNT: AtomicUsize = AtomicUsize::new(0);
     static ERASE_TRACE_ZERO: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_FILL_BEGIN_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_FILL_HITS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_FILL_NONZERO: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_FILL_NO_CALLER: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_NODE: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_BEGIN: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_OUT: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_LAST_KEY: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -521,6 +530,10 @@ mod windows_impl {
                 0
             }
         };
+        ERASE_LAST_NODE.store(node, Ordering::Relaxed);
+        ERASE_LAST_BEGIN.store(ERASE_TRACE_BEGIN.load(Ordering::Relaxed), Ordering::Relaxed);
+        ERASE_LAST_OUT.store(out, Ordering::Relaxed);
+        ERASE_LAST_KEY.store(ERASE_TRACE_KEY.load(Ordering::Relaxed), Ordering::Relaxed);
         if ERASE_NOOP_ENABLED.load(Ordering::Acquire) {
             let presents = riptide_loader::hle::d3d12_xs::presents() as usize;
             if presents >= ERASE_NOOP_AFTER.load(Ordering::Acquire) {
@@ -537,6 +550,30 @@ mod windows_impl {
                     }
                     return 1;
                 }
+            }
+        }
+        if ERASE_FILL_BEGIN_ENABLED.load(Ordering::Acquire) {
+            let current = read(out.wrapping_add(0x18));
+            let caller_begin = ERASE_TRACE_BEGIN.load(Ordering::Relaxed);
+            if current == 0 {
+                if caller_begin != 0 {
+                    let n = ERASE_FILL_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
+                        let caller_end = ERASE_TRACE_END.load(Ordering::Relaxed);
+                        eprintln!(
+                            "ERASE-FILL n={n} node={node:#x} out={out:#x} caller_begin={caller_begin:#x} caller_end={caller_end:#x} key={key:#x} table={table:#x} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    // SAFETY: out is the writable out struct the erase uses;
+                    // the write happens before the index computation.
+                    unsafe { *((out + 0x18) as *mut usize) = caller_begin };
+                } else {
+                    ERASE_FILL_NO_CALLER.fetch_add(1, Ordering::Relaxed);
+                }
+            } else {
+                ERASE_FILL_NONZERO.fetch_add(1, Ordering::Relaxed);
             }
         }
         let begin = read(out.wrapping_add(0x18));
@@ -620,12 +657,14 @@ mod windows_impl {
         let noop = std::env::var_os("RIPTIDE_ERASE_NOOP").is_some();
         let begin_guard = std::env::var_os("RIPTIDE_ERASE_BEGIN_GUARD").is_some();
         let trace = std::env::var_os("RIPTIDE_ERASE_TRACE").is_some();
-        if !guard && !noop && !begin_guard && !trace {
+        let fill_begin = std::env::var_os("RIPTIDE_ERASE_FILL_BEGIN").is_some();
+        if !guard && !noop && !begin_guard && !trace && !fill_begin {
             return;
         }
         ERASE_GUARD_ENABLED.store(guard, Ordering::Release);
         ERASE_BEGIN_GUARD_ENABLED.store(begin_guard, Ordering::Release);
         ERASE_TRACE_ENABLED.store(trace, Ordering::Release);
+        ERASE_FILL_BEGIN_ENABLED.store(fill_begin, Ordering::Release);
         eprintln!("ERASE-BEGIN-GUARD enabled={begin_guard} trace={trace} id=erase-begin-guard");
         if noop {
             let limit = std::env::var("RIPTIDE_ERASE_NOOP_LIMIT")
@@ -2840,6 +2879,13 @@ mod windows_impl {
                     ERASE_BEGIN_HITS.load(Ordering::Relaxed),
                     ERASE_BEGIN_NORMALS.load(Ordering::Relaxed)
                 );
+                eprintln!(
+                    "ERASE-FILL counters enabled={} fills={} nonzero={} no_caller={}",
+                    ERASE_FILL_BEGIN_ENABLED.load(Ordering::Relaxed),
+                    ERASE_FILL_HITS.load(Ordering::Relaxed),
+                    ERASE_FILL_NONZERO.load(Ordering::Relaxed),
+                    ERASE_FILL_NO_CALLER.load(Ordering::Relaxed)
+                );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };
                 if !context.is_null() {
@@ -2865,8 +2911,8 @@ mod windows_impl {
                         );
                         let (node, out, table) = (
                             (*context).Rsi as usize,
+                            (*context).Rbx as usize,
                             (*context).R14 as usize,
-                            (*context).Rdi as usize,
                         );
                         let read = |address: usize| -> usize {
                             if address >= 0x1000 && readable_len(address, 8) == 8 {
@@ -2918,7 +2964,7 @@ mod windows_impl {
                         let erase_n800 = erase_node.wrapping_sub(0x800);
                         let erase_n360 = erase_node.wrapping_sub(0x360);
                         eprintln!(
-                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} class={erase_class:#x} class0={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} node-800={erase_n800:#x} at-800={:#x} node-360={erase_n360:#x} at-360={:#x} node+800={:#x} at+800={:#x} rax={:#x} rbp={:#x} r9={:#x}",
+                            "ERASE-FAULT node={erase_node:#x} node0={:#x} node8={:#x} node10={:#x} begin={:#x} end={:#x} bucket={:#x} class={erase_class:#x} class0={:#x} begin0={:#x} begin8={:#x} begin10={:#x} begin18={:#x} guard_node={:#x} guard_begin={:#x} guard_out={:#x} guard_key={:#x} node-800={erase_n800:#x} at-800={:#x} node-360={erase_n360:#x} at-360={:#x} node+800={:#x} at+800={:#x} rax={:#x} rbp={:#x} r9={:#x}",
                             read(erase_node),
                             read(erase_node.wrapping_add(8)),
                             read(erase_node.wrapping_add(0x10)),
@@ -2930,6 +2976,10 @@ mod windows_impl {
                             read(erase_begin.wrapping_add(8)),
                             read(erase_begin.wrapping_add(0x10)),
                             read(erase_begin.wrapping_add(0x18)),
+                            ERASE_LAST_NODE.load(Ordering::Relaxed),
+                            ERASE_LAST_BEGIN.load(Ordering::Relaxed),
+                            ERASE_LAST_OUT.load(Ordering::Relaxed),
+                            ERASE_LAST_KEY.load(Ordering::Relaxed),
                             read(erase_n800),
                             read(erase_n360),
                             erase_node.wrapping_add(0x800),
