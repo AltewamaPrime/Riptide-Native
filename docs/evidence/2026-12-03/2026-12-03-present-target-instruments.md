@@ -4773,6 +4773,74 @@ env-gated (`RIPTIDE_EVENT_TRACE`, `RIPTIDE_PHASE_DISPATCH`,
 in the repo; dumps/packs are in temp. Class-erase off, slot 85, `0x89`/`0x20`/
 `0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 325: want=2 is the normal frame-begin phase; 0x4fd1ad0 is the present tick, not a shutdown
+
+**Correction to "the frame sink is the exit".** `TICK-RETURN` (the hook after
+`0x23cf241 call [rsi+0xc0]`) fires **64+ times** with the same object and
+returns to the loop, while `FRAME-TICK` fires 32+ times on the game-loop
+thread. `0x4fd1ad0` is the installed frame/present callback and it returns
+every frame; it is not a one-shot shutdown. The run still presents 116 frames
+and faults later in the same thread, so phase 2 is a normal stage and the
+remaining failure is the resource erase, not a quit phase.
+
+**1. Phase map and transitions.** The dispatch is `0x4eacc70 -> 0x661e0 ->
+0x53ebea0`; `0x53ebfe0` switches on the phase byte and calls the handler, and
+`0x813660` writes the next phase (`mov word [rcx+0x12], dx`):
+
+```
+phase 0 -> 0x810f00: mov dx,1; jmp 0x813660          -> want 1
+phase 1 -> 0x81b200: engine start (0x222d390, 0x22161f0, 0x5ea68e0,
+         0x2240da0); mov dx,2; jmp 0x813660          -> want 2   (unconditional)
+phase 2 -> 0x81b270: 0x21b8960; mov dx,3; jmp 0x813660 -> want 3   (unconditional)
+phase 3 -> 0x812620: checks 0x450920 / 0x38d7c0; runs the update
+         calls; mov dx,4                             -> want 4
+phase 4 -> 0x21b68d0: deletes the old callback, 0x21b6960,
+         mov dx,2; jmp 0x813660                      -> want 2   (loop)
+phase 5 -> 0x21b6910: mov dx,6                       -> want 6
+phase 6 -> 0x21b6950: jmp 0x2246820
+```
+
+The steady loop is `2 -> 3 -> 4 -> 2` (begin/update/end); want=2 is the
+normal frame-begin, not a quit. Phase 1's `mov dx,2` at `0x81b256` has no
+conditional and no input check before it, so no boot/profile/entitlement check
+selects it.
+
+**2. Dumps.** `APP-STATE` and `PHASE-DISPATCH` at phase 1 show
+`cur=1 want=2 b8=0 a8=0 c0=0` (the sink is still unset). After phase 2 runs,
+`FRAME-TICK` shows `rsi=base+0xa210cb8 b8=0 a8=base+0x4fd1ad0
+c0=+0x4fd1ab0`; `TICK-RETURN` shows the same values and returns. The phase-2
+callee `0x21b8960` is the engine bring-up: it has a TLS/global init guard and
+calls `0x5ea6930` in a sleep/retry loop, then starts the subsystem pointers,
+`0x21b8b20`, `0x21b8bd0`, `0x21b8c80`, `0x228f870(2)`, `0x282f3c0`,
+`0x282f810`, `0x26b1e60` and `0x1d67570`.
+
+**3. The correct phase and sink.** Phase 3 (`0x812620`) is the update phase of
+the `2->3->4->2` loop. The installed sink is the present path, not a base
+that must be replaced: `0x4fd1ad0` calls `0x11f740` and `0x4fd1b20`;
+`0x4fd1b20` calls `0x4fd2280` and the present/flip helpers `0x11f820` /
+`0x11f810` / `0x11fa50` (`xchg` of the frame globals, prepare/present). It
+returns on every sampled frame (`TICK-RETURN n=0..63+`). The `0x4fd1ab0`
+thunk is the indirection that calls `[rsi+0xa8]`; the engine installed
+`0x4fd1ad0` there, and there is no evidence of a missing game/menu sink.
+
+**4. Launch/boot inputs.** The only launch inputs are the CRT
+`__p___argc`/`__p___argv` values passed to `main` at `0x1d109b0`; the
+`0x81b200 -> want 2` transition is unconditional. No failed profile,
+entitlement, server or storage check selects a quit phase in this run.
+
+**Verdict.** want=2 is normal; phase 2 installs the present tick and the tick
+returns. The observed failure is not a quit and not a missing phase input. The
+game-loop thread faults at `+0x538d68e` after ~116 frames inside the same
+present/resource path, which is the original erase blocker. The next single
+variable is the erase target/class reached from the present path (the fault
+node and its owner), not the phase machine, thread handles, or an entitlement
+check.
+
+The tick-return and frame-tick traces are env-gated (`RIPTIDE_TICK_RETURN`,
+`RIPTIDE_FRAME_TICK`). No game data in the repo; dumps/packs are in temp.
+Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

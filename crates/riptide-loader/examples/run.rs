@@ -61,13 +61,13 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 28] = [
+    const HOOK_RVAS: [usize; 29] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
-        0x53ebfe0, 0x1d109c9, 0x23cf241,
+        0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247,
     ];
-    const HOOK_NAMES: [&str; 28] = [
+    const HOOK_NAMES: [&str; 29] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -96,8 +96,10 @@ mod windows_impl {
         "phase-dispatch",
         "pump-result",
         "frame-tick",
+        "tick-return",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 28] = [
+    static HOOK_ADDRESS: [AtomicUsize; 29] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -127,7 +129,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 28] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 29] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -236,6 +239,7 @@ mod windows_impl {
         let phase_dispatch = std::env::var_os("RIPTIDE_PHASE_DISPATCH").is_some();
         let pump_result = std::env::var_os("RIPTIDE_PUMP_RESULT").is_some();
         let frame_tick = std::env::var_os("RIPTIDE_FRAME_TICK").is_some();
+        let tick_return = std::env::var_os("RIPTIDE_TICK_RETURN").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -284,6 +288,9 @@ mod windows_impl {
                 continue;
             }
             if index == 27 && !frame_tick {
+                continue;
+            }
+            if index == 28 && !tick_return {
                 continue;
             }
             let address = base + rva;
@@ -2347,6 +2354,30 @@ mod windows_impl {
                         eprintln!(
                             "FRAME-TICK n={n} rsi={rsi:#x} b8={b8:#x} a8={a8:#x} c0={} tid={}",
                             riptide_loader::boot::describe(c0),
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 28 {
+                    static RETURN_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = RETURN_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 64 {
+                        // SAFETY: the context the system passes; the call at
+                        // 0x23cf241 returned and rsi is the game object.
+                        let rsi = unsafe { (*context).Rsi as usize };
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        eprintln!(
+                            "TICK-RETURN n={n} rsi={rsi:#x} b8={:#x} a8={:#x} c0={:#x} tid={}",
+                            read(rsi.wrapping_add(0xb8)),
+                            read(rsi.wrapping_add(0xa8)),
+                            read(rsi.wrapping_add(0xc0)),
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
                     }
