@@ -11,7 +11,7 @@ Last updated: 2026-12-04.
 psos = 60145
 draws = 223
 presents = 74
-tests = "not measured"
+tests = 930
 
 [progress.milestones]
 N0 = "done"
@@ -29,6 +29,13 @@ N2 = "page-pool registration · overlap contract"
 N3 = "53 PSOs · 3 containers rebuilt · storage read"
 ```
 <!-- progress:end -->
+`tests` is the `windows` CI suite total from run `47573136846` (100 `test result:`
+lines, 930 passed). The run counters (`psos`/`draws`/`presents`) are **not** hand-edited:
+`tools/status-refresh.py` copies them from the newest evidence file that carries a
+`## Counters` block, so the graph only moves when a newer run report is published.
+The newest such block on `master` is still the crashed run 63, which is why the
+headline reads `presents: 74` while the research branch's steady-state capture measures
+`presents=1837` / `draws=19499` at commit `3f9325b`.
 
 ## Milestone: N0 is complete
 
