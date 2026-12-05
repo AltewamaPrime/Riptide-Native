@@ -12,6 +12,20 @@ every slice; the conversation summary is not a substitute for it.
    before the fix.
 4. **Verify the instrument before the hypothesis.** Check the log/counter that proves
    the mechanism fired; do not infer a cause from a plausible story.
+
+   **A capped or sampled log cannot prove absence.** Any claim of the form "X never
+   happens" must rest on an uncapped aggregate counter (count, total bytes, histogram)
+   over the whole window, not on the absence of lines in a capped trace. When a
+   per-request log is capped, record the cap, and keep the aggregate alongside it.
+
+   **Worked example.** Run 486 (`86ac9a9`) logged a per-request DStorage trace capped at
+   256 lines; the first 256 requests totaled 1.87 MB (largest 29 KB), and the cap, not
+   the title, produced the acceptance "the world/content read is never issued". Run 487
+   (`083bf99`), a 120 s default capture with uncapped aggregates, withdrew that
+   conclusion with 9,767 DStorage requests / 407.6 MB (largest 18.4 MB), 24,267 plain
+   `ReadFile` reads and 7,275 placed resources. Both are recorded in
+   [`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`](https://github.com/Nixitov/Riptide-Native/blob/083bf99670a4df65c760937c780c84d410844fc2/docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md)
+   on `upstream/research/483-pso-gap`; Run 486 is kept and the correction is appended.
 5. **No completion claim without the checks**: the named counter, fence/removal state,
    the specific breakpoint gone, or the focused test plus the full suite.
 6. **Evidence with the command.** A number without a command is an opinion; put the
