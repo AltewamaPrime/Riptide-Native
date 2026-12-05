@@ -54,7 +54,7 @@ fn tick() {
             return;
         }
         std::thread::spawn(|| {
-            for target in [60u64, 70, 110, 118] {
+            for target in [30u64, 60, 90, 118] {
                 loop {
                     if now_ms() >= target.saturating_mul(1000) {
                         snapshot(target);

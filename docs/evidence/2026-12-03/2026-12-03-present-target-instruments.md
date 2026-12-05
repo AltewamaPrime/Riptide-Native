@@ -10723,6 +10723,87 @@ No rendering change; no console pipeline path; no runtime translation; game
 data only in temp; one capture, no second GPU run; diagnostics off by default;
 #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 492: the slot-57 corpus is finite (11,331 unique shaders / 10,277 pipelines) and the existing translator cannot consume any of it
+
+### Capture
+
+One 120 s default capture (no providers, no VINPUT) with a new bounded gate,
+`RIPTIDE_PSO57_UNIQUE_DUMP=<dir>`: the first sight of a six-packet record is
+written once as `<hash>.rec` (u32 pair count, six u64 lengths, then the pairs),
+never one per pipeline. `RIPTIDE_PIPE_CENSUS_OUT` wrote the per-variant call
+table at each tick, and the census ticks moved to 30/60/90/118 s.
+
+Corpus growth (slot-57 variant = `vs hash, ps hash, pairs=7`):
+
+| tick | calls | variants | Vs+Ps | Vs | Ps | unknown |
+|---|---|---|---|---|---|---|
+| 30 s | 23,384 | 8,889 | 12,699 | 9,489 | 14 | 1,182 |
+| 60 s | 25,450 | **10,277** | 13,364 | 10,726 | 24 | 1,336 |
+| 90 s | 25,450 | 10,277 | 13,364 | 10,726 | 24 | 1,336 |
+| 118 s | 25,450 | 10,277 | 13,364 | 10,726 | 24 | 1,336 |
+
+The corpus **plateaus by 60 s** and stops there; the earlier "does not plateau"
+(Run 449) was measured at 13,340 calls, before this plateau. The call/variant
+numbers are identical to the pack-valid Run 491, so the pack mismatch below did
+not change the slot-57 corpus.
+
+Caveat, stated plainly: this build could not be linked against the pack's
+translator fingerprint. The pack (`riptide-native-wave32-gfx143-stream-psms2.hsh`,
+12/04 21:48) was built from an uncommitted translator tree; the surviving
+pinned rlib is not reproducible from the commits, so the capture ran with
+`translated=absent` / 0 graphics PSOs (`presents=429`, `draws=0`,
+`native_refused=2682`, present `nonzero=0`, device removal 0). The slot-57
+records are unaffected: the same 25,450 calls / 10,277 variants appear in Run
+491, and every call is before t=60.
+
+### (2) Offline corpus and coverage
+
+| number | value |
+|---|---|
+| unique six-packet records | **25,208** |
+| unique shaders (by code hash) | **11,331** - **Vs 9,991**, **Ps 1,340**, Ms 0, Cs 0, unknown 0 |
+| unique pipeline variants (`vs,ps` pair) | **10,277** (25,208 by full six-packet state/metadata) |
+| records without a VS program | 1,317 |
+| records without a PS program (depth-only/shadow) | 11,833 |
+| unique code bytes | **100,332,416** (VS 96,631,616 / PS 3,700,800) |
+| VS code size | median 4,928 B, max 51,328 B |
+| PS code size | median 1,600 B, max 26,432 B |
+| **translated** | **0** |
+| **refused** | **11,331 unique shaders (28,072 unique state+code attempts)**, one reason: *not the FSPX kind-7 form* (100 %) |
+| existing stream programs | 8,600 distinct code hashes from 24,891 containers (0 parse failures) |
+| already covered | **0** (VS 0/9,991, PS 0/1,340) - all 11,331 are **new** |
+
+The refusal is upstream of the GFX10 translator: the existing assembler
+`native::fspx_from_packets` is the slot-67 **four-packet v1** form (kind 0/1/6/7),
+while the slot-57 record's metadata is the **version-2** 16-byte-header form
+(Run 435/437). Every assembled FSPX fails `FSPX code size disagrees` before
+translation, so the code-level classes (wave64, group>32, unsupported opcode)
+cannot be measured yet. The 0-coverage result matches Run 427's decompressed
+search of the 24,891 containers (record 01 = 0 hits) and extends it to the whole
+unique set.
+
+### (3) Acceptance
+
+- **Unique shaders: 11,331** (Vs 9,991 + Ps 1,340). **Unique pipelines:
+  10,277.** **Translated: 0.** **Refused: 11,331 (28,072 attempts), grouped:
+  `not the FSPX kind-7 form` = 11,331.**
+- **An AOT pack over the full observed corpus is not feasible under the
+  no-runtime-translation rule with the existing tooling**, because the blocker
+  is not a translator refusal: none of the 11,331 shaders has a container the
+  offline translator accepts. The corpus itself is finite and size-feasible
+  (~100 MB of unique console code; the current pack is 661 MB), and none of it
+  is already covered by the stream pack.
+- **Remaining work:** (1) the graphics-native FSSM assembler for the six-packet
+  form - pair0 state + pair1 signature + v2 metadata (pair3/pair5) + code
+  (pair2/pair4) to FSSM/ACCC; the v2 metadata decoder already exists (Run 437),
+  the packet map is measured (Runs 435/436); (2) then translate the **11,331**
+  unique shaders (9,991 Vs, 1,340 Ps) and group the translator's own refusals.
+  Until (1) exists, no code-level refusal class can be quantified.
+
+No rendering change; no runtime translation; no new runtime path; game data
+only in temp; one capture window; diagnostics off by default; #500 draft.
+Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

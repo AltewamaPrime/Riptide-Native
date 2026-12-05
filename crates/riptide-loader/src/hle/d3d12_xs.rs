@@ -2878,6 +2878,14 @@ pub(crate) mod pipe_census {
                 record.count, record.caller
             );
         }
+        if let Some(path) = std::env::var_os("RIPTIDE_PIPE_CENSUS_OUT") {
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::File::create(&path) {
+                for (key, record) in map.iter() {
+                    let _ = writeln!(file, "{key}\t{}\t{}", record.count, record.caller);
+                }
+            }
+        }
         eprintln!("PIPE-CENSUS tick={at} {}", text.join(" "));
     }
 }
@@ -2959,6 +2967,9 @@ fn create_graphics_pipeline_state_x_inner(
     let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO57_DUMP") {
         dump_pso57(std::path::Path::new(&folder), call, desc);
+    }
+    if let Ok(folder) = std::env::var("RIPTIDE_PSO57_UNIQUE_DUMP") {
+        dump_pso57_unique(std::path::Path::new(&folder), desc);
     }
     let host = if this.is_null() {
         0
@@ -3076,6 +3087,82 @@ fn probe_pso57_distinct(vs: &[u8], ps: &[u8], call: u64) {
                 ps.len()
             );
         }
+    }
+}
+
+/// One slot-57 unique record: u32 pair count, one u64 length per pair, then
+/// the pair bytes. Offline-only framing for the captured six-packet form.
+fn slot57_record(pairs: &[&[u8]]) -> Vec<u8> {
+    let mut record =
+        Vec::with_capacity(4 + 8 * pairs.len() + pairs.iter().map(|p| p.len()).sum::<usize>());
+    record.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+    for pair in pairs {
+        record.extend_from_slice(&(pair.len() as u64).to_le_bytes());
+    }
+    for pair in pairs {
+        record.extend_from_slice(pair);
+    }
+    record
+}
+
+/// Bounded unique dump of the slot-57 six-packet records
+/// (`RIPTIDE_PSO57_UNIQUE_DUMP`, off by default): the first sight of a record
+/// writes it once as `<hash>.rec`, never one per pipeline.
+fn dump_pso57_unique(folder: &std::path::Path, desc: *const c_void) {
+    use std::collections::HashSet;
+    use std::sync::atomic::AtomicU64;
+
+    const MAX_RECORDS: usize = 50_000;
+    static SEEN: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
+    if !desc_readable(desc as usize, 14 * 8) {
+        return;
+    }
+    // SAFETY: checked readable; the root word plus the six real pairs.
+    let words = unsafe { std::slice::from_raw_parts(desc as *const u64, 14) };
+    let mut pairs: Vec<&[u8]> = Vec::with_capacity(6);
+    for index in 0..6 {
+        let at = words[1 + 2 * index] as usize;
+        let len = words[2 + 2 * index] as usize;
+        if at > 0x10000 && len > 0 && len <= 1 << 20 && desc_readable(at, len) {
+            // SAFETY: checked readable inside the title's memory.
+            pairs.push(unsafe { std::slice::from_raw_parts(at as *const u8, len) });
+        } else {
+            pairs.push(&[]);
+        }
+    }
+    let mut hasher = blake3::Hasher::new();
+    for pair in &pairs {
+        hasher.update(&(pair.len() as u64).to_le_bytes());
+        hasher.update(pair);
+    }
+    let key = u64::from_le_bytes(
+        hasher.finalize().as_bytes()[0..8]
+            .try_into()
+            .expect("eight digest bytes"),
+    );
+    {
+        let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut seen = seen.lock().unwrap_or_else(|error| error.into_inner());
+        if !seen.insert(key) {
+            return;
+        }
+        if seen.len() > MAX_RECORDS {
+            if seen.len() == MAX_RECORDS + 1 {
+                eprintln!("PSO57-UNIQUE limit reached at {MAX_RECORDS} records");
+            }
+            return;
+        }
+    }
+    let _ = std::fs::create_dir_all(folder);
+    if std::fs::write(
+        folder.join(format!("{key:016x}.rec")),
+        slot57_record(&pairs),
+    )
+    .is_ok()
+    {
+        WRITTEN.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -21513,6 +21600,17 @@ mod tests {
         assert_eq!(pipe_census::label(riptide_shader::HwStage::Cs), "Cs");
         assert_eq!(pipe_census::label(riptide_shader::HwStage::Ms), "Ms");
         assert_eq!(pipe_census::label(riptide_shader::HwStage::Gs), "other");
+    }
+
+    #[test]
+    fn the_slot57_unique_record_frames_every_pair() {
+        let a = [1u8, 2, 3];
+        let b: [u8; 2] = [9, 8];
+        let record = slot57_record(&[&a, &b]);
+        assert_eq!(u32::from_le_bytes(record[0..4].try_into().unwrap()), 2);
+        assert_eq!(u64::from_le_bytes(record[4..12].try_into().unwrap()), 3);
+        assert_eq!(u64::from_le_bytes(record[12..20].try_into().unwrap()), 2);
+        assert_eq!(&record[20..], &[1, 2, 3, 9, 8]);
     }
 
     #[test]
