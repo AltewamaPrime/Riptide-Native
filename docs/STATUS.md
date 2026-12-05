@@ -150,6 +150,15 @@ refused PSO, no clear-after, no degenerate count; the unmeasured candidates are
 viewport/scissor and a black sampled texture/vertex colour.
 `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
 
+**Run 487/488 (content + late-window census):** the uncapped aggregates withdraw
+the "world read never issued" conclusion — **9,767 DStorage enqueues / 407.6 MB**,
+**24,267 plain `ReadFile`** reads, **7,305 resources (1,684 textures)**, largest
+request **18.4 MB**; content streaming is active. The late-window census hammers
+**`QAPI.Query`** (+2,773 in 70..110 s), while **`Bind.Ms`, `DrawMeshTasks` and
+`DispatchMesh` are 0**; the first call after the last content read is one
+**`Fence.GetCompletedValue`** returning **value 426** (no error).
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
+
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |

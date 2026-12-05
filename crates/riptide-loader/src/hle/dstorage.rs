@@ -1035,6 +1035,7 @@ type QueueRef = *mut Instance<Queue>;
 extern "system" fn enqueue_request(this: QueueRef, request: *const Request) {
     note_slot("Queue.EnqueueRequest", 3, None);
     content_agg_tick();
+    crate::hle::census::note_last_read();
     // SAFETY: the caller holds a live queue and optionally passes a request.
     let queue = &unsafe { &*this }.state;
     let mut state = queue.state.lock().unwrap_or_else(|e| e.into_inner());

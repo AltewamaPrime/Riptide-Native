@@ -146,6 +146,7 @@ extern "system" fn query_api_impl(
     iid: *const Guid,
     out: *mut *mut c_void,
 ) -> i32 {
+    crate::hle::census::note("QAPI.Query");
     if !out.is_null() {
         // SAFETY: checked non-null; the title passes room for a pointer.
         unsafe { out.write(std::ptr::null_mut()) };

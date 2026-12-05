@@ -8639,7 +8639,13 @@ extern "system" fn queue_signal(this: *mut QueueObject, fence: *mut c_void, valu
 /// Waits stay named until there is a host command list to submit: a queue wait
 /// whose fence/timeline has no real submission behind it would hang later, not
 /// here.
-extern "system" fn queue_wait(_this: *mut QueueObject, fence: *mut c_void, _value: u64) -> i32 {
+extern "system" fn queue_wait(_this: *mut QueueObject, fence: *mut c_void, value: u64) -> i32 {
+    crate::hle::census::note("Queue.Wait");
+    crate::hle::census::first_after_read(
+        "Queue.Wait",
+        &format!("fence={fence:p} value={value}"),
+        "E_NOTIMPL",
+    );
     if fence.is_null() {
         return E_INVALIDARG;
     }
@@ -9786,6 +9792,7 @@ extern "system" fn queue_present_x(
         }
     });
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::hle::census::note("Present");
     if status >= 0 {
         eprintln!(
             "D3D12-PRESENT accepted presents={presents} (see the image line above; 0 draws is still not a frame)"
@@ -9983,6 +9990,12 @@ extern "system" fn fence_completed(this: *mut FenceObject) -> u64 {
     let value = unsafe { get(host) };
     // SAFETY: checked non-null; mirror the host value for direct reads.
     unsafe { (*this).value.store(value, Ordering::Release) };
+    crate::hle::census::note("Fence.GetCompletedValue");
+    crate::hle::census::first_after_read(
+        "Fence.GetCompletedValue",
+        "fence",
+        &format!("value={value}"),
+    );
     value
 }
 
@@ -10000,7 +10013,14 @@ extern "system" fn fence_set_event(this: *mut FenceObject, value: u64, event: *m
         host_method::<HostSetEventOnCompletion>(host, pc::fence::SET_EVENT_ON_COMPLETION)
     };
     // SAFETY: a host fence; the event belongs to the title.
-    unsafe { set(host, value, event) }
+    let hr = unsafe { set(host, value, event) };
+    crate::hle::census::note("Fence.SetEventOnCompletion");
+    crate::hle::census::first_after_read(
+        "Fence.SetEventOnCompletion",
+        &format!("value={value}"),
+        &format!("hr={hr:#x}"),
+    );
+    hr
 }
 
 extern "system" fn fence_signal(this: *mut FenceObject, value: u64) -> i32 {
@@ -11477,6 +11497,7 @@ fn list_trace_enabled() -> bool {
 }
 
 fn list_call(this: *mut ListObject, name: &'static str) {
+    crate::hle::census::note(name);
     if this.is_null() {
         return;
     }
@@ -14863,6 +14884,12 @@ extern "system" fn list_pipeline(
         "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p} stage={pipeline_stage} vs={vs_len} ps={ps_len}"
     );
     note_bound_pso(pso, pipeline_stage, vs_len, ps_len);
+    crate::hle::census::note(match pipeline_stage {
+        "Ms" => "Bind.Ms",
+        "Vs" => "Bind.Vs",
+        "Ps" => "Bind.Ps",
+        _ => "Bind.Cs",
+    });
     S_OK as u32 as u64
 }
 

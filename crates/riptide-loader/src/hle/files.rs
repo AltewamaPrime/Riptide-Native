@@ -142,6 +142,7 @@ extern "system" fn read_file(
                 .cloned()
                 .unwrap_or_else(|| "<unknown>".to_owned());
             eprintln!("PLAIN-READ path={path:?} bytes={bytes}");
+            crate::hle::census::note_last_read();
         }
     }
     result

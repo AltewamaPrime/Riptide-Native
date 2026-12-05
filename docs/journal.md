@@ -3662,3 +3662,11 @@ native_refused=18`; the frame was black 103/103.
   frame-180 chain rules out refused PSO, degenerate counts, clear-after and the
   general present-source mismatch, leaving viewport/scissor and a black sampled
   texture/vertex colour as the next measurement.
+- **[Run 487/488: content streaming is active; the late window hammers QAPI.Query and never binds Ms](evidence/2026-12-03/2026-12-03-present-target-instruments.md)**:
+  the uncapped aggregates withdraw the "world read never issued" conclusion —
+  9,767 DStorage enqueues / 407.6 MB, 24,267 plain `ReadFile`, 7,305 resources
+  (1,684 textures), largest request 18.4 MB. The late-window census hammers
+  `QAPI.Query` (+2,773 in 70..110 s) while `Bind.Ms`, `DrawMeshTasks` and
+  `DispatchMesh` are 0; the first call after the last content read is one
+  `Fence.GetCompletedValue` returning value 426 (no error), and `Queue.Wait`
+  (E_NOTIMPL) is never called.

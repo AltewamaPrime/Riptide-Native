@@ -10394,6 +10394,96 @@ No behaviour change; `RIPTIDE_CONTENT_TRACE` is off by default; no
 rendering/blend/present change; no runtime translation; game data only in temp;
 one capture, no second GPU run; #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 488: late-window census - content is active; the title hammers `QAPI.Query`, never binds Ms, and the post-read call is a clean fence poll
+
+The withdrawn conclusion is recorded first (Run 487, commit `083bf99`): the
+uncapped aggregates show **9,767 DStorage enqueues / 407.6 MB, 24,267 plain
+`ReadFile` reads, 7,305 resources (including 1,684 textures), largest request
+18.4 MB**. Content streaming is active; only the world bind never starts.
+
+One 120 s default capture with `RIPTIDE_CENSUS=1` (off by default). 408 presents
+/ 3,763 draws; `Game State` absent; device removal `0x887a0005` = 0. The census
+thread snapshots at t=60/70/110/120; the **t=120 snapshot raced the 120 s kill**
+(not emitted), so window B is shown as the 110 s cumulative plus the 70?110
+delta and the final report.
+
+### Window A (60..70 s) - top 15 delta
+
+```text
+QAPI.Query +702
+ProbeSlot +15  BarrierGroup +15  WriteValue64 +10
+Bind.Vs +9  OMSetRenderTargets +9  SetPipelineState +9  SetGraphicsRootSignature +9  DrawInstanced +9
+SetDescriptorHeaps +7  SetGraphicsRootDescriptorTable +6  IASetPrimitiveTopology +6  Close +6  IASetVertexBuffers +6  Reset +5
+```
+
+Distinct slots in A (delta>0): `BarrierGroup, Bind.Vs, ClearRenderTargetView,
+Close, DrawInstanced, IASetIndexBuffer, IASetPrimitiveTopology,
+IASetVertexBuffers, IgnoredState, OMSetBlendFactor, OMSetRenderTargets,
+OMSetStencilRef, Present, ProbeSlot, QAPI.Query, Reset, RSSetScissorRects,
+RSSetViewports, SetDescriptorHeaps, SetGraphicsRootDescriptorTable,
+SetGraphicsRootShaderResourceView, SetGraphicsRootSignature, SetPipelineState,
+WaitValue64, WriteValue32, WriteValue64`.
+
+### Late window (70..110 s, B proxy) - top 20 delta
+
+```text
+QAPI.Query +2773
+SetGraphicsRootDescriptorTable +2529  IASetVertexBuffers +2529
+DrawIndexedInstanced +1996
+BarrierGroup +1601  ProbeSlot +1334  SetDescriptorHeaps +1334  SetPipelineState +1320
+Reset +1067  WriteValue64 +1066  Close +1066  Bind.Vs +1053  SetGraphicsRootSignature +1053
+IASetPrimitiveTopology +1039  WriteValue32 +801  DrawInstanced +800  OMSetRenderTargets +800
+IASetIndexBuffer +772  SetComputeRootDescriptorTable +534  ClearRenderTargetView +267
+```
+
+Distinct slots in 70..110 (delta>0): the A set plus `Bind.Cs, Dispatch,
+DrawIndexedInstanced, Fence.GetCompletedValue, SetComputeRootDescriptorTable,
+SetComputeRootSignature, SetGraphicsRoot32BitConstants, SyncTopOfPipeX`.
+`Present` at t=110 = 340, final 408 -> **68 presents in 110..120**; the list draws
+at t=110 = 3,016, final stream draws 3,763 -> **~747 in 110..120**.
+
+### Window-B specific counts (t=110 cumulative)
+
+| counter | value |
+|---|---|
+| `Bind.Ms` | **0** |
+| `Bind.Ps` | **0** |
+| `Bind.Vs` | 1,273 |
+| `Bind.Cs` | 267 |
+| `DrawMeshTasks` | **0** |
+| `DispatchMesh` | **0** |
+| `Queue.Wait` | **0** |
+| `Fence.GetCompletedValue` | **1** |
+| `Fence.SetEventOnCompletion` | 0 |
+| `Sleep` / `WaitForSingleObject` | 0 / 0 (host-forwarded, not intercepted) |
+| `SetPipelineState` | 1,540 |
+| `DrawIndexedInstanced` | 1,996 |
+| `DrawInstanced` | 1,020 |
+| `ClearRenderTargetView` | 342 |
+| `Present` | 340 |
+
+### Acceptance
+
+- **(a) The hammered call in the late window is `QAPI.Query` (+2,773 in 70..110;
+  6,936 at t=110)**, followed by the per-draw descriptor/vertex sets and
+  `DrawIndexedInstanced` (+1,996). The **wait is not hammered**: the only D3D
+  fence call is **one** `Fence.GetCompletedValue` (value 426); `Queue.Wait` is
+  **never called** (0). A host `Sleep`/`WaitForSingleObject` would be invisible
+  (not intercepted).
+- **(b) The world-path calls that never appear: `Bind.Ms` = 0,
+  `DrawMeshTasks` = 0, `DispatchMesh` = 0.** The 2,930 Ms PSOs are never bound and
+  no mesh dispatch is issued; the scene is drawn only with `Bind.Vs` /
+  `DrawIndexedInstanced`.
+- **(c) The first call after the last content read is `Fence.GetCompletedValue`,
+  args=fence, ret=`value=426`**, 18,765 ms after the last read
+  (`last_read_ms=74964`, first at 93.7 s). **No error**: it returns a completed
+  fence value, not E_NOTIMPL/NOT_SUPPORTED. `Queue.Wait` (which returns
+  E_NOTIMPL) is never called, so that shim gap is not exercised here.
+
+No fix; `RIPTIDE_CENSUS` is off by default; no rendering/blend/present change; no
+runtime translation; game data only in temp; one capture, no second GPU run;
+#500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676
