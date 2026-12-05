@@ -7885,6 +7885,47 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 435: the slot-57 v2 metadata is a 16-byte header plus 32-byte FSPX-style records
+
+Dumping the nonzero dwords of the captured pair3/pair5 resolves the layout:
+
+```text
+pair3 (VS, 208 B):
+  +0x00 u32 2, +0x04 u32 0xc4 (= len-0x0c), +0x08 u32 0x76
+  +0x0c u8 0x40, u8 0x04, u8 0x03, u8 0x00     (marker, first user, count)
+  +0x10 records, 32 B each: 0x41, 0x41, 0x41, 0x42, 0x42, 0x43
+  0x10 + 6*32 = 208
+pair5 (PS, 176 B):
+  +0x0c u8 0x40, u8 0x84, u8 0x02, u8 0x00
+  +0x10 records, 32 B each: 0x41, 0x41, 0x42, 0x42, 0x43
+  0x10 + 5*32 = 176
+```
+
+So the v2 metadata is the **same 32-byte `0x41` (resource), `0x42` (view
+declaration), `0x43` (16-byte hash)** record set the FSPX metadata uses, with a
+16-byte header (version 2, `size = len - 0x0c`, `0x76`, then
+`0x40 | first_user | count | 0`) instead of the FSPX 24-byte header. Pair3 is
+the VS record set and pair5 the PS record set; the code is pair2/pair4.
+
+The first `0x41` record decodes in the FSPX field order (resource_type 1,
+root_type 4, table offset 0, register 14, descriptor dwords 4, root slot 2), so
+the resource/view records are directly reusable. What is still missing for the
+graphics-native assembler is the **stage signature data** (VS inputs/outputs,
+PS inputs) and the FSSM payload/record; pair0 (380-396 B, `08 d8 05 40 .`) is
+the candidate pipeline-state/signature packet to decode next.
+
+**Next exact step.** Decode pair0 into the FSSM stage record + signature tables
+(the VS inputs/outputs and PS inputs), splice pair3/pair5 as the resource/view
+records, assemble `fssm_from_graphics_packets(pair0..pair5)` ? FSSM payload ?
+`ACCC`, add a synthetic fixture, then translate one captured slot-57 record
+offline and add the pack key. No runtime translation and no game data in the
+repo.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
