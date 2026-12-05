@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 302** · **Closed issues: 519**
+**Merged PRs: 303** · **Closed issues: 522**
 
 **Merged PRs**
+- [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
 - [#888 fix: docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/pull/888)
 - [#904 ci: run the claims, run-bounded and dashboard-commit self-tests (#902)](https://github.com/Nixitov/Riptide-Native/pull/904)
 - [#901 fix(tools): make tls-boundary-check portable (#899)](https://github.com/Nixitov/Riptide-Native/pull/901)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#892 docs(adr-0002): name the loader HLE module for XMem](https://github.com/Nixitov/Riptide-Native/pull/892)
 - [#885 docs(architecture): point component map at existing crates (#876)](https://github.com/Nixitov/Riptide-Native/pull/885)
 - [#887 test(tools): resolve the run-wall child cwd alias (#882)](https://github.com/Nixitov/Riptide-Native/pull/887)
-- [#883 docs(plans): retire README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/pull/883)
-- _... and 292 more._
+- _... and 293 more._
 
 **Closed issues**
+- [#851 fix(evidence): check a renamed evidence entry in the changed-only gate](https://github.com/Nixitov/Riptide-Native/issues/851)
 - [#878 docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/issues/878)
 - [#903 \[claim\] execute the claims, run-bounded and dashboard-commit self-tests in CI (#902)](https://github.com/Nixitov/Riptide-Native/issues/903)
 - [#902 ci: execute the claims, run-bounded and dashboard-commit self-tests](https://github.com/Nixitov/Riptide-Native/issues/902)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#896 fix(tools): make the capture-reference path assertion portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/896)
 - [#894 \[claim\] record slot-85, copy-size and present-offscreen deviations in ADR 0028 (#877)](https://github.com/Nixitov/Riptide-Native/issues/894)
 - [#877 docs(decisions): record slot-85, copy-size and present-offscreen deviations](https://github.com/Nixitov/Riptide-Native/issues/877)
-- [#890 \[claim\] replace the stale README headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/issues/890)
-- _... and 509 more._
+- _... and 512 more._
 <!-- dashboard:end -->
 
 ## The pipeline
