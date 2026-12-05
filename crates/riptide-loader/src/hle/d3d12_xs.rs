@@ -2810,6 +2810,9 @@ fn create_graphics_pipeline_state_x_inner(
             }
         };
         if let (Some(vs_code), Some(ps_code)) = (pair(2), pair(4)) {
+            if std::env::var_os("RIPTIDE_PSO57_DISTINCT").is_some() {
+                probe_pso57_distinct(vs_code, ps_code, call);
+            }
             let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
             let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
             if let Some(cached) = guard.as_ref()
@@ -2837,6 +2840,25 @@ fn create_graphics_pipeline_state_x_inner(
                     );
                     return S_OK;
                 }
+                // Diagnostic only (env-gated, off by default): the cached host
+                // PSO is a real registered graphics pipeline on this device, but
+                // its shader code is not the slot-57 code. Returning it anyway
+                // tests whether the title issues these UI draws when the
+                // creation succeeds at all, without fabricating a PSO.
+                if std::env::var_os("RIPTIDE_PSO57_REUSE_ANY").is_some() {
+                    // SAFETY: the caller's out pointer is non-null and writable.
+                    unsafe { *out = cached.object as *mut c_void };
+                    static REUSE: AtomicU64 = AtomicU64::new(0);
+                    let count = REUSE.fetch_add(1, Ordering::Relaxed) + 1;
+                    eprintln!(
+                        "D3D12-PSO graphics slot57 reuse-any count={count} object={:#x} root={:#x} vs={} ps={}",
+                        cached.object,
+                        cached.root,
+                        vs_code.len(),
+                        ps_code.len()
+                    );
+                    return S_OK;
+                }
                 if call <= 8 {
                     eprintln!(
                         "D3D12-PSO graphics slot57 no match vs={vs_match} ps={ps_match} vs_code={} ps_code={}",
@@ -2853,8 +2875,48 @@ fn create_graphics_pipeline_state_x_inner(
     E_NOTIMPL
 }
 
+/// Diagnostic: count the distinct (VS, PS) code pairs the title passes to
+/// `CreateGraphicsPipelineStateX`. If the set stays bounded the slot-57 corpus
+/// can be assembled offline; if it grows without bound that path is not
+/// feasible and the gate is elsewhere.
+fn probe_pso57_distinct(vs: &[u8], ps: &[u8], call: u64) {
+    use std::collections::HashSet;
+    static SEEN: OnceLock<Mutex<(HashSet<u64>, u64)>> = OnceLock::new();
+    let slot = SEEN.get_or_init(|| Mutex::new((HashSet::new(), 0)));
+    let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(vs);
+    hasher.update(ps);
+    let digest = hasher.finalize();
+    let key = u64::from_le_bytes(
+        digest.as_bytes()[0..8]
+            .try_into()
+            .expect("eight digest bytes"),
+    );
+    let (set, total) = &mut *guard;
+    *total += 1;
+    if set.insert(key) {
+        let unique = set.len();
+        if unique <= 8 || unique % 100 == 0 {
+            eprintln!(
+                "D3D12-PSO slot57 distinct unique={unique} total={total} call={call} vs={} ps={}",
+                vs.len(),
+                ps.len()
+            );
+        }
+    }
+}
+
 fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
-    if call > 48 || !desc_readable(desc as usize, 128) {
+    let from: u64 = std::env::var("RIPTIDE_PSO57_DUMP_FROM")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+    let max: u64 = std::env::var("RIPTIDE_PSO57_DUMP_MAX")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(48);
+    if call < from || call > max || !desc_readable(desc as usize, 128) {
         return;
     }
     let _ = std::fs::create_dir_all(folder);

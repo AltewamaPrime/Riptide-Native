@@ -8126,6 +8126,93 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 443-445: slot-57 `CreateGraphicsPipelineStateX` is the dominant pipeline path, and its code corpus is large and non-converging
+
+Three diagnostics on one variable (slot-57 creation), all env-gated and off by
+default. This reframes the gate: the earlier "48 slot-57 records" were only the
+first 48 of a much larger, continuous pipeline-creation stream.
+
+### Run 443 (`RIPTIDE_PSO57_REUSE_ANY=1`): creation is called ~13k times
+
+With the cached host PSO reused whenever the slot-57 code does not match:
+
+- `slot57 reuse-any` fired **13,364 times in ~2 s** (the log prints vs/ps
+  lengths; the first were 448/384, 512/512, 448/384).
+- The title advanced only to `accepted presents=2` / `frame=3`, then the process
+  ended at `0x80000003` with a C++ EH exception `0xe06d7363` and a Breakpad
+  minidump.
+- `SetPipelineState ... not a registered host pipeline` = **0**: the reused
+  object is a real registered graphics PSO, so the crash is the title using a
+  mismatched pipeline, not an unregistered object.
+
+Before this change every one of those ~13k calls returned `E_NOTIMPL` (writes a
+null PSO). The title tolerates that: a stable run presents hundreds of frames
+with the all-zero hash while all slot-57 creation fails, so slot-57 failure
+alone does not stop presents - the visible black is the slot-86 pack-pipeline
+scene draws collapsing (Runs 418/429/434/439).
+
+### Run 444 (`RIPTIDE_PSO57_DISTINCT=1`): the code corpus is large and still novel
+
+Over a 90 s stable run, the same counter recorded **13,340 slot-57 calls and
+3,100 distinct (VS, PS) code pairs** (blake3 of the two code blobs), with the
+unique/total ratio rising to ~1:1 late:
+
+```text
+unique  total   window
+   100   1125   ~6% of calls new
+  1000  10301   ~10%
+  2000  12169   ~16%
+  2900  13138   ~22% cumulative, and ~100 new / 100 calls in the last windows
+  3100  13340
+```
+
+VS blobs reach 31,424 B and the pairs span 256 B to 35,392 B, so this is not a
+small fixed UI set: it is the title's runtime-compiled shader corpus, still
+producing new code late in the window. Offline pre-assembly of "the" slot-57
+set is therefore not bounded by one run.
+
+### Run 445 (`RIPTIDE_PSO57_DUMP_FROM=12000`, `MAX=12003`): late calls are real, distinct pipelines
+
+Dumping a few high-call descriptors shows they are genuine and different, with
+5-6 pair blobs and distinct SHA-256:
+
+```text
+call   pair2 sha/len       pair6 sha/len       pairs
+12000  abf683359835dac5/1088 0517dacb768c8719/1408  5
+12001  5eff7e5aa89a4072/320  ec1a72747c3ab090/1536  5
+12002  865b972ade53ce33/896  -----/0              6
+12003  26d873a51d8861d8/1088 71f9137da24d8b3f/1472  5
+```
+
+Call 12000: `pair0` 464 B state (`00 d8 05 40`), `pair1` 80 B **empty**
+signature (no POSITION/COLOR), `pair2` 1088 B GFX10 code (`d5` encoding),
+`pair3` 560 B v2 metadata, `pair4`/`pair5` empty, `pair6` 1408 B GFX10 code.
+So slot-57 covers many pipeline kinds, not only the textured UI kind, and its
+pairs are not a fixed (VS code, VS meta, PS code, PS meta) tuple.
+
+### Conclusion and limitation
+
+`CreateGraphicsPipelineStateX` is the continuous, generic graphics-pipeline
+creation path (13k+ calls, every one previously refused) and a real gate, but
+it is not a one-record fix: correct creation needs the full graphics pipeline
+semantics over a large, non-converging, runtime-compiled corpus, and the
+standing constraints forbid runtime shader translation. Blind reuse is fatal
+(C++ EH after 2 presents), so the cached host PSO cannot stand in. The two
+remaining independent paths are unchanged in kind: a full offline graphics
+pipeline assembler over a dumped corpus (large), or the slot-86 scene draws'
+stable ~2e-7 transform collapse that keeps the present black.
+
+Diagnostics added, all off by default: `RIPTIDE_PSO57_REUSE_ANY`,
+`RIPTIDE_PSO57_DISTINCT`, and `RIPTIDE_PSO57_DUMP_FROM`/`_MAX` (default 1/48,
+unchanged when unset). `riptide-shader` restored to HEAD; loader tests 273
+pass (the earlier one-run failure was the known flaky clear-rect test); fmt 0;
+clippy only the four pre-existing lints.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
