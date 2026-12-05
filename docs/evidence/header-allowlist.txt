@@ -4,7 +4,6 @@ docs/evidence/2026-12-02/2026-12-02-census-xdat.md
 docs/evidence/2026-12-02/2026-12-02-compute-pso-slot62.md
 docs/evidence/2026-12-02/2026-12-02-cpp-throw.md
 docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md
-docs/evidence/2026-12-02/2026-12-02-directory-write.md
 docs/evidence/2026-12-02/2026-12-02-distance-map.md
 docs/evidence/2026-12-02/2026-12-02-dstorage-bcpack.md
 docs/evidence/2026-12-02/2026-12-02-dstorage-queue.md
@@ -21,7 +20,6 @@ docs/evidence/2026-12-02/2026-12-02-dxil-writer-mapping.md
 docs/evidence/2026-12-02/2026-12-02-dxil-writer.md
 docs/evidence/2026-12-02/2026-12-02-exe-import-census.md
 docs/evidence/2026-12-02/2026-12-02-f16-fixtures.md
-docs/evidence/2026-12-02/2026-12-02-frame-compare.md
 docs/evidence/2026-12-02/2026-12-02-gpu-graphics-pso.md
 docs/evidence/2026-12-02/2026-12-02-gpu-pso.md
 docs/evidence/2026-12-02/2026-12-02-gpu-readback.md
@@ -64,14 +62,12 @@ docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md
 docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md
 docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md
 docs/evidence/2026-12-02/2026-12-02-mem-budget.md
-docs/evidence/2026-12-02/2026-12-02-mem-directory.md
 docs/evidence/2026-12-02/2026-12-02-missing-classification.md
 docs/evidence/2026-12-02/2026-12-02-n5-row.md
 docs/evidence/2026-12-02/2026-12-02-pack-build.md
 docs/evidence/2026-12-02/2026-12-02-page-directory-verify.md
 docs/evidence/2026-12-02/2026-12-02-png-input.md
 docs/evidence/2026-12-02/2026-12-02-pool-probe.md
-docs/evidence/2026-12-02/2026-12-02-present-removal.md
 docs/evidence/2026-12-02/2026-12-02-present-stats.md
 docs/evidence/2026-12-02/2026-12-02-psv0-resources.md
 docs/evidence/2026-12-02/2026-12-02-replay-window-sums.md
@@ -171,8 +167,6 @@ docs/evidence/2026-12-03/2026-12-03-pso-family-native-fssm.md
 docs/evidence/2026-12-03/2026-12-03-query-heap-producer.md
 docs/evidence/2026-12-03/2026-12-03-repeat-wall-runs.md
 docs/evidence/2026-12-03/2026-12-03-rootbind-audit.md
-docs/evidence/2026-12-03/2026-12-03-rths-count-bounds.md
-docs/evidence/2026-12-03/2026-12-03-rths-verify-pack.md
 docs/evidence/2026-12-03/2026-12-03-scatter-parity-real-trace.md
 docs/evidence/2026-12-03/2026-12-03-scatter-replay-parity.md
 docs/evidence/2026-12-03/2026-12-03-scatter-transcript-emitter.md
