@@ -9176,6 +9176,68 @@ No colour. Offline/one short capture; no second GPU run; no runtime translation;
 game data only in temp; all providers off by default; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 470: the virtual-pad crash is the `RegisterDeviceCallback` argument shift - `token` was `callbackFunc` and got written
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking):
+it crashed `0xC0000005`, `presents=0`, no `VINPUT` line, identical crash frames
+to Run 469 (fault in the loader called from `game_scarlett_master.exe+0x592586e`,
+the `RegisterDeviceCallback` site).
+
+### Exact cause (diff against the reference ABI)
+
+`gameinput_abi.h` declares:
+
+```text
+IGameInput::RegisterDeviceCallback(device, inputKind, statusFilter,
+                                   enumerationKind, context, callbackFunc, callbackToken)
+GameInputDeviceCallback = void(CALLBACK*)(token, context, device, timestamp,
+                                          currentStatus, previousStatus)
+```
+
+Our binding had **omitted `enumerationKind`** and used a 5-argument callback, so
+every argument from the fourth on shifted:
+
+```text
+our param   actual argument
+callback    enumerationKind (an int)
+context     context
+token       callbackFunc  ? we wrote `*token = 1` into the callback's code address
+```
+
+Writing to the code address is the `0xC0000005` (faults before the `VINPUT`
+`eprintln`, which is why no line appeared). The device-info/vtable fixes from
+the same build did not change the crash point because the crash precedes them.
+
+### Fixes applied
+
+- `virt_register_device` now takes `(device, inputKind, statusFilter,
+  enumerationKind, context, callback, callbackToken)`; the token written is the
+  real `callbackToken`.
+- `GameInputDeviceCallback` is 6 arguments; `deliver_device` passes
+  `previousStatus = 0`.
+- Device/reading ABI completed: `IGameInputDevice` vtable 22 slots (was 8), and
+  `GameInputDeviceInfo` is a real 320-byte struct with `gamepadInfo` (256),
+  `uiNavigationInfo` (272) and `displayName` (296, a `GameInputString` with a
+  valid UTF-8 `data` pointer) - previously NULL.
+- TDD: `GamepadState` is 28 bytes; the info's `infoSize == 320` and
+  `supportedInput == Gamepad`; the three info pointers and `displayName->data`
+  are non-null; device vtable length 22 with `GetDeviceInfo` at slot 3; reading
+  vtable length 25 with `GetInputKind` 3, `GetGamepadState` 22, `GetUiNavigationState`
+  24; and a callback-delivery test that runs `deliver_device` and reads the info
+  without invalid memory.
+
+### Status
+
+This turn's one capture already crashed; **no second GPU run was started**, so
+the corrected ABI is unit-tested but not yet exercised in-game. Device removal
+`0x887a0005` did not occur. `RIPTIDE_VINPUT` stays off by default. Next: one
+short capture with `RIPTIDE_VINPUT=1` to see whether the callback survives, the
+title calls `GetCurrentReading`/`GetGamepadState`, and Start+A does anything.
+
+No colour. Offline/one short capture; no runtime translation; game data only in
+temp; all providers off by default; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

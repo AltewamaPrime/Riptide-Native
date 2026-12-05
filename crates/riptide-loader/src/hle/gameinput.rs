@@ -191,17 +191,54 @@ struct BatteryState {
     status: u32,
 }
 
-type DeviceCallback = extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32);
+type DeviceCallback = extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32, u32);
 
 // GUID_IGameInputReading in memory order: 2156947A-E1FA-4DE0-A30B-D812931DBD8D.
 const IID_READING: [u8; 16] = [
     0x7A, 0x94, 0x56, 0x21, 0xFA, 0xE1, 0xE0, 0x4D, 0xA3, 0x0B, 0xD8, 0x12, 0x93, 0x1D, 0xBD, 0x8D,
 ];
 
-static DEVICE_VTABLE: OnceLock<[usize; 8]> = OnceLock::new();
+static DEVICE_VTABLE: OnceLock<[usize; 22]> = OnceLock::new();
 static DEVICE_OBJECT: OnceLock<Object> = OnceLock::new();
 static READING_VTABLE: OnceLock<[usize; 25]> = OnceLock::new();
 static READING_OBJECT: OnceLock<Object> = OnceLock::new();
+
+/// A full 320-byte `GameInputDeviceInfo` with valid sub-pointers: `gamepadInfo`
+/// at 256, `uiNavigationInfo` at 272 and `displayName` at 296 (`GameInputString`:
+/// sizeInBytes, codePointCount, data). Leaving these NULL made the title deref
+/// them in its device callback.
+struct VInputInfo {
+    info: Box<[u8; 320]>,
+    // Held only so the pointers written into `info` stay valid.
+    _gamepad: Box<[u8; 56]>,
+    _ui: Box<[u8; 84]>,
+    _name: Box<[u8; 16]>,
+}
+
+fn vinput_info() -> &'static VInputInfo {
+    static INFO: OnceLock<VInputInfo> = OnceLock::new();
+    INFO.get_or_init(|| {
+        const NAME: &[u8] = b"Scripted pad\0";
+        let mut info = Box::new([0u8; 320]);
+        let gamepad = Box::new([0u8; 56]);
+        let ui = Box::new([0u8; 84]);
+        let mut name = Box::new([0u8; 16]);
+        name[0..4].copy_from_slice(&(NAME.len() as u32).to_le_bytes());
+        name[4..8].copy_from_slice(&((NAME.len() - 1) as u32).to_le_bytes());
+        name[8..16].copy_from_slice(&(NAME.as_ptr() as usize as u64).to_le_bytes());
+        info[0..4].copy_from_slice(&320u32.to_le_bytes()); // infoSize
+        info[104..108].copy_from_slice(&GAMEINPUT_KIND_GAMEPAD.to_le_bytes()); // supportedInput
+        info[256..264].copy_from_slice(&(gamepad.as_ptr() as usize as u64).to_le_bytes());
+        info[272..280].copy_from_slice(&(ui.as_ptr() as usize as u64).to_le_bytes());
+        info[296..304].copy_from_slice(&(name.as_ptr() as usize as u64).to_le_bytes());
+        VInputInfo {
+            info,
+            _gamepad: gamepad,
+            _ui: ui,
+            _name: name,
+        }
+    })
+}
 
 fn device_object() -> *const Object {
     DEVICE_OBJECT.get_or_init(|| Object {
@@ -214,8 +251,22 @@ fn device_object() -> *const Object {
                     device_get_info as *const () as usize,         // 3 GetDeviceInfo
                     device_get_status as *const () as usize,       // 4 GetDeviceStatus
                     device_battery as *const () as usize,          // 5 GetBatteryState
-                    reading_stub0 as *const () as usize,           // 6
-                    reading_stub0 as *const () as usize,           // 7
+                    device_noop_hresult as *const () as usize,     // 6 CreateForceFeedbackEffect
+                    device_false as *const () as usize, // 7 IsForceFeedbackMotorPoweredOn
+                    device_noop as *const () as usize,  // 8 SetForceFeedbackMotorGain
+                    device_noop_hresult as *const () as usize, // 9 SetHapticMotorState
+                    device_noop as *const () as usize,  // 10 SetRumbleState
+                    device_noop as *const () as usize,  // 11 SetInputSynchronizationState
+                    device_noop as *const () as usize,  // 12 SendInputSynchronizationHint
+                    device_noop as *const () as usize,  // 13 PowerOff
+                    device_noop_hresult as *const () as usize, // 14 CreateRawDeviceReport
+                    device_noop_hresult as *const () as usize, // 15 GetRawDeviceFeature
+                    device_noop_hresult as *const () as usize, // 16 SetRawDeviceFeature
+                    device_noop_hresult as *const () as usize, // 17 SendRawDeviceOutput
+                    device_noop_hresult as *const () as usize, // 18 SendRawDeviceOutputWithResponse
+                    device_noop_hresult as *const () as usize, // 19 ExecuteRawDeviceIoControl
+                    device_false as *const () as usize, // 20 AcquireExclusiveRawDeviceAccess
+                    device_noop as *const () as usize,  // 21 ReleaseExclusiveRawDeviceAccess
                 ]
             })
             .as_ptr(),
@@ -305,11 +356,16 @@ extern "system" fn reading_false(_: *const Object, _out: *mut c_void) -> u8 {
     0
 }
 extern "system" fn reading_gamepad(_: *const Object, out: *mut GamepadState) -> u8 {
+    let buttons = scripted_buttons(elapsed_ms());
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("VINPUT get-gamepad-state first call buttons={buttons:#x}");
+    }
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
         unsafe {
             *out = GamepadState {
-                buttons: scripted_buttons(elapsed_ms()),
+                buttons,
                 left_trigger: 0.0,
                 right_trigger: 0.0,
                 left_x: 0.0,
@@ -329,14 +385,14 @@ extern "system" fn reading_ui_nav(_: *const Object, out: *mut u32) -> u8 {
     1
 }
 extern "system" fn device_get_info(_: *const Object) -> *const u8 {
-    static INFO: OnceLock<Box<[u8; 512]>> = OnceLock::new();
-    INFO.get_or_init(|| {
-        let mut info = Box::new([0u8; 512]);
-        info[0..4].copy_from_slice(&512u32.to_le_bytes()); // infoSize
-        info[104..108].copy_from_slice(&GAMEINPUT_KIND_GAMEPAD.to_le_bytes()); // supportedInput
-        info
-    })
-    .as_ptr()
+    vinput_info().info.as_ptr()
+}
+extern "system" fn device_noop(_: *const Object) {}
+extern "system" fn device_noop_hresult(_: *const Object) -> i32 {
+    E_NOTIMPL
+}
+extern "system" fn device_false(_: *const Object, _a: usize, _b: usize, _c: usize) -> u8 {
+    0
 }
 extern "system" fn device_get_status(_: *const Object) -> u32 {
     DEVICE_CONNECTED
@@ -355,10 +411,6 @@ extern "system" fn device_battery(_: *const Object, out: *mut BatteryState) {
         };
     }
 }
-extern "system" fn reading_stub0(_: *const Object) -> i32 {
-    E_NOTIMPL
-}
-
 extern "system" fn virt_current_reading(
     _: *const Object,
     _kind: u32,
@@ -371,6 +423,10 @@ extern "system" fn virt_current_reading(
     }
     if out.is_null() {
         return E_INVALIDARG;
+    }
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("VINPUT get-current-reading first call kind={_kind:#x}");
     }
     // SAFETY: checked non-null.
     unsafe { *out = reading_object() as *mut c_void };
@@ -412,13 +468,25 @@ extern "system" fn virt_previous_reading(
     unsafe { *out = reading_object() as *mut c_void };
     S_OK
 }
+fn deliver_device(callback: DeviceCallback, context: *mut c_void, token: u64) {
+    callback(
+        token,
+        context,
+        device_object() as *mut c_void,
+        timestamp_now(),
+        DEVICE_CONNECTED,
+        0,
+    );
+}
+
 extern "system" fn virt_register_device(
     _: *const Object,
     _device: *mut c_void,
     _kind: u32,
     _status: u32,
-    callback: Option<DeviceCallback>,
+    _enumeration: u32,
     context: *mut c_void,
+    callback: Option<DeviceCallback>,
     token: *mut u64,
 ) -> i32 {
     if !vinput() {
@@ -432,13 +500,7 @@ extern "system" fn virt_register_device(
     }
     eprintln!("VINPUT register-device -> connected pad (Start+A from 2 s)");
     if let Some(callback) = callback {
-        callback(
-            value,
-            context,
-            device_object() as *mut c_void,
-            timestamp_now(),
-            DEVICE_CONNECTED,
-        );
+        deliver_device(callback, context, value);
     }
     S_OK
 }
@@ -580,5 +642,66 @@ mod tests {
         assert_eq!(reading_input_kind(std::ptr::null()), GAMEINPUT_KIND_GAMEPAD);
         assert_eq!(device_get_status(std::ptr::null()), DEVICE_CONNECTED);
         assert!(!device_get_info(std::ptr::null()).is_null());
+    }
+
+    static CB_DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static CB_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    extern "system" fn test_callback(
+        token: u64,
+        _context: *mut c_void,
+        device: *mut c_void,
+        _timestamp: u64,
+        status: u32,
+        _previous: u32,
+    ) {
+        CB_TOKEN.store(token, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(status, DEVICE_CONNECTED);
+        assert!(!device.is_null());
+        CB_DEVICE.store(device as usize, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn the_device_info_and_callback_are_abi_safe() {
+        assert_eq!(std::mem::size_of::<GamepadState>(), 28);
+        deliver_device(test_callback, std::ptr::null_mut(), 7);
+        assert_eq!(CB_TOKEN.load(std::sync::atomic::Ordering::SeqCst), 7);
+        let device = CB_DEVICE.load(std::sync::atomic::Ordering::SeqCst) as *const Object;
+        assert!(!device.is_null());
+
+        let info = device_get_info(std::ptr::null());
+        assert!(!info.is_null());
+        // SAFETY: device_get_info returns our 320-byte info buffer.
+        let bytes = unsafe { std::slice::from_raw_parts(info, 320) };
+        assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 320);
+        assert_eq!(
+            u32::from_le_bytes(bytes[104..108].try_into().unwrap()),
+            GAMEINPUT_KIND_GAMEPAD
+        );
+        for offset in [256usize, 272, 296] {
+            let value = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+            assert_ne!(value, 0, "info pointer at {offset}");
+        }
+        // displayName is a 16-byte GameInputString whose data pointer is valid.
+        let name = u64::from_le_bytes(bytes[296..304].try_into().unwrap()) as *const u8;
+        // SAFETY: points to our 16-byte GameInputString.
+        let name_bytes = unsafe { std::slice::from_raw_parts(name, 16) };
+        assert_ne!(u64::from_le_bytes(name_bytes[8..16].try_into().unwrap()), 0);
+    }
+
+    #[test]
+    fn the_vtables_have_the_reference_shapes() {
+        let _ = device_object();
+        let device = DEVICE_VTABLE.get().expect("device vtable");
+        assert_eq!(device.len(), 22);
+        assert_eq!(device[3], device_get_info as *const () as usize);
+        assert_eq!(device[21], device_noop as *const () as usize);
+
+        let _ = reading_object();
+        let reading = READING_VTABLE.get().expect("reading vtable");
+        assert_eq!(reading.len(), 25);
+        assert_eq!(reading[3], reading_input_kind as *const () as usize);
+        assert_eq!(reading[22], reading_gamepad as *const () as usize);
+        assert_eq!(reading[24], reading_ui_nav as *const () as usize);
     }
 }
