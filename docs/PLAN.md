@@ -36,12 +36,14 @@ on Windows, bind every import to our runtime or a named stub, run TLS and the en
 point, and reach a stable first present without the translator's graphics layer?
 
 **Acceptance.**
-- `riptide boot --exe <user path>` maps the image and its sibling DLLs, logs the
-  module base, section count, TLS slot, import count, resolved vs stubbed imports, and
-  the entry point.
+- `cargo run -p riptide-loader --example run -- --exe <user path> --cache <dir outside the repo>`
+  maps the image and its sibling DLLs, logs the module base, section count, TLS callback
+  count, import counts (HLE/host/title/missing), and the entry point.
+  `tools/run-bounded.ps1 -Exe <user path> -Cache <dir outside the repo>` is the canonical
+  bounded launch.
 - The process survives 60 s past entry without an unhandled fault, or stops at a
   documented, reproducible missing import.
-- No D3D12 call reaches the host through the translator's `victory-gpu`; the boot log
+- No D3D12 call reaches the host through the translator's victory-gpu layer; the boot log
   names the runtime object that received the first graphics call.
 
 **Evidence.** Boot log with the counts and the first-call trace; crash report if any;
