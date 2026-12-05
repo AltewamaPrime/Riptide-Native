@@ -10804,6 +10804,66 @@ No rendering change; no runtime translation; no new runtime path; game data
 only in temp; one capture window; diagnostics off by default; #500 draft.
 Device removal `0x887a0005` = 0.
 
+## Run 493: one slot-57 pair assembles to FSSM offline, translates, and validates; the rest refuse on signatures, not framing
+
+**Corpus verdict first (Run 492, restated).** 11,331 unique shaders (Vs 9,991,
+Ps 1,340) and 10,277 distinct `(vs,ps)` pipeline variants from 25,208 unique
+six-packet records, flat after 60 s, 100,332,416 bytes of unique code. The
+four-packet FSPX assembler translated 0 - every record refused with `FSPX code
+size disagrees` (not the FSPX kind-7 form). 0 of 11,331 were in the 8,600
+programs of the 24,891 existing stream containers.
+
+**This run (offline only, no capture).** `native::assemble_slot57` builds the
+container from the six packets: FSSM (code at its measured record, empty root
+layout/used tables, empty stage data, wave/VGPR options) -> XBCH ->
+DXIL/XDAT -> a DXBC with `DXIL`, `HASH` and the version-2 metadata verbatim in
+`SP57`. Two records from the Run 492 temp dump, one stage each:
+
+| stage | record | code hash | assembled | translator | validator |
+|---|---|---|---|---|---|
+| Vs | `0009cb617bc76511` | `2f316e1c2772b7d7` | **851 B** | **Ok**, stage **Vs**, DXIL 1,456 B | DXC v1.10.2611 **succeeded** |
+| Ps | `004192231dd73fd8` | `97b27b841290a0d5` | **876 B** | **Ok**, stage **Ps**, DXIL 1,352 B | DXC v1.10.2611 **succeeded** |
+
+- **Code-hash equality:** the parsed FSSM program's code hashes equal the input
+  pair2 (VS) and pair4 (PS) bytes; asserted with `blake3` in the round-trip test.
+- **Metadata:** `HASH` equals the stage blob's `0x43` digest; `SP57` decodes
+  back byte-for-byte to the same resources/views/hash (asserted).
+- **Stage:** `translate` returns `Vs` for pair2 and `Ps` for pair4.
+- **Host validation:** the existing `tools/dxil-validate.ps1` (pinned DXC
+  v1.10.2611, `dxv.exe`) ran on both translated DXIL blobs with no GPU and
+  reported `Validation succeeded` (exit 0). This is stronger than translator
+  acceptance.
+
+**Two corrections found and fixed under test.**
+
+1. `graphics_metadata_v2` required the header word at `+0x08` to be `0x76`.
+   The corpus carries `0x36, 0x46, 0x66, 0x76, 0x86, ...` (every observed value
+   has low nibble 6). The word's meaning is unknown and nothing reads it; it is
+   now read and ignored (`graphics_metadata_v2_accepts_a_header_word_other_than_0x76`).
+2. A guessed FSSM root layout/used table (v2 `register` -> base register,
+   `dwords` -> user SGPRs, resources -> used entries) **changed the
+   translation**: 0 of 4,000 records translated with it, against 3 of 220 VS
+   and 3 of 70 PS with empty tables. The tables are now written with count 0 and
+   the raw metadata is carried in `SP57`; the wrong mapping is not kept.
+
+**What still refuses, and why.** With empty tables, a program that addresses a
+root parameter or reads an undeclared signature refuses with the translator's
+own named error, e.g. `GFX10 code at 0x40: an address in an SGPR that is no
+root parameter is not supported`. The rate is 3/220 VS and 3/70 PS on records
+whose metadata decodes; the remaining work is the signature mapping (pair1
+input layout + pair0 state), not container framing. The plan doc
+`docs/plans/slot57-fssm-assembly.md` lists every field as known, guessed,
+unknown, and its failure mode.
+
+Tests: the two `#[ignore]` record tests plus the round-trip test (read
+`RIPTIDE_SLOT57_VS_RECORD` / `RIPTIDE_SLOT57_PS_RECORD`, dumps in temp), and two
+hermetic tests (undecodable metadata names its offset/size/record hash; the
+metadata header word relaxation). `riptide-shader` 188 tests pass, the record
+tests pass with the env, fmt clean, clippy clean.
+
+No runtime translation, no runtime path, no pack change; dumps stay in temp; one
+shader pair only; diagnostics off by default; #500 draft. No GPU run this turn.
+
 ## Counters
 
 - pso=60676

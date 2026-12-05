@@ -635,9 +635,10 @@ pub fn graphics_metadata_v2(part: &[u8]) -> Result<GraphicsMetadata, ShaderError
     if u32_at(part, 4)? as usize != part.len().saturating_sub(0x0c) {
         return Err(Malformed("graphics metadata size disagrees"));
     }
-    if u32_at(part, 8)? != 0x76 {
-        return Err(Malformed("unknown graphics metadata tag"));
-    }
+    // +0x08 is not a constant: the Run 492 corpus has 0x36, 0x46, 0x66,
+    // 0x76, 0x86, ... (every observed value has low nibble 6). Its meaning is
+    // unknown; nothing below reads it. Run 437 read 0x76 as a tag.
+    u32_at(part, 8)?;
     let header = part
         .get(0x0c..0x10)
         .ok_or(Malformed("graphics metadata header"))?;
@@ -692,6 +693,240 @@ pub fn graphics_metadata_v2(part: &[u8]) -> Result<GraphicsMetadata, ShaderError
         views,
         hash: hash.ok_or(Malformed("graphics metadata hash missing"))?,
     })
+}
+
+/// The descriptor offsets of the six slot-57 packets (Run 435/436 map).
+/// Only the two metadata offsets and the code slots are used here; pair0
+/// (state) and pair1 (input layout) are recorded in the plan doc, not decoded.
+const SLOT57_VS_META: usize = 0x38;
+const SLOT57_PS_META: usize = 0x58;
+
+/// An option the six packets do not carry. Every field is an assumption the
+/// caller states, not a decoded field; `docs/plans` lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot57AssembleOptions {
+    /// FSSM record flag bit 5 for the vertex stage (wave32 when set).
+    pub vs_wave32: bool,
+    /// FSSM record flag bit 5 for the pixel stage.
+    pub ps_wave32: bool,
+    /// FSSM record +0x50 bits 0-9: VGPRs the program uses.
+    pub vgprs: u16,
+}
+
+impl Default for Slot57AssembleOptions {
+    fn default() -> Self {
+        Self {
+            vs_wave32: false,
+            ps_wave32: true,
+            vgprs: 28,
+        }
+    }
+}
+
+/// A field the six packets do not decode, named with the descriptor offset it
+/// would have and the record hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot57Unknown {
+    /// The six-packet record's hash (blake3 prefix, the unique-dump name).
+    pub record: String,
+    pub field: &'static str,
+    /// Byte offset of the packet in the 0x68-byte descriptor.
+    pub offset: usize,
+    /// Packet size, 0 when the packet is absent.
+    pub size: usize,
+}
+
+impl std::fmt::Display for Slot57Unknown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "slot57 record {}: {} at +0x{:02x} ({} B) is not decoded",
+            self.record, self.field, self.offset, self.size
+        )
+    }
+}
+
+impl std::error::Error for Slot57Unknown {}
+
+/// An FSSM stage data with no semantics and every export patch absent. The
+/// six packets carry no signature tables; this is the empty form, and a
+/// program that reads a root parameter or an input the translator cannot
+/// recover refuses with the translator's own named error.
+fn slot57_stage_data() -> Vec<u8> {
+    let mut data = vec![0; PS_PATCHES + MRTS * PATCH_BYTES];
+    for mrt in 0..MRTS {
+        let at = PS_PATCHES + mrt * PATCH_BYTES;
+        data[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    data
+}
+
+fn slot57_slot(stage: HwStage) -> usize {
+    SLOTS
+        .iter()
+        .find(|(slot_stage, _)| *slot_stage == stage)
+        .map(|(_, at)| *at)
+        .expect("vertex and pixel have FSSM slots")
+}
+
+fn slot57_xbch(unpacked: &[u8]) -> Vec<u8> {
+    let mut buffer = vec![0u8; zlib_rs::compress_bound(unpacked.len())];
+    let (stream, _) =
+        zlib_rs::compress_slice(&mut buffer, unpacked, zlib_rs::DeflateConfig::new(6));
+    let mut out = b"XBCH".to_vec();
+    out.extend_from_slice(&XBCH_VERSION.to_le_bytes());
+    out.extend_from_slice(&(stream.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(unpacked.len() as u64).to_le_bytes());
+    out.extend_from_slice(stream);
+    out
+}
+
+/// A `DXIL` part: program header, a one-entry XDAT index, then the XBCH blob.
+fn slot57_part(blob: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; XDAT_OFFSET];
+    out.extend_from_slice(b"XDAT");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&0x24u32.to_le_bytes());
+    let offset = (XDAT_OFFSET + 4 + 4 + 4 + 12) as u32;
+    for value in [KIND_NATIVE, offset, blob.len() as u32] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(blob);
+    out
+}
+
+/// A `DXBC` with the given parts (the test helper's framing, production here
+/// because the assembler needs it offline).
+fn slot57_container(parts: &[(crate::dxbc::FourCC, &[u8])]) -> Vec<u8> {
+    let table = 0x20 + 4 * parts.len();
+    let total = table + parts.iter().map(|(_, data)| 8 + data.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"DXBC");
+    out.extend_from_slice(&[0; 16]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+    let mut offset = table;
+    for (_, data) in parts {
+        out.extend_from_slice(&(offset as u32).to_le_bytes());
+        offset += 8 + data.len();
+    }
+    for (fourcc, data) in parts {
+        out.extend_from_slice(&fourcc.0);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    out
+}
+
+/// Which program of the record to assemble.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot57Stage {
+    /// pair2 code with pair3 metadata.
+    Vertex,
+    /// pair4 code with pair5 metadata.
+    Pixel,
+}
+
+impl Slot57Stage {
+    fn hw(self) -> HwStage {
+        match self {
+            Self::Vertex => HwStage::Vs,
+            Self::Pixel => HwStage::Ps,
+        }
+    }
+
+    fn code_offset(self) -> usize {
+        match self {
+            Self::Vertex => 0x28,
+            Self::Pixel => 0x48,
+        }
+    }
+}
+
+/// Assemble one slot-57 six-packet record into the container the offline
+/// translator accepts: a `DXBC` with a `DXIL` part (`XDAT` + `XBCH` zlib of an
+/// `FSSM` payload), the stage metadata's `HASH`, and the version-2 metadata
+/// verbatim in an `SP57` part. Offline only; the runtime keeps its own path.
+pub fn assemble_slot57(
+    pairs: &[&[u8]; 6],
+    stage: Slot57Stage,
+    options: Slot57AssembleOptions,
+) -> Result<Vec<u8>, Slot57Unknown> {
+    let mut hasher = blake3::Hasher::new();
+    for pair in pairs {
+        hasher.update(&(pair.len() as u64).to_le_bytes());
+        hasher.update(pair);
+    }
+    let record = hasher.finalize().to_hex()[..16].to_string();
+
+    let (code_index, meta_index, meta_offset, wave32) = match stage {
+        Slot57Stage::Vertex => (2usize, 3usize, SLOT57_VS_META, options.vs_wave32),
+        Slot57Stage::Pixel => (4, 5, SLOT57_PS_META, options.ps_wave32),
+    };
+    let code = pairs[code_index];
+    if code.is_empty() {
+        return Err(Slot57Unknown {
+            record,
+            field: "program code (pair2/pair4)",
+            offset: stage.code_offset(),
+            size: 0,
+        });
+    }
+    let metadata = pairs[meta_index];
+    if metadata.is_empty() {
+        return Err(Slot57Unknown {
+            record,
+            field: "stage metadata (kind-2 blob, pair3/pair5)",
+            offset: meta_offset,
+            size: 0,
+        });
+    }
+    let meta = graphics_metadata_v2(metadata).map_err(|_| Slot57Unknown {
+        record: record.clone(),
+        field: "version-2 graphics metadata",
+        offset: meta_offset,
+        size: metadata.len(),
+    })?;
+
+    let mut payload = GRAPHICS_SLOT_COUNT.to_le_bytes().to_vec();
+    payload.resize(slot57_slot(HwStage::Cs) + 8, 0);
+    for (_, at) in SLOTS {
+        payload[at..at + 8].copy_from_slice(&ABSENT.to_le_bytes());
+    }
+    let record_at = payload.len() as u64;
+    payload.resize(payload.len() + RECORD_SIZE as usize, 0);
+    payload.extend_from_slice(&slot57_stage_data());
+    let code_at = payload.len() as u64;
+    payload.extend_from_slice(code);
+    let at = record_at as usize;
+    payload[at..at + 8].copy_from_slice(&code_at.to_le_bytes());
+    payload[at + 8..at + 16].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    let flags = if wave32 { FLAG_WAVE32 } else { 0 };
+    payload[at + RECORD_FLAGS..at + RECORD_FLAGS + 4].copy_from_slice(&flags.to_le_bytes());
+    // The root layout and used tables have no FSSM mapping in the six
+    // packets; a guessed mapping changed the translated module (Run 492), so
+    // both counts stay 0 and the raw metadata rides in the `SP57` part.
+    payload[at + RECORD_LAYOUT..at + RECORD_LAYOUT + 8].copy_from_slice(&0u64.to_le_bytes());
+    payload[at + RECORD_USED..at + RECORD_USED + 8].copy_from_slice(&0u64.to_le_bytes());
+    payload[at + RECORD_COUNTS..at + RECORD_COUNTS + 8].copy_from_slice(&0u64.to_le_bytes());
+    payload[at + RECORD_REGS..at + RECORD_REGS + 4]
+        .copy_from_slice(&u32::from(options.vgprs).to_le_bytes());
+    let slot = slot57_slot(stage.hw());
+    payload[slot..slot + 8].copy_from_slice(&record_at.to_le_bytes());
+
+    let mut fssm = b"FSSM".to_vec();
+    fssm.extend_from_slice(&FSSM_VERSION.to_le_bytes());
+    fssm.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    fssm.extend_from_slice(&payload);
+    let blob = slot57_xbch(&fssm);
+    let part = slot57_part(&blob);
+    Ok(slot57_container(&[
+        (crate::dxbc::FourCC::DXIL, &part),
+        (crate::dxbc::FourCC::HASH, &meta.hash[..]),
+        (crate::dxbc::FourCC(*b"SP57"), metadata),
+    ]))
 }
 
 fn u16_at(data: &[u8], at: usize) -> Result<u16, ShaderError> {
@@ -1077,6 +1312,146 @@ mod tests {
             out.extend_from_slice(blob);
         }
         out
+    }
+
+    #[test]
+    fn an_undecodable_slot57_metadata_names_its_offset_and_record() {
+        let code = [1u8, 2, 3, 4];
+        let metadata = [0u8; 8];
+        let empty: &[u8] = &[];
+        let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
+        let error = assemble_slot57(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.field, "version-2 graphics metadata");
+        assert_eq!(error.offset, SLOT57_VS_META);
+        assert_eq!(error.size, 8);
+        assert_eq!(error.record.len(), 16);
+    }
+
+    fn slot57_record_from_env(name: &str) -> Option<[Vec<u8>; 6]> {
+        let path = std::env::var_os(name)?;
+        let bytes = std::fs::read(path).expect("slot-57 record");
+        let count = u32::from_le_bytes(bytes[0..4].try_into().expect("count")) as usize;
+        assert_eq!(count, 6, "six pairs");
+        let mut lengths = Vec::new();
+        for index in 0..count {
+            let at = 4 + 8 * index;
+            lengths
+                .push(u64::from_le_bytes(bytes[at..at + 8].try_into().expect("length")) as usize);
+        }
+        let mut pairs = Vec::new();
+        let mut at = 4 + 8 * count;
+        for length in lengths {
+            pairs.push(bytes[at..at + length].to_vec());
+            at += length;
+        }
+        Some(pairs.try_into().expect("six pairs"))
+    }
+
+    fn slot57_parts(pairs: &[Vec<u8>; 6]) -> [&[u8]; 6] {
+        [
+            &pairs[0], &pairs[1], &pairs[2], &pairs[3], &pairs[4], &pairs[5],
+        ]
+    }
+
+    #[test]
+    #[ignore = "reads a slot-57 record from RIPTIDE_SLOT57_VS_RECORD"]
+    fn assembling_a_slot57_record_preserves_its_code_and_metadata() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_VS_RECORD") else {
+            return;
+        };
+        assert!(!pairs[2].is_empty(), "a real VS code pair");
+        let metadata = graphics_metadata_v2(&pairs[3]).expect("v2 metadata");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57(
+            &parts,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .expect("assemble");
+        let parsed = crate::dxbc::Container::parse(&container).expect("container");
+        let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
+        let programs = native_programs(dxil.data).expect("programs");
+        let vs = programs
+            .iter()
+            .find(|program| program.stage == HwStage::Vs)
+            .expect("the VS program");
+        assert_eq!(blake3::hash(&vs.code), blake3::hash(&pairs[2]));
+        assert!(vs.used.is_empty(), "no invented used table");
+        assert!(vs.layout.is_empty(), "no invented root layout");
+        let hash = parsed.part(crate::dxbc::FourCC::HASH).expect("HASH");
+        assert_eq!(hash.data, metadata.hash.as_slice());
+        let carried = parsed
+            .part(crate::dxbc::FourCC(*b"SP57"))
+            .expect("SP57 metadata");
+        assert_eq!(
+            graphics_metadata_v2(carried.data).expect("carried metadata"),
+            metadata
+        );
+    }
+
+    #[test]
+    #[ignore = "reads a slot-57 record from RIPTIDE_SLOT57_VS_RECORD"]
+    fn the_assembled_slot57_vs_translates_as_a_vertex_shader() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_VS_RECORD") else {
+            return;
+        };
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57(
+            &parts,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+        )
+        .expect("assemble");
+        let host = crate::emit::translate(&container).expect("translate");
+        assert_eq!(host.stage, HwStage::Vs);
+    }
+
+    #[test]
+    #[ignore = "reads a slot-57 record from RIPTIDE_SLOT57_PS_RECORD"]
+    fn the_assembled_slot57_ps_translates_as_a_pixel_shader() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_PS_RECORD") else {
+            return;
+        };
+        let parts = slot57_parts(&pairs);
+        let container =
+            assemble_slot57(&parts, Slot57Stage::Pixel, Slot57AssembleOptions::default())
+                .expect("assemble");
+        let host = crate::emit::translate(&container).expect("translate");
+        assert_eq!(host.stage, HwStage::Ps);
+    }
+
+    #[test]
+    fn graphics_metadata_v2_accepts_a_header_word_other_than_0x76() {
+        // 2 records: one resource, then the hash.
+        let mut metadata = Vec::new();
+        metadata.extend_from_slice(&2u32.to_le_bytes());
+        metadata.extend_from_slice(&(0x50u32 - 0x0c).to_le_bytes());
+        metadata.extend_from_slice(&0x36u32.to_le_bytes());
+        metadata.extend_from_slice(&[0x40, 0, 2, 0]);
+        let mut resource = [0u8; 32];
+        resource[0] = 0x41;
+        resource[4] = 1;
+        resource[5] = 4;
+        resource[8..12].copy_from_slice(&2u32.to_le_bytes());
+        resource[12..16].copy_from_slice(&14u32.to_le_bytes());
+        resource[20] = 4;
+        resource[21] = 2;
+        resource[22] = 1;
+        metadata.extend_from_slice(&resource);
+        let mut hash = [0u8; 32];
+        hash[0] = 0x43;
+        hash[4..20].copy_from_slice(&[9u8; 16]);
+        metadata.extend_from_slice(&hash);
+        let decoded = graphics_metadata_v2(&metadata).expect("decodes");
+        assert_eq!(decoded.resources.len(), 1);
+        assert_eq!(decoded.resources[0].kind, 1);
+        assert_eq!(decoded.resources[0].root, 4);
+        assert_eq!(decoded.hash, [9u8; 16]);
     }
 
     #[test]
