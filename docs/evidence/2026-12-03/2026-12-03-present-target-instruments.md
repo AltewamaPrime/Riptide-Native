@@ -10106,6 +10106,89 @@ No fix; no rendering/blend/viewport/clear/present change; no new GPU run; device
 removal from Run 482 was `0x887a0005` = 0; game data only in temp; gates off by
 default; #500 draft.
 
+## Run 484: whole-run mining - the title never enters a content state; only 6 PSOs are ever bound, none Ms, and the prepass is byte-identical every frame
+
+Mined from the existing Run 480 (300 s) and Run 482 (120 s) logs; **no GPU run**.
+
+### 1. `DRAW-BIND . constants` distribution
+
+| log | `DRAW-BIND` lines | `constants` lines | distinct blobs | all-zero | nonzero |
+|---|---|---|---|---|---|
+| Run 480 (300 s) | **0** (dump off) | 0 | - | - | - |
+| Run 482 (120 s) | 52 (frame 180 only) | **6** | **1** (`slot=1 ["00000000","00000000"]`) | **6/6** | **0** |
+
+The 300 s run did not enable the draw-bind dump, so the whole-run constants
+count is **not measured**; the only measured sample is 6/6 all-zero, one distinct
+blob. There is **no nonzero constant blob anywhere in the logs**.
+
+### 2. Nonzero alpha/colour in root constants or vertex colour
+
+- Root constants: **zero** (all 6 measured blobs `0x00000000, 0x00000000`).
+- Vertex buffers: **nonzero**. The two distinct `all=` blobs are
+  `000000000000000000000000ffffffff.` and `000080bf0000803f00000000ffffffff.`
+  (0xffffffff is a valid packed colour; the others are the quad positions).
+- So: root constants **no**; vertex bytes **yes** (the first nonzero blob is the
+  `IASetVertexBuffers` at `0x3ba8ef30`, preceded by its `IA-UPLOAD`).
+
+### 3. Ms PSO bind / mesh dispatch (whole run)
+
+| counter | Run 480 (300 s) | Run 482 (120 s) |
+|---|---|---|
+| `D3D12-PSO graphics . stage=Ms` created | **2,930** | 2,930 |
+| `NATIVE-BIND pipeline` lines | 9,027 | 1,915 |
+| distinct bound PSOs | **6** | 6 |
+| of those, Ms PSOs | **0** | 0 |
+| `graphics=false` (compute) binds | 1,764 | - |
+| `MESH-BIND` | **0** | 0 |
+| `DrawMeshTasks` | **0** | 0 |
+| `DispatchMesh` | **0** | 0 |
+
+**No Ms PSO is ever bound and no mesh draw/dispatch is ever issued.** The title
+creates 2,930 Ms PSOs and then binds only 6 non-Ms PSOs (4 graphics + 2 compute)
+for the whole run.
+
+### 4. The two prepass draws frame to frame
+
+| observation | value |
+|---|---|
+| `D3D12-IA` lines | 16 |
+| distinct `all=` blobs | **2** (8 occurrences each) |
+| dominant upload hashes | `0xef5b738bf3e56b67` × 306, `0xa9994e0771d49cc` × 216 |
+| other upload hashes | 74 one-offs (startup) |
+
+The two prepass buffers are **byte-identical every frame** (the same two blobs,
+8× each; the two hashes dominate all 596 uploads).
+
+### Acceptance
+
+**Persistent pre-content state.** Every measured draw has zero root constants;
+the 2,930 Ms PSOs are created but never bound, and no `DrawMeshTasks`/`DispatchMesh`
+is ever issued. The world-render entry is never reached; the run is a stable
+prepass loop.
+
+The whole-run constants count is the only unmeasured item (Run 480 had the dump
+off); the measured 6/6 zero plus the stable 6-PSO bound set and identical prepass
+make the conclusion "no content-on state observed." A future per-frame constants
+log would give the exact whole-run count, but the logs already show no nonzero
+blob.
+
+### Next question: which title state gates the world render
+
+The most likely signal from the logs is the **XUser/XNetworking provider state**:
+the title queries XNetworking (`37e56907-.` / `bf2346b2-.`) and XUser
+(`01acd177-.`) and both return `NOT_SUPPORTED` in the default run (the offline
+providers are behind `RIPTIDE_XUSER`/`RIPTIDE_XNETWORKING`). The world render may
+wait for a signed-in user / session state before it reaches the Ms bind.
+
+**One bounded probe:** one default run with `RIPTIDE_XUSER=1` and
+`RIPTIDE_XNETWORKING=1`, logging whether the bound-PSO set expands to an Ms PSO
+or `DrawMeshTasks` appears (and the XUser/XNetworking status the title reads).
+That is the next measurement, not a fix.
+
+No behaviour change, no rendering/blend/present change, no GPU run; game data
+only in temp; gates off by default; #500 draft. Device removal in Run 482 was
+`0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676
