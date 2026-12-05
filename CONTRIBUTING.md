@@ -6,7 +6,10 @@
    from the title is supplied by the user at runtime or produced locally into a path
    outside this repository. A pull request that adds a `.bin`, `.xvd`, extracted
    texture, shader dump, frame capture or screenshot containing title content is
-   rejected. Logs with addresses and counts are fine; dumps of title memory are not.
+   rejected. `python tools/payload-guard.py --diff-from <base-rev>` checks a branch
+   for the named payload extensions, files over 5 MB and renamed PE or archive
+   blobs; CI runs its self-test and scans each PR's changed files. Logs with
+   addresses and counts are fine; dumps of title memory are not.
 2. **No DRM circumvention.** Do not add code whose purpose is to break copy
    protection. Loading a user-supplied executable for interoperability is the scope;
    anything beyond that is out.
@@ -63,6 +66,12 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
    labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
    owner; do not start it. Comment on their claim instead. The tool adds the `claim`
    label when a title has the `[claim]` prefix but the label is missing.
+   A pull request must close the issue it claims. Run
+   `python tools/claim-conflicts.py --pr <n>` to print each issue the PR closes
+   with its claim owner, the PR author and `OK` or `CONFLICT`; a PR with no
+   `Closes #N` (also `Fixes` or `Resolves`) prints `NO-CLOSE`. `--check` audits
+   the open PR set and exits 1 on either row; `--allow <pr>` keeps a row visible
+   as `allowed` for a maintainer hand-off. CI runs `--check` as an advisory step.
 3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
    testable without the game) or the current milestone's next unchecked task in
    `docs/PLAN.md`.
@@ -101,6 +110,10 @@ Every claim in a document, commit or PR needs one of:
 - a log path plus the exact command and date that produced it,
 - a primary external source (URL and date) for an API fact.
 
+A claim that something never happens also needs the
+[capped-log rule](docs/agent-process.md): an uncapped aggregate over the whole window,
+not the absence of lines in a capped trace.
+
 If you cannot verify something, write **UNVERIFIED** next to it. Do not round a
 measurement into a claim. When a later measurement contradicts an earlier one, append
 a correction to `docs/journal.md`; never silently rewrite an entry.
@@ -125,6 +138,31 @@ feat(n1): decode pages.txt into a page directory
 Evidence: cargo test -p riptide-mem --test pages
 docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 ```
+
+## Before you mark a PR ready
+
+If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
+push. The dashboard job runs `bash tools/dashboard-commit.sh`, which runs these three
+generators; run them from the repository root and commit the regenerated `README.md`
+and `docs/status.svg` with the status change:
+
+```bash
+python3 tools/dashboard.py --readme README.md
+SNAPSHOT_DATE=$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)
+python3 tools/status-refresh.py --snapshot-date "$SNAPSHOT_DATE"
+python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
+```
+
+`SNAPSHOT_DATE` is the commit date of `docs/STATUS.md`, not today's date. A local run
+without it falls back to today and writes a different snapshot. The `linux` job runs
+`progress.py --check` and fails with `progress: docs/status.svg is stale` or
+`progress: README.md progress block is stale` when the generated files are behind.
+
+The first CI run on a pull request from a fork waits for a maintainer to approve it.
+Until then the run shows `action_required` and the pull request reports no checks.
+That is an approval wait, not a failure in your branch: say in the pull request that
+the first run is waiting for maintainer approval instead of guessing at the cause.
+#929 (run 47550580639) is an example.
 
 ## Reporting a security or legal issue
 

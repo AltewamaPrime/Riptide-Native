@@ -13,10 +13,21 @@ import argparse
 import glob
 import os
 import re
+import sys
 
 import pefile
 
 HOST_SHIM_FILES = {"files.rs", "kernel.rs"}
+
+
+def require_module_dir(directory, label):
+    if not os.path.isdir(directory):
+        print(f"{label} directory not found: {directory}", file=sys.stderr)
+        return False
+    if not any(os.path.isfile(path) for path in glob.glob(os.path.join(directory, "*.rs"))):
+        print(f"no {label} modules found under {directory}", file=sys.stderr)
+        return False
+    return True
 
 
 def parse_modules(directory, pattern):
@@ -39,6 +50,11 @@ def main() -> int:
     parser.add_argument("--exe", required=True, help="user-supplied title PE")
     parser.add_argument("--all", action="store_true", help="include host-forward shim modules")
     args = parser.parse_args()
+
+    if not require_module_dir(args.ref, "reference"):
+        return 2
+    if not require_module_dir(args.hle, "HLE"):
+        return 2
 
     ours = parse_modules(args.hle, r'HleExport\s*\{\s*name:\s*"([^"]+)"')
     ref = parse_modules(args.ref, r"hle_export!\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")

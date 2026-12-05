@@ -3,7 +3,7 @@
 The scoreboard. Every line has evidence: a commit hash, a log path with its command,
 or a primary source. If it has none, it is not done.
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-05.
 
 <!-- progress:start -->
 ```toml
@@ -127,6 +127,37 @@ everything after this is the renderer.
 | #463: dead loader record/submit slice removed | The unreachable recorder slice is deleted with its 27 tests; live `d3d12_xs.rs` submit/present path untouched; unit tests 259 -> 232 | `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |
 
 ## In progress
+
+**Correction (2026-12-05):** the "interactive player-select loop" reported from
+runs 471-477 (and the 392M-call `GetNextReading`/`GetKeyCount` drain,
+`stage=Ms 0`) was caused by our own non-advancing reading stream —
+`GetNextReading` always returned `S_OK` with the same reading object and
+`GetSequenceNumber` always returned `0` — not by the title. Run 478 implemented
+the reference stream (distinct readings, advancing sequence, 64-reading history,
+`GAMEINPUT_E_READING_NOT_FOUND` at the newest); the drain disappeared and the
+title matched the no-input baseline (`presents=162`, `stage=Ms 2930`). The
+player-select-loop conclusion is withdrawn; the runs are kept.
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
+
+**Run 480 (300 s, default env):** the mesh-PSO precompile is finite (`Ms`
+18 -> 2,930, graphics 50,608 -> 58,020 by ~90 s); after it the title holds a flat
+steady loop (1,837 presents / 19,499 draws / 1,764 dispatches) but
+**1,837/1,837 presents are black**, `MESH-BIND=0`, `Game State` absent, no device
+removal. Run 481's 90 s frame probe missed (present 154 < 160); the Run 480
+frame-180 chain shows a black clear **before** four translated graphics PSOs
+(first=3035/2619/5441 `dsv=20`, then first=4481 `dsv=0`) and a black present; no
+refused PSO, no clear-after, no degenerate count; the unmeasured candidates are
+viewport/scissor and a black sampled texture/vertex colour.
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
+
+**Run 487/488 (content + late-window census):** the uncapped aggregates withdraw
+the "world read never issued" conclusion — **9,767 DStorage enqueues / 407.6 MB**,
+**24,267 plain `ReadFile`** reads, **7,305 resources (1,684 textures)**, largest
+request **18.4 MB**; content streaming is active. The late-window census hammers
+**`QAPI.Query`** (+2,773 in 70..110 s), while **`Bind.Ms`, `DrawMeshTasks` and
+`DispatchMesh` are 0**; the first call after the last content read is one
+**`Fence.GetCompletedValue`** returning **value 426** (no error).
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
 
 | item | state | evidence |
 |---|---|---|

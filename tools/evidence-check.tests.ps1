@@ -73,7 +73,10 @@ $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('evidence-check-selftest-' 
 $good = Join-Path $temp 'good'
 $bad = Join-Path $temp 'bad'
 $compat = Join-Path $temp 'compat'
-New-Item -ItemType Directory -Path $good, $bad, $compat -Force | Out-Null
+$hostCase = Join-Path $temp 'host'
+$mismatchCase = Join-Path $temp 'mismatch'
+$matchCase = Join-Path $temp 'match'
+New-Item -ItemType Directory -Path $good, $bad, $compat, $hostCase, $mismatchCase, $matchCase -Force | Out-Null
 
 $valid = @'
 # Evidence 2026-12-02
@@ -119,6 +122,47 @@ ok
 ```
 '@
 
+$missingHost = @'
+# Evidence 2026-12-04
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+
+result: pass
+
+```text
+ok
+```
+'@
+
+$dateMismatch = @'
+# Foo 2026-12-03
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+host: self-test
+
+result: pass
+
+```text
+ok
+```
+'@
+
+$dateMatch = @'
+# Foo 2026-12-04
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-04
+host: self-test
+
+result: pass
+
+```text
+ok
+```
+'@
+
 $readme = @'
 # Evidence directory
 
@@ -143,6 +187,13 @@ try {
     Set-Content -LiteralPath (Join-Path $bad 'missing-result.md') -Value $missingResult -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $bad 'missing-date.md') -Value $missingDate -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $compat 'inline.md') -Value $inlineCompat -Encoding UTF8
+    $hostDate = Join-Path $hostCase '2026-12-04'
+    $mismatchDate = Join-Path $mismatchCase '2026-12-04'
+    $matchDate = Join-Path $matchCase '2026-12-04'
+    New-Item -ItemType Directory -Path $hostDate, $mismatchDate, $matchDate -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $hostDate 'no-host.md') -Value $missingHost -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $mismatchDate 'date-mismatch.md') -Value $dateMismatch -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $matchDate 'date-match.md') -Value $dateMatch -Encoding UTF8
 
     $defaultGood = Invoke-Checker -ScanPath $good
     Assert-Code -Result $defaultGood -Expected 0 -Label 'default/good'
@@ -163,6 +214,26 @@ try {
     Assert-Contains -Text $strictBad.Output -Needle 'missing-command.md: missing command' -Label 'strict/bad'
     Assert-Contains -Text $strictBad.Output -Needle 'missing-result.md: missing result' -Label 'strict/bad'
     Assert-Contains -Text $strictBad.Output -Needle 'missing-date.md: missing date' -Label 'strict/bad'
+
+    $strictMissingHost = Invoke-Checker -ScanPath $hostCase -Strict
+    Assert-Code -Result $strictMissingHost -Expected 1 -Label 'strict/missing-host'
+    Assert-Contains -Text $strictMissingHost.Output -Needle '2026-12-04/no-host.md: missing host' -Label 'strict/missing-host'
+
+    $defaultMissingHost = Invoke-Checker -ScanPath $hostCase
+    Assert-Code -Result $defaultMissingHost -Expected 0 -Label 'default/missing-host'
+    Assert-Contains -Text $defaultMissingHost.Output -Needle '0 missing' -Label 'default/missing-host'
+
+    $strictDateMismatch = Invoke-Checker -ScanPath $mismatchCase -Strict
+    Assert-Code -Result $strictDateMismatch -Expected 1 -Label 'strict/date-mismatch'
+    Assert-Contains -Text $strictDateMismatch.Output -Needle '2026-12-04/date-mismatch.md: date mismatch' -Label 'strict/date-mismatch'
+
+    $defaultDateMismatch = Invoke-Checker -ScanPath $mismatchCase
+    Assert-Code -Result $defaultDateMismatch -Expected 0 -Label 'default/date-mismatch'
+    Assert-Contains -Text $defaultDateMismatch.Output -Needle '0 missing' -Label 'default/date-mismatch'
+
+    $strictDateMatch = Invoke-Checker -ScanPath $matchCase -Strict
+    Assert-Code -Result $strictDateMatch -Expected 0 -Label 'strict/date-match'
+    Assert-Contains -Text $strictDateMatch.Output -Needle '0 missing' -Label 'strict/date-match'
 
     $compatDefault = Invoke-Checker -ScanPath $compat
     Assert-Code -Result $compatDefault -Expected 0 -Label 'default/compat-inline'
@@ -221,18 +292,49 @@ This note predates the metadata contract.
     Assert-Code -Result $modifiedLegacy -Expected 1 -Label 'changed/modified-legacy'
     Assert-Contains -Text $modifiedLegacy.Output -Needle 'legacy.md: missing command' -Label 'changed/modified-legacy'
 
+    # Pure renames into a new date directory must be checked on the new path.
+    Set-Content -LiteralPath (Join-Path $changedEvidence 'rename-bad-src.md') -Value $legacyInvalid -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $changedEvidence 'rename-valid-src.md') -Value $valid -Encoding UTF8
+    & git -C $changedRepo add -A
+    & git -C $changedRepo commit -q -m 'seed rename sources'
+    $renameBase = (& git -C $changedRepo rev-parse HEAD).Trim()
+
+    & git -C $changedRepo mv 'docs/evidence/rename-valid-src.md' 'docs/evidence/2026-12-02/renamed-valid.md'
+    & git -C $changedRepo commit -q -m 'rename valid entry'
+    $renamedValid = Invoke-Checker -ScanPath $changedEvidence -Changed $renameBase -Strict
+    Assert-Code -Result $renamedValid -Expected 0 -Label 'changed/renamed-valid'
+    Assert-Contains -Text $renamedValid.Output -Needle 'checked 1 evidence files' -Label 'changed/renamed-valid'
+
+    $renameBadBase = (& git -C $changedRepo rev-parse HEAD).Trim()
+    $renameDateDir = Join-Path $changedEvidence '2026-12-05'
+    New-Item -ItemType Directory -Path $renameDateDir -Force | Out-Null
+    & git -C $changedRepo mv 'docs/evidence/rename-bad-src.md' 'docs/evidence/2026-12-05/renamed-bad.md'
+    & git -C $changedRepo commit -q -m 'rename invalid entry'
+    $renamedBad = Invoke-Checker -ScanPath $changedEvidence -Changed $renameBadBase -Strict
+    Assert-Code -Result $renamedBad -Expected 1 -Label 'changed/renamed-bad'
+    Assert-Contains -Text $renamedBad.Output -Needle '2026-12-05/renamed-bad.md: missing command' -Label 'changed/renamed-bad'
+    Assert-Contains -Text $renamedBad.Output -Needle '2026-12-05/renamed-bad.md: missing result' -Label 'changed/renamed-bad'
+
     $unknownBase = Invoke-Checker -ScanPath $changedEvidence -Changed 'does-not-exist' -Strict
     Assert-Code -Result $unknownBase -Expected 2 -Label 'changed/unknown-base'
+    Assert-Contains -Text $unknownBase.Output -Needle 'error: git diff against does-not-exist failed' -Label 'changed/unknown-base'
+    if ($unknownBase.Output -match 'NativeCommandError|CategoryInfo|FullyQualifiedErrorId') {
+        throw ("changed/unknown-base: traceback in output. Output:`n{0}" -f $unknownBase.Output)
+    }
 
     Write-Output 'PASS valid file in default and strict mode'
     Write-Output 'PASS inline command passes compatibility and fails strict'
     Write-Output 'PASS README.md and INDEX.md are skipped'
     Write-Output 'PASS missing command, result and date are named and exit 1'
+    Write-Output 'PASS strict requires host and compatibility mode does not'
+    Write-Output 'PASS strict rejects a path and heading date mismatch by name'
+    Write-Output 'PASS strict accepts matching path and heading dates'
     Write-Output 'PASS missing directory exits 2'
     Write-Output 'PASS -Changed skips unchanged legacy notes'
     Write-Output 'PASS -Changed fails added and modified invalid entries'
     Write-Output 'PASS -Changed accepts an added or modified valid entry'
-    Write-Output 'PASS -Changed with an unknown base exits 2'
+    Write-Output 'PASS -Changed checks renamed entries on their new path'
+    Write-Output 'PASS -Changed with an unknown base names the error and exits 2'
     Write-Output 'PASS evidence-check self-test'
     exit 0
 }

@@ -15,11 +15,23 @@
   powershell -File tools\run-bounded.ps1 `
     -Exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe `
     -Cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5
+
+.EXAMPLE
+  powershell -File tools\run-bounded.ps1 `
+    -Exe C:\path\to\game_scarlett_master.exe `
+    -Cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5 `
+    -LockPath ..\..\public-v082\tools\game.lock -ValidateOnly
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Cache,
     [int]$TimeoutSeconds = 120,
+    # Lock file. Default: <repo>\..\..\public-v082\tools\game.lock. A relative
+    # path is resolved against the repository root.
+    [string]$LockPath = '',
+    # Validate the executable, cache path and lock path, and take and release
+    # the lock, without building or launching anything.
+    [switch]$ValidateOnly,
     # Run the real host device/queue path (`RIPTIDE_D3D12_REAL=1`). The boot
     # instrument stays the default so runs remain comparable.
     [switch]$RealDevice,
@@ -30,13 +42,84 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$repoFull = [IO.Path]::GetFullPath($repo)
 $runner = Join-Path $repo 'target\release\examples\run.exe'
-$lockPath = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
+# The measurement lock lives outside the checkout. Keep the documented
+# public-v082 location while making it repo-relative and overridable.
+if ([string]::IsNullOrWhiteSpace($LockPath)) {
+    $lockPath = [IO.Path]::GetFullPath((Join-Path $repoFull '..\..\public-v082\tools\game.lock'))
+} elseif ([IO.Path]::IsPathRooted($LockPath)) {
+    $lockPath = [IO.Path]::GetFullPath($LockPath)
+} else {
+    $lockPath = [IO.Path]::GetFullPath((Join-Path $repoFull $LockPath))
+}
 $cacheFull = [IO.Path]::GetFullPath($Cache)
 
-if ($cacheFull.StartsWith([IO.Path]::GetFullPath($repo), [StringComparison]::OrdinalIgnoreCase)) {
+if ($cacheFull.StartsWith($repoFull, [StringComparison]::OrdinalIgnoreCase)) {
     Write-Output 'CACHE INSIDE REPO: refusing to write derived data there'
     exit 8
+}
+
+function New-RunBoundedLock {
+    param([string]$Path)
+
+    $directory = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+        Write-Output "LOCK DIR MISSING: $directory"
+        exit 5
+    }
+    try {
+        return [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+    } catch [System.IO.DirectoryNotFoundException] {
+        # The directory can disappear between the check and the open.
+        Write-Output "LOCK DIR MISSING: $directory"
+        exit 5
+    } catch [System.IO.IOException] {
+        Write-Output "LOCK HELD: $Path"
+        exit 5
+    } catch {
+        Write-Output "LOCK ERROR: $($_.Exception.Message)"
+        exit 5
+    }
+}
+
+function Test-RunBoundedCachePath {
+    param([string]$Path)
+
+    $parent = Split-Path -Parent $Path
+    if (-not $parent) {
+        Write-Output "CACHE PARENT NOT A DIRECTORY: $Path"
+        exit 2
+    }
+    while ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        $parent = Split-Path -Parent $parent
+    }
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        Write-Output "CACHE PARENT NOT A DIRECTORY: $parent"
+        exit 2
+    }
+}
+
+if ($ValidateOnly) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
+        Write-Output "EXE MISSING: $Exe"
+        exit 2
+    }
+    Test-RunBoundedCachePath -Path $cacheFull
+    $validateLock = $null
+    try {
+        $validateLock = New-RunBoundedLock -Path $lockPath
+    } finally {
+        if ($null -ne $validateLock) {
+            try {
+                $validateLock.Dispose()
+            } finally {
+                Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Write-Output "VALIDATE OK: exe=$Exe cache=$cacheFull lock=$lockPath"
+    exit 0
 }
 
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
@@ -84,12 +167,7 @@ if (Test-Path -LiteralPath $runnerPdb) {
     Set-Content -LiteralPath (Join-Path $cacheFull 'runner-pdb-sha256.txt') -Value $pdbHash -Encoding ascii
 }
 
-try {
-    $lockStream = [IO.File]::Open($lockPath, 'CreateNew', 'Write', 'None')
-} catch {
-    Write-Output "LOCK HELD: $lockPath"
-    exit 5
-}
+$lockStream = New-RunBoundedLock -Path $lockPath
 
 try {
     $atLaunch = (Get-FileHash -LiteralPath $runner -Algorithm SHA256).Hash

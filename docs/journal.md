@@ -3647,3 +3647,26 @@ native_refused=18`; the frame was black 103/103.
   the backfill's own record of the 26 pre-existing source files, the measured run
   entries (with runs 140-141 named as unmeasured), and the status-check and strict
   evidence-index commands.
+- **[Correction: the "interactive player-select" runs 471-477 were our non-advancing reading stream](evidence/2026-12-03/2026-12-03-present-target-instruments.md)**:
+  `GetNextReading` always returned `S_OK` with the same reading and
+  `GetSequenceNumber` was always 0, so the title's 392M-call drain never
+  terminated and the frame stayed in the apparent "interactive" loop
+  (`presents` ~700, `stage=Ms 0`). Run 478's fixed stream removed the drain and
+  the title matched the no-input baseline (`presents=162`, `stage=Ms 2930`); the
+  player-select-loop conclusion is withdrawn and the runs are kept.
+- **[Run 480 300 s default: finite PSO precompile then a flat black steady loop; Run 481 frame probe](evidence/2026-12-03/2026-12-03-present-target-instruments.md)**:
+  the `Ms` precompile is done by ~90 s (`Ms` 18 -> 2,930; graphics 50,608 ->
+  58,020) and the title then runs 1,837 presents / 19,499 draws / 1,764
+  dispatches with every present black, `MESH-BIND=0`, no `Game State`; the
+  90 s frame probe target (160) was not reached (154 presents) and the Run 480
+  frame-180 chain rules out refused PSO, degenerate counts, clear-after and the
+  general present-source mismatch, leaving viewport/scissor and a black sampled
+  texture/vertex colour as the next measurement.
+- **[Run 487/488: content streaming is active; the late window hammers QAPI.Query and never binds Ms](evidence/2026-12-03/2026-12-03-present-target-instruments.md)**:
+  the uncapped aggregates withdraw the "world read never issued" conclusion —
+  9,767 DStorage enqueues / 407.6 MB, 24,267 plain `ReadFile`, 7,305 resources
+  (1,684 textures), largest request 18.4 MB. The late-window census hammers
+  `QAPI.Query` (+2,773 in 70..110 s) while `Bind.Ms`, `DrawMeshTasks` and
+  `DispatchMesh` are 0; the first call after the last content read is one
+  `Fence.GetCompletedValue` returning value 426 (no error), and `Queue.Wait`
+  (E_NOTIMPL) is never called.

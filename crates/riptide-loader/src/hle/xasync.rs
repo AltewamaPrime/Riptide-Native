@@ -528,11 +528,11 @@ pub struct ProviderData {
     pub context: *mut c_void,
 }
 
-const OP_BEGIN: u32 = 0;
-const OP_DO_WORK: u32 = 1;
-const OP_GET_RESULT: u32 = 2;
+pub const OP_BEGIN: u32 = 0;
+pub const OP_DO_WORK: u32 = 1;
+pub const OP_GET_RESULT: u32 = 2;
 const OP_CANCEL: u32 = 3;
-const OP_CLEANUP: u32 = 4;
+pub const OP_CLEANUP: u32 = 4;
 
 /// One call in flight, until its result is taken or it fails.
 struct Call {
@@ -1619,6 +1619,330 @@ mod tests {
             S_OK
         );
         assert_eq!((byte, used), (0x5a, 1));
+        XTaskQueueCloseHandle(q);
+    }
+
+    /// What a test's provider and completion routine report back to it.
+    #[derive(Default)]
+    struct Pending {
+        completions: AtomicU32,
+        cancels: AtomicU32,
+        cleanups: AtomicU32,
+    }
+
+    impl Pending {
+        fn context(&self) -> *mut c_void {
+            std::ptr::from_ref(self).cast_mut().cast()
+        }
+    }
+
+    const RESULT: u32 = 0x5a17_c0de;
+
+    /// Counts completion routines.
+    extern "system" fn count_completion(block: *mut AsyncBlock) {
+        // SAFETY: the block's context is the test's `Pending`, still alive.
+        let pending = unsafe { &*(*block).context.cast::<Pending>() };
+        pending.completions.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Stays pending until the title completes it, and notes a cancel or a
+    /// cleanup. `OP_GET_RESULT` writes `RESULT`.
+    extern "system" fn pending_until_completed(op: u32, data: *const ProviderData) -> HRESULT {
+        // SAFETY: the runtime passes valid provider data; its context is the
+        // test's `Pending` for the call's lifetime.
+        let data = unsafe { &*data };
+        let pending = unsafe { &*(data.context.cast::<Pending>()) };
+        match op {
+            OP_CANCEL => {
+                pending.cancels.fetch_add(1, Ordering::SeqCst);
+            }
+            OP_CLEANUP => {
+                pending.cleanups.fetch_add(1, Ordering::SeqCst);
+            }
+            OP_GET_RESULT => {
+                // SAFETY: the runtime checked at least four bytes.
+                unsafe { data.buffer.cast::<u32>().write(RESULT) };
+            }
+            _ => {}
+        }
+        S_OK
+    }
+
+    fn pending_block(
+        queue: *const Queue,
+        pending: &Pending,
+        callback: Option<CompletionRoutine>,
+    ) -> AsyncBlock {
+        AsyncBlock {
+            queue,
+            context: pending.context(),
+            callback,
+            internal: [0; 4],
+        }
+    }
+
+    #[test]
+    fn a_second_complete_keeps_the_first_result_and_one_callback() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncComplete(&mut block, S_OK, 4);
+        // The call is claimed and published: a second completion is ignored.
+        XAsyncComplete(&mut block, E_ABORT, 0);
+
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the second complete queued another callback"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4), "the first result wins");
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        XTaskQueueCloseHandle(q);
+    }
+
+    /// `canceling_a_completed_call_leaves_it_alone` already pins the status
+    /// and result; this additionally pins that the cancel adds no completion.
+    #[test]
+    fn cancel_after_complete_adds_no_completion() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncComplete(&mut block, S_OK, 4);
+        XAsyncCancel(&mut block);
+        assert_eq!(
+            pending.cancels.load(Ordering::SeqCst),
+            0,
+            "a claimed call is not canceled"
+        );
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the cancel queued a completion"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4));
+        XTaskQueueCloseHandle(q);
+    }
+
+    #[test]
+    fn complete_after_cancel_does_not_revive_the_call() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncCancel(&mut block);
+        assert_eq!(pending.cancels.load(Ordering::SeqCst), 1);
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(XAsyncGetStatus(&mut block, false), E_ABORT);
+        assert!(
+            call(&mut block).is_none(),
+            "a failed call is released at once"
+        );
+        let mut size = 0xdead_beef;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), E_ABORT);
+        assert_eq!(size, 0xdead_beef, "a failed status writes no size");
+
+        // The call is gone: a late completion neither publishes nor cleans up.
+        XAsyncComplete(&mut block, S_OK, 4);
+        assert_eq!(
+            XAsyncGetStatus(&mut block, false),
+            E_ABORT,
+            "the canceled result stands"
+        );
+        assert!(call(&mut block).is_none());
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the late complete queued a completion"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                std::ptr::null_mut()
+            ),
+            E_ABORT
+        );
+        assert_eq!(value, 0, "an aborted call writes no result");
+        XTaskQueueCloseHandle(q);
+    }
+
+    /// The module's parameter errors: `E_INVALIDARG` for a null result size,
+    /// `E_NOT_SUFFICIENT_BUFFER` for a null result buffer. `XAsyncGetStatus`
+    /// takes no output pointer; a null block is `E_INVALIDARG`.
+    #[test]
+    fn null_parameters_are_rejected_without_touching_the_call() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, None);
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+        XAsyncComplete(&mut block, S_OK, 4);
+
+        assert_eq!(
+            XAsyncGetResultSize(&mut block, std::ptr::null_mut()),
+            E_INVALIDARG
+        );
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4, "the call still reports its result size");
+        assert!(call(&mut block).is_some(), "the result is still available");
+
+        let mut used = usize::MAX;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                std::ptr::null_mut(),
+                &mut used
+            ),
+            E_NOT_SUFFICIENT_BUFFER
+        );
+        assert_eq!(used, usize::MAX, "the rejected call wrote no used count");
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(call(&mut block).is_some());
+
+        assert_eq!(XAsyncGetStatus(std::ptr::null_mut(), false), E_INVALIDARG);
+
+        // The rejected calls left the result to be taken normally.
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4));
+        XTaskQueueCloseHandle(q);
+    }
+
+    #[test]
+    fn a_released_block_is_not_dispatchable() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, None);
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+        XAsyncComplete(&mut block, S_OK, 4);
+        let mut value = 0u32;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                std::ptr::null_mut()
+            ),
+            S_OK
+        );
+        assert!(call(&mut block).is_none(), "the result releases the call");
+
+        assert_eq!(
+            XAsyncSchedule(&mut block, 0),
+            E_INVALIDARG,
+            "a released block is still dispatchable"
+        );
+        // The system area keeps the published status, but the call is gone:
+        // completing or canceling it changes nothing.
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        XAsyncComplete(&mut block, S_OK, 8);
+        XAsyncCancel(&mut block);
+        assert_eq!(pending.cancels.load(Ordering::SeqCst), 0);
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4, "the released block was completed again");
+
+        value = 0;
+        let mut used = usize::MAX;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            E_ILLEGAL_METHOD_CALL,
+            "a released call returned its result twice"
+        );
+        assert_eq!(used, usize::MAX);
+        assert_eq!(value, 0, "a released call wrote the result again");
         XTaskQueueCloseHandle(q);
     }
 
