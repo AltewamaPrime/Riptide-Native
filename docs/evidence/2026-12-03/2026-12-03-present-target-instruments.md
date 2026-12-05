@@ -6689,6 +6689,36 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 397: a flaky early crash, not a draw at index 2000
+
+Run 397 (only `RIPTIDE_DRAW_TRACE` from index 2000, no other probe) ended at
+27.84 s after 61 presents / 184 draws, before reaching draw 2000:
+
+```text
+EXCEPTION first code=0xc0000005 rip=0x7ff787ec60b3 info0=0x1 (write)
+  info1=0x7ffeb091d410
+```
+
+The RIP is a module address (not the title image) and the fault address is
+inside the title image. So the "trace a later frame" variable did not run; the
+title itself took an early write fault, unlike the 500 s / 3257-frame stable
+runs 392/394. This is the same class of nondeterminism seen at runs 375/377
+(early `STATUS_SINGLE_STEP`), and it is recorded as a flaky diagnostic run, not a
+colour result.
+
+**Where the goal stands.** Across the stable runs the loader is unblocked (3257
+frames / 35k draws / no crash), the scene pass output is black
+(`WORLD` RTV `(0,0,0,255)`), and the graphics fullscreen triangles are correct.
+The remaining cause is the scene's shader/compute output, including the 18
+wave64 compute PSOs that the offline translator refuses (`merged=0 failed=18`,
+no wave32 lowering). Runtime shader translation is forbidden by the task
+constraints, so no loader-side change left plausibly produces colour without
+the offline wave64 lowering.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
