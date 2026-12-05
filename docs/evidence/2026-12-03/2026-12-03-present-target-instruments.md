@@ -9534,6 +9534,85 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 476: GameInputKeyState is 12 bytes (virtualKey@8), not the 8-byte stride - fixed; the up is confirmed through GetKeyCount, but the title reads Enter/Space and still does not act
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking).
+The one behavioural change is the key-state layout: the reference
+`GameInputKeyState` is **12 bytes** (`scanCode@0`, `codePoint@4`,
+`virtualKey@8`, `isDeadKey@9`, two bytes of tail padding), so each entry is now
+written at a 12-byte stride with the one-byte `virtualKey` (`VK_RETURN = 0x0D`,
+`VK_SPACE = 0x20`) and `isDeadKey = 0`; the previous writer used an 8-byte
+stride. TDD pins `size_of::<KeyState>() == 12` and the offsets 0/4/8/9. Slots 14
+(`GetKeyCount`) and 15 (`GetKeyState`) now log the count and the full struct.
+
+### The up is visible through GetKeyCount
+
+```text
+VINPUT get-key-count n=5691824 elapsed_ms=2000 count=2
+VINPUT get-key-count n=5799824 elapsed_ms=2050 count=0
+```
+
+The title polls `GetKeyCount` **428,135,000 times over ~77 s** (~5.6M/s; the
+last logged call is `n=428135000 elapsed_ms=76800`), a tight wait loop that
+spins before, through, and after the press. The count goes 0 ? **2 at 2000 ms**
+? **0 at 2050 ms**, so the release edge is observed through `GetKeyCount`.
+
+### The key struct is now the reference layout
+
+```text
+VINPUT key[0] scan=0x28 code=0xd vk=0xd dead=0 size=12
+VINPUT key[1] scan=0x2c code=0x20 vk=0x20 dead=0 size=12
+```
+
+`GetKeyState` is called only in the down window (`e_max=2049`, 116 logged calls,
+all `keys=2`; it never sees `keys=0` because the loop exits when
+`GetKeyCount` returns 0). The struct dump matches the v0/v1 header exactly.
+
+**Field/offset mismatch named and fixed:** with the old 8-byte stride,
+`virtualKey` read the next key's `scanCode` (key 0 ? `0x2C`) and the second key
+was corrupt. The reference v0 header
+(`microsoftconnect/GameInput` `include/v0/GameInput.h`) and the Windows SDK both
+declare `{ uint32_t scanCode; uint32_t codePoint; uint8_t virtualKey; bool
+isDeadKey; }` - 12 bytes with alignment, **no `modifiers` field**.
+
+### It still does not advance
+
+```text
+Game State: absent
+presents=693  draws=2080
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+```
+
+So with `scanCode=0x28` (HID Enter), `codePoint=0x0D`, and `virtualKey=0x0D` all
+correct in the 12-byte entry, the title reads the keys and does not act: it keeps
+spinning `GetKeyCount` after the press. The failure is therefore not a missing
+`scanCode`/`codePoint`; it is either a different key mapping or a different
+input kind.
+
+### The kind question
+
+In this run the title requested `GetCurrentReading` with kind `0x10` (keyboard)
+and never called `GetGamepadState` or `GetUiNavigationState` (`0` calls each);
+it consumes only the keyboard reading's `GetKeyCount`/`GetKeyState`. If the
+confirm were a gamepad or UI-navigation one, the title would request
+`GameInputKindGamepad = 0x40000` or `GameInputKindUiNavigation = 0x01000000` before
+reading that state. Because only the *first* read kind was logged before, the
+exact kind it would request is still open; the next capture logs the kind of
+every `GetCurrentReading`/`GetNextReading` call and the
+`RegisterDeviceCallback` inputKind/status filter. No new device was implemented
+this build.
+
+### The flow change persists
+
+`presents=693` (~7.8/s) and `stage=Ms 0` (vs ~171/2930 without VINPUT): the same
+faster interactive keyboard loop, not a PSO reload; no `Game State`, Ms bind, or
+non-black pixel. Device removal `0`.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

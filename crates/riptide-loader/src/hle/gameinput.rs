@@ -188,17 +188,49 @@ const HID_KEY_W: u32 = 0x1A;
 const HID_KEY_ENTER: u32 = 0x28;
 const HID_KEY_SPACE: u32 = 0x2C;
 
+/// Windows virtual-key codes for the same keys.
+const VK_RETURN: u8 = 0x0D;
+const VK_SPACE: u8 = 0x20;
+
 const KEY_DOWN_MS: u64 = 2000;
 const KEY_UP_MS: u64 = 2050;
 
+/// `GameInputKeyState` (v0 and v1, 12 bytes): `scanCode`, `codePoint`, a
+/// one-byte `virtualKey`, a one-byte `isDeadKey`, then two bytes of tail
+/// padding. The reader sizes the array with this struct, so the stride is 12,
+/// not 8: with an 8-byte stride `virtualKey` read the next key's `scanCode`
+/// and the second key was corrupt.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeyState {
+    scan_code: u32,
+    code_point: u32,
+    virtual_key: u8,
+    is_dead_key: u8,
+}
+
+const SCRIPTED_PRESS: [KeyState; 2] = [
+    KeyState {
+        scan_code: HID_KEY_ENTER,
+        code_point: 0x0D,
+        virtual_key: VK_RETURN,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_SPACE,
+        code_point: 0x20,
+        virtual_key: VK_SPACE,
+        is_dead_key: 0,
+    },
+];
+const NO_KEYS: [KeyState; 0] = [];
+
 /// Enter and Space held only in [2.0 s, 2.05 s) — a 50 ms press, then released.
-/// The release sits inside the title's sampled burst (Run 474 polled
-/// `[2000, 2299]`), so both edges can be observed.
-fn scripted_keys(elapsed: u64) -> &'static [(u32, u32)] {
+fn scripted_keys(elapsed: u64) -> &'static [KeyState] {
     if (KEY_DOWN_MS..KEY_UP_MS).contains(&elapsed) {
-        &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
+        &SCRIPTED_PRESS
     } else {
-        &[]
+        &NO_KEYS
     }
 }
 
@@ -385,7 +417,16 @@ extern "system" fn reading_count0(_: *const Object, _a: u32, _b: *mut c_void) ->
     0
 }
 extern "system" fn reading_key_count(_: *const Object) -> u32 {
-    scripted_keys(elapsed_ms()).len() as u32
+    let elapsed = elapsed_ms();
+    let count = scripted_keys(elapsed).len() as u32;
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let edge = LAST.swap(count, std::sync::atomic::Ordering::Relaxed) != count;
+    if n <= 8 || edge || n.is_multiple_of(1000) {
+        eprintln!("VINPUT get-key-count n={n} elapsed_ms={elapsed} count={count}");
+    }
+    count
 }
 extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_void) -> u32 {
     let elapsed = elapsed_ms();
@@ -393,24 +434,33 @@ extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_v
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST_LEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    // The reference throttles its trace (first 128, then every pressed button and
-    // every 1000th); a line per poll here is thousands of synchronous writes and
-    // distorts the very cadence being measured.
     let len = keys.len() as u32;
     let edge = LAST_LEN.swap(len, std::sync::atomic::Ordering::Relaxed) != len;
-    if n <= 128 || edge || n.is_multiple_of(1000) {
+    if n <= 8 || edge || n.is_multiple_of(1000) {
         eprintln!("VINPUT get-key-state n={n} elapsed_ms={elapsed} keys={len} count={count}");
+        for (index, key) in keys.iter().enumerate() {
+            eprintln!(
+                "VINPUT key[{index}] scan={:#x} code={:#x} vk={:#x} dead={} size={}",
+                key.scan_code,
+                key.code_point,
+                key.virtual_key,
+                key.is_dead_key,
+                std::mem::size_of::<KeyState>()
+            );
+        }
     }
     if out.is_null() || count == 0 {
         return 0;
     }
     let n = (count as usize).min(keys.len());
-    for (index, &(scan, code)) in keys.iter().take(n).enumerate() {
-        // SAFETY: the caller asked for `count` entries; each is scanCode+codePoint.
-        unsafe {
-            let at = out.cast::<u8>().add(index * 8);
-            std::ptr::copy_nonoverlapping(scan.to_le_bytes().as_ptr(), at, 4);
-            std::ptr::copy_nonoverlapping(code.to_le_bytes().as_ptr(), at.add(4), 4);
+    // SAFETY: the caller passed room for `count` 12-byte GameInputKeyState
+    // entries; zero each slot so the tail padding is deterministic.
+    unsafe {
+        let dst = out.cast::<KeyState>();
+        for (index, key) in keys.iter().take(n).enumerate() {
+            let at = dst.add(index).cast::<u8>();
+            std::ptr::write_bytes(at, 0, std::mem::size_of::<KeyState>());
+            dst.add(index).write(*key);
         }
     }
     n as u32
@@ -491,9 +541,12 @@ extern "system" fn virt_current_reading(
     if out.is_null() {
         return E_INVALIDARG;
     }
-    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("VINPUT get-current-reading first call kind={_kind:#x}");
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST_KIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let changed = LAST_KIND.swap(_kind, std::sync::atomic::Ordering::Relaxed) != _kind;
+    if n <= 4 || changed || n.is_multiple_of(1000) {
+        eprintln!("VINPUT get-current-reading n={n} kind={_kind:#x}");
     }
     REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: checked non-null.
@@ -514,9 +567,12 @@ extern "system" fn virt_next_reading(
     if out.is_null() {
         return E_INVALIDARG;
     }
-    static NEXT_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-    if NEXT_FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("VINPUT get-next-reading first call");
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST_KIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let changed = LAST_KIND.swap(_kind, std::sync::atomic::Ordering::Relaxed) != _kind;
+    if n <= 4 || changed || n.is_multiple_of(1000) {
+        eprintln!("VINPUT get-next-reading n={n} kind={_kind:#x}");
     }
     REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: checked non-null.
@@ -571,7 +627,9 @@ extern "system" fn virt_register_device(
         // SAFETY: caller passes room for the token.
         unsafe { *token = value };
     }
-    eprintln!("VINPUT register-device -> connected pad (Start+A from 2 s)");
+    eprintln!(
+        "VINPUT register-device -> connected pad (Start+A from 2 s) input_kind={_kind:#x} status={_status:#x} enumeration={_enumeration}"
+    );
     if let Some(callback) = callback {
         deliver_device(callback, context, value);
     }
@@ -785,14 +843,8 @@ mod tests {
     fn the_scripted_keys_press_enter_and_space_after_two_seconds() {
         assert!(scripted_keys(0).is_empty());
         assert!(scripted_keys(1999).is_empty());
-        assert_eq!(
-            scripted_keys(2000),
-            &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
-        );
-        assert_eq!(
-            scripted_keys(2049),
-            &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
-        );
+        assert_eq!(scripted_keys(2000), &SCRIPTED_PRESS[..]);
+        assert_eq!(scripted_keys(2049), &SCRIPTED_PRESS[..]);
         // The release is inside the sampled burst: keys=2 in [2000, 2050), none
         // at 2050 or later.
         assert_eq!(scripted_keys(2000).len(), 2);
@@ -802,5 +854,26 @@ mod tests {
         // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
         assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));
         assert_eq!((HID_KEY_W, HID_KEY_A), (0x1A, 0x04));
+    }
+
+    #[test]
+    fn the_key_state_is_the_twelve_byte_reference_layout() {
+        // v0/v1 GameInputKeyState: scanCode@0, codePoint@4, virtualKey@8,
+        // isDeadKey@9, then two bytes of tail padding.
+        assert_eq!(std::mem::size_of::<KeyState>(), 12);
+        let key = KeyState {
+            scan_code: HID_KEY_ENTER,
+            code_point: 0x0D,
+            virtual_key: VK_RETURN,
+            is_dead_key: 0,
+        };
+        // SAFETY: reading the initialized fields of a plain repr(C) struct.
+        let bytes =
+            unsafe { std::slice::from_raw_parts((&key as *const KeyState).cast::<u8>(), 12) };
+        assert_eq!(&bytes[0..4], &HID_KEY_ENTER.to_le_bytes());
+        assert_eq!(&bytes[4..8], &0x0Du32.to_le_bytes());
+        assert_eq!(bytes[8], VK_RETURN);
+        assert_eq!(bytes[9], 0);
+        assert_eq!(&bytes[10..12], &[0, 0]);
     }
 }
