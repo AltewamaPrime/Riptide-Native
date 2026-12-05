@@ -44,6 +44,14 @@ jobs:
         shell: pwsh
         run: ./tools/dxil-validate.tests.ps1
 
+      - name: Self-test claims
+        shell: pwsh
+        run: ./tools/claims.tests.ps1
+
+      - name: Self-test run-bounded
+        shell: pwsh
+        run: ./tools/run-bounded.tests.ps1
+
       # New and modified entries meet the strict contract; unchanged legacy notes
       # are not rewritten (#566).
       - name: Check changed evidence entries
@@ -90,6 +98,9 @@ jobs:
 
       - name: Self-test DXIL validator gates
         run: bash tools/dxil-validate.tests.sh
+
+      - name: Self-test dashboard-commit
+        run: bash tools/dashboard-commit.test.sh
 
       - name: Install the Python test dependencies
         run: |
