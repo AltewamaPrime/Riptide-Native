@@ -6511,6 +6511,51 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 389: the console Map shadow unblocks the run (1015 frames, 10,497 draws)
+
+**The bug.** The failing `Map` is on resources created from the console records
+(including `XG-TEXTURE`/committed placement): the host `Map` returns
+E_INVALIDARG because the host resource is GPU-local, while the console is UMA
+and maps it directly.
+
+**The fix.** `xmem::write` writes through the page table's backing (a plain
+pointer store cannot reach a model-only page). `map_shadow` runs only when the
+host `Map` fails: it sizes a CPU shadow from the host allocation (falling back
+to the description: buffer `width`, texture `width*height*4`, capped at
+64 MiB), fills it from the page-table backing with `xmem::read`, and returns
+it; `resource_unmap` writes the shadow back with `xmem::write`. Tests:
+`write_and_read_round_trip_through_the_page_table` and the `desc_shadow_len`
+buffer/texture cases; loader 273/273 serial.
+
+**Run 389.** The shadow path fires for three resources and the host
+E_INVALIDARG is gone:
+
+```text
+D3D12-RESOURCE map UMA shadow subresource=0 title=0xd615a0000  ptr=. (host hr=0x80070057)
+D3D12-RESOURCE unmap UMA shadow subresource=0 title=0xd615a0000 bytes=16777216
+D3D12-RESOURCE map UMA shadow subresource=0 title=0xd61aab000 ptr=. (host hr=0x80070057)
+D3D12-RESOURCE unmap UMA shadow subresource=0 title=0xd61aab000 bytes=4194304
+D3D12-RESOURCE map UMA shadow subresource=0 title=0xdcb788000 ptr=. (host hr=0x80070057)
+D3D12-RESOURCE unmap UMA shadow subresource=0 title=0xdcb788000 bytes=1024
+```
+
+The title then reaches **1015 presents, 10,497 draws, 947 dispatches,
+`D3D12-TWIN plane pass close passes=2841`** in the 220 s window, with **no
+crash** (the wall runner killed it at the timeout). The present image is still
+all-zero RGB and alpha (`nonzero=0`, dump `rgb_nonzero=false`).
+
+**Conclusion / next.** The Map gap was blocking a large part of the pipeline:
+the title now renders real content (depth planes, compute dispatches) for 1000+
+frames and the allocator fault has not reappeared in 220 s. The composite /
+present still outputs black. Next: read the offscreen and plane targets with
+the new pipeline (`RIPTIDE_PRESENT_OFFSCREEN` / `RIPTIDE_READBACK_OFFSCREEN`)
+to see whether the scene now carries colour; the black is no longer explained
+by the title being stuck in the first 85 frames.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676

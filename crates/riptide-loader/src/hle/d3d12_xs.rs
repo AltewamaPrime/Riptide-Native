@@ -18530,6 +18530,97 @@ extern "system" fn resource_parent_device(this: *mut ResourceObject) -> *mut c_v
     device as *mut c_void
 }
 
+/// A CPU shadow for a console `Map` of a GPU-local resource. The console is
+/// UMA; the PC host rejects `Map` on a GPU-local heap. The shadow is filled
+/// from the page-table backing and written back on Unmap.
+struct MappedShadow {
+    title: u64,
+    bytes: Vec<u8>,
+}
+
+static MAPPED_SHADOWS: OnceLock<Mutex<HashMap<usize, MappedShadow>>> = OnceLock::new();
+
+fn mapped_shadows() -> &'static Mutex<HashMap<usize, MappedShadow>> {
+    MAPPED_SHADOWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The host allocation size of a resource, used to size a `Map` shadow.
+fn resource_host_size(this: *mut ResourceObject) -> Option<usize> {
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller holds a live resource wrapper.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return None;
+    }
+    // SAFETY: the device lives with its resources.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return None;
+    }
+    let desc = host_resource_desc(&unsafe { (*this).desc });
+    let get = unsafe {
+        host_method::<HostAllocationInfo>(host_device, pc::device::GET_RESOURCE_ALLOCATION_INFO)
+    };
+    let mut info = ResourceAllocationInfo::default();
+    // SAFETY: a live device, its description and our out value.
+    unsafe { get(host_device, &mut info, 0, 0, &desc) };
+    if info.size == 0 || info.size > (64 << 20) {
+        return None;
+    }
+    usize::try_from(info.size).ok()
+}
+
+/// A CPU shadow length from the resource description: buffers use `width`
+/// bytes, textures `width * height * 4` (RGBA8). Capped at 64 MiB.
+fn desc_shadow_len(desc: &ResourceDesc) -> Option<usize> {
+    let bytes = match desc.dimension {
+        1 => desc.width,
+        3 => desc
+            .width
+            .checked_mul(u64::from(desc.height))?
+            .checked_mul(4)?,
+        _ => return None,
+    };
+    if bytes == 0 || bytes > (64 << 20) {
+        return None;
+    }
+    usize::try_from(bytes).ok()
+}
+
+/// Provide a page-table-backed CPU shadow in place of the host's E_INVALIDARG
+/// for `Map` on a GPU-local (console UMA) resource.
+fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller holds a live resource wrapper.
+    let title = unsafe { (*this).title_address };
+    let desc = unsafe { (*this).desc };
+    let len = resource_host_size(this).or_else(|| desc_shadow_len(&desc))?;
+    if len == 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    if title != 0 {
+        // Best effort: an unbacked range stays zero.
+        crate::hle::xmem::read(title, &mut bytes);
+    }
+    let mut shadows = mapped_shadows()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let entry = shadows
+        .entry(this as usize)
+        .or_insert_with(|| MappedShadow {
+            title,
+            bytes: Vec::new(),
+        });
+    entry.title = title;
+    entry.bytes = bytes;
+    Some(entry.bytes.as_mut_ptr() as *mut c_void)
+}
+
 extern "system" fn resource_map(
     this: *mut ResourceObject,
     subresource: u32,
@@ -18577,6 +18668,18 @@ extern "system" fn resource_map(
             device_removed_reason_name(reason)
         );
     }
+    if hr < 0 {
+        if let Some(shadow) = map_shadow(this) {
+            // SAFETY: checked non-null.
+            unsafe { out.write(shadow) };
+            // SAFETY: checked non-null.
+            let title = unsafe { (*this).title_address };
+            eprintln!(
+                "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} (host hr={hr:#x})"
+            );
+            return S_OK;
+        }
+    }
     eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
     hr
 }
@@ -18593,6 +18696,21 @@ extern "system" fn resource_unmap(
     let host = unsafe { (*this).host };
     if host.is_null() {
         note_missing("Resource.Unmap");
+        return;
+    }
+    if let Some(shadow) = mapped_shadows()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&(this as usize))
+    {
+        if shadow.title != 0 {
+            crate::hle::xmem::write(shadow.title, &shadow.bytes);
+        }
+        eprintln!(
+            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={}",
+            shadow.title,
+            shadow.bytes.len()
+        );
         return;
     }
     let unmap = unsafe { host_method::<HostResourceUnmap>(host, pc::resource::UNMAP) };
@@ -21379,6 +21497,18 @@ mod tests {
         let mut bytes = [0u8; 256];
         let address = bytes.as_mut_ptr() as u64;
         assert!(upload_committed_ia(std::ptr::null_mut(), "test", address, 16).is_none());
+        // A Map shadow is sized from the description: a buffer by its byte
+        // width, a texture by width*height*4; unknown shapes are refused.
+        let mut buffer = ResourceDesc::default();
+        buffer.dimension = 1;
+        buffer.width = 4096;
+        assert_eq!(desc_shadow_len(&buffer), Some(4096));
+        let mut texture = ResourceDesc::default();
+        texture.dimension = 3;
+        texture.width = 256;
+        texture.height = 1;
+        assert_eq!(desc_shadow_len(&texture), Some(1024));
+        assert_eq!(desc_shadow_len(&ResourceDesc::default()), None);
         let mut views = HashSet::new();
         assert!(views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(!views.insert((0x1000usize, 0x400u64, 4080u32)));

@@ -185,6 +185,13 @@ pub fn read(address: u64, out: &mut [u8]) -> bool {
     space().read(address, out).is_ok()
 }
 
+/// Write `bytes` into title memory through the page table's backing. The
+/// console `Map` shadow writes back here; a plain pointer store cannot reach a
+/// model-only page.
+pub fn write(address: u64, bytes: &[u8]) -> bool {
+    space().write(address, bytes).is_ok()
+}
+
 /// The host base of the 0x283 pool, once the title has allocated it.
 pub fn pool_283_base() -> usize {
     POOL_283_BASE.load(Ordering::Acquire)
@@ -1672,6 +1679,31 @@ mod tests {
             }
         }
         assert!(worker.join().is_ok());
+        // SAFETY: the placeholder above, released once.
+        unsafe { VirtualFree(at, 0, MEM_RELEASE) };
+    }
+
+    #[test]
+    fn write_and_read_round_trip_through_the_page_table() {
+        let _guard = setup();
+        let mut count = 1usize;
+        let mut frame = 0usize;
+        assert_eq!(xmem_allocate_physical_pages(0, &mut count, &mut frame), 1);
+        assert_ne!(frame, 0);
+        let at = xmem_virtual_alloc(
+            std::ptr::null_mut(),
+            PAGE,
+            PAGES_64K | MEM_RESERVE,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!at.is_null(), "a 64 KiB placeholder");
+        assert_eq!(xmem_map_physical_pages(at, 1, &frame), at);
+        let data = [0x11u8, 0x22, 0x33, 0x44];
+        assert!(write(at as u64, &data));
+        let mut out = [0u8; 4];
+        assert!(read(at as u64, &mut out));
+        assert_eq!(out, data);
         // SAFETY: the placeholder above, released once.
         unsafe { VirtualFree(at, 0, MEM_RELEASE) };
     }
