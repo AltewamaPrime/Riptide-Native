@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 304** · **Closed issues: 523**
+**Merged PRs: 305** · **Closed issues: 525**
 
 **Merged PRs**
+- [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
 - [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
 - [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
 - [#888 fix: docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/pull/888)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#895 docs(decisions): record slot-85, copy-size and present-offscreen deviations (#877)](https://github.com/Nixitov/Riptide-Native/pull/895)
 - [#893 docs(readme): replace the stale headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/pull/893)
 - [#892 docs(adr-0002): name the loader HLE module for XMem](https://github.com/Nixitov/Riptide-Native/pull/892)
-- [#885 docs(architecture): point component map at existing crates (#876)](https://github.com/Nixitov/Riptide-Native/pull/885)
-- _... and 294 more._
+- _... and 295 more._
 
 **Closed issues**
+- [#910 fix(tools): count direct IAT calls in wall-probe](https://github.com/Nixitov/Riptide-Native/issues/910)
+- [#916 \[claim\] reconcile ADR 0026 and ADR 0016 status with the code (#908)](https://github.com/Nixitov/Riptide-Native/issues/916)
 - [#908 docs(decisions): reconcile ADR 0026 and ADR 0016 status with the code](https://github.com/Nixitov/Riptide-Native/issues/908)
 - [#851 fix(evidence): check a renamed evidence entry in the changed-only gate](https://github.com/Nixitov/Riptide-Native/issues/851)
 - [#878 docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/issues/878)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#900 \[claim\] make tls-boundary-check portable and drop its Windows allowlist entry (#899)](https://github.com/Nixitov/Riptide-Native/issues/900)
 - [#899 fix(tools): make tls-boundary-check.test.py portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/899)
 - [#897 \[claim\] make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/issues/897)
-- [#896 fix(tools): make the capture-reference path assertion portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/896)
-- [#894 \[claim\] record slot-85, copy-size and present-offscreen deviations in ADR 0028 (#877)](https://github.com/Nixitov/Riptide-Native/issues/894)
-- _... and 513 more._
+- _... and 515 more._
 <!-- dashboard:end -->
 
 ## The pipeline
