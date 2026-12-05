@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 320** · **Closed issues: 558**
+**Merged PRs: 321** · **Closed issues: 560**
 
 **Merged PRs**
+- [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
 - [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
 - [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
 - [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
 - [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
 - [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
-- [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
-- _... and 310 more._
+- _... and 311 more._
 
 **Closed issues**
+- [#963 \[claim\] flag claim issues whose parent issue is already closed (#962)](https://github.com/Nixitov/Riptide-Native/issues/963)
+- [#962 tools: flag claim issues whose parent issue is already closed](https://github.com/Nixitov/Riptide-Native/issues/962)
 - [#824 \[claim\] reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/issues/824)
 - [#814 fix(tools): reject an XMem trace record without fn](https://github.com/Nixitov/Riptide-Native/issues/814)
 - [#959 \[claim\] flag a PR that closes an issue claimed by someone else (#957)](https://github.com/Nixitov/Riptide-Native/issues/959)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
 - [#952 \[claim\] add a pull-request template (#950)](https://github.com/Nixitov/Riptide-Native/issues/952)
 - [#949 \[claim\] document the dashboard refresh and fork approval in CONTRIBUTING (#944)](https://github.com/Nixitov/Riptide-Native/issues/949)
-- [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
-- [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
-- _... and 548 more._
+- _... and 550 more._
 <!-- dashboard:end -->
 
 ## The pipeline
