@@ -104,6 +104,10 @@ Every claim in a document, commit or PR needs one of:
 - a log path plus the exact command and date that produced it,
 - a primary external source (URL and date) for an API fact.
 
+A claim that something never happens also needs the
+[capped-log rule](docs/agent-process.md): an uncapped aggregate over the whole window,
+not the absence of lines in a capped trace.
+
 If you cannot verify something, write **UNVERIFIED** next to it. Do not round a
 measurement into a claim. When a later measurement contradicts an earlier one, append
 a correction to `docs/journal.md`; never silently rewrite an entry.
