@@ -67,9 +67,10 @@ extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut Connectivi
     if hint.is_null() {
         return E_POINTER;
     }
-    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XNETWORK connectivity-hint -> level None, initialized");
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n == 1 || n % 1000 == 0 {
+        eprintln!("XNETWORK connectivity-hint n={n} -> level None, initialized");
     }
     // SAFETY: caller passes room for the hint.
     unsafe {

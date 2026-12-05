@@ -9069,6 +9069,56 @@ No colour. Offline/one short capture; no second GPU run; no runtime translation;
 game data only in temp; providers env-gated/off by default; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 468: serving XNetworking does not stop the poll - it is a by-design periodic poll, not a stall; our hint matches the reference
+
+One variable: serve XNetworking and see whether the connectivity poll stops and
+the title advances. One short capture (90 s) with `RIPTIDE_XUSER=1`,
+`RIPTIDE_XGAMESAVE=1`, `RIPTIDE_XNETWORKING=1`, `RIPTIDE_QAPI_TRACE=1`.
+
+### The poll does not stop or change shape
+
+```text
+XNETWORK connectivity-hint n=1,1000,2000,3000,4000 -> level None, initialized
+37e56907 queries = 4985   (Run 467 without XNetworking: 4979)
+```
+
+The connectivity hint (slot 15) is now served, returning level **None** and
+`network_initialized = true`, yet the title still queries `37e56907` **4,985
+times** in 90 s (~55/s) and calls the hint 4,000+ times - essentially unchanged
+from the unserved baseline. So the poll is the title's **periodic network-manager
+behavior**, not a retry that the hint value can end.
+
+### Semantics vs the reference: no mismatch
+
+Our hint is exactly the reference shim's `net_connectivity_hint`:
+`*hint = {}`, `connectivity_level = 1` (None), `network_initialized = true`,
+everything else zero. The title does **not** use an event/callback path:
+`runtime method not implemented area="XNetworking"` count = **0**, so it never
+calls the register-changed (slot 16) or port slots - it polls slot 15 directly.
+There is therefore **no connectivity-level, callback, or initialized-state
+mismatch** to fix.
+
+### No advance
+
+There is **no new provider after `XGameSave` init** (only `01acd177` XUser,
+`073b7dcb` XThreading, `37e56907` XNetworking), and:
+
+```text
+Game State: absent
+presents=171  draws=1242
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+stage=Ms 2930  MESH-BIND=0  deviceRemoval=0
+```
+
+So XNetworking is **not the gate**: serving a correct offline hint leaves the
+title in the same black steady-state loop. The next exact wait is not a provider
+(none is requested after init); it is the title's steady-state content/state,
+which the QAPI surface no longer names.
+
+No colour. Offline/one short capture; no second GPU run; no runtime translation;
+game data only in temp; all providers env-gated/off by default; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
