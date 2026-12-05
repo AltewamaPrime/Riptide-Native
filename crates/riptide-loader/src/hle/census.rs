@@ -44,6 +44,7 @@ fn snapshot(t: u64) {
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     eprintln!("CENSUS t={t} {}", text.join(" "));
+    super::d3d12_xs::pipe_census::tick(&format!("t={t}"));
 }
 
 fn tick() {

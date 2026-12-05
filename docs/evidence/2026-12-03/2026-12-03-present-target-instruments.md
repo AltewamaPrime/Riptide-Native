@@ -10635,6 +10635,94 @@ No rendering change; the new slot is behind `RIPTIDE_XNETWORKING`; diagnostics
 off by default; no runtime translation; game data only in temp; one capture, no
 second GPU run; #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 491: the pipeline-creation E_NOTIMPL classes - 25,450 slot-57 graphics + 2,689 slot-67 console calls; the 2,930 Ms scene PSOs are created and none fails
+
+Instrument added, off by default (`RIPTIDE_PIPE_CENSUS=1`): every call that
+returns `E_NOTIMPL` from `Device.CreateGraphicsPipelineStateX` and
+`Device.ConsolePipeline` is counted under a key
+`method|stage|shader-hash|pairs=<n>`; the ticks at t=60/70/110/118 print the
+totals per method and stage plus the top 12 variants with their caller.
+Measurement only: no return, descriptor or code path changed. TDD
+`the_pipe_census_names_method_stage_shader_and_pairs` pins the key and the
+stage labels.
+
+One 120 s default capture (no providers, no VINPUT;
+`RIPTIDE_CENSUS=1 RIPTIDE_PIPE_CENSUS=1`): 404 presents / 3,424 draws; device
+removal `0x887a0005` = **0**; present `nonzero=0`, `hash=0x7f2c361deb0f2325`;
+`Game State` absent. `QAPI.Query=7,396`, `QAPI.XNetworking=7,345` - the title
+still polls its network provider with our shims off (it gets `NOT_SUPPORTED`),
+so the poll is independent of the provider knobs.
+
+### (1) Calls that return E_NOTIMPL
+
+| method (slot) | calls | distinct variants | stage breakdown | subobjects | caller |
+|---|---|---|---|---|---|
+| `Device.CreateGraphicsPipelineStateX` (57, `0x1c8`) | **25,450** | 10,277 | **Vs+Ps 13,364**, **Vs 10,726**, Ps 24, unknown 1,336 | 7 pairs | `game_scarlett_master.exe+0x247757e` |
+| `Device.ConsolePipeline` (67, `0x218`) | **2,689** | 2,680 | **Cs 1,214**, unclassified 1,475 | 4 pairs | `game_scarlett_master.exe+0x24800db` |
+
+Slot 57 shader hashes (blake3 of the pair code), top variants (18 calls each):
+`vs=0048f0978d2d55d2,ps=3a34d8275ed46fc0`,
+`vs=0107fab0d483fa04,ps=04a53537702c1924`, . (10,277 distinct pairs). Slot 67:
+1,211 distinct Cs pack keys, each requested 1-3 times; the other 1,475 calls
+fail with `FSSM/XBCH native program has no vertex, pixel, compute or mesh
+stage` (a native stage outside Vs/Ps/Cs/Ms; no container key is printed).
+
+Both classes are frozen by t=60 (the t=60 and t=118 ticks are identical): this
+is a **startup preload**, not a per-frame retry. The `D3D12-PSO graphics slot57
+no match` sample (5 lines, `call<=8`) is `vs=false ps=false` - the slot-57 code
+is not a window of the last created stream container.
+
+The census's own `caller=` field read `0x0`: `thunks::caller()` captured only
+4 frames and the census adds two. The per-method callers above come from the
+same capture's `MISSING-D3D12` lines and the eight sampled slot-67 lines (all
+identical per method). The helper now captures 8 frames; no behaviour change
+for existing callers.
+
+### (2) Correlation
+
+| class | count | created? |
+|---|---|---|
+| `stage=Ms` graphics PSOs (slot 86 stream) | **2,930** | **created**, 0 failures |
+| `stage=Vs` graphics PSOs (slot 86 stream) | **55,081** | **created**, 0 failures |
+| `D3D12-PSO graphics failed` | **0** | - |
+| 18 `native_refused` (`SHADER-PREPARE native console`, slot 62 `CreateComputePipelineStateX`, all **Cs**) | **18** | refused |
+| slot-57 graphics refusals | 25,450 | never created |
+| slot-67 console refusals (Cs 1,214 + unclassified-stage 1,475) | 2,689 | never created |
+
+- The 18 `CreateComputePipelineStateX` refusals and the 1,211 slot-67 Cs
+  containers are **disjoint**: intersection of the pack keys = **0**.
+- None of the 28,139 refused calls is one of the 2,930 Ms or 55,081 Vs created
+  pipelines: those go through the slot-86 stream path and never fail.
+- Answer: the failures are a **class of pipeline never created at all** - the
+  slot-57 preload matrix and the slot-67 console pipelines - not the 18
+  `native_refused` (disjoint) and not the created Ms/Vs set.
+
+### (3) Acceptance
+
+Failing classes and counts: **25,450** slot-57 graphics calls (Vs+Ps 13,364,
+Vs 10,726, Ps 24, unknown 1,336) and **2,689** slot-67 console calls (Cs 1,214,
+unclassified native stage 1,475), plus the separate 18 Cs
+`CreateComputePipelineStateX` refusals.
+
+**The world/scene mesh pipeline is not among the failures.** The Ms class is
+created: 2,930 Ms PSOs, 0 `D3D12-PSO graphics failed`. Creation therefore does
+not explain `Bind.Ms=0`; the title can create the pipeline it would bind and
+still never binds it. The refused slot-57 class is distinct from the last
+created stream container in every sampled call (5/5 `vs=false ps=false`), and
+its 10,277 pairs are not the Ms set; the only unclassified refusals (1,475
+console programs with a native stage outside Vs/Ps/Cs/Ms) were not dumped, so
+they cannot be attributed to the scene from this run.
+
+Next candidate: **the bind/submission itself** - why 2,930 created Ms PSOs
+never reach `SetPipelineState`. One bounded probe: a state-trace run for the
+first 30 s that records every `SetPipelineState` with the PSO stage and the
+caller, and the first `Draw*` on the scene list, to see whether the scene
+command list is submitted at all.
+
+No rendering change; no console pipeline path; no runtime translation; game
+data only in temp; one capture, no second GPU run; diagnostics off by default;
+#500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

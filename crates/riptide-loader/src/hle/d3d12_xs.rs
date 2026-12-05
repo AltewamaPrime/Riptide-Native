@@ -2771,6 +2771,162 @@ struct CachedGraphics {
 
 static LAST_GRAPHICS: OnceLock<Mutex<Option<CachedGraphics>>> = OnceLock::new();
 
+/// Diagnostic (env-gated by `RIPTIDE_PIPE_CENSUS`, off by default): one count
+/// per pipeline-creation call that returned `E_NOTIMPL`, keyed by method,
+/// stage, shader hash and subobject count. `tick` prints the totals per method
+/// and stage at the census snapshots, so the last tick before the kill is the
+/// run's census. Measurement only: no return value or code path changes.
+pub(crate) mod pipe_census {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+
+    use riptide_shader::HwStage;
+
+    pub fn enabled() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("RIPTIDE_PIPE_CENSUS").is_some())
+    }
+
+    struct Record {
+        count: u64,
+        caller: String,
+    }
+
+    fn records() -> &'static Mutex<BTreeMap<String, Record>> {
+        static RECORDS: OnceLock<Mutex<BTreeMap<String, Record>>> = OnceLock::new();
+        RECORDS.get_or_init(|| Mutex::new(BTreeMap::new()))
+    }
+
+    /// The pipeline variant named by the call: method, stage, shader hashes and
+    /// the descriptor's subobject (pair) count. Same key = same refused
+    /// pipeline; the count is how often the title asks for it.
+    pub fn key(method: &str, stage: &str, shader: &str, pairs: usize) -> String {
+        format!("{method}|{stage}|{shader}|pairs={pairs}")
+    }
+
+    pub fn label(stage: HwStage) -> &'static str {
+        match stage {
+            HwStage::Vs => "Vs",
+            HwStage::Ps => "Ps",
+            HwStage::Cs => "Cs",
+            HwStage::Ms => "Ms",
+            HwStage::Ls | HwStage::Hs | HwStage::Es | HwStage::Gs => "other",
+        }
+    }
+
+    /// Count one refused call. `caller` is only evaluated the first time the
+    /// key is seen, so a hot refusal does not resolve the title address twice.
+    pub fn note(key: String, caller: impl FnOnce() -> String) {
+        if !enabled() {
+            return;
+        }
+        let mut map = records().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(record) = map.get_mut(&key) {
+            record.count += 1;
+            return;
+        }
+        let from = caller();
+        map.insert(
+            key.clone(),
+            Record {
+                count: 1,
+                caller: from.clone(),
+            },
+        );
+        if map.len() <= 64 {
+            eprintln!("PIPE-CENSUS new key={key} caller={from}");
+        }
+    }
+
+    pub fn tick(at: &str) {
+        if !enabled() {
+            return;
+        }
+        let map = records().lock().unwrap_or_else(|error| error.into_inner());
+        if map.is_empty() {
+            eprintln!("PIPE-CENSUS tick={at} calls=0");
+            return;
+        }
+        let mut per: BTreeMap<&str, (u64, usize, BTreeMap<&str, u64>)> = BTreeMap::new();
+        for (key, record) in map.iter() {
+            let mut parts = key.split('|');
+            let method = parts.next().unwrap_or("?");
+            let stage = parts.next().unwrap_or("?");
+            let entry = per.entry(method).or_insert_with(|| (0, 0, BTreeMap::new()));
+            entry.0 += record.count;
+            entry.1 += 1;
+            *entry.2.entry(stage).or_insert(0) += record.count;
+        }
+        let text: Vec<String> = per
+            .iter()
+            .map(|(method, (calls, variants, stages))| {
+                let stages: Vec<String> = stages
+                    .iter()
+                    .map(|(stage, count)| format!("{stage}={count}"))
+                    .collect();
+                format!(
+                    "{method} calls={calls} variants={variants} stages={{{}}}",
+                    stages.join(", ")
+                )
+            })
+            .collect();
+        let mut top: Vec<(&String, &Record)> = map.iter().collect();
+        top.sort_by(|a, b| b.1.count.cmp(&a.1.count).then(a.0.cmp(b.0)));
+        for (key, record) in top.iter().take(12) {
+            eprintln!(
+                "PIPE-CENSUS variant {key} count={} caller={}",
+                record.count, record.caller
+            );
+        }
+        eprintln!("PIPE-CENSUS tick={at} {}", text.join(" "));
+    }
+}
+
+/// Characterise one refused `CreateGraphicsPipelineStateX` call: stage from
+/// which of the reference's VS/PS pairs is readable, the pair hashes and the
+/// descriptor's seven subobjects. Diagnostic only; never changes the return.
+fn note_graphics57_census(desc: *const c_void) {
+    if !pipe_census::enabled() {
+        return;
+    }
+    let pairs = 7usize;
+    let mut stage = "unknown";
+    let mut shader = "unreadable".to_string();
+    if desc_readable(desc as usize, 14 * 8) {
+        // SAFETY: checked readable; the description is the root signature word
+        // plus seven (address, length) pairs.
+        let words = unsafe { std::slice::from_raw_parts(desc as *const u64, 14) };
+        let pair = |index: usize| -> Option<&[u8]> {
+            let at = words[1 + 2 * index] as usize;
+            let len = words[2 + 2 * index] as usize;
+            if at > 0x10000 && len > 0 && len <= 1 << 20 && desc_readable(at, len) {
+                // SAFETY: checked readable inside the title's memory.
+                Some(unsafe { std::slice::from_raw_parts(at as *const u8, len) })
+            } else {
+                None
+            }
+        };
+        let hash = |bytes: &[u8]| blake3::hash(bytes).to_hex()[..16].to_string();
+        match (pair(2), pair(4)) {
+            (Some(vs), Some(ps)) => {
+                stage = "Vs+Ps";
+                shader = format!("vs={},ps={}", hash(vs), hash(ps));
+            }
+            (Some(vs), None) => {
+                stage = "Vs";
+                shader = format!("vs={}", hash(vs));
+            }
+            (None, Some(ps)) => {
+                stage = "Ps";
+                shader = format!("ps={}", hash(ps));
+            }
+            (None, None) => {}
+        }
+    }
+    let key = pipe_census::key("graphics57", stage, &shader, pairs);
+    pipe_census::note(key, describe_caller);
+}
+
 extern "system" fn create_graphics_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -2886,6 +3042,7 @@ fn create_graphics_pipeline_state_x_inner(
             }
         }
     }
+    note_graphics57_census(desc);
     note_missing_hr("Device.CreateGraphicsPipelineStateX", E_NOTIMPL);
     E_NOTIMPL
 }
@@ -3148,6 +3305,7 @@ extern "system" fn create_console_pipeline(
         }
     }
     let mut shader = String::new();
+    let mut shader_hash = "unreadable".to_string();
     let mut dxbc = false;
     if let Some(&(address, length)) = pairs.get(2)
         && length >= 4
@@ -3163,6 +3321,7 @@ extern "system" fn create_console_pipeline(
         } else {
             "unreadable".to_string()
         };
+        shader_hash = hash.clone();
         shader = format!(
             " shader={address:#x} bytes={length} magic={:02x?} dxbc={dxbc} blake3={hash}",
             magic
@@ -3176,8 +3335,9 @@ extern "system" fn create_console_pipeline(
             describe_caller()
         );
     }
-    if !dxbc && let Some(container) = slot67_container(&pairs) {
-        match crate::hle::native_pack::translated(&container, 1, 0) {
+    let container = slot67_container(&pairs);
+    if !dxbc && let Some(container) = container.as_deref() {
+        match crate::hle::native_pack::translated(container, 1, 0) {
             Ok(host_shader) => {
                 let host = if this.is_null() {
                     std::ptr::null_mut()
@@ -3245,6 +3405,16 @@ extern "system" fn create_console_pipeline(
             }
             Err(error) => eprintln!("D3D12-PSO slot67 is not in the pack: {error}"),
         }
+    }
+    if pipe_census::enabled() {
+        let stage = container
+            .as_deref()
+            .and_then(crate::hle::native_pack::stage_of)
+            .map(pipe_census::label)
+            .unwrap_or(if dxbc { "Dxbc" } else { "unknown" });
+        let shader = format!("blake3:{shader_hash}");
+        let key = pipe_census::key("console67", stage, &shader, pairs.len());
+        pipe_census::note(key, describe_caller);
     }
     if dxbc {
         note_missing_hr(
@@ -21323,6 +21493,27 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pipe_census_names_method_stage_shader_and_pairs() {
+        assert_eq!(
+            pipe_census::key("console67", "Cs", "blake3:ab", 4),
+            "console67|Cs|blake3:ab|pairs=4"
+        );
+        assert_ne!(
+            pipe_census::key("console67", "Cs", "blake3:ab", 4),
+            pipe_census::key("console67", "Cs", "blake3:cd", 4)
+        );
+        assert_eq!(
+            pipe_census::key("graphics57", "Vs+Ps", "vs=aa,ps=bb", 7),
+            "graphics57|Vs+Ps|vs=aa,ps=bb|pairs=7"
+        );
+        assert_eq!(pipe_census::label(riptide_shader::HwStage::Vs), "Vs");
+        assert_eq!(pipe_census::label(riptide_shader::HwStage::Ps), "Ps");
+        assert_eq!(pipe_census::label(riptide_shader::HwStage::Cs), "Cs");
+        assert_eq!(pipe_census::label(riptide_shader::HwStage::Ms), "Ms");
+        assert_eq!(pipe_census::label(riptide_shader::HwStage::Gs), "other");
+    }
 
     #[test]
     fn console_root_signature_flags_are_dropped() {
