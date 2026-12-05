@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 301** · **Closed issues: 517**
+**Merged PRs: 301** · **Closed issues: 518**
 
 **Merged PRs**
 - [#904 ci: run the claims, run-bounded and dashboard-commit self-tests (#902)](https://github.com/Nixitov/Riptide-Native/pull/904)
@@ -52,6 +52,7 @@ starts from zero at N0.
 - _... and 291 more._
 
 **Closed issues**
+- [#903 \[claim\] execute the claims, run-bounded and dashboard-commit self-tests in CI (#902)](https://github.com/Nixitov/Riptide-Native/issues/903)
 - [#902 ci: execute the claims, run-bounded and dashboard-commit self-tests](https://github.com/Nixitov/Riptide-Native/issues/902)
 - [#900 \[claim\] make tls-boundary-check portable and drop its Windows allowlist entry (#899)](https://github.com/Nixitov/Riptide-Native/issues/900)
 - [#899 fix(tools): make tls-boundary-check.test.py portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/899)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#877 docs(decisions): record slot-85, copy-size and present-offscreen deviations](https://github.com/Nixitov/Riptide-Native/issues/877)
 - [#890 \[claim\] replace the stale README headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/issues/890)
 - [#875 docs(readme): replace the "nothing renders" headline and blocked-writer table](https://github.com/Nixitov/Riptide-Native/issues/875)
-- [#891 \[claim\] replace the stale riptide-runtime reference in ADR 0002 (#889)](https://github.com/Nixitov/Riptide-Native/issues/891)
-- _... and 507 more._
+- _... and 508 more._
 <!-- dashboard:end -->
 
 ## The pipeline
