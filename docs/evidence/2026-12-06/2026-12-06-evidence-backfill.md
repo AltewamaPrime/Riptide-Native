@@ -8,9 +8,11 @@ title: Evidence header backfill (#986, claim #992)
 
 This file records the one pass over `docs/evidence/header-allowlist.txt`
 requested by #986 and claimed in #992. The checker and its tests were not
-edited. Every added header value was copied from a line in the same file. No
-value was inferred from a path, a filename, a target triple, or a neighbouring
-entry.
+edited. The `command:`, `host:` and `result:` values were quoted from a line
+in the same file. The six `date:` values were copied from each file's own
+dated path segment; the strict checker accepts a date in the path, so those
+`date:` headers were optional. No `command:`, `host:` or `result:` value was
+inferred from a path, a target triple, or a neighbouring entry.
 
 ## Report
 
@@ -47,8 +49,10 @@ lines or the file reports several different results.
 
 ## Backfilled files
 
-Six files gained a complete four-field header. Each value is quoted below with
-the line it came from before the header insertion.
+Six files gained a complete four-field header. The `command:`, `host:` and
+`result:` values are quoted below with the line each came from before the
+header insertion. The `date:` values are not in the table because they were
+copied from each file's own dated path segment.
 
 | File | Field | Source line | Quoted value |
 | --- | --- | ---: | --- |
@@ -70,8 +74,9 @@ the line it came from before the header insertion.
 | `2026-12-03-rths-count-bounds.md` | result | 33 | `All six checks exited with status 0 on Linux with Rust 1.98.1.` |
 
 The two `2026-12-03` files already had `command:` and a non-empty fence, so
-they only needed the other fields. The path supplied the date for all six; a
-`date:` line was added so each header is complete.
+they only needed the other fields. The date for each of the six came from its
+own dated path segment; the checker accepts that path date, so the `date:`
+header was optional and was added only to make the header complete.
 
 ## Files left alone
 
