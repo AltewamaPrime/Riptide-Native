@@ -6596,6 +6596,39 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Runs 393-394: 500 s / 3257 frames / 35,150 draws; the present is still black
+
+**The draw bindings (run 393).**
+
+```text
+DRAW-BIND WORLD stage=Ps rtv=28 dsv=20 root=. root_views=[1463ff80, .]
+  VS dxil=3035 srvs=[0]  PS dxil=1983  b0=[]
+DRAW-BIND UI    stage=Ps rtv=28 dsv=0  root=. root_views=[1465ff80, .]
+  VS dxil=4481 (user_data index 8)  PS dxil=3237
+  table slot=0 offset=0xb5dea0 stride=32 words=[1fc79000, 0, 0x1f, 0x504f6c02, .]
+```
+
+Both steady-state passes are three-vertex fullscreen triangles at 3840x2160
+RGBA8; the WORLD pass has a root SRV at parameter 0, the UI pass a root table.
+The earlier decode proved the vertex colour is white and the UVs span the
+target, so the black is the sampled texture.
+
+**Run 394 (500 s).** 3257 presents, 35,150 draws, translated 2671, **no crash**
+(killed at the wall timeout). Every present is the same all-zero image
+(`hash=0x7f2c361deb0f2325`), the dump is `rgb_nonzero=false`.
+
+**Conclusion.** With the deadlock, copy-barrier, committed-IA and Map-shadow
+fixes, the loader now runs the title **stably for 500 s and 3257 frames** (10+ s
+of game time per second of wall time at ~6.5 fps), drawing 35k fullscreen
+triangles, and the presented frame is still black. The black is not frame
+pacing, memory, a crash, or a capture bug: it is the title's own draw/shader
+output - the fullscreen composites sample a black texture. The colour/menu
+frame needs the scene/UI content itself to be non-black.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
