@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 312** · **Closed issues: 539**
+**Merged PRs: 313** · **Closed issues: 541**
 
 **Merged PRs**
+- [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
 - [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
 - [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
 - [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
 - [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
 - [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
-- [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
-- _... and 302 more._
+- _... and 303 more._
 
 **Closed issues**
+- [#931 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/issues/931)
+- [#938 \[claim\] merge the two throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/issues/938)
 - [#906 docs(plans): merge the two throughput plans and mark one superseded](https://github.com/Nixitov/Riptide-Native/issues/906)
 - [#934 \[claim\] mark N3-typed-load-writer historical (#909)](https://github.com/Nixitov/Riptide-Native/issues/934)
 - [#933 \[claim\] cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/issues/933)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#913 test(render): cover the oversized root table offset error](https://github.com/Nixitov/Riptide-Native/issues/913)
 - [#922 \[claim\] include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/issues/922)
 - [#911 fix(tools): include delay imports in the pe_census detail sections](https://github.com/Nixitov/Riptide-Native/issues/911)
-- [#923 \[claim\] cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/issues/923)
-- [#912 test(loader): cover the native pack decoder's named failures](https://github.com/Nixitov/Riptide-Native/issues/912)
-- _... and 529 more._
+- _... and 531 more._
 <!-- dashboard:end -->
 
 ## The pipeline
