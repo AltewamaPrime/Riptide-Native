@@ -7853,6 +7853,38 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 434: a longer run (900 s) does not advance the title to colour
+
+The 900 s wall was stopped at 708 s after it overran (the child was killed; the
+draw/present record is complete for the period):
+
+```text
+presents=5167  draws=56152  dispatches=5098  SetPipelineState=25685
+translated=2671  native_refused=18  pso=60735
+stage=Ms PSOs=2930  bound=6  Ms bound=0
+DrawMeshTasks/DispatchMesh=0
+D3D12-PRESENT image (every frame) nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+Against the 500 s baseline (3,257 presents / 35,150 draws / 3,189 dispatches /
+same all-zero present), the longer run is ~59% ahead in presents and ~60% ahead
+in draws, with exactly the same shape: the overlay/content draws repeat, the Ms
+bank is created and never bound, `DrawMeshTasks` is 0, and every present is the
+all-zero image.
+
+**Conclusion.** More wall time does not advance the title to the scene/Ms bind
+or colour. The gate is the title's content/loading state, not the run length.
+The remaining independent paths are the two large ones: the graphics-native
+`FSSM` assembler for the slot-57 six packets (v2 metadata decoder, stage data,
+synthetic fixture, offline pack/lookup; the code is not in the existing dumps),
+or the title content-state logic that would bind the Ms bank and issue
+`DrawMeshTasks`.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
