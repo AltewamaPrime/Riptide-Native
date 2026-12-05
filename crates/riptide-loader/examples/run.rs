@@ -197,6 +197,7 @@ mod windows_impl {
     static ERASE_TRACE_END: AtomicUsize = AtomicUsize::new(0);
     static ERASE_TRACE_COUNT: AtomicUsize = AtomicUsize::new(0);
     static ERASE_TRACE_ZERO: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_TRACE_SIGNED: AtomicUsize = AtomicUsize::new(0);
     static ERASE_FILL_BEGIN_ENABLED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     static ERASE_FILL_HITS: AtomicUsize = AtomicUsize::new(0);
@@ -589,9 +590,9 @@ mod windows_impl {
         let n8 = read(node.wrapping_add(8));
         ERASE_LAST_N0.store(n0, Ordering::Relaxed);
         ERASE_LAST_N8.store(n8, Ordering::Relaxed);
+        let state = ((n8 & 0xf) << 4) | (n0 & 0xf);
         if ERASE_DELTA_GUARD_ENABLED.load(Ordering::Acquire) {
             let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
-            let state = (((n8 & 0xf) << 4) | (n0 & 0xf)) as usize;
             let delta = (state << 4) as isize - key as isize;
             if delta < 0 {
                 let n = ERASE_DELTA_HITS.fetch_add(1, Ordering::Relaxed);
@@ -623,6 +624,20 @@ mod windows_impl {
                     read(out.wrapping_add(0x10)),
                     unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                 );
+            }
+            let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
+            let delta = (state << 4) as i64 - key as i64;
+            if delta < 0 {
+                let z = ERASE_TRACE_SIGNED.fetch_add(1, Ordering::Relaxed);
+                if z < 8 {
+                    let rbp = delta >> 4;
+                    let r13 = ((node as i64 - begin as i64) >> 4) as u64;
+                    let r9 = ((rbp + r13 as i64 - 1) as u64) >> 4;
+                    eprintln!(
+                        "ERASE-SIGNED n={n} node={node:#x} begin={begin:#x} key={key:#x} delta={delta} rbp={rbp} r13={r13:#x} r9={r9:#x} expected_bit=0x80 expected_word=0x8 tid={}",
+                        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    );
+                }
             }
         }
         if ERASE_BEGIN_GUARD_ENABLED.load(Ordering::Acquire) {

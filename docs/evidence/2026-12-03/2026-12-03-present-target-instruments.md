@@ -5237,6 +5237,42 @@ No game data in the repo; dumps are in temp. All probes off by default;
 hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 344: the sar index is not 0x8 for the negative node; the begin is 0
+
+**Signed trace (run 344, `RIPTIDE_ERASE_DELTA_SIGNED` + `RIPTIDE_ERASE_TRACE`).**
+
+```
+ERASE-SIGNED n=103464 node=0xdf9ff0fe0 begin=0x0 key=0xb0
+  delta=-160 rbp=-10 r13=0xdf9ff0fe r9=0xdf9ff0f
+  expected_bit=0x80 expected_word=0x8
+```
+
+The negative node in this run is `0xdf9ff0fe0` (the original fault node), not
+`0xdf983cc40`. Its `out+0x18` (`begin`) is **0**, so the computed
+`r13=(node-begin)>>4` is `node>>4 = 0xdf9ff0fe`, and with `delta=-160`
+(`state=1`, `key=0xb0`) the sar result is `r9=0xdf9ff0f` - still a huge word
+index, not 0x8. The run reaches **78 presents, 232 draws** and then faults at
+`+0x181fba` (`cmp qword [rcx+r10*8], r9`), the small-table lookup.
+
+**Correct index for this node.** With the real pool begin from the earlier
+fault stack (`0xdf9ff0c80`), `node-begin=0x360`, index `0x36`, word `3`
+(matching the earlier bitmap word 3). The guard's `out+0x18` is 0, so the
+erase does not have the begin and the sar index cannot be 0x8.
+
+**Verdict.** The sar index is **not** proven 0x80/0x8 for the negative node;
+the node-position form also needs the true begin, and `out+0x18` is 0 at the
+guard. Per the instruction, stop and report the expected-vs-computed values:
+expected for `0xdf9ff0fe0` is index `0x36`/word `3` (with begin
+`0xdf9ff0c80`); computed sar `r9=0xdf9ff0f`. The signed probe stays off by
+default and named/removable. The next variable is the begin source for the
+negative node (`out+0x18=0` while the caller stack carries the pool) and the
+index; do not chase `+0x181fba` until the index is correct.
+
+No colour/menu frame; `+0x13360a3`/`+0x1884a` never returned; real erases still
+happen; memory not measured. All probes off by default; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676
