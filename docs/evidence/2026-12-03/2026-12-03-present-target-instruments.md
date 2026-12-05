@@ -7448,6 +7448,42 @@ No colour. Offline only; no runtime translation; no game data in the repo;
 env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 419: the scene transform blocks are stable, not a fade
+
+`RIPTIDE_CBV_SUBMIT=1` logs every size-1536 constant upload after the submit
+refresh. The per-draw CBVs repeat their exact bytes every frame:
+
+```text
+n=5  title=0x1535d5e0 reg2=348140c8 a806f8d5 00000000 3f3f7dbb
+n=14 title=0x1535d5e0 reg2=348140c8 a806f8d5 00000000 3f3f7dbb
+n=6  title=0x1535cfc0 reg2=34783424 28290e9b 00000000 3f468c1d
+n=15 title=0x1535cfc0 reg2=34783424 28290e9b 00000000 3f468c1d
+```
+
+The large draw's block (`c0?2.4e-7`, `c1?-7.5e-15`, `c3?0.748`) is constant;
+it is not an intro/loading fade that grows. The title intentionally binds
+these per-draw blocks, and the VS selects the same register for both axes
+(`r13=r14=2` because `COLOR1.z=0`), so `x' == y'` and the scale collapses the
+geometry to a subpixel point.
+
+**Limitation recorded.** The scene pass is issued with valid IA/indices/PSO and
+stable per-draw transform blocks, but those blocks are ~2e-7 scale (and the
+block pair is degenerate), so the draw never covers a pixel. This has not
+changed across several turns; the loader is not re-timing or dropping the
+upload. Switching to the next independent path.
+
+**Next independent path.** Why the title never draws its mesh-shader content
+(2,930 `stage=Ms` PSOs are created but `DrawMeshTasks`/`DispatchMesh` is 0 in
+every stable run), and whether the `vs=5441/ps=3032` indexed draws are a
+loading/UI overlay rather than the scene. The 18 skipped wave64 compute
+producers remain a possible gate for Game Init, but the pair port stays out of
+the colour path per the standing instruction.
+
+No colour. Offline only; no runtime translation; no game data in the repo;
+`widen` unused; erase limitation parked; probes off by default; hooks
+env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
