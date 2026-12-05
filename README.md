@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 309** · **Closed issues: 532**
+**Merged PRs: 310** · **Closed issues: 534**
 
 **Merged PRs**
+- [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
 - [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
 - [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
 - [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
 - [#888 fix: docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/pull/888)
 - [#904 ci: run the claims, run-bounded and dashboard-commit self-tests (#902)](https://github.com/Nixitov/Riptide-Native/pull/904)
-- [#901 fix(tools): make tls-boundary-check portable (#899)](https://github.com/Nixitov/Riptide-Native/pull/901)
-- _... and 299 more._
+- _... and 300 more._
 
 **Closed issues**
+- [#913 test(render): cover the oversized root table offset error](https://github.com/Nixitov/Riptide-Native/issues/913)
+- [#922 \[claim\] include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/issues/922)
 - [#911 fix(tools): include delay imports in the pe_census detail sections](https://github.com/Nixitov/Riptide-Native/issues/911)
 - [#923 \[claim\] cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/issues/923)
 - [#912 test(loader): cover the native pack decoder's named failures](https://github.com/Nixitov/Riptide-Native/issues/912)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#905 docs(plans): mark the N2 RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/issues/905)
 - [#915 \[claim\] count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/issues/915)
 - [#910 fix(tools): count direct IAT calls in wall-probe](https://github.com/Nixitov/Riptide-Native/issues/910)
-- [#916 \[claim\] reconcile ADR 0026 and ADR 0016 status with the code (#908)](https://github.com/Nixitov/Riptide-Native/issues/916)
-- [#908 docs(decisions): reconcile ADR 0026 and ADR 0016 status with the code](https://github.com/Nixitov/Riptide-Native/issues/908)
-- _... and 522 more._
+- _... and 524 more._
 <!-- dashboard:end -->
 
 ## The pipeline
