@@ -19286,6 +19286,9 @@ fn device_vtable() -> &'static DeviceVTable {
         table[57] = create_graphics_pipeline_state_x as *const () as usize;
         // Console slot 86 (0x2b0): the written pipeline stream.
         table[86] = create_stream as *const () as usize;
+        // The title's newer console layout calls the pipeline stream at slot
+        // 67 (0x218) with (desc, iid, out), the same signature as slot 86.
+        table[67] = create_stream as *const () as usize;
         // Console slot 62 (0x1f0): CreateComputePipelineStateX.
         table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;

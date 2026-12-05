@@ -5503,6 +5503,56 @@ drop fix. The erase-begin limitation stays parked; all probes off by default.
 No game data in the repo; dumps are in temp. Class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 352: slot 67 is the pipeline stream; compute PSOs already succeed, the stream shader is the miss
+
+**Slot 67 mapping.** The call site `+0x24800db` sets
+`rdx = desc, r8 = iid, r9 = out` and calls `[device vtable+0x218]` (slot 67).
+That is the `(desc, iid, out)` **pipeline-stream** signature, not the six-arg
+compute-desc handler at slot 62. Slot 67 is now mapped to `create_stream`;
+the title's stream PSO creation reaches it.
+
+**Compute-desc PSOs already succeed.** Slot 62
+(`create_compute_pipeline_state_x`) is called and creates real host PSOs:
+
+```
+D3D12-PSO compute call #0..  root=0x1c6a3609150 cs=... bytes=5136 magic=[44,58,42,43]
+D3D12-PSO compute object=0x1c6b627dac0 ...
+```
+
+64 calls were logged (the cap) and **2724** `compute object=` successes; no
+named compute-desc failure appeared. The 18 wave64 Cs are not failing at the
+compute-desc slot.
+
+**The stream PSOs fail.** With slot 67 mapped, the title's generic stream
+PSOs hit `stream_pipeline` and fail by name:
+
+```
+D3D12-STREAM Device.CreateStream failed hr=0x80070057
+  (stream shader not in the pack)
+```
+
+Repeated many times. The stream carries a shader that is not in the pack (or a
+CS subobject `stream_pipeline` does not handle), so the stream PSO is null.
+
+**Dispatch/queue.** `dispatches=0` still; the four COMPUTE lists are created
+and closed empty; there is no `List.Unknown`/Dispatch call. The compute queue
+does not submit. Presents 59, draws 172, image still the zero composite
+(`nonzero=0 equal=true hash=0x7f2c361deb0f2325`); no colour/menu, no new
+fault (timeout 60 s).
+
+**Verdict.** The compute-desc path is not the gate; the generic stream PSO at
+slot 67 is, and it fails with `stream shader not in the pack`. The first
+dispatch is still absent because the stream PSO that the title needs is not
+created. Per the instruction, report the scene state and do not start the
+paired-lane port until the stream path is understood; the next task is the
+stream CS/shader miss (`stream_pipeline` / pack lookup), not another device
+slot.
+
+The slot-67 mapping is the one variable; the erase limitation stays parked
+and all probes stay off by default. No game data in the repo; dumps are in
+temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate
+stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
