@@ -6660,6 +6660,35 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 396: the UI descriptor word is not a title address; the scene output stays black
+
+`RIPTIDE_READBACK_VA=0x1fc79000` (the first word of the UI root-table
+descriptor from the run-393 `DRAW-BIND UI` dump) produced **no**
+`D3D12-READBACK-VA` line: it is a GPU VA/handle, not a registered title
+address, so the sampled input cannot be named from that word alone. Run 396
+itself: 649 presents, 6471 draws, present still the all-zero image.
+
+**Where this leaves the goal.** The loader now runs the title stably (3257
+frames / 35k draws over 500 s) and the black is localised to the **scene pass
+output** (run 395: the WORLD RTV is `(0,0,0,255)`). The remaining work is the
+scene pass's shader/compute output:
+
+- the 18 wave64 compute PSOs are refused at the offline translator (`merged=0
+  failed=18`, no wave32 lowering), and runtime shader translation is forbidden
+  by the task constraints;
+- the graphics fullscreen triangles are correct (white vertex colour, full-target
+  UVs), so the black is the sampled/compute-produced input or the PS output.
+
+**Limitation recorded.** A first colour/menu frame is blocked at the
+shader-translation boundary: the loader-side walls (deadlock, copy-barrier,
+committed-IA bind, console Map) are fixed and the title runs, but its scene/UI
+shaders or the refused wave64 compute passes produce black. Crossing this needs
+the offline shader translator (wave64 lowering), not more loader diagnostics.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
