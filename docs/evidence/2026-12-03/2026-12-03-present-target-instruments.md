@@ -7201,6 +7201,96 @@ unused; erase limitation parked; probes off by default; hooks env-gated/off;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 415: the scene transform chain is valid; even a large scene draw adds no pixels
+
+Two more probes were added, both off by default:
+`RIPTIDE_CBV_SUBMIT=1` dumps the refreshed constant-buffer uploads at submit
+(the value the GPU actually reads), and `RIPTIDE_INPUT_FORMATS=1` logs the
+input-element formats at PSO creation. `RIPTIDE_READBACK_PRODUCER` now accepts
+`<vs dxil length>:<minimum draw count>`.
+
+Runs 411-415 again used the shader source at `3499fd8` (the source the pack was
+built from); HEAD was restored afterwards.
+
+### The submit-time value is the same as the draw-time value
+
+```text
+CBV-SUBMIT n=0 title=0x39d7dc00 size=1536 gpu=0x4813dc000
+  dwords=["33fe0000","33fe0000","33fe0000","00000000",
+          "3f800000","3f800000","3f800000","3f800000",
+          "38000c1b","ab1ffffe","00000000","b3eae81e", ...]
+```
+
+The scene CBV (`size=1536`) is refreshed to the same bytes every submit; the
+draw-time read was not stale.
+
+### Correction: the transform index is valid
+
+The VS IR is:
+
+```text
+%15 = createHandleFromBinding(ResBind {0,0,0,2})     ; CB0 (root constants)
+%17 = cbufferLoadLegacy(%16, 2)                      ; b0 dwords 8..11
+%18 = extractvalue %17, 0                            ; b0[8]
+%19 = lshr %18, 5                                    ; heap index
+%20 = createHandleFromHeap(%19)                      ; the per-vertex data CBV
+%13 = fptosi(COLOR1.z * 2047.01 + 2.1)               ; register index in that CBV
+%24 = cbufferLoadLegacy(%21, %13)                    ; matrix/vertex data
+```
+
+`b0[8]` is `0x15bdbe0` (the table offset the title binds), so the heap index is
+`0x15bdbe0 >> 5 = 712,415`, **not** the 29,360,224 reported in Run 410. That
+index is below both the title's requested CBV_SRV_UAV heap (`1245184`
+descriptors) and the host cap (`1000000`; `DESC-HEAP-CAP`). The descriptor at
+712,415 is the CBV (`gpu=0x48592a000`, `size=0x600`), and its bytes are title
+data. The earlier "out-of-range index" was the CBV's own matrix dword, which
+the shader does **not** shift.
+
+### The input layout is valid
+
+`INPUT-FORMAT` resolves the scene layout as:
+
+```text
+COLOR0  fmt=28  off=0   (DXGI_FORMAT_R8G8B8A8_UNORM, 4 B)
+COLOR1  fmt=28  off=4   (DXGI_FORMAT_R8G8B8A8_UNORM, 4 B)
+POSITION fmt=16 off=8   (DXGI_FORMAT_R32G32_FLOAT, 8 B, stride 16)
+```
+
+The raw vertices fit this: `COLOR0=0xff2c2020`, `COLOR1=0xff00c500`, POSITION
+dwords `c6ffda00`/`c6ffc000` = `-32749.0`/`-32736.0`. The CBV contains the
+matching scale `0x38000c1b` ? 3.05e-5 (? 1/32768), so the large fixed-point
+positions are meant to be scaled into clip space. The index buffer is R16_UINT
+and the draw is alpha-blended with a non-zero alpha.
+
+### Even a large scene draw writes nothing
+
+`RIPTIDE_READBACK_PRODUCER=5441:3000` arms on the first `vs=5441` draw with at
+least 3000 indices, i.e. the 3231-index scene draw:
+
+```text
+D3D12-POST-DRAW-ARM resource=... width=3840 height=2160 format=28
+D3D12-POST-DRAW resource=... nonzero=4147200
+  first_rgba=Some([0,0,0,255]) hash=0xa374632a16076d25
+D3D12-PRESENT image ... nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+The offscreen is exactly the half-covered black image the `2619/2873` mask
+leaves; the large scene draw adds no pixel, and the present stays zero.
+
+**Where this leaves the gate.** The scene draw is issued with a valid PSO
+(blend `src=5 dst=6`, mask 15, full offscreen, `dsv=20`), valid packed IA data,
+a valid R16 index buffer, and a valid transform descriptor chain. The first
+remaining candidates are the VS's output clip positions (the matrix/register
+indexed by `int(COLOR1.z*2047+2.1)`; with `COLOR1.z=0` it reads register 2) or
+the PS's TEXCOORD/colour inputs. The next single variable is to dump the VS
+output `SV_Position` for the first vertices of the large draw (or the PS
+inputs at that draw) and name the first zero/out-of-range value.
+
+No colour. Offline only; no runtime translation; no game data in the repo;
+`widen` unused; erase limitation parked; probes off by default; hooks
+env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

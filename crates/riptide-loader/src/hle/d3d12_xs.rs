@@ -2493,6 +2493,33 @@ impl PipelineDevice for HostPipelineDevice {
             code: bytes.map_or(std::ptr::null(), |bytes| bytes.as_ptr().cast()),
             size: bytes.map_or(0, <[u8]>::len),
         };
+        if std::env::var_os("RIPTIDE_INPUT_FORMATS").is_some() {
+            static SEEN: Mutex<Option<HashSet<(String, u32, u32, u32, u32)>>> = Mutex::new(None);
+            let mut seen = SEEN.lock().unwrap_or_else(|error| error.into_inner());
+            let seen = seen.get_or_insert_with(HashSet::new);
+            let vs_len = desc.vs.map_or(0, <[u8]>::len);
+            for element in desc.input_layout {
+                let key = (
+                    element.semantic_name.to_string_lossy().into_owned(),
+                    element.semantic_index,
+                    element.format.0,
+                    element.aligned_byte_offset,
+                    element.input_slot,
+                );
+                if seen.insert(key) {
+                    eprintln!(
+                        "INPUT-FORMAT vs={vs_len} sem={} idx={} fmt={} off={} slot={} class={} step={}",
+                        element.semantic_name.to_string_lossy(),
+                        element.semantic_index,
+                        element.format.0,
+                        element.aligned_byte_offset,
+                        element.input_slot,
+                        element.input_slot_class,
+                        element.instance_data_step_rate
+                    );
+                }
+            }
+        }
         if let Some(ms) = desc.ms {
             // A mesh pipeline has no VS slot; the host can only take it as a
             // pipeline-state stream (D3D12_GRAPHICS_PIPELINE_STATE_DESC has no
@@ -5756,8 +5783,28 @@ fn refresh_constant_uploads() {
     let uploads = constant_uploads()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    let log = std::env::var_os("RIPTIDE_CBV_SUBMIT").is_some();
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
     for upload in uploads.iter() {
         refresh_constant_upload(upload);
+        if log && upload.size == 1536 {
+            let n = LOGGED.fetch_add(1, Ordering::Relaxed);
+            if n < 120 {
+                let len = usize::try_from(upload.host_bytes.min(64)).unwrap_or(0);
+                let mut bytes = vec![0u8; len];
+                // SAFETY: the persistent mapping covers host_bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(upload.cpu as *const u8, bytes.as_mut_ptr(), len)
+                };
+                eprintln!(
+                    "CBV-SUBMIT n={n} title={:#x} size={} gpu={:#x} dwords={:?}",
+                    upload.title,
+                    upload.size,
+                    upload.gpu,
+                    dwords(&bytes)
+                );
+            }
+        }
     }
 }
 
@@ -12933,13 +12980,28 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     let want = match mode.as_deref() {
         None => native.binding.pipeline.dsv_format == 0,
         Some("1") => native.binding.pipeline.dsv_format != 0,
-        Some(length) => native
-            .binding
-            .pipeline
-            .vs
-            .as_ref()
-            .map(|vs| vs.dxil.len().to_string() == length)
-            .unwrap_or(false),
+        Some(spec) => {
+            // `<vs dxil length>` or `<vs dxil length>:<minimum draw count>`.
+            let (length, minimum) = match spec.split_once(':') {
+                Some((length, minimum)) => (
+                    length.parse::<usize>().ok(),
+                    minimum.parse::<u32>().unwrap_or(0),
+                ),
+                None => (spec.parse::<usize>().ok(), 0),
+            };
+            let Some(length) = length else {
+                return;
+            };
+            let count = LAST_DRAW_VERTICES.load(Ordering::Relaxed);
+            native
+                .binding
+                .pipeline
+                .vs
+                .as_ref()
+                .map(|vs| vs.dxil.len() == length)
+                .unwrap_or(false)
+                && count >= minimum
+        }
     };
     if !want || ARMED.swap(true, Ordering::Relaxed) {
         return;
