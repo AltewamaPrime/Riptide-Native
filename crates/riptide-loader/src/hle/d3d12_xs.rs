@@ -12557,6 +12557,7 @@ fn resolve_scene(
         }
     }
     let stride = u64::from(record.stride.max(32));
+    let mut scene_cbv_bytes: Option<Vec<u8>> = None;
     for (label, gpu, size) in candidates {
         eprintln!("SCENE-RESOLVE cbv {label} gpu={gpu:#x} size={size}");
         let upload_text = constant_uploads()
@@ -12565,17 +12566,22 @@ fn resolve_scene(
             .iter()
             .find(|upload| upload.gpu == gpu)
             .map(|upload| {
-                let len = usize::try_from(upload.host_bytes.min(64)).unwrap_or(0);
-                let mut bytes = vec![0u8; len];
+                let full = usize::try_from(upload.host_bytes).unwrap_or(0);
+                let mut all = vec![0u8; full];
                 // SAFETY: the persistent mapping covers host_bytes.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(upload.cpu as *const u8, bytes.as_mut_ptr(), len)
+                    std::ptr::copy_nonoverlapping(upload.cpu as *const u8, all.as_mut_ptr(), full)
                 };
+                let len = full.min(64);
+                let text = dwords(&all[..len]);
                 eprintln!(
                     "SCENE-RESOLVE cbv {label} upload title={:#x} size={} host_bytes={}",
                     upload.title, upload.size, upload.host_bytes
                 );
-                dwords(&bytes)
+                if label.contains("[0]") && scene_cbv_bytes.is_none() {
+                    scene_cbv_bytes = Some(all);
+                }
+                text
             });
         let title_text = read_title_range(gpu, 48).map(|(at, bytes)| {
             let text = dwords(&bytes);
@@ -12690,6 +12696,77 @@ fn resolve_scene(
                     eprintln!(
                         "SCENE-RESOLVE index title={title:#x} location={location:#x} size={size} format={format} first12={indices:?}"
                     );
+                    if let Some(cbv) = scene_cbv_bytes.as_deref()
+                        && let Some((vaddr, _vsize, vstride, _)) = views.first().copied()
+                    {
+                        let vstride = vstride as usize;
+                        let at = title as usize + (first as usize) * width;
+                        let want_idx = (width * 6).min(size as usize);
+                        if vstride >= 12 && want_idx >= width && desc_readable(at, want_idx) {
+                            let mut index_bytes = vec![0u8; want_idx];
+                            // SAFETY: desc_readable checked the range.
+                            unsafe {
+                                std::ptr::copy_nonoverlapping(
+                                    at as *const u8,
+                                    index_bytes.as_mut_ptr(),
+                                    want_idx,
+                                )
+                            };
+                            for n in 0..(want_idx / width).min(6) {
+                                let index = if width == 4 {
+                                    u32::from_le_bytes(
+                                        index_bytes[n * 4..n * 4 + 4].try_into().expect("4 bytes"),
+                                    )
+                                } else {
+                                    u32::from(u16::from_le_bytes(
+                                        index_bytes[n * 2..n * 2 + 2].try_into().expect("2 bytes"),
+                                    ))
+                                };
+                                let vertex =
+                                    vaddr.saturating_add(u64::from(index) * vstride as u64);
+                                if !desc_readable(vertex as usize, vstride) {
+                                    continue;
+                                }
+                                let mut vb = vec![0u8; vstride];
+                                // SAFETY: desc_readable checked the range.
+                                unsafe {
+                                    std::ptr::copy_nonoverlapping(
+                                        vertex as *const u8,
+                                        vb.as_mut_ptr(),
+                                        vstride,
+                                    )
+                                };
+                                let word = |slot: usize| {
+                                    u32::from_le_bytes(
+                                        vb[slot * 4..slot * 4 + 4].try_into().expect("4 bytes"),
+                                    )
+                                };
+                                let (color0, color1) = (word(0), word(1));
+                                let (px, py) = (f32::from_bits(word(2)), f32::from_bits(word(3)));
+                                let z = ((color1 >> 16) & 0xff) as f32 / 255.0;
+                                let r13 = (z * 2047.009 + 2.1) as i32;
+                                let r14 = (z * 2047.009 + 2.4) as i32;
+                                let component = |reg: i32, comp: usize| -> f32 {
+                                    let off = (reg as usize) * 16 + comp * 4;
+                                    if reg >= 0 && off + 4 <= cbv.len() {
+                                        f32::from_le_bytes(
+                                            cbv[off..off + 4].try_into().expect("4 bytes"),
+                                        )
+                                    } else {
+                                        f32::NAN
+                                    }
+                                };
+                                let m13 = [component(r13, 0), component(r13, 1), component(r13, 3)];
+                                let m14 = [component(r14, 0), component(r14, 1), component(r14, 3)];
+                                let x = px * m13[0] + py * m13[1] + m13[2];
+                                let y = px * m14[0] + py * m14[1] + m14[2];
+                                let inside = x >= -1.0 && x <= 1.0 && y >= -1.0 && y <= 1.0;
+                                eprintln!(
+                                    "SCENE-VERT n={n} idx={index} color0={color0:08x} color1={color1:08x} z={z} r13={r13} r14={r14} pos=[{px},{py}] blk13={m13:?} blk14={m14:?} clip=[{x},{y}] inside={inside}"
+                                );
+                            }
+                        }
+                    }
                 } else {
                     eprintln!("SCENE-RESOLVE index title={title:#x} unreadable");
                 }

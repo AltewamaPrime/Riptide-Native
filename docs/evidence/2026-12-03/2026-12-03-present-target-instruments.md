@@ -7375,6 +7375,79 @@ No colour. Offline only; no runtime translation; no game data in the repo;
 env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 418: the index-referenced scene vertices confirm the block-pair degeneracy
+
+The probe now resolves the indices at the draw's `first` and the actual vertex
+data (not the buffer's first vertices), then computes `SV_Position` from the
+CBV block exactly as the DXIL does.
+
+At the 3231-index large draw (`first=96`):
+
+```text
+SCENE-VERT n=0 idx=0 color0=ffffffff color1=ff000000 z=0 r13=2 r14=2
+  pos=[-5157,-31992] blk13=[2.4075257e-7, -7.492451e-15, 0.74801224]
+  blk14=[2.4075257e-7, -7.492451e-15, 0.74801224]
+  clip=[0.7467707,0.7467707] inside=true
+SCENE-VERT n=1 idx=2 ... pos=[4951,-31985] ... clip=[0.7492042,0.7492042]
+SCENE-VERT n=2 idx=4 ... pos=[-6177,-31793] ... clip=[0.7465251,0.7465251]
+...
+```
+
+At the 3948-index draw the first vertices are `color1=ff000000`, `z=0`,
+`r13=r14=2`, block `c0=2.31e-7`, `c3=0.7756`, clip ? `(0.77,0.77)`.
+
+### The degeneracy
+
+With `COLOR1 = 0xff000000` the B byte is 0, so `COLOR1.z = 0`, and
+
+```text
+r13 = int(0 * 2047.009 + 2.1) = 2
+r14 = int(0 * 2047.009 + 2.4) = 2
+```
+
+The VS uses the same register for both axes:
+
+```text
+x' = px*reg[2].c0 + py*reg[2].c1 + reg[2].c3
+y' = px*reg[2].c0 + py*reg[2].c1 + reg[2].c3
+```
+
+so `x' == y'` identically - the geometry is a line, not a 2D transform. For a
+proper 2D transform the two indices must differ (e.g. `z ? 0.0003` gives
+`r13=2, r14=3`). The block's scale `c0 ? 2.4e-7` additionally collapses that
+line to a subpixel cluster near `(0.747, 0.747)`.
+
+The small 60-index draw's block had `c0 ? 3.05e-5` (which would span clip
+space), but its vertices also have `z=0` and the same `x'=y'` degeneracy.
+
+### One-variable tests already run
+
+- `RIPTIDE_SCENE_OPAQUE=5441` (blend off): readback unchanged
+  (`nonzero=4147200`, `hash=0xa374632a16076d25`).
+- `RIPTIDE_SCENE_SCALE=1` (CBV block `c0=1/32768`, `c1=c3=0` at submit):
+  readback unchanged; the probe reads the pre-submit block.
+
+### First offender
+
+The per-vertex block index is not reaching the shader: the bound vertex data
+has `COLOR1 = 0xff000000`, so `COLOR1.z = 0` and the VS selects the same
+constant-buffer register for both axes (`(2,2)`), producing `x' == y'`; the
+register's scale is also ~2.4e-7, collapsing it to a subpixel point. This is a
+vertex-declaration / attribute-mapping problem (the console shader's block
+index attribute versus the title's actual vertex layout), not the wave64 pair
+port, not the PS alpha, and not the heap-index chain.
+
+**Next single variable:** determine which vertex attribute/byte carries the
+per-vertex block index in the title's vertex declaration (the console VS
+container's input declaration versus the translated COLOR1 offset/format), then
+correct that mapping and re-measure the large draw's clip coverage and the
+offscreen/present. Run 418 ran 220 s / 1181 presents without the early crash.
+
+No colour. Offline only; no runtime translation; no game data in the repo;
+`widen` unused; erase limitation parked; probes off by default; hooks
+env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
