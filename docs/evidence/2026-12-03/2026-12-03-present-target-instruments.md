@@ -8213,6 +8213,73 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 446-447: the scene draw's block selector is COLOR1.z, constant 0 across all 512 vertices; the varying byte is in the adjacent channel
+
+Two probes on the same variable (the scene draw's per-vertex transform-block
+selector), both env-gated and read-only.
+
+### Run 446 (`RIPTIDE_SCENE_SPREAD=1`): 512-vertex spread
+
+At the `vs=5441` large draw (`RIPTIDE_SCENE_RESOLVE=5441:3000`):
+
+```text
+SCENE-SPREAD indices=512 read=512 z_unique=1 z=[0,0] r13r14_unique=1
+  pos_x=[-30720,32533] pos_y=[-32765,31989] clip_x=[0.7406163,0.75584465]
+```
+
+- `COLOR1.z` is **0 for every one of the 512 vertices** (`z_unique=1`), so the
+  block pair is always `(r13,r14)=(2,2)` (`r13r14_unique=1`).
+- The positions are a **full 2D quad**: x spans 63,253 and y spans 64,754 world
+  units. This draw is not a thin element; it is a full-screen-sized quad.
+- Under block 2 the x clip coordinate spans only `0.015` (about 29 px of
+  3840), i.e. the whole quad maps into a small region.
+- The run ended at `0xC0000374` (heap corruption) after 92 presents, the known
+  flaky early crash.
+
+### Run 447 (`RIPTIDE_INPUT_FORMATS=1`): the selector channel
+
+The scene pipeline (console VS `3795`, host DXIL `5441`) declares:
+
+```text
+COLOR idx=1 fmt=28 off=4    ; 28 = R8G8B8A8_UNORM
+POSITION idx=0 fmt=16 off=8 ; 16 = R32G32_FLOAT
+```
+
+The 512 vertex `COLOR1` words are `ff004400`, `ff002900`, `ff00f000`,
+`ff009f00`, `ff00c500` ... i.e. little-endian bytes `[00, 44, 00, ff]`:
+R=`00`, **G varies** (`44/29/f0/9f/c5`), B=`00`, A=`ff`.
+
+So the shader selects the transform block from `.z` (the blue byte), which is
+**0 for every vertex**, while the only per-vertex-varying byte is in the
+adjacent channel (green). With `.z=0` the two index expressions
+`fptosi(z*2047.009+2.1)` and `fptosi(z*2047.009+2.4)` both evaluate to 2, so the
+pair is degenerate for every vertex. Had `z` varied, the +0.3 offset difference
+would make `r14 != r13` for roughly a third of the values and the transform
+would become 2D.
+
+### What is and is not established
+
+Established: the block selector is a constant-zero channel, the varying byte is
+adjacent, the geometry is a real 2D quad, and block 2 (`c0?2.4e-7`) maps it into
+a ~0.015 clip region. Not established: whether x and y read the *same* CBV
+block. The probe reads one resolved CBV for both axes; if the shader loads the
+x and y coefficients from two different root parameters, `x'==y'` is a probe
+artifact and the only defect is the block-2 scale. That distinction must be
+resolved before changing anything.
+
+**Next exact step.** Resolve the x vs y transform source: disassemble the
+exported `vs=3795` host DXIL and its console container and read the two block
+loads (same CBV descriptor/root parameter or two), and the exact channel each
+index reads. If both axes share the CBV, the defect is the constant `.z` / the
+index translation; if they differ, the probe was wrong and the single defect is
+the block-2 scale. Only then correct the mapping and re-measure the large draw's
+clip coverage.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676

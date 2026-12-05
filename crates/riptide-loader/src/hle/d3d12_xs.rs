@@ -12964,6 +12964,95 @@ fn resolve_scene(
                                     "SCENE-VERT n={n} idx={index} color0={color0:08x} color1={color1:08x} z={z} r13={r13} r14={r14} pos=[{px},{py}] blk13={m13:?} blk14={m14:?} clip=[{x},{y}] inside={inside}"
                                 );
                             }
+                            if std::env::var_os("RIPTIDE_SCENE_SPREAD").is_some() {
+                                let want = (width * 512).min(size as usize);
+                                if want >= width && desc_readable(at, want) {
+                                    let mut more = vec![0u8; want];
+                                    // SAFETY: desc_readable checked the range.
+                                    unsafe {
+                                        std::ptr::copy_nonoverlapping(
+                                            at as *const u8,
+                                            more.as_mut_ptr(),
+                                            want,
+                                        )
+                                    };
+                                    let mut zs = std::collections::BTreeSet::new();
+                                    let mut pairs = std::collections::BTreeSet::new();
+                                    let (mut pxmin, mut pxmax) = (f32::INFINITY, f32::NEG_INFINITY);
+                                    let (mut pymin, mut pymax) = (f32::INFINITY, f32::NEG_INFINITY);
+                                    let (mut cxmin, mut cxmax) = (f32::INFINITY, f32::NEG_INFINITY);
+                                    let mut read = 0u32;
+                                    for n in 0..want / width {
+                                        let index = if width == 4 {
+                                            u32::from_le_bytes(
+                                                more[n * 4..n * 4 + 4].try_into().expect("4 bytes"),
+                                            )
+                                        } else {
+                                            u32::from(u16::from_le_bytes(
+                                                more[n * 2..n * 2 + 2].try_into().expect("2 bytes"),
+                                            ))
+                                        };
+                                        let vertex =
+                                            vaddr.saturating_add(u64::from(index) * vstride as u64);
+                                        if !desc_readable(vertex as usize, vstride) {
+                                            continue;
+                                        }
+                                        let mut vb = vec![0u8; vstride];
+                                        // SAFETY: desc_readable checked the range.
+                                        unsafe {
+                                            std::ptr::copy_nonoverlapping(
+                                                vertex as *const u8,
+                                                vb.as_mut_ptr(),
+                                                vstride,
+                                            )
+                                        };
+                                        let word = |slot: usize| {
+                                            u32::from_le_bytes(
+                                                vb[slot * 4..slot * 4 + 4]
+                                                    .try_into()
+                                                    .expect("4 bytes"),
+                                            )
+                                        };
+                                        let color1 = word(1);
+                                        let zb = u16::from(((color1 >> 16) & 0xff) as u8);
+                                        zs.insert(zb);
+                                        let z = f32::from(zb) / 255.0;
+                                        let r13 = (z * 2047.009 + 2.1) as i32;
+                                        let r14 = (z * 2047.009 + 2.4) as i32;
+                                        pairs.insert((r13, r14));
+                                        let px = f32::from_bits(word(2));
+                                        let py = f32::from_bits(word(3));
+                                        pxmin = pxmin.min(px);
+                                        pxmax = pxmax.max(px);
+                                        pymin = pymin.min(py);
+                                        pymax = pymax.max(py);
+                                        let component = |reg: i32, comp: usize| -> f32 {
+                                            let off = (reg as usize) * 16 + comp * 4;
+                                            if reg >= 0 && off + 4 <= cbv.len() {
+                                                f32::from_le_bytes(
+                                                    cbv[off..off + 4].try_into().expect("4 bytes"),
+                                                )
+                                            } else {
+                                                f32::NAN
+                                            }
+                                        };
+                                        let cx = px * component(r13, 0)
+                                            + py * component(r13, 1)
+                                            + component(r13, 3);
+                                        cxmin = cxmin.min(cx);
+                                        cxmax = cxmax.max(cx);
+                                        read += 1;
+                                    }
+                                    eprintln!(
+                                        "SCENE-SPREAD indices={} read={read} z_unique={} z=[{},{}] r13r14_unique={} pos_x=[{pxmin},{pxmax}] pos_y=[{pymin},{pymax}] clip_x=[{cxmin},{cxmax}]",
+                                        want / width,
+                                        zs.len(),
+                                        zs.iter().next().copied().unwrap_or(0),
+                                        zs.iter().next_back().copied().unwrap_or(0),
+                                        pairs.len()
+                                    );
+                                }
+                            }
                         }
                     }
                 } else {
