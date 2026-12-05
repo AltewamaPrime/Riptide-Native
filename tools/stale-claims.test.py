@@ -1,9 +1,10 @@
 """Self-tests for tools/stale-claims.py. Run with python tools/stale-claims.test.py.
 
 The fixtures are the real claim shapes from 2026-12-05. #933 stayed open after
-its parent #914 closed; #963's parent #962 is still open; #921 names no parent
-in the title. No test touches the network: the fake client returns the payloads
-below and the reference states.
+its parent #914 closed; #963's parent #962 is still open; #962 cites the nine
+claims that were closed by hand; #921 names #909 in prose. A synthetic claim
+with no `#N` at all is the UNKNOWN case. No test touches the network: the fake
+client returns the payloads below and the reference states.
 """
 
 import contextlib
@@ -38,12 +39,24 @@ CLAIM_OK = {
     "body": "Owner: @AltewamaPrime\nStatus: active\n",
     "labels": [{"name": "claim"}],
 }
-# The real #921 shape: no parent in the title, and a Related list only.
+# A claim with no `#N` anywhere: the only UNKNOWN-by-absence case.
 CLAIM_UNKNOWN = {
     "number": 921,
     "title": "[claim] mark N3 typed-load writer plan historical",
-    "body": "Owner: @ashishdhillon\nStatus: active\n\n## Related\n- #909\n",
+    "body": "Owner: @ashishdhillon\nStatus: active\n",
     "labels": [{"name": "claim"}],
+}
+# The real #962 shape after the maintainer added the claim label: the body
+# cites the nine claim issues that were closed by hand on 2026-12-05.
+HISTORY_NUMBERS = (933, 934, 940, 945, 946, 949, 952, 956, 959)
+CLAIM_HISTORY = {
+    "number": 962,
+    "title": "tools: flag claim issues whose parent issue is already closed",
+    "body": (
+        "In one day they were not, and each one had to be found and closed by "
+        "hand: #933, #934, #940, #945, #946, #949, #952, #956, #959.\n"
+    ),
+    "labels": [{"name": "good first issue"}, {"name": "claim"}, {"name": "tooling"}],
 }
 # A label-only claim whose parent is a body field, and string labels.
 CLAIM_BODY_PARENT = {
@@ -58,6 +71,13 @@ CLAIM_LABEL_ONLY = {
     "title": "docs(github): add a pull-request template",
     "body": "Owner: unassigned\nStatus: available\n",
     "labels": [{"name": "claim"}],
+}
+# A claim signalled only by the title prefix, with no `claim` label.
+CLAIM_TITLE_ONLY = {
+    "number": 701,
+    "title": "[claim] title-only claim",
+    "body": "Owner: @someone\nStatus: active\n",
+    "labels": [{"name": "documentation"}],
 }
 # Not a claim: neither the label nor the title prefix.
 ISSUE_NOT_CLAIM = {
@@ -117,15 +137,31 @@ class ParsingTests(unittest.TestCase):
             (699, 700),
         )
 
-    def test_related_list_is_not_a_parent(self):
-        # #52's Related list names only closed historical issues; treating it
-        # as a parent would flag a blocked claim that is not stale.
+    def test_closes_and_refs_keywords_count(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] tidy", "Closes #12\nRefs #13"),
+            (12, 13),
+        )
+
+    def test_bare_references_in_prose_and_related_count(self):
         self.assertEqual(
             _mod.parse_references(
                 "[claim] Remove the 0x5c8f990 int3 registration bridge",
                 "Related: #13 (closed), #45, ADR 0023, #12",
             ),
-            (),
+            (13, 45, 12),
+        )
+
+    def test_other_repository_reference_is_not_local(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] port other/repo#8", "See also #9"),
+            (9,),
+        )
+
+    def test_slash_separated_references_all_count(self):
+        self.assertEqual(
+            _mod.parse_references("", "Conflicts with #31/#34/#37"),
+            (31, 34, 37),
         )
 
     def test_deduplicates_and_keeps_title_references_first(self):
@@ -142,12 +178,28 @@ class ClaimTests(unittest.TestCase):
     def test_label_or_title_prefix_marks_a_claim(self):
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_STALE)))
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_BODY_PARENT)))
+        self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_TITLE_ONLY)))
         self.assertFalse(_mod.is_claim(_mod.claim_from_payload(ISSUE_NOT_CLAIM)))
 
     def test_payload_accepts_string_and_object_labels(self):
         claim = _mod.claim_from_payload(CLAIM_BODY_PARENT)
         self.assertEqual(claim.labels, ("claim",))
         self.assertEqual(claim.number, 700)
+
+
+class FakeGitHub(_mod.GitHub):
+    """The real reference_state logic over fixture issue and pull payloads."""
+
+    def __init__(self, issues=None, pulls=None):
+        super().__init__(REPO)
+        self._issues = issues or {}
+        self._pulls = pulls or {}
+
+    def issue(self, number):
+        return self._issues.get(number)
+
+    def pull(self, number):
+        return self._pulls.get(number)
 
 
 class StateTests(unittest.TestCase):
@@ -169,6 +221,53 @@ class StateTests(unittest.TestCase):
 
     def test_unknown_state(self):
         self.assertEqual(_mod.issue_state({}), "unknown")
+
+    def test_reference_state_resolves_a_merged_pull(self):
+        client = FakeGitHub(
+            issues={
+                913: {
+                    "number": 913,
+                    "state": "closed",
+                    "pull_request": {"url": "https://example.invalid/pull/913"},
+                }
+            },
+            pulls={
+                913: {
+                    "number": 913,
+                    "state": "closed",
+                    "merged_at": "2026-12-05T20:00:00Z",
+                }
+            },
+        )
+        self.assertEqual(client.reference_state(913), "merged")
+
+    def test_reference_state_resolves_an_open_issue(self):
+        client = FakeGitHub(issues={962: {"number": 962, "state": "open"}})
+        self.assertEqual(client.reference_state(962), "open")
+
+    def test_reference_state_missing_is_unknown(self):
+        self.assertEqual(FakeGitHub().reference_state(404), "unknown")
+
+
+class ClientTests(unittest.TestCase):
+    def test_open_issues_drops_pull_requests(self):
+        class Client(_mod.GitHub):
+            def _api(self, path, paginate=False, allow_missing=False):
+                return [
+                    {"number": 1, "title": "issue"},
+                    {"number": 2, "title": "pull", "pull_request": {}},
+                ]
+
+        self.assertEqual(
+            [item["number"] for item in Client(REPO).open_issues()],
+            [1],
+        )
+
+    def test_decode_json_handles_paginated_pages(self):
+        self.assertEqual(
+            _mod.decode_json('[{"number": 1}]\n[{"number": 2}]', paginate=True),
+            [{"number": 1}, {"number": 2}],
+        )
 
 
 class RowTests(unittest.TestCase):
@@ -204,6 +303,16 @@ class RowTests(unittest.TestCase):
         rows = _mod.evaluate([CLAIM_BODY_PARENT], STATES)
         self.assertEqual([row.line() for row in rows], ["#700 -> #699 closed STALE"])
 
+    def test_history_references_make_the_claim_stale(self):
+        rows = _mod.evaluate(
+            [CLAIM_HISTORY],
+            {number: "closed" for number in HISTORY_NUMBERS},
+        )
+        self.assertEqual(len(rows), len(HISTORY_NUMBERS))
+        self.assertTrue(all(row.failed for row in rows))
+        self.assertEqual(rows[0].line(), "#962 -> #933 closed STALE")
+        self.assertEqual(rows[-1].line(), "#962 -> #959 closed STALE")
+
     def test_rows_are_sorted_by_claim_number(self):
         rows = _mod.evaluate([CLAIM_OK, CLAIM_STALE], STATES)
         self.assertEqual([row.claim for row in rows], [933, 963])
@@ -227,6 +336,16 @@ class CliTests(unittest.TestCase):
                 "#963 -> #962 open OK",
             ],
         )
+
+    def test_check_exits_one_on_history_references(self):
+        code, lines = run_main(
+            ["--check"],
+            self.client([CLAIM_HISTORY], {number: "closed" for number in HISTORY_NUMBERS}),
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), len(HISTORY_NUMBERS))
+        self.assertEqual(lines[0], "#962 -> #933 closed STALE")
+        self.assertEqual(lines[-1], "#962 -> #959 closed STALE")
 
     def test_check_exits_zero_when_open_or_unknown(self):
         code, lines = run_main(

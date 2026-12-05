@@ -2,10 +2,10 @@
 """Flag an open claim whose parent issue or PR is already closed or merged.
 
 A claim is an open issue labelled `claim` or titled `[claim] ...`. Its parent is
-the issue or PR it names in the title, or a `Parent:` field in the body. A
-closed or merged parent makes the claim STALE: the slice landed but the claim
-was left open. An open parent is OK. A claim with no parent, or a parent that
-cannot be read, is UNKNOWN.
+any issue or PR number it names in the title or body: `#123`, `Closes #123`,
+`Refs #123` or a bare `#123` in prose. A closed or merged parent makes the
+claim STALE: the slice landed but the claim was left open. An open parent is
+OK. A claim that names no parent, or a parent that cannot be read, is UNKNOWN.
 
     python tools/stale-claims.py --check
     python tools/stale-claims.py --check --json
@@ -28,13 +28,12 @@ from dataclasses import dataclass
 
 DEFAULT_REPO = "Nixitov/Riptide-Native"
 
-# A title reference is any `#N`; titles are short and name the parent on
-# purpose. A body reference counts only in an explicit `Parent:` field, so a
-# historical mention under `Related` cannot flag a live claim.
+# A claim names its parent as `#N` anywhere in the title or body, including
+# `Closes #N`, `Refs #N`, `Related:` and prose. Every reference is resolved; a
+# claim that names none is UNKNOWN rather than a silent OK. A qualified
+# `other/repo#N` is not a local parent, so it is dropped before parsing.
 REFERENCE_RE = re.compile(r"#([0-9]+)")
-BODY_PARENT_RE = re.compile(
-    r"(?im)^[ \t]*(?:[-*][ \t]+)?parent(?:[ \t]+issue)?[ \t]*:[ \t]*(.+?)[ \t]*$"
-)
+CROSS_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+")
 
 
 def _names(values) -> tuple[str, ...]:
@@ -95,20 +94,15 @@ def is_claim(claim: Claim) -> bool:
 
 
 def parse_references(title: str, body: str) -> tuple[int, ...]:
-    """Return the claim's parent numbers, title references first."""
+    """Return every local issue or PR number the claim names, title first."""
+    text = CROSS_REPO_RE.sub("", f"{title or ''}\n{body or ''}")
     numbers = []
     seen = set()
-
-    def add(number: int) -> None:
+    for match in REFERENCE_RE.finditer(text):
+        number = int(match.group(1))
         if number not in seen:
             seen.add(number)
             numbers.append(number)
-
-    for match in REFERENCE_RE.finditer(title or ""):
-        add(int(match.group(1)))
-    for match in BODY_PARENT_RE.finditer(body or ""):
-        for reference in REFERENCE_RE.finditer(match.group(1)):
-            add(int(reference.group(1)))
     return tuple(numbers)
 
 

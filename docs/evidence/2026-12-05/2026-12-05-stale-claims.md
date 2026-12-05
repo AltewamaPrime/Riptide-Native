@@ -1,7 +1,7 @@
 command: python tools/stale-claims.test.py
 date: 2026-12-05
 host: Windows 11 Pro; Python 3.14.5; PowerShell 7.6.2; no GPU; no title
-result: The offline self-test covers a closed parent (STALE), an open parent (OK), no parent (UNKNOWN), a merged parent, a missing parent and the --check exit codes; the live snapshot has no STALE row.
+result: The offline self-test covers a closed parent (STALE), an open parent (OK), no reference (UNKNOWN), a merged PR and the --check exit codes; today's live check has 20 STALE rows and exits 1.
 title: Flag a claim whose parent issue is already closed (#962, claim #963)
 
 # 2026-12-05: flag a claim whose parent issue is already closed (#962, claim #963)
@@ -13,23 +13,26 @@ closes first, the claim is left open. The tool reports those rows and never
 closes anything.
 
 A claim is an open issue carrying the `claim` label or a title starting with
-`[claim]`. Its parent is any `#N` in the title, or an explicit `Parent:` field
-in the body. A historical number under `Related:` is not a parent, so #52's
-closed `Related` list does not make it stale. A closed or merged parent is
-`STALE`; an open parent is `OK`; no parent, or a parent that cannot be read, is
-`UNKNOWN`. `--check` exits 1 only on `STALE`. `--json` prints the same rows for
+`[claim]`. Its parent is any issue or PR number it names in the title or body:
+`#123` in the title, `Closes #123` / `Refs #123` in the body, or a bare `#123`
+in prose. A closed or merged parent is `STALE`; an open parent is `OK`; a claim
+that names no reference, or a reference that cannot be read, is `UNKNOWN`. An
+unmatched claim is never a silent `OK`. A reference that turns out to be a pull
+request is resolved through the pulls endpoint, so a merged PR reports
+`merged`. `--check` exits 1 only on `STALE`. `--json` prints the same rows for
 machine use.
 
 All GitHub reads go through `gh api`; the parser and the verdict are pure
 functions, so the self-test uses fixture payloads only and makes no network
-call. The tool exposes no write path and has no code that can close an issue.
+call. The tool has no write path: it only fetches the open issue list, an
+issue, and a pull. It exposes no code that can close or edit an issue.
 
 ## Fixture rows
 
 The fixtures use the real 2026-12-05 shapes. #933 stayed open after its parent
-#914 closed; #963's parent #962 is still open; #921 names no parent in the
-title. A label-only claim with a body `Parent:` field, a merged parent and a
-missing parent are also covered.
+#914 closed; #963's parent #962 is still open; #962 cites the nine claims that
+were closed by hand. A synthetic claim with no `#N` is the UNKNOWN-by-absence
+case. A merged pull reference and a missing reference are also covered.
 
 ```text
 #921 -> - none UNKNOWN
@@ -38,6 +41,8 @@ missing parent are also covered.
 #933 -> #914 merged STALE
 #933 -> #914 unknown UNKNOWN
 #700 -> #699 closed STALE
+#962 -> #933 closed STALE
+#962 -> #959 closed STALE
 ```
 
 ## Offline self-test
@@ -49,50 +54,89 @@ python tools/stale-claims.test.py
 ```
 
 ```text
-........................
+..................................
 ----------------------------------------------------------------------
-Ran 24 tests in 0.001s
+Ran 34 tests in 0.002s
 
 OK
 ```
 
 Result: exit 0. The test asserts the exact row text and the `main()` exit code:
 1 with a `STALE` row, 0 when every row is `OK` or `UNKNOWN`, and 1 for
-`--check --json` with a stale row. It also asserts that a `Related:` list alone
-is not a parent, that non-claim issues are skipped, and that each parent is
-looked up once.
+`--check --json` with a stale row. It also covers title, `Closes`/`Refs`,
+`Related` and prose references, a merged pull, a missing reference, the
+no-reference UNKNOWN case, a title-only claim with no label, a round trip with
+nine closed history references, and a qualified `other/repo#N` that must not be
+resolved locally.
 
 ## Live `--check`
 
-The house rule for this session forbids running `gh` directly. The current open
-claim set was read from `Nixitov/Riptide-Native` with the GitHub MCP on
-2026-12-05 and passed to the tool's `--check` path through a read-only snapshot
-client. The snapshot holds the fields the parser reads (number, title, body,
-labels) for the 15 open claim issues; the body keeps only the `Related`/`Parent`
-lines, and no claim carries a `Parent` field.
+The session rule for this session forbids running `gh` directly. The open claim
+set was read from `Nixitov/Riptide-Native` with the GitHub MCP on 2026-12-05 and
+passed to the tool's `--check` path through a read-only snapshot client. The
+snapshot holds the fields the parser reads (number, title, body, labels) for the
+16 open claim issues at capture time, including #962 (the maintainer added the
+`claim` label) and #967; #774 closed after the first capture and is absent. The
+body keeps only the lines that contain a `#N` reference. A qualified
+`other/repo#N` is not a local parent; it is dropped before parsing.
 
 ```text
-#52 -> - none UNKNOWN
+#52 -> #31 closed STALE
+#52 -> #34 closed STALE
+#52 -> #37 closed STALE
+#52 -> #13 closed STALE
+#52 -> #45 closed STALE
+#52 -> #12 closed STALE
 #632 -> #581 open OK
+#632 -> #586 open OK
 #654 -> #652 open OK
+#654 -> #584 open OK
+#654 -> #586 open OK
 #666 -> #665 open OK
+#666 -> #586 open OK
 #694 -> #693 open OK
+#694 -> #246 closed STALE
+#694 -> #517 closed STALE
+#694 -> #586 open OK
 #713 -> #453 open OK
 #771 -> #740 open OK
+#771 -> #586 open OK
 #772 -> #758 open OK
-#774 -> #735 open OK
+#772 -> #586 open OK
 #792 -> #741 open OK
+#792 -> #735 open OK
 #824 -> #814 open OK
+#824 -> #735 open OK
 #868 -> #734 open OK
-#921 -> - none UNKNOWN
-#950 -> - none UNKNOWN
+#868 -> #500 open OK
+#868 -> #794 open OK
+#868 -> #735 open OK
+#921 -> #909 open OK
+#950 -> #935 closed STALE
+#950 -> #939 closed STALE
+#950 -> #941 closed STALE
+#950 -> #929 open OK
+#962 -> #933 closed STALE
+#962 -> #934 closed STALE
+#962 -> #940 closed STALE
+#962 -> #945 closed STALE
+#962 -> #946 closed STALE
+#962 -> #949 closed STALE
+#962 -> #952 closed STALE
+#962 -> #956 closed STALE
+#962 -> #959 closed STALE
 #963 -> #962 open OK
+#967 -> #964 open OK
+#967 -> #999999 unknown UNKNOWN
+#967 -> #963 open OK
 ```
 
-Result: exit 0, 0 `STALE`, 12 `OK`, 3 `UNKNOWN`. The three unknown rows name no
-parent in the title and carry no `Parent:` field, so the tool reports them
-rather than guessing. `--json` prints the same rows as objects with `claim`,
-`reference`, `state` and `verdict` keys.
+Result: exit 1, 20 `STALE`, 1 `UNKNOWN`, 27 `OK` (48 rows). The stale claims are
+#52 (historical related issues), #694 (historical indirect-execution issues),
+#950 (merged PRs mentioned in prose), and #962 (the nine claims closed by hand
+that the feature issue cites). #967 names a deliberately nonexistent #999999 in
+its example, so that row is `UNKNOWN` and does not gate. This is the full list,
+not a trim.
 
 ## Tool coverage
 
@@ -109,7 +153,7 @@ Relevant excerpt (the full run names all 34 tools; filter
 tool-coverage: checking 34 tool script(s) in tools/
 COVERED  stale-claims.py -> stale-claims.test.py
 tool-coverage: running 27 Python test file(s)
-PASS     stale-claims.test.py: 24 test(s) in 0.10s
+PASS     stale-claims.test.py: 34 test(s) in 0.09s
 tool-coverage: 34 tool(s): 31 covered, 3 allowlisted; 26 Python test file(s) ran, 26 reported at least one test, 0 known Windows-only failure(s), 0 failure(s)
 ```
 
