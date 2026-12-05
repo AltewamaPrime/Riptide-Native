@@ -1,4 +1,4 @@
-﻿//! Maps, binds and starts the title. This is the live runner: it launches the
+//! Maps, binds and starts the title. This is the live runner: it launches the
 //! user's own executable in this process and writes a loader report.
 //!
 //! ```text
@@ -179,6 +179,13 @@ mod windows_impl {
     static TRAMPOLINE_NORMALS: AtomicUsize = AtomicUsize::new(0);
     static ERASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static ERASE_GUARD_NORMALS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_GUARD_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_NOOP_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_NOOP_LIMIT: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_NOOP_AFTER: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_NOOP_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -503,6 +510,28 @@ mod windows_impl {
                 0
             }
         };
+        if ERASE_NOOP_ENABLED.load(Ordering::Acquire) {
+            let presents = riptide_loader::hle::d3d12_xs::presents() as usize;
+            if presents >= ERASE_NOOP_AFTER.load(Ordering::Acquire) {
+                let n = ERASE_NOOP_SKIPS.load(Ordering::Relaxed);
+                if n < ERASE_NOOP_LIMIT.load(Ordering::Acquire) {
+                    ERASE_NOOP_SKIPS.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "ERASE-NOOP n={n} presents={presents} node={node:#x} n0={:#x} n8={:#x} table={table:#x} out={out:#x} tid={}",
+                            read(node),
+                            read(node.wrapping_add(8)),
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    return 1;
+                }
+            }
+        }
+        if !ERASE_GUARD_ENABLED.load(Ordering::Acquire) {
+            ERASE_GUARD_NORMALS.fetch_add(1, Ordering::Relaxed);
+            return 0;
+        }
         let n0 = read(node);
         let n8 = read(node.wrapping_add(8));
         let begin = read(out.wrapping_add(0x18));
@@ -542,8 +571,25 @@ mod windows_impl {
     }
 
     fn install_erase_metadata_guard(base: usize) {
-        if std::env::var_os("RIPTIDE_ERASE_GUARD").is_none() {
+        let guard = std::env::var_os("RIPTIDE_ERASE_GUARD").is_some();
+        let noop = std::env::var_os("RIPTIDE_ERASE_NOOP").is_some();
+        if !guard && !noop {
             return;
+        }
+        ERASE_GUARD_ENABLED.store(guard, Ordering::Release);
+        if noop {
+            let limit = std::env::var("RIPTIDE_ERASE_NOOP_LIMIT")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(4096);
+            let after = std::env::var("RIPTIDE_ERASE_NOOP_AFTER")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(100);
+            ERASE_NOOP_ENABLED.store(true, Ordering::Release);
+            ERASE_NOOP_LIMIT.store(limit, Ordering::Release);
+            ERASE_NOOP_AFTER.store(after, Ordering::Release);
+            eprintln!("ERASE-NOOP enabled id=erase-noop after={after} limit={limit}");
         }
         // `mov ecx,[rsi+8]; mov eax,[rsi]` at the found-node path.
         let site = base + 0x538d444;
@@ -2716,6 +2762,14 @@ mod windows_impl {
                     riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
                     ERASE_GUARD_HITS.load(Ordering::Relaxed),
                     ERASE_GUARD_NORMALS.load(Ordering::Relaxed)
+                );
+                eprintln!(
+                    "ERASE-NOOP counters enabled={} after={} limit={} skips={} presents={}",
+                    ERASE_NOOP_ENABLED.load(Ordering::Relaxed),
+                    ERASE_NOOP_AFTER.load(Ordering::Relaxed),
+                    ERASE_NOOP_LIMIT.load(Ordering::Relaxed),
+                    ERASE_NOOP_SKIPS.load(Ordering::Relaxed),
+                    riptide_loader::hle::d3d12_xs::presents()
                 );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };

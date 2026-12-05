@@ -4944,6 +4944,53 @@ whitelist and no widening. No game data in the repo; dumps are in temp.
 Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 330-333: a bounded erase no-op reaches 124 presents, then the appdata0.rpf wall
+
+**Bounded no-op.** `RIPTIDE_ERASE_NOOP` (off by default) makes the found-node
+path at `0x538d444` return the not-found result for the first
+`RIPTIDE_ERASE_NOOP_LIMIT` erases once `RIPTIDE_ERASE_NOOP_AFTER` presents have
+been accepted. It is a reachability experiment, not a fix.
+
+**Run 331 (after=100, limit=2048).** The no-op activates at present 100 and
+skips the present-path nodes
+(`node=0xdf9633eb0/0xdf9ff0f90/0xdf983cbf0/...`, table `0xdf94730f0`). The run
+reaches **117 presents** and then faults at a **different site**:
+`rip=+0x538d67b` (`and dword [rax+r13*4],ecx`, the first bitmap clear;
+`info0=1`, `info1=0x37e854dc`), with `INSERT-FAULT node=0xdfa153290
+begin=0xdfa3a1f80 end=0xdf9be16f0` (begin > end). The no-op moved the fault
+from the second bitmap clear to the first; it did not remove it.
+
+**Run 333 (counter fix, same bounds).** The no-op reaches **124 presents,
+389 draws** and the erase fault does not occur. The run then hits a different
+named wall: a C++ exception `0xe06d7363` on the game-loop thread and a
+breakpoint at `+0x2474ce1` with `rsi=0x80070057` (E_INVALIDARG), owner
+`memory`, path key buffers `appdata0.rpf` / `ppdata0.rpf`. Presents 122-124
+are still the uniform mask (`nonzero=0`, `equal=true`); no colour/menu frame
+appears. The bounded no-op therefore lets the present loop continue past 116
+but the next wall is the `appdata0.rpf` file/path open, not the erase.
+
+**Header comparison (run 332).** With the existing header-preserving shift
+(`RIPTIDE_COPY_SHIFT_HEADER`, payload at `dest+0x20`, size `0x87` instead of
+`0x89`), the run reaches **125 presents** and still faults at `+0x538d68e`
+with `INSERT-FAULT node=0x7f9ff0fe0 node0=0x6 node8=0xffffffffffffff
+begin=0x0 end=0x7fa130f70`. The shift does not change `begin=0`; the real pool
+bounds are on the caller stack (`stack_b8=0x7f9ff0c80`,
+`stack_c0=0x7f9ff1c80`). The erase reads `out+0x18` (`rbx+0x18`), which is 0,
+not the stack's pool begin. The `0x89` copy is not the cause of the zero
+begin; even the preserved-header copy leaves `out+0x18=0`.
+
+**Verdict.** The no-op is a useful reachability probe but not a fix. It gets
+past the erase fault to 124 presents and exposes the next wall
+(`appdata0.rpf`, E_INVALIDARG 0x80070057, breakpoint `+0x2474ce1`). The
+correct erase remains the task, and the immediate erase-side defect is the
+out-struct `+0x18` pool begin being 0 while the caller stack carries the real
+`begin/end` (`+0xb8`/`+0xc0`); the copy shift does not affect it. The no-op and
+the copy shift stay off by default and named/removable. No colour/menu frame
+appeared; presents are the uniform mask.
+
+No game data in the repo; dumps are in temp. Class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

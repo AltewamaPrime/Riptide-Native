@@ -8762,6 +8762,13 @@ thread_local! {
 
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
+/// Number of presents accepted by the HLE. Used by off-by-default diagnostics
+/// that must target the present path rather than early loading.
+#[must_use]
+pub fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
+}
+
 fn create_hidden_window() -> HWND {
     let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     let title: Vec<u16> = "Riptide present\0".encode_utf16().collect();
