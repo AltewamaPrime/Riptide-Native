@@ -61,12 +61,13 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 25] = [
+    const HOOK_RVAS: [usize; 28] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
+        0x53ebfe0, 0x1d109c9, 0x23cf241,
     ];
-    const HOOK_NAMES: [&str; 25] = [
+    const HOOK_NAMES: [&str; 28] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -92,8 +93,14 @@ mod windows_impl {
         "state-point",
         "quit-point",
         "app-state",
+        "phase-dispatch",
+        "pump-result",
+        "frame-tick",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 25] = [
+    static HOOK_ADDRESS: [AtomicUsize; 28] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -120,7 +127,10 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 25] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 28] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -223,6 +233,9 @@ mod windows_impl {
         let state_point = std::env::var_os("RIPTIDE_STATE_POINT").is_some();
         let quit_point = std::env::var_os("RIPTIDE_QUIT_POINT").is_some();
         let app_state = std::env::var_os("RIPTIDE_APP_STATE").is_some();
+        let phase_dispatch = std::env::var_os("RIPTIDE_PHASE_DISPATCH").is_some();
+        let pump_result = std::env::var_os("RIPTIDE_PUMP_RESULT").is_some();
+        let frame_tick = std::env::var_os("RIPTIDE_FRAME_TICK").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -262,6 +275,15 @@ mod windows_impl {
                 continue;
             }
             if index == 24 && !app_state {
+                continue;
+            }
+            if index == 25 && !phase_dispatch {
+                continue;
+            }
+            if index == 26 && !pump_result {
+                continue;
+            }
+            if index == 27 && !frame_tick {
                 continue;
             }
             let address = base + rva;
@@ -524,6 +546,71 @@ mod windows_impl {
                         .collect::<Vec<_>>()
                         .join(" <- ")
                 );
+            }
+        }
+        {
+            // Thread-handle waits: name the object type and whether it is the
+            // title's stored game-loop thread handle (0xa210d08).
+            static THREAD_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
+            if THREAD_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 32 {
+                let base = riptide_loader::boot::main_base().unwrap_or(0);
+                let query = NT_QUERY_OBJECT.load(Ordering::Acquire);
+                if query != 0 {
+                    let mut buf = [0u8; 512];
+                    let mut ret = 0u32;
+                    // SAFETY: NtQueryObject(ObjectTypeInformation) writes the type
+                    // name into the local buffer.
+                    let call: unsafe extern "system" fn(usize, u32, *mut u8, u32, *mut u32) -> i32 =
+                        unsafe { std::mem::transmute(query) };
+                    let status =
+                        unsafe { call(handle, 2, buf.as_mut_ptr(), buf.len() as u32, &mut ret) };
+                    if status == 0 {
+                        let len = u16::from_le_bytes([buf[0], buf[1]]) as usize;
+                        let ptr =
+                            u64::from_le_bytes(buf[8..16].try_into().unwrap_or_default()) as usize;
+                        if len > 0 && len <= 200 && ptr != 0 && readable_len(ptr, len) == len {
+                            // SAFETY: readable_len checked the UTF-16 bytes.
+                            let name = String::from_utf16_lossy(unsafe {
+                                std::slice::from_raw_parts(ptr as *const u16, len / 2)
+                            });
+                            if name == "Thread" {
+                                let stored = if base != 0 && readable_len(base + 0xa210d08, 8) == 8
+                                {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0xa210d08) as *const usize) }
+                                } else {
+                                    0
+                                };
+                                let mut frames = [std::ptr::null_mut(); 12];
+                                // SAFETY: the array has room; the call only records
+                                // return addresses.
+                                let captured = unsafe {
+                                    RtlCaptureStackBackTrace(
+                                        0,
+                                        frames.len() as u32,
+                                        frames.as_mut_ptr(),
+                                        std::ptr::null_mut(),
+                                    )
+                                } as usize;
+                                eprintln!(
+                                    "EVENT-WAIT-THREAD handle={handle:#x} stored_loop={stored:#x} match={} timeout={timeout:#x} result={result:#x} tid={} stack={}",
+                                    handle == stored,
+                                    unsafe {
+                                        windows_sys::Win32::System::Threading::GetCurrentThreadId()
+                                    },
+                                    frames
+                                        .iter()
+                                        .take(captured)
+                                        .map(|frame| {
+                                            riptide_loader::boot::describe(*frame as usize)
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(" <- ")
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         if EXIT_EVENT_HANDLE.load(Ordering::Acquire) == 0
@@ -2145,7 +2232,7 @@ mod windows_impl {
                 if index == 24 {
                     static APP_HITS: AtomicUsize = AtomicUsize::new(0);
                     let n = APP_HITS.fetch_add(1, Ordering::Relaxed);
-                    if n < 12 {
+                    if n < 32 {
                         let base = riptide_loader::boot::main_base().unwrap_or(0);
                         // SAFETY: the context the system passes; 0x661f0 compares eax.
                         let state = unsafe { (*context).Rax as u32 };
@@ -2160,14 +2247,106 @@ mod windows_impl {
                         // `mov rax, [rip+0x1999199]` at 0x4eacc80.
                         let dispatcher_global = base + 0x4eacc87 + 0x1999199;
                         let dispatcher = read(dispatcher_global);
-                        // The timing object passed by 0x661e0 to 0x53ebea0.
-                        let clock = base + 0x7122da0;
+                        // The object `lea rcx,[rip+0x70c11b5]` passes at 0x661e4.
+                        let object = base + 0x661eb + 0x70c11b5;
+                        let vtable = read(object);
+                        let handler = read(vtable.wrapping_add(8));
+                        let words = read(object.wrapping_add(0x10));
                         eprintln!(
-                            "APP-STATE n={n} state={state:#x} dispatcher={} clock+8={:#x} clock+10={:#x} clock+12={:#x} tid={}",
+                            "APP-STATE n={n} state={state:#x} dispatcher={} obj={object:#x} vt={} h={} t={:#x} cur={} want={} sp={} fl={:#x} tid={}",
                             riptide_loader::boot::describe(dispatcher),
-                            read(clock.wrapping_add(8)),
-                            read(clock.wrapping_add(0x10)) & 0xffff,
-                            read(clock.wrapping_add(0x12)) & 0xffff,
+                            riptide_loader::boot::describe(vtable),
+                            riptide_loader::boot::describe(handler),
+                            read(object.wrapping_add(8)),
+                            words & 0xffff,
+                            (words >> 16) & 0xffff,
+                            (words >> 32) & 0xffff,
+                            (words >> 48) & 0xffff,
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 25 {
+                    static PHASE_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = PHASE_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 64 {
+                        // SAFETY: the context the system passes.
+                        let (object, state, mode) = unsafe {
+                            (
+                                (*context).Rcx as usize,
+                                (*context).Rdx as u32,
+                                (*context).R9 as u32,
+                            )
+                        };
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let words = read(object.wrapping_add(0x10));
+                        eprintln!(
+                            "PHASE-DISPATCH n={n} state={state} mode={mode} obj={object:#x} cur={} want={} sp={} fl={:#x} tid={}",
+                            words & 0xffff,
+                            (words >> 16) & 0xffff,
+                            (words >> 32) & 0xffff,
+                            (words >> 48) & 0xffff,
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 26 {
+                    static PUMP_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = PUMP_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 64 {
+                        // SAFETY: the context the system passes; 0x1d109c9 tests al.
+                        let result = unsafe { (*context).Rax as u32 };
+                        let mut frames = [std::ptr::null_mut(); 12];
+                        // SAFETY: the array has room; the call only records addresses.
+                        let captured = unsafe {
+                            RtlCaptureStackBackTrace(
+                                0,
+                                frames.len() as u32,
+                                frames.as_mut_ptr(),
+                                std::ptr::null_mut(),
+                            )
+                        } as usize;
+                        eprintln!(
+                            "PUMP-RESULT n={n} al={:#x} tid={} stack={}",
+                            result & 0xff,
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                            frames
+                                .iter()
+                                .take(captured)
+                                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                                .collect::<Vec<_>>()
+                                .join(" <- ")
+                        );
+                    }
+                }
+                if index == 27 {
+                    static TICK_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let n = TICK_HITS.fetch_add(1, Ordering::Relaxed);
+                    if n < 32 {
+                        // SAFETY: the context the system passes; rsi is the game
+                        // object for `call [rsi+0xc0]` at 0x23cf241.
+                        let rsi = unsafe { (*context).Rsi as usize };
+                        let read = |address: usize| -> usize {
+                            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let b8 = read(rsi.wrapping_add(0xb8));
+                        let a8 = read(rsi.wrapping_add(0xa8));
+                        let c0 = read(rsi.wrapping_add(0xc0));
+                        eprintln!(
+                            "FRAME-TICK n={n} rsi={rsi:#x} b8={b8:#x} a8={a8:#x} c0={} tid={}",
+                            riptide_loader::boot::describe(c0),
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
                     }

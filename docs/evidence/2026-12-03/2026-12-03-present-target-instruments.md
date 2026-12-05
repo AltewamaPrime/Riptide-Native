@@ -4665,6 +4665,114 @@ and off by default. No game data in the repo; dumps/packs are in temp.
 Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 322-324: the entry never joins the game loop; the loop's frame sink is the exit
+
+**Correction to the "quit byte" section.** The entry does not return, and the
+process does not die from a thread join. In run 323/324 the main thread is
+still inside its phase pump when the process faults: `PUMP-RESULT n=0..4` all
+return `al=1` (continue), and the fault thread is the game-loop thread
+(`EXC tid=5196` in run 323, `tid=18296` in run 324), not the main thread
+(`tid=7820` / `21192`). The `0x7528484` byte is a request flag: the frame body
+consumes it at `0x23cf2da`, and `0x23cf323` is a one-time TLS/refcount path
+that returns to the loop (`0x23cf2e4 ret`). The loop continues afterwards:
+`EVENT-RELEASE handle=0x87c` from `0x23cf2d3` on the game-loop thread, and the
+presents keep coming (115-124). It is not the exit.
+
+**1. The entry path has no wait or join.** `0x5a91bd0` is the CRT common main
+(`__p___argc`/`__p___argv` are its only imports); it calls the title's `main`
+at `0x1d109b0`:
+
+```
+0x1d109b0  sub rsp,0x28
+0x1d109bb  call 0x221edc0          ; init: creates the 0x55e8b00 worker
+0x1d109c0  test al,al
+0x1d109c2  je 0x1d109d2            ; init failed -> return
+0x1d109c4  call 0x4eacc70          ; pump -> 0x661e0 -> 0x53ebea0 phase machine
+0x1d109c9  test al,al
+0x1d109cb  jne 0x1d109c4
+0x1d109cd  call 0x221ef90          ; shutdown
+0x1d109d2  mov eax,[exit code]; ret
+```
+
+`0x5a91bd0`, `0x1d109b0`, `0x221edc0` and `0x221ef90` contain **no
+`WaitForSingleObject`, `WaitForMultipleObjects` or thread join**. The only
+wait in the init-created worker `0x55e8b00` is on its own task handle
+`[rbx+0x118]` (`0x55e8b24`, INFINITE), not on `0xa210d08`. The only code that
+reads the game-loop handle `0xa210d08` is the shutdown function `0x23cf5d0`
+(`0x23cf5f2`), which is never called.
+
+**2. No thread-handle wait occurs at all.** The `WaitForSingleObject` hook now
+queries the object type and logs any Thread-type wait
+(`EVENT-WAIT-THREAD`, with `stored_loop` and `match`). The run logs **no
+`EVENT-WAIT-THREAD` lines**: no `WaitForSingleObject` on a Thread-type handle
+happened before the fault. The loader's host thread handle is therefore not
+being joined early, and changing thread-handle semantics would not alter the
+run.
+
+**3. `0xa210d08` is correct and joinable.** `0x23ceed0` stores the
+`CreateThread` return value there (`0x23cef1f`); in run 324 that is handle
+`0x884` for OS tid `18296`, the game-loop thread. The join site `0x23cf5f2`
+reads the same global. The handle is a real host thread handle, and the only
+waiter is the uncalled `0x23cf5d0`. The entry does not own or wait on it.
+
+**4. What actually ends the run.** The phase pump runs `0 -> 1 -> 2 -> 3`:
+
+```
+PUMP-RESULT n=0..4  al=1        (all continue)
+APP-STATE phase 0 -> want 1
+APP-STATE phase 1 -> want 2     (0x81b200: engine start)
+APP-STATE phase 2 -> want 3     (0x81b270: constructs the shutdown callback)
+APP-STATE phase 3 (mode 0 external)
+```
+
+Phase 1 is the engine start: its create stack is
+`0x23cef1f <- 0x2241177 <- 0x81b253 <- 0x53ec04f <- 0x53ebf3a <- 0x661f0 <-
+0x1d109c9`, i.e. the game-loop thread is created from inside the state-1
+handler. Phase 2 (`0x81b270 -> 0x21b8960 -> 0x22571e0`) builds a callback from
+`0x4fd1ad0` (target) and `0x4fd1ab0` (thunk) and calls `0x23ca960`.
+
+The game-loop thread then calls that sink every frame. The `FRAME-TICK` hook at
+the call site `0x23cf241` (`call [rsi+0xc0]` with `rcx = rsi+0xa8`) shows:
+
+```
+FRAME-TICK rsi=base+0xa210cb8 b8=0x0 a8=base+0x4fd1ad0 c0=+0x4fd1ab0
+```
+
+`0x4fd1ab0` is a thunk: `mov rax,[rcx]; lea rcx,[0x4fd1ad0]; cmp rax,rcx;
+je 0x4fd1ac2; jmp rax` - it calls `[rsi+0xa8]`, which still holds the base
+`0x4fd1ad0`. `0x4fd1ad0` calls `0x4fd1b20`, whose chain reaches
+`0x4fd1d80` (`[TLS+0x121a4]=1`), `0x124760`/`0x124a20`, `0x22d3c20` (CRT exit)
+and the manager teardown erase at `+0x538d68e`. The fault stack of the
+game-loop thread is exactly this:
+
+```
+EXC tid=18296 rip=+0x538d68e
+ ... +0x503e94e ... +0x4fd1de0 <- +0x4e4ba89 <- +0x4fd1ae5
+ <- +0x23cf247 (frame body after call [rsi+0xc0]) <- +0x23cf104
+ <- +0x2215eca (thread start)
+```
+
+The render thread (`tid=12188`, created by the game loop at `0x23cf4f2`)
+keeps presenting after the sink is installed. The process then dies of the
+erase AV.
+
+**Verdict.** The entry is not designed to return after spawning the loop, and
+it is not blocked on a join. Its `main` phase pump is alive; the game-loop
+thread is a child created by phase 1. The loop exits because phase 2 installs
+the base `0x4fd1ad0` shutdown callback into the frame sink at
+`0xa210d60` (`[rsi+0xa8]`), and the frame body invokes the sink
+(`0x23cf241`) on the work branch. The correct process-lifetime mechanism is
+the game-loop thread staying in its frame loop with a real tick; the next
+single variable is the sink install: why phase 1 sets `want=2` (shutdown) and
+who should replace the base `0x4fd1ad0` at `0xa210d60` before the loop runs.
+Thread-handle semantics are not the variable.
+
+The thread-wait, phase-dispatch, pump-result and frame-tick traces are
+env-gated (`RIPTIDE_EVENT_TRACE`, `RIPTIDE_PHASE_DISPATCH`,
+`RIPTIDE_PUMP_RESULT`, `RIPTIDE_FRAME_TICK`) and off by default. No game data
+in the repo; dumps/packs are in temp. Class-erase off, slot 85, `0x89`/`0x20`/
+`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
