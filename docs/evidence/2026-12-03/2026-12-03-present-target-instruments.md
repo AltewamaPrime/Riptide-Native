@@ -6024,6 +6024,43 @@ No colour; the erase limitation stays parked. Skip modes off by default and
 named; hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 368: the single-step log gate; the title's watchdog assert remains
+
+**The log gate.** The per-resume `HOOK single-step resume` line is now capped
+(first 32; the full log with `RIPTIDE_HOOK_RESUME_LOG`) and the total is
+logged at the end. Run 368 (the signature skip, same settings):
+
+```text
+log lines 194,710 (was 299,701)
+HOOK-RESUME counters total=105,110
+hot targets 0x7ffeb0bbf990 (6) - filter-register
+            0x7ffeb05d2a60 (the rest) - filter
+113.27 s, exit 0xC0000005
+EXCEPTION first 0xc0000005 rip=+0x2215c35
+83 presents, 246 draws, pso 60735, image nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+The line I/O is gone (105k fewer lines), but the kernel single-step per
+filter call remains, and the title still asserts at the same site.
+
+**The assert.** The disassembly at `+0x2215c35` is `mov dword ptr [0], 0` /
+`int3` - the title's `__fastfail`, reached from `+0x2215b80`: a loop over 0x40
+entries, an active check (`ecx=0x89aee1d6`), and an elapsed-time compare
+(`xmm8 >= xmm7`) that jumps to the assert. The crash log (run 367) names the
+state: Game Running 1m49s, Frame 850, `Streaming Requests: 0`, `GFX Queue:
+fb6d2b63`, TileHeap 271/6236 MB. The emulated frame is ~1.35 s with ~105k
+inline-hook single-steps; the title's watchdog (frame/queue time) fires.
+
+**Conclusion/limitation.** The IA binds, uploads and list closes now work;
+the colour frame is blocked by the title's watchdog, not by the loader's IA,
+root constants or erase. The log gate alone is not enough. The next single
+variable is a user-mode trampoline for the hot `filter` hook (remove the
+kernel single-step per call) or the GPU queue timestamp path; the erase
+limitation stays parked.
+
+No colour; skip modes off by default; hooks env-gated/off; class-erase off;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

@@ -234,6 +234,10 @@ mod windows_impl {
     static EVENT_TRACE_HITS: AtomicUsize = AtomicUsize::new(0);
     static EVENT_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
     static PUMP_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
+    /// The title-hook single-step resumes. Logging every one cost more than
+    /// the hook itself in the scene (74k lines in 84 s); the count is logged
+    /// at the end, the first 32 lines name the hot address.
+    static HOOK_RESUME_COUNT: AtomicUsize = AtomicUsize::new(0);
     static NT_QUERY_OBJECT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_CREATE_SEM_EX: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_CREATE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -2197,7 +2201,10 @@ mod windows_impl {
                     unsafe { (*context).EFlags &= !0x100 };
                 }
                 reinsert_hook(target);
-                eprintln!("HOOK single-step resume {target:#x}");
+                let resumes = HOOK_RESUME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                if resumes <= 32 || std::env::var_os("RIPTIDE_HOOK_RESUME_LOG").is_some() {
+                    eprintln!("HOOK single-step resume {target:#x}");
+                }
                 return EXCEPTION_CONTINUE_EXECUTION;
             }
             return EXCEPTION_CONTINUE_SEARCH;
@@ -3289,6 +3296,10 @@ mod windows_impl {
                     ERASE_SKIP_STATE.load(Ordering::Relaxed),
                     ERASE_SKIP_KEY.load(Ordering::Relaxed),
                     ERASE_SKIP_TARGET_HITS.load(Ordering::Relaxed)
+                );
+                eprintln!(
+                    "HOOK-RESUME counters total={}",
+                    HOOK_RESUME_COUNT.load(Ordering::Relaxed)
                 );
                 eprintln!(
                     "ERASE-BEGIN-GUARD counters enabled={} hits={} normals={}",
