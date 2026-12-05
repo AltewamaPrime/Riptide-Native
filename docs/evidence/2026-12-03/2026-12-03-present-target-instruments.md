@@ -5171,6 +5171,36 @@ No colour/menu frame; `+0x13360a3`/`+0x1884a` never returned. Fill/trace/
 begin/no-op/copy shift/delta guard are off; class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 341: skipping the negative delta moves the fault into the find path
+
+**Fix probe.** `RIPTIDE_ERASE_DELTA_FIX` patches the six bytes at
+`0x538d491` (`0f 85 4b 01 00 00`, the `jne` after `sub rax,r15`) with a
+trampoline that keeps the exact-key (ZF=1) and positive-delta (ZF=0, CF=0)
+paths and takes the not-found return when the borrow is set
+(`jb`, `state<<4 < key`). The site is byte-checked and the trampoline is
+installed at `0x7ffece860000` (46 bytes). The guard counted **2 hits**.
+
+**Result.** The run reaches **117 presents, 352 draws**, then faults at a
+different site: `+0x538d72e` (inside the find/lookup `0x538d6c0`), with
+`node=0x10`, `rax=0xdfa13a7d0`, `r9=0xa4ffa4fd7d55ff60`; the erase context
+fields are zero (`guard_node=0x0`, `guard_begin=0x0`). The two not-found
+returns left the table/find state inconsistent, and the next lookup faulted.
+No `+0x13360a3`/`+0x1884a`, no colour/menu frame; the presents stay the
+uniform mask. Real erases still happen (the fix only skips the two negative
+deltas).
+
+**Verdict.** The negative delta is a valid unlink case, not a not-found case;
+skipping it corrupts the table and moves the fault into the find path. The
+probe is off/named/removable and is not the fix. The correct fix must correct
+the **index computation** for the negative delta (use the node position
+`(node-begin)>>4`, expected 0x80, instead of shifting the unsigned delta), not
+return not-found. The underflow occurs rarely (2 cases in this run), so the
+fix must preserve the unlink for those nodes.
+
+No game data in the repo; dumps are in temp. All probes off by default;
+hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

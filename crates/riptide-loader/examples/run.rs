@@ -212,6 +212,9 @@ mod windows_impl {
         std::sync::atomic::AtomicBool::new(false);
     static ERASE_DELTA_HITS: AtomicUsize = AtomicUsize::new(0);
     static ERASE_DELTA_NORMALS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_DELTA_FIX_HITS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_DELTA_FIX_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
     static ORIGINAL_SET_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_WAIT_SINGLE: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_RELEASE_SEM: AtomicUsize = AtomicUsize::new(0);
@@ -830,6 +833,118 @@ mod windows_impl {
         eprintln!(
             "ERASE-GUARD installed id={} site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x} notfound={notfound:#x}",
             riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
+            code.len()
+        );
+    }
+
+    /// Fix the negative `(state << 4) - key` delta at its source.
+    ///
+    /// The `sub rax,r15` at `0x538d48e` sets the borrow when `state << 4 < key`.
+    /// The original `jne` at `0x538d491` only tests zero, so the negative
+    /// difference later reaches `shr rbp,4`/`shr rax,8` and puts 2^56 into the
+    /// bitmap word index. The trampoline keeps the exact-key (ZF=1) and
+    /// positive-delta (ZF=0, no borrow) paths, and returns the not-found path
+    /// when the borrow is set. Enabled by `RIPTIDE_ERASE_DELTA_FIX`.
+    fn install_erase_delta_fix(base: usize) {
+        if std::env::var_os("RIPTIDE_ERASE_DELTA_FIX").is_none() {
+            return;
+        }
+        let site = base + 0x538d491;
+        let original = [0x0f, 0x85, 0x4b, 0x01, 0x00, 0x00];
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "ERASE-DELTA-FIX refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut page = 0usize;
+        for delta in [0x2000_0000usize, 0x3000_0000, 0x4000_0000, 0x1000_0000] {
+            let candidate = base.wrapping_add(delta);
+            // SAFETY: requests a private RWX page near the title.
+            let p = unsafe {
+                windows_sys::Win32::System::Memory::VirtualAlloc(
+                    candidate as *const _,
+                    0x1000,
+                    windows_sys::Win32::System::Memory::MEM_COMMIT
+                        | windows_sys::Win32::System::Memory::MEM_RESERVE,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                page = p as usize;
+                break;
+            }
+        }
+        if page == 0 {
+            eprintln!("ERASE-DELTA-FIX refused: no page near {base:#x}");
+            return;
+        }
+        let hits_global = (&ERASE_DELTA_FIX_HITS as *const AtomicUsize) as usize;
+        let exact = base + 0x538d497;
+        let mismatch = base + 0x538d5e2;
+        let notfound = base + 0x538d526;
+        let mut code: Vec<u8> = Vec::new();
+        // flags from `sub rax,r15`: CF=1 is the borrow (state<<4 < key).
+        code.extend_from_slice(&[0x72, 0x0c]); // jb notfound (offset 14)
+        code.extend_from_slice(&[0x75, 0x05]); // jne mismatch (offset 9)
+        let exact_pos = code.len();
+        code.extend_from_slice(&[0xe9, 0, 0, 0, 0]); // jmp exact
+        let mismatch_pos = code.len();
+        code.extend_from_slice(&[0xe9, 0, 0, 0, 0]); // jmp mismatch
+        // notfound: count, return not-found.
+        code.extend_from_slice(&[0x48, 0xb8]);
+        code.extend_from_slice(&hits_global.to_le_bytes());
+        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]); // lock inc [rax]
+        code.extend_from_slice(&[0x31, 0xc0]); // xor eax,eax
+        code.extend_from_slice(&[0x31, 0xf6]); // xor esi,esi
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
+        code.extend_from_slice(&notfound.to_le_bytes());
+        let exact_rel = exact as i64 - (page as i64 + exact_pos as i64 + 5);
+        let mismatch_rel = mismatch as i64 - (page as i64 + mismatch_pos as i64 + 5);
+        code[exact_pos + 1..exact_pos + 5].copy_from_slice(&(exact_rel as i32).to_le_bytes());
+        code[mismatch_pos + 1..mismatch_pos + 5]
+            .copy_from_slice(&(mismatch_rel as i32).to_le_bytes());
+        // SAFETY: the page is RWX and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        let relative = page as i64 - (site as i64 + 5);
+        if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
+            eprintln!("ERASE-DELTA-FIX refused: trampoline out of rel32 range");
+            return;
+        }
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make it writable for the jump.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                6,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("ERASE-DELTA-FIX refused: VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the 6 bytes are writable and the trampoline page is mapped.
+        unsafe {
+            *(site as *mut u8) = 0xe9;
+            std::ptr::copy_nonoverlapping(
+                (relative as i32).to_le_bytes().as_ptr(),
+                (site + 1) as *mut u8,
+                4,
+            );
+            *((site + 5) as *mut u8) = 0x90;
+            windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 6, old, &mut old);
+        }
+        ERASE_DELTA_FIX_ENABLED.store(true, Ordering::Release);
+        eprintln!(
+            "ERASE-DELTA-FIX installed site={site:#x} trampoline={page:#x} bytes={} hits={hits_global:#x}",
             code.len()
         );
     }
@@ -2920,6 +3035,11 @@ mod windows_impl {
                     ERASE_DELTA_HITS.load(Ordering::Relaxed),
                     ERASE_DELTA_NORMALS.load(Ordering::Relaxed)
                 );
+                eprintln!(
+                    "ERASE-DELTA-FIX counters enabled={} hits={}",
+                    ERASE_DELTA_FIX_ENABLED.load(Ordering::Relaxed),
+                    ERASE_DELTA_FIX_HITS.load(Ordering::Relaxed)
+                );
                 riptide_loader::hle::d3d12_xs::dump_behavior();
                 let context = unsafe { (*info).ContextRecord };
                 if !context.is_null() {
@@ -3469,6 +3589,7 @@ mod windows_impl {
         install_title_hooks(main.base());
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
+        install_erase_delta_fix(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
         let deviations = unsafe { riptide_loader::hle::image_patch::apply(main.base()) };
