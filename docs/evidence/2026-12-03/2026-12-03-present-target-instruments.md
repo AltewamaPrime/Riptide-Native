@@ -4482,6 +4482,38 @@ No game data in the repo; the dumps and packs are in temp. The event trace
 stays env-gated/off; class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 312-315: the loop waits on semaphore 0x870, which is never released
+
+**Corrections.** `0x23ceea0` is `jmp 0x5441be0` (the `WaitForSingleObject`
+wrapper), so the frame body's `0x23cf254 call 0x23ceea0` is
+`WaitForSingleObject([rsi+0x38], 0)`; `bl` is that wait's result, not a load
+result. `0x23cf3cb` (`global == 2`) calls `0x5bfc340` and jumps to
+`0x23cf254` (the `[rsi+0x38]` wait). The game loop's wait is on
+`[rsi+0x28] = 0x870`, not the `0x874` the earlier trace misidentified: the
+`0x874` was the startup wait (`0x23cef3e` on the global handle), and the
+wrapper's internal return `0x5441bec` matches every caller.
+
+**The boundary.** `STATE-POINT rsi=0x7ffeb6780cb8 bl=0xc0 global=0 cd=0 b8=0
+a8=0 c0=0 h28=0x870 h30=0x874 h38=0x878`. The loop `+0x23cf0f3` waits on
+`0x870`; `EVENT-WAIT exit-handle=0x870 timeout=0 caller=+0x5441bec;
+type=Semaphore`. **No `ReleaseSemaphore(0x870)` occurs** (the release hook logs
+none; the `0x23cf0e0` release is `0x874`, a different semaphore). The
+`[rsi+0xb8] | [rsi+0xa8]` are zero (no work), `[rsi+0xcd] = 0`, `global = 0`.
+
+**Verdict.** The loop waits for semaphore `0x870`, which never arrives. `0x870`
+is the loop's **exit/transition** signal; `0x878` (`[rsi+0x38]`) is the frame
+body's **menu/transition** wait; `0x874` is the game thread's own release (a
+different semaphore). The `0x870` producer is not the title's
+`ReleaseSemaphore` import; it should be a second thread or a DLL
+(`xg_xs`/`chad`), or our model does not create it. The next single variable is
+to hook `CreateSemaphore*`/`NtReleaseSemaphore` and the DLL release path to name
+the `0x870` producer (the menu-ready signal), not the teardown.
+
+The state-point hook (`RIPTIDE_STATE_POINT`) and event trace are env-gated and
+off by default. No game data in the repo; the dumps and packs are in temp.
+Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

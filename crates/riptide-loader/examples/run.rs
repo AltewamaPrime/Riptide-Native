@@ -60,12 +60,12 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 22] = [
+    const HOOK_RVAS: [usize; 23] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
-        0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477,
+        0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0,
     ];
-    const HOOK_NAMES: [&str; 22] = [
+    const HOOK_NAMES: [&str; 23] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -88,8 +88,10 @@ mod windows_impl {
         "resource-erase",
         "caller-object",
         "class-point",
+        "state-point",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 22] = [
+    static HOOK_ADDRESS: [AtomicUsize; 23] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -113,7 +115,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 22] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 23] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -200,6 +203,7 @@ mod windows_impl {
         let class_erase = std::env::var_os("RIPTIDE_CLASS_ERASE").is_some();
         CLASS_ERASE_ENABLED.store(class_erase, Ordering::Release);
         let class_point = std::env::var_os("RIPTIDE_CLASS_POINT").is_some();
+        let state_point = std::env::var_os("RIPTIDE_STATE_POINT").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -230,6 +234,9 @@ mod windows_impl {
                 continue;
             }
             if index == 21 && !class_point {
+                continue;
+            }
+            if index == 22 && !state_point {
                 continue;
             }
             let address = base + rva;
@@ -456,7 +463,7 @@ mod windows_impl {
     extern "system" fn event_wait_hook(handle: usize, timeout: u32) -> u32 {
         let original = ORIGINAL_WAIT_SINGLE.load(Ordering::Acquire);
         if EXIT_EVENT_HANDLE.load(Ordering::Acquire) == 0
-            && EVENT_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 4096
+            && EVENT_WAIT_HITS.fetch_add(1, Ordering::Relaxed) < 1_000_000
         {
             let base = riptide_loader::boot::main_base().unwrap_or(0);
             let mut frames = [std::ptr::null_mut(); 16];
@@ -469,9 +476,9 @@ mod windows_impl {
                     std::ptr::null_mut(),
                 )
             } as usize;
-            // 0x5441bec is the return address after the loop's
-            // `WaitForSingleObject([rsi+0x28], 0)`.
-            let pump = base + 0x5441bec;
+            // The game loop's return after `call 0x5441be0` is 0x23cf0f8;
+            // the wrapper's internal return 0x5441bec matches every caller.
+            let pump = base + 0x23cf0f8;
             if base != 0 && frames.iter().take(captured).any(|f| *f as usize == pump) {
                 let previous = EXIT_EVENT_HANDLE.swap(handle, Ordering::AcqRel);
                 if previous == 0 {
@@ -1814,6 +1821,39 @@ mod windows_impl {
                             (0..8).map(|i| out(i * 8)).collect::<Vec<_>>(),
                         );
                     }
+                }
+                if index == 22 {
+                    // SAFETY: the context the system passes.
+                    let rsi = unsafe { (*context).Rsi as usize };
+                    let bl = unsafe { (*context).Rbx as u8 };
+                    let base = riptide_loader::boot::main_base().unwrap_or(0);
+                    // `cmp byte [rip+0x520fb73], 2` at 0x23cf247.
+                    let global_address = base + 0x23cf24e + 0x520fb73;
+                    let global = if global_address >= 0x1000 && readable_len(global_address, 1) == 1
+                    {
+                        // SAFETY: readable_len checked the byte.
+                        unsafe { *(global_address as *const u8) }
+                    } else {
+                        0xff
+                    };
+                    let read = |address: usize| -> usize {
+                        if address >= 0x1000 && readable_len(address, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(address as *const usize) }
+                        } else {
+                            0
+                        }
+                    };
+                    eprintln!(
+                        "STATE-POINT rsi={rsi:#x} bl={bl:#x} global={global:#x} cd={:#x} b8={:#x} a8={:#x} c0={:#x} h28={:#x} h30={:#x} h38={:#x}",
+                        read(rsi.wrapping_add(0xcd)) & 0xff,
+                        read(rsi.wrapping_add(0xb8)),
+                        read(rsi.wrapping_add(0xa8)),
+                        read(rsi.wrapping_add(0xc0)),
+                        read(rsi.wrapping_add(0x28)),
+                        read(rsi.wrapping_add(0x30)),
+                        read(rsi.wrapping_add(0x38)),
+                    );
                 }
                 if index == 2 {
                     // SAFETY: the context the system passes.
