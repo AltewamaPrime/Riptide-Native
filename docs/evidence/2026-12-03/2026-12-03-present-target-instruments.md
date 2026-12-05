@@ -9955,6 +9955,76 @@ clear-order candidates are already ruled out.
 No fix, no rendering/clear/blend/present change, no second GPU run; game data
 only in temp; env gates off by default; #500 draft.
 
+## Run 482: the frame probe fires at present 180 - full viewport/scissor, no PS texture sample, zero constants and zero vertex colour
+
+One 120 s capture with the default environment (no `RIPTIDE_VINPUT`, no
+XUser/XGameSave/XNetworking), `RIPTIDE_FRAME_PROBE=180`, `RIPTIDE_UI_STATE=1`;
+the draw-bind dump is scoped to the probe frame (cap 8 per kind, logged as
+`FRAME-PROBE draw-bind cap=8`). 413 presents / 3,859 draws; `stage=Ms 2930`,
+`MESH-BIND=0`, `Game State` absent, no device removal (`0x887a0005` = 0).
+
+### Frame 180 draw table (11 draws, in order)
+
+| # | indexed | VS/PS dxil | vertices | dsv | target | viewport / scissor | blend | b0 (slot 8 = table ptr) | PS root SRVs |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | no | 3035 / 1983 | 3 | 20 | `0x21d2ba506a0` | `[0,0,3840,2160]` | off | `[]` | `[]` |
+| 1 | no | 2619 / 2873 | 3 | 20 | `0x21d2ba506a0` | full | off | `0x0219e200` | `[]` |
+| 2 | yes | 5441 / 3032 | 60 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219dbe0` | `[]` |
+| 3 | yes | 5441 / 3032 | 3231 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219d5c0` | `[]` |
+| 4 | yes | 5441 / 3032 | 3948 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219cfa0` | `[]` |
+| 5 | yes | 5441 / 3032 | 4596 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219c980` | `[]` |
+| 6 | yes | 5441 / 3032 | 3765 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219c360` | `[]` |
+| 7 | yes | 5441 / 3032 | 2856 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219bd40` | `[]` |
+| 8 | yes | 5441 / 3032 | 2556 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219b720` | `[]` |
+| 9 | yes | 5441 / 3032 | 1797 | 20 | `0x21d2ba506a0` | full | `src=5 dst=6` | `0x0219b100` | `[]` |
+| 10 | no | 4481 / 3237 | 3 | **0** | `0x218dd41e4e0` | full | `src=2 dst=6` | `0x0219a0a0` | `[]` |
+
+Every draw's `b0` is `0x00000000` in slots 0-7 and 9-11; slot 8 is the
+descriptor-table pointer shown. The scene draws (#2-#9, the known `vs=5441`
+pass) have vertex layout `COLOR0@0, COLOR1@4, POSITION@8`; the earlier finding
+is `COLOR1.z = 0`. The UI composite (#10, `texloads=0`, `descriptors=0`) has
+layout `POSITION, COLOR, TEXCOORD` and writes the present-plane target.
+
+### Clears, RTV and present in frame 180
+
+- `FRAME-PROBE clear frame=180 resource=0x218dd41e4e0 color=[0,0,0,0]
+  draws_in_frame=0` - the clear is **before** the draws (draws_in_frame 0).
+- `D3D12-POST-DRAW probe=true resource=<readback> nonzero=0 rgb_nonzero=0
+  grid=<64 x [0,0,0,0]>` - the UI target readback right after the last draw is
+  black.
+- `FRAME-PROBE present frame=180 presents=180 nonzero=0 plane_nonzero=0
+  grid=<64 x [0,0,0,0]> plane_grid=<64 x [0,0,0,0]>`.
+- `PLANE-PAIR frame=180 last_ui=0x218dd41e4e0 plane=0x218b0c9e2c0 same=false`
+  (one of the 35/1,838 swap frames).
+- `OFFSCREEN-PRODUCER frame=180 title=0x0 rtv_draws=0 clears=0` (title 0 is the
+  known false negative; the `dsv=20` scene draws above are the world pass).
+
+### Acceptance: (c) the vertex colour/constant feeding the PS is zero
+
+- **(a) viewport/scissor** - ruled out: every draw has viewport
+  `[0,0,3840,2160,0,1]` and scissor `[0,0,3840,2160]`, matching the 3840x2160
+  target.
+- **(b) PS samples a black texture** - ruled out for the PS: every draw's
+  `ps_srvs=[]`, and the UI composite PS has `texloads=0`, `descriptors=0`. The
+  descriptor-table texture (`shadow_words` resource `0x4_8942c000` /
+  `0x4_89454000`, format word `0x0000001f`) is read by the **VS** (user_data
+  index 8), not the PS.
+- **(c) the vertex colour/constant is zero** - the earliest visible-content draw
+  is **#2** (`vs=5441`, `ps=3032`, indexed, vertices=60, first=32, target
+  `0x21d2ba506a0`). Its vertex input `COLOR1` (offset 4) is zero (the earlier
+  `COLOR1.z = 0`), and its constant buffer is `b0 = [0x00000000 x8,
+  0x0219dbe0, 0x00000000, 0x00000000, 0x00000000]`: slots 0-7 and 9-11 are
+  **0x00000000**, slot 8 is the table pointer. With blend `SRC_ALPHA /
+  INV_SRC_ALPHA` a zero source leaves the zero destination, so the draw writes
+  black. The final UI composite (#10) has the same zero `b0` (slots 0-7, 9-11)
+  and no texture load, so it also writes the zero colour.
+- **(d)** not needed; the present-plane swap (`same=false`, 35/1,838 frames) is
+  a later, separate cause and does not apply to the 1,803 `same=true` frames.
+
+No fix; no rendering, blend, viewport, clear or present change. One capture, no
+second GPU run; no runtime translation; game data only in temp; gates off by
+default; #500 draft.
+
 ## Counters
 
 - pso=60676

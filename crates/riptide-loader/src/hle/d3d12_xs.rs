@@ -12337,7 +12337,8 @@ fn dump_draw_binding(
 }
 
 fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
-    if std::env::var_os("RIPTIDE_DRAW_BIND_DUMP").is_none() {
+    let probe = frame_probe_active();
+    if std::env::var_os("RIPTIDE_DRAW_BIND_DUMP").is_none() && !probe {
         return;
     }
     let dsv = native.binding.pipeline.dsv_format;
@@ -12346,9 +12347,21 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
     } else {
         (&DRAW_BIND_WORLD_DUMPED, "WORLD")
     };
-    if counter.fetch_add(1, Ordering::Relaxed) == 0 {
-        dump_draw_binding(this, native, kind);
+    if probe {
+        let n = counter.fetch_add(1, Ordering::Relaxed);
+        if n >= 8 {
+            return;
+        }
+        if n == 0 {
+            eprintln!(
+                "FRAME-PROBE draw-bind cap=8 kind={kind} frame={} draws only",
+                frame_count()
+            );
+        }
+    } else if counter.fetch_add(1, Ordering::Relaxed) != 0 {
+        return;
     }
+    dump_draw_binding(this, native, kind);
 }
 
 /// Dump every distinct depth-enabled (offscreen) pipeline's VS/PS DXIL once,
@@ -12491,8 +12504,17 @@ fn trace_draw(
     let scissor = *LAST_SCISSOR
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    let b0: Vec<String> = native
+        .binding
+        .dwords()
+        .unwrap_or_default()
+        .iter()
+        .map(|value| format!("{value:08x}"))
+        .collect();
+    let ps_srvs = pipeline.host.root_srvs.clone();
+    let vs_srvs = vs.map(|vs| vs.root_srvs.clone()).unwrap_or_default();
     eprintln!(
-        "DRAW-TRACE #{n} probe={probe} draw_in_frame={draw_in_frame} indexed={indexed} pipe={pipe:p} container={container} vs_hash={vs_hash:#x} ps_hash={ps_hash:#x} dsv={} rtv={} vs={vs_len} ps={} vertices={vertices} first={first} target={target:#x} title={title:#x} dim={dimension} {width}x{height} fmt={format} viewport={viewport:?} scissor={scissor:?} layout={:?} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={}",
+        "DRAW-TRACE #{n} probe={probe} draw_in_frame={draw_in_frame} indexed={indexed} pipe={pipe:p} container={container} vs_hash={vs_hash:#x} ps_hash={ps_hash:#x} dsv={} rtv={} vs={vs_len} ps={} vertices={vertices} first={first} target={target:#x} title={title:#x} dim={dimension} {width}x{height} fmt={format} viewport={viewport:?} scissor={scissor:?} layout={:?} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={} b0={b0:?} ps_srvs={ps_srvs:?} vs_srvs={vs_srvs:?} ps_user_data={:?}",
         pipeline.dsv_format,
         pipeline.rtv_format,
         pipeline.host.dxil.len(),
@@ -12504,7 +12526,8 @@ fn trace_draw(
         pipeline.dest_blend_alpha,
         pipeline.write_mask,
         pipeline.depth_enable,
-        pipeline.cull_mode
+        pipeline.cull_mode,
+        pipeline.host.user_data
     );
     if vs_len == 2619 {
         dump_ia_reality(vertices as u32, first as u32);
