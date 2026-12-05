@@ -188,9 +188,12 @@ const HID_KEY_W: u32 = 0x1A;
 const HID_KEY_ENTER: u32 = 0x28;
 const HID_KEY_SPACE: u32 = 0x2C;
 
-/// Enter and Space held from 2 s on (scanCode, codePoint), for the keyboard face.
+const KEY_DOWN_MS: u64 = 2000;
+const KEY_UP_MS: u64 = 2300;
+
+/// Enter and Space held only in [2.0 s, 2.3 s) — a 300 ms press, then released.
 fn scripted_keys(elapsed: u64) -> &'static [(u32, u32)] {
-    if elapsed >= 2000 {
+    if (KEY_DOWN_MS..KEY_UP_MS).contains(&elapsed) {
         &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
     } else {
         &[]
@@ -383,13 +386,18 @@ extern "system" fn reading_key_count(_: *const Object) -> u32 {
     scripted_keys(elapsed_ms()).len() as u32
 }
 extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_void) -> u32 {
-    let keys = scripted_keys(elapsed_ms());
-    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!(
-            "VINPUT get-key-state first call count={count} keys={}",
-            keys.len()
-        );
+    let elapsed = elapsed_ms();
+    let keys = scripted_keys(elapsed);
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST_LEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    // The reference throttles its trace (first 128, then every pressed button and
+    // every 1000th); a line per poll here is thousands of synchronous writes and
+    // distorts the very cadence being measured.
+    let len = keys.len() as u32;
+    let edge = LAST_LEN.swap(len, std::sync::atomic::Ordering::Relaxed) != len;
+    if n <= 128 || edge || n.is_multiple_of(1000) {
+        eprintln!("VINPUT get-key-state n={n} elapsed_ms={elapsed} keys={len} count={count}");
     }
     if out.is_null() || count == 0 {
         return 0;
@@ -779,6 +787,12 @@ mod tests {
             scripted_keys(2000),
             &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
         );
+        assert_eq!(
+            scripted_keys(2299),
+            &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
+        );
+        assert!(scripted_keys(2300).is_empty());
+        assert!(scripted_keys(5000).is_empty());
         // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
         assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));
         assert_eq!((HID_KEY_W, HID_KEY_A), (0x1A, 0x04));

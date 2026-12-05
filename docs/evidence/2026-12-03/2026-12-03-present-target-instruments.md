@@ -9382,6 +9382,88 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 474: the title samples the key-down window 14,281 times and never samples the release - a held key, not a transition
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking).
+The scripted keys are Enter (`0x28`) and Space (`0x2C`, USB HID), down only in
+`[2.0 s, 2.3 s)` - a 300 ms press, then released. Key count/face/vtable and the
+HID usages are unchanged from Run 473.
+
+### What the title did
+
+```text
+VINPUT register-device -> connected pad (Start+A from 2 s)   (x2)
+VINPUT get-current-reading first call kind=0x10
+VINPUT get-next-reading first call
+VINPUT get-key-state n=1   elapsed_ms=2000 keys=2 count=2
+...
+VINPUT get-key-state n=14281 elapsed_ms=2299 keys=2 count=2
+```
+
+All 14,281 `GetKeyState` calls happen in one burst and every one returns the
+two keys (`keys=2`). The sample range is exactly the down window:
+`elapsed_ms` min `2000`, max `2299`. There are **zero** `keys=0` samples, and
+**zero** calls in `[2300, 4000)` - the last poll is 1 ms before the release, so
+the title never sampled the up edge in the logged interval. `GetGamepadState`
+and `GetUiNavigationState` are **never** called (`get-gamepad-state=0`,
+`get-ui-nav=0`).
+
+The burst sits deep in the log (line ~113,114) between the PSO-creation /
+shader-translation lines, not at the start of the run: the keyboard poll is one
+late burst, not a steady per-frame poll.
+
+### The measured cadence is logging-bound
+
+14,281 calls over 300 ms is ~47.6k/s (~21 us), but every call wrote a
+synchronous `eprintln!`, so that figure is dominated by stderr I/O. The
+reference shim throttles its own trace (first 128 calls, then every pressed
+button and every 1000th), so the logger now does the same: first 128, on a
+key-count edge, and every 1000th. The cadence from Run 474 is therefore
+**unreliable**; the reliable fact is *which window was sampled*.
+
+### It does not advance
+
+```text
+Game State: absent
+presents=711  draws=2134
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+```
+
+`Game State` absent, no Ms bind, no non-black pixel; present hash is unchanged
+from Runs 471-473. The title **does** read the key (14,281 calls returned two
+keys), so the keyboard path is real and exercised; it just did not observe a
+down-to-up transition in the sampled window, and it did not advance.
+
+### The flow change persists
+
+`presents=711` (vs ~171 without VINPUT) and `stage=Ms 0` (vs 2930 without
+VINPUT): the same faster, interactive-looking keyboard loop, not a PSO reload.
+The title is not stuck in the pre-game load loop; it reads input and runs ~7.9
+presents/s, but it still does not reach `Game State`, bind Ms, or draw colour.
+
+### The exact reference fallback (not applied this build)
+
+The reference presses for 300 ms (or its own `:hold`) and then releases; a
+title running at a few seconds per frame can miss such a press between two
+reads. On the retail "Couldn't autosave" prompt, **three 300 ms `b` presses did
+nothing, while 120 presses 0.5 s apart got through; one `b@1100:3` replaces
+them.** Script syntax is comma-separated `button@seconds[:hold]` (hold in
+seconds, at most 600). The reference also keeps a **64-reading history** so a
+press that starts and ends between two title reads is still found through
+`GetNextReading`; our `GetNextReading` returns the same reading object and keeps
+no history.
+
+Per instruction the press sequence was **not** changed in this build. The
+levers this run names, for a later build: put the up edge inside the title's
+~300 ms poll burst (e.g. down 2.00 s, up 2.05 s), or use the reference's
+repeated-press sequence, or serve keyboard reading history through
+`GetNextReading` so a transition survives between polls.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
