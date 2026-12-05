@@ -3998,11 +3998,12 @@ fn create_compute_pipeline_state_x_inner(
             }
             Err(error) => {
                 eprintln!(
-                    "SHADER-PREPARE {error} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} -> E_FAIL",
+                    "SHADER-PREPARE {error} root={:#x} cs={:#x} from={from} bytes={} magic={magic} blake3={} caller={} -> E_FAIL",
                     head.root_signature,
                     head.cs,
                     head.cs_len,
-                    &hash.to_hex()[..16]
+                    &hash.to_hex()[..16],
+                    describe_caller()
                 );
                 return E_FAIL;
             }

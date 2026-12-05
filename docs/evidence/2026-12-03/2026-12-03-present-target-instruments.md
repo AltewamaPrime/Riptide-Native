@@ -6719,6 +6719,73 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Runs 398-400: the refused 18 are skipped UAV producers; the offline port is warranted
+
+**Mapping the 18.** All 18 refusals are compute PSOs created through one title
+wrapper at `game_scarlett_master.exe+0x247fe6d` (it reports the failure and
+returns a false success flag). They are created lazily at calls 453, 457, 461,
+1310, 1312, 1330, 2406-2423, 2452, 2453, 2545. They are **never bound or
+dispatched** in the stable window: 3,189 `NATIVE-BIND ... graphics=false`
+(= every dispatch) bind a valid host PSO, there is no
+`Dispatch without a bound host pipeline`, and no refused `SetPipelineState`.
+So the refused Cs never run; their passes are skipped.
+
+**Their role.** The containers are console compute: `inspect` on
+`18d957e62926ed3e` gives `stage=Cs wave64=true vgprs=73 threads=[8,8,1]`
+(group 64) with a large SRV/CBV set; `6871d6e4b3ac9a10` additionally binds six
+`UsedResource{kind:Uav}` entries. They are the title's compute **producers**
+(writing UAVs). Because the pack lacks them, those passes never produce their
+output, and the scene texture the fullscreen passes sample stays black.
+
+**The 18 keys.** 16 are the known `#854` set: `18d9 1d43 2889 3b02 6832 6871
+6b82 888a 98fe 9fe7 a09f a40a a4cb aeac f38f ffa3`; the other two are `dbdb`
+(GFX10) and `2233` (record 46). The 18 source containers are in
+`%TEMP%\opencode\cs-400\<blake3:16>.bin` (game data stays outside the repo).
+
+**Offline baseline.** `riptide-shader translate` on `18d957e62926ed3e`
+**succeeds**: `TRANSLATE ok stage=Cs dxil=60144`. So the runtime refusal is a
+pack miss, not a translation failure. The historic NVIDIA failure for these
+keys is host PSO `E_OUTOFMEMORY` (`0x8007000e`) with `WaveSize(64)`; AMD creates
+them (evidence: the #854 rows, `@lds [131 x i32]`). The producer is named, so
+the offline port is warranted.
+
+### Scope: offline paired-lane port for one shader
+
+- **Target key.** `18d957e62926ed3e` (pack key `cb3aa84d12.`, 15,608 B, wave64
+  Cs, group 8x8x1=64, VGPR 73, UAV outputs). Container:
+  `%TEMP%\opencode\cs-400\18d957e62926ed3e.bin`.
+
+- **Reference form (#854).** "One host thread carries console lanes n and
+  n+32." There is no `#854` branch in the three forks (evidence 1299-1314), so
+  this is a fresh implementation. Today `crates/riptide-shader/src/emit/lower.rs`
+  splits a console wave64 into two host waves of 32 only when the cross-lane
+  code stays inside halves and `group <= 32`; for `group > 32` with LDS it
+  "still needs 64-lane waves" (lines 1938-1963), which NVIDIA rejects with
+  `WaveSize(64)` `E_OUTOFMEMORY`. The paired-lane form keeps the host group at
+  32 host threads and emulates the console 64-lane wave by having each host
+  thread execute console lanes n and n+32, with an explicit exchange in LDS
+  between the two halves (`exchange_halves`-style, but the group must be halved
+  per axis, e.g. 8x8x1 -> 8x4x1 host threads with two lane passes).
+
+- **Synthetic fixture.** A minimal console wave64 compute in a `riptide-shader`
+  test: group 8x8x1, one shared-LDS exchange and one UAV store. Assert the
+  paired-lane transform halves the host group, keeps `WaveSize=32`, and emits
+  the exchange dwords; no game data.
+
+- **Minimal pass for one key.** (1) apply the paired-lane lowering to `18d9`
+  offline, (2) host PSO create check on NVIDIA (the `native_pso` slice), (3)
+  single-entry `native_pack` merge with `configure_default()` before keying
+  (the wave-0 bug), (4) run the title with the temp pack and watch that pass
+  write its UAVs and the scene colour. Only then extend to the remaining 15
+  `#854` keys.
+
+- **Constraints.** Offline only; no runtime translation; the 18 containers
+  stay in temp; probes off; erase limitation parked; #500 draft.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default.
+
 ## Counters
 
 - pso=60676
