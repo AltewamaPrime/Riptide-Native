@@ -40,7 +40,7 @@ against, plus a renderer behind it.
  riptide-loader  (prepare, map, bind imports, TLS, entry, crash reporting)
         |
         v
- title x86-64 code  --- calls --->  riptide-runtime (Xbox platform surface)
+ title x86-64 code  --- calls --->  riptide-loader hle (Xbox platform surface)
         |                                   |
         |                                   +--> files/threads/time/xgameruntime (HLE)
         |                                   |
@@ -60,14 +60,21 @@ against, plus a renderer behind it.
 | component | owns | does not own |
 |---|---|---|
 | `riptide-loader` | mapping the title image and sibling DLLs, import binding, TLS, entry, crash reports | graphics, title memory policy |
-| `riptide-runtime` | the Xbox platform API surface; answering a title call with a real host D3D12 object or a platform answer, and recording frame commands in the IR | the command IR's execution, renderer resource policy |
+| `crates/riptide-loader/src/hle/` | the Xbox platform API surface: xmem, kernel, xg/xgameruntime/xasync, files, audio/input, DirectStorage, and the Xbox D3D12 entry points; answers a title call with a platform answer or a host object | the command IR's execution, renderer resource policy |
 | `riptide-cmd` | the typed command IR; the only place that knows both guest handles and host handles | allocation policy, shader compilation |
 | `riptide-mem` | the 40-bit title address space, page directory, continuing allocator, arena backing, ring heap placement | D3D12 resources, descriptors |
 | `riptide-dump` | reading an offline capture (`pages.txt`, `arena-*.bin`) | live allocation |
 | `riptide-shader` | Xbox shader container -> IR -> DXIL; pure, no device | PSO serialization, cache policy |
 | `riptide-pack` | the `.hsh` AOT pack: content keys, manifest, D3D12PipelineLibrary blobs | runtime execution |
 | `riptide-render` | host D3D12 resources, heaps, descriptors, PSOs, command lists, ExecuteIndirect, mesh shaders, UAVs, detiling, swapchain | title addresses, title allocation policy |
-| `apps/riptide` | CLI: `boot`, `dump-scan`, `pack-build`, `replay`, `run` | everything above |
+| `riptide-pe`, `riptide-texture`, `riptide-dxbc`, `riptide-dxil`, `riptide-dxil-writer`, `riptide-bcpack`, `riptide-verify` | PE import analysis, GFX10.3 texture layouts and detiling, DXBC/DXIL containers and bitcode, BCPack decode, DXBC-vs-DXIL checks; pure libraries used by the loader, shader and renderer paths | title mapping policy, device state |
+| entry points | `riptide-loader` example `run` starts a title and `prepare` checks one; the workspace binaries `pack-build`, `native_pack`, `native_pack_coverage`, `shader-census`, `translate`, `inspect` and `riptide-verify` build and check offline artifacts | everything above |
+
+**Entry points.** The live runner is
+`cargo run -p riptide-loader --example run -- --exe <user path> --cache <dir outside the repo>`;
+the offline check is `cargo run -p riptide-loader --example prepare -- <exe>`. The canonical
+bounded launch is `tools/run-bounded.ps1`, which adds a release build, a hash check, the
+game lock and a timeout. The other binaries work offline on files and open no title.
 
 Rules:
 
@@ -96,7 +103,7 @@ them (`foxhound-polish/crates/victory-gpu/src/replay/record.rs:2036-2042` record
 `Cmd::Dispatch`; the play side resubmits). The native path keeps the same fact but
 changes the execution model:
 
-- A title call that creates or changes state is applied to `riptide-runtime`'s object
+- A title call that creates or changes state is applied to the loader's HLE object
   model and, where it matters for a frame, appended to the IR as a typed command.
 - A draw/dispatch is recorded with resolved resource handles, not with a guest address
   to re-resolve later.
@@ -179,8 +186,8 @@ cache into the only path:
   table.
 - PSOs come from the pack; a miss is explicit.
 - Indirect work uses `ExecuteIndirect`; mesh shaders and UAVs are first-class.
-- Xbox texture layouts are detiled on upload using the ported layout code
-  (`foxhound-polish/crates/victory-formats/src/texture.rs:3-16`).
+- Xbox texture layouts are detiled on upload using `riptide-texture` (ported from
+  `foxhound-polish/crates/victory-formats/src/texture.rs:3-16`).
 - The swapchain is ours in live mode; offline mode renders to a texture and reads it
   back for comparison.
 
@@ -204,8 +211,8 @@ post-translation host calls and host-layout memory
 ## Data flow: one frame, live (N5)
 
 ```
-title thread -> Xbox D3D12 call -> riptide-runtime -> riptide-cmd
-                                                   -> riptide-render -> host D3D12 -> present
+title thread -> Xbox D3D12 call -> riptide-loader hle -> riptide-cmd
+                                                         -> riptide-render -> host D3D12 -> present
 ```
 
 The live path must not rebuild what the offline path can precompute. The pack, the
