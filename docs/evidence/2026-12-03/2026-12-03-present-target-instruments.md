@@ -9877,6 +9877,84 @@ Final counters: `presents=1837`, `draws=19499`, `dispatches=1764`, `pso=60735`
 No code change for behaviour; no runtime translation; game data only in temp;
 all providers off by default; #500 draft.
 
+## Run 481: the 90 s frame probe missed (present 154 < 160); the Run 480 300 s log supplies the frame-180 chain, which rules out several causes but not the exact black input
+
+### Run 480 recorded first
+
+The 300 s default run's per-bucket table and verdict (a) are in the Run 480
+section above: the mesh-PSO precompile is finite (`Ms` 18 -> 2,930, graphics
+50,608 -> 58,020 by ~90 s), then a flat steady loop (`presents=1837`,
+`draws=19499`, `dispatches=1764`), with **1,837/1,837 presents black**, no
+`MESH-BIND`, no `Game State`, no device removal.
+
+### The frame probe
+
+`RIPTIDE_FRAME_PROBE=<present index>` is now implemented (off by default): it
+logs one frame's draw chain (pipe pointer, container, VS/PS hash, vertices/first,
+RTV, viewport, scissor, blend, indexed), each clear with `draws_in_frame` (so a
+clear after the draws is visible), the present plane's 8x8 RGBA grid, and the
+armed post-draw RTV's 8x8 grid.
+
+One 90 s capture with `RIPTIDE_FRAME_PROBE=160`, default environment (no
+`RIPTIDE_VINPUT`, no XUser/XGameSave/XNetworking). The 90 s wall reached
+**present 154**, so the target was not reached: **0 `FRAME-PROBE` / 0
+`DRAW-TRACE` lines**. Per the one-capture rule no second run was started. The
+run otherwise matches: `presents=154`, `draws=991`, `stage=Ms 2930`,
+`MESH-BIND=0`, `Game State` absent, present black
+(`nonzero=0`, `hash=0x7f2c361deb0f2325`), device removal `0x887a0005` = 0.
+
+### Frame 180 from the Run 480 300 s log
+
+The 300 s log already contains the requested post-precompile frame, present 180
+(the log has no probe, but the unconditional `NATIVE-BIND`/clear/stream lines do):
+
+```text
+210510 D3D12-LIST ClearRenderTargetView resource=0x25d35d0d0b0 color=[0,0,0,0]   (before the binds/draws)
+210512 NATIVE-BIND pipeline pso=0x25d5c77c640 translated graphics=true  (Vs first=3035 ps=1983 rtv=28 dsv=20)
+210522 NATIVE-BIND pipeline pso=0x25ff630a9d0 translated graphics=true  (Vs first=2619 ps=2873 rtv=28 dsv=20)
+210530 NATIVE-BIND pipeline pso=0x25fdb287fc0 translated graphics=true  (Vs first=5441 ps=3032 rtv=28 dsv=20)
+210560 NATIVE-BIND pipeline pso=0x25ff62dd8a0 translated graphics=true  (Vs first=4481 ps=3237 rtv=28 dsv=0)
+210599 D3D12-STREAM after submit: frames=180 draws=1261 dispatches=106
+210611 PLANE-PAIR frame=180 last_ui=0x25d35d0d0b0 plane=0x25d35d0d9f0 same=false
+210612 D3D12-PRESENT image nonzero=0 equal=true hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325
+```
+
+So the frame is: clear black to the UI target, four **translated** graphics PSOs
+(the three `dsv=20` scene passes first=3035/2619/5441, then the `dsv=0` UI
+composite first=4481), 1,261 cumulative draws, then the present. Frame 180 is one
+of the **35/1,838** frames where the present plane differs from the last UI
+target (`same=false`); **1,803/1,838** are `same=true`.
+
+### Acceptance
+
+- **No first non-black present exists**: every present in both runs is
+  `nonzero=0`, hash `0x7f2c361deb0f2325`.
+- The first draw that should produce visible content is the first graphics PSO
+  bound after the clear, `0x25d5c77c640` (`Vs first=3035 ps=1983`, `dsv=20`),
+  followed by first=2619 and the known `vs=5441` scene pass.
+- Ruled out before it: **refused PSO** (all bound PSOs are
+  `NATIVE-BIND ... translated graphics=true`), **zero/degenerate vertex count**
+  (real fullscreen/scene draws; the `vs=5441` draw is the known quad), **clear
+  after the draws** (the clear is at 210510, before the binds), and
+  **present-source mismatch as the general cause** (only 35/1,838 frames;
+  1,803 present the UI target).
+- Earliest remaining candidates, not measured by this capture: the
+  **viewport/scissor excluding the target** (`LAST_VIEWPORT`/`LAST_SCISSOR` exist
+  but only the missed probe would print them) and **a black sampled
+  texture/vertex colour** (the earlier `vs=5441` finding is `COLOR1.z=0`).
+
+### Next exact measurement
+
+Re-run with a reachable probe - `RIPTIDE_FRAME_PROBE=140` for a 90 s wall, or a
+120 s wall for present 177-200 - and add `RIPTIDE_UI_STATE=1` /
+`RIPTIDE_DRAW_BIND_DUMP=1` so the per-draw viewport/scissor, blend and SRV/PS
+bindings are printed. That distinguishes "viewport/scissor excludes the target"
+from "the sampled texture/vertex colour is black"; the present-source and
+clear-order candidates are already ruled out.
+
+No fix, no rendering/clear/blend/present change, no second GPU run; game data
+only in temp; env gates off by default; #500 draft.
+
 ## Counters
 
 - pso=60676

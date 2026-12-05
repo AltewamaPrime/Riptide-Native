@@ -8864,6 +8864,24 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// An 8x8 RGBA sample of a `width`x`height` image (row-major, 4 bytes/pixel).
+fn sample_grid(pixels: &[u8], width: usize, height: usize) -> Vec<[u8; 4]> {
+    let mut grid = Vec::with_capacity(64);
+    for row in 0..8 {
+        for col in 0..8 {
+            let x = width.saturating_sub(1) * col / 7;
+            let y = height.saturating_sub(1) * row / 7;
+            let at = (y.saturating_mul(width) + x).saturating_mul(4);
+            grid.push(if at + 4 <= pixels.len() {
+                [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+            } else {
+                [0; 4]
+            });
+        }
+    }
+    grid
+}
+
 /// Objects whose class-matched destructor was deferred by the erase
 /// trampoline. The copy that still references them runs before the next
 /// present; the queue is drained there, after the copy, so the owner is
@@ -9355,9 +9373,11 @@ fn present_copy_and_readback(
                             ]
                         });
                         eprintln!(
-                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} hash={:#x}",
+                            "D3D12-POST-DRAW probe={} resource={resource:p} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} hash={:#x} grid={:?}",
+                            frame_probe_active(),
                             pixels.len(),
-                            fnv1a(&pixels)
+                            fnv1a(&pixels),
+                            sample_grid(&pixels, width as usize, height as usize)
                         );
                     }
                     Err(error) => eprintln!("D3D12-POST-DRAW map failed: {error}"),
@@ -9446,6 +9466,18 @@ fn present_copy_and_readback(
                     Err(error) => eprintln!("D3D12-PRESENT dump failed: {error}"),
                 }
             }
+        }
+        if frame_probe_active() {
+            let plane_nonzero = plane_pixels.iter().filter(|&&byte| byte != 0).count();
+            eprintln!(
+                "FRAME-PROBE present frame={} presents={} width={width} height={height} nonzero={nonzero} plane_nonzero={plane_nonzero} grid={:?} plane_grid={:?} hash={:#x} plane_hash={:#x}",
+                frame_count(),
+                PRESENTS.load(Ordering::Relaxed) + 1,
+                sample_grid(&presented, width as usize, height as usize),
+                sample_grid(&plane_pixels, width as usize, height as usize),
+                fnv1a(&presented),
+                fnv1a(&plane_pixels)
+            );
         }
         let equal = presented == plane_pixels;
         let mut squared = 0.0f64;
@@ -11231,6 +11263,28 @@ static LAST_DRAW_TARGET: AtomicU64 = AtomicU64::new(0);
 static LAST_OFFSCREEN_TARGET: AtomicU64 = AtomicU64::new(0);
 static LAST_VIEWPORT: Mutex<[f32; 6]> = Mutex::new([0.0; 6]);
 static LAST_SCISSOR: Mutex<[i32; 4]> = Mutex::new([0; 4]);
+/// `RIPTIDE_FRAME_PROBE=<present index>`: log one frame's draw chain, clear
+/// order and present readback. Off by default.
+fn frame_probe_target() -> Option<u64> {
+    static TARGET: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_FRAME_PROBE")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    })
+}
+fn frame_probe_active() -> bool {
+    frame_probe_target().is_some_and(|target| PRESENTS.load(Ordering::Relaxed) + 1 == target)
+}
+static PROBE_DRAWS: AtomicU64 = AtomicU64::new(0);
+static PROBE_PRESENT: AtomicU64 = AtomicU64::new(u64::MAX);
+fn probe_draw() -> u64 {
+    let presents = PRESENTS.load(Ordering::Relaxed);
+    if PROBE_PRESENT.swap(presents, Ordering::Relaxed) != presents {
+        PROBE_DRAWS.store(0, Ordering::Relaxed);
+    }
+    PROBE_DRAWS.fetch_add(1, Ordering::Relaxed) + 1
+}
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
@@ -12394,35 +12448,53 @@ fn trace_draw(
     target: usize,
     vertices: usize,
     first: usize,
+    indexed: bool,
 ) {
-    if std::env::var_os("RIPTIDE_DRAW_TRACE").is_none() {
+    let probe = frame_probe_active();
+    if std::env::var_os("RIPTIDE_DRAW_TRACE").is_none() && !probe {
         return;
     }
     static TRACED: AtomicU64 = AtomicU64::new(0);
     let n = TRACED.fetch_add(1, Ordering::Relaxed);
-    let from = std::env::var("RIPTIDE_DRAW_TRACE_FROM")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(0);
-    if n < from || n >= from.saturating_add(40) {
-        return;
+    if !probe {
+        let from = std::env::var("RIPTIDE_DRAW_TRACE_FROM")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        if n < from || n >= from.saturating_add(40) {
+            return;
+        }
     }
+    let draw_in_frame = if probe { probe_draw() } else { 0 };
     let (title, dimension, width, height, format) = resource_by_host(target)
         .map(|(title, _gpu, desc)| (title, desc.dimension, desc.width, desc.height, desc.format))
         .unwrap_or((0, 0, 0, 0, 0));
-    let vs_len = native
-        .binding
-        .pipeline
-        .vs
-        .as_ref()
-        .map(|vs| vs.dxil.len())
-        .unwrap_or(0);
     let pipeline = &native.binding.pipeline;
+    let vs = pipeline.vs.as_ref();
+    let vs_len = vs.map(|vs| vs.dxil.len()).unwrap_or(0);
+    let vs_hash = vs
+        .map(|vs| u64::from_le_bytes(blake3::hash(&vs.dxil).as_bytes()[..8].try_into().unwrap()))
+        .unwrap_or(0);
+    let ps_hash = u64::from_le_bytes(
+        blake3::hash(&pipeline.host.dxil).as_bytes()[..8]
+            .try_into()
+            .unwrap(),
+    );
+    let container: String = pipeline.first_container[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let pipe = std::sync::Arc::as_ptr(&native.binding.pipeline);
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     eprintln!(
-        "DRAW-TRACE #{n} dsv={} rtv={} vs={} ps={} vertices={vertices} first={first} target={target:#x} title={title:#x} dim={dimension} {width}x{height} fmt={format} layout={:?} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={}",
+        "DRAW-TRACE #{n} probe={probe} draw_in_frame={draw_in_frame} indexed={indexed} pipe={pipe:p} container={container} vs_hash={vs_hash:#x} ps_hash={ps_hash:#x} dsv={} rtv={} vs={vs_len} ps={} vertices={vertices} first={first} target={target:#x} title={title:#x} dim={dimension} {width}x{height} fmt={format} viewport={viewport:?} scissor={scissor:?} layout={:?} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={}",
         pipeline.dsv_format,
         pipeline.rtv_format,
-        vs_len,
         pipeline.host.dxil.len(),
         pipeline.input_layout,
         pipeline.blend_enable,
@@ -13422,34 +13494,39 @@ fn dump_ia_reality(vertices: u32, first: u32) {
 /// copy). The map/log happens in the next present, after the queue completes.
 fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
     static ARMED: AtomicBool = AtomicBool::new(false);
+    let probe = frame_probe_active();
     let mode = std::env::var("RIPTIDE_READBACK_PRODUCER").ok();
-    let want = match mode.as_deref() {
-        None => native.binding.pipeline.dsv_format == 0,
-        Some("1") => native.binding.pipeline.dsv_format != 0,
-        Some(spec) => {
-            // `<vs dxil length>` or `<vs dxil length>:<minimum draw count>`.
-            let (length, minimum) = match spec.split_once(':') {
-                Some((length, minimum)) => (
-                    length.parse::<usize>().ok(),
-                    minimum.parse::<u32>().unwrap_or(0),
-                ),
-                None => (spec.parse::<usize>().ok(), 0),
-            };
-            let Some(length) = length else {
-                return;
-            };
-            let count = LAST_DRAW_VERTICES.load(Ordering::Relaxed);
-            native
-                .binding
-                .pipeline
-                .vs
-                .as_ref()
-                .map(|vs| vs.dxil.len() == length)
-                .unwrap_or(false)
-                && count >= minimum
+    let want = if probe {
+        native.binding.pipeline.dsv_format == 0
+    } else {
+        match mode.as_deref() {
+            None => native.binding.pipeline.dsv_format == 0,
+            Some("1") => native.binding.pipeline.dsv_format != 0,
+            Some(spec) => {
+                // `<vs dxil length>` or `<vs dxil length>:<minimum draw count>`.
+                let (length, minimum) = match spec.split_once(':') {
+                    Some((length, minimum)) => (
+                        length.parse::<usize>().ok(),
+                        minimum.parse::<u32>().unwrap_or(0),
+                    ),
+                    None => (spec.parse::<usize>().ok(), 0),
+                };
+                let Some(length) = length else {
+                    return;
+                };
+                let count = LAST_DRAW_VERTICES.load(Ordering::Relaxed);
+                native
+                    .binding
+                    .pipeline
+                    .vs
+                    .as_ref()
+                    .map(|vs| vs.dxil.len() == length)
+                    .unwrap_or(false)
+                    && count >= minimum
+            }
         }
     };
-    if !want || ARMED.swap(true, Ordering::Relaxed) {
+    if !want || (!probe && ARMED.swap(true, Ordering::Relaxed)) {
         return;
     }
     // SAFETY: the caller checked the list is non-null and live.
@@ -13649,6 +13726,7 @@ extern "system" fn list_draw(
         },
         LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
+        false,
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
@@ -13974,6 +14052,7 @@ extern "system" fn list_draw_indexed(
         },
         LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
+        true,
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
@@ -15634,6 +15713,18 @@ extern "system" fn list_clear_rtv(
     let title = resource_by_host(resource)
         .map(|(title, _, _)| title)
         .unwrap_or(0);
+    if frame_probe_active() {
+        eprintln!(
+            "FRAME-PROBE clear frame={} rtv={handle:#x} resource={resource:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}] draws_in_frame={} rects={}",
+            frame_count(),
+            color[0],
+            color[1],
+            color[2],
+            color[3],
+            PROBE_DRAWS.load(Ordering::Relaxed),
+            count as u32
+        );
+    }
     if title != 0 && title == OFFSCREEN_TITLE.load(Ordering::Relaxed) {
         OFFSCREEN_CLEARS.fetch_add(1, Ordering::Relaxed);
         eprintln!(

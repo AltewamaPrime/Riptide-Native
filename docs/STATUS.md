@@ -139,6 +139,17 @@ title matched the no-input baseline (`presents=162`, `stage=Ms 2930`). The
 player-select-loop conclusion is withdrawn; the runs are kept.
 `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
 
+**Run 480 (300 s, default env):** the mesh-PSO precompile is finite (`Ms`
+18 -> 2,930, graphics 50,608 -> 58,020 by ~90 s); after it the title holds a flat
+steady loop (1,837 presents / 19,499 draws / 1,764 dispatches) but
+**1,837/1,837 presents are black**, `MESH-BIND=0`, `Game State` absent, no device
+removal. Run 481's 90 s frame probe missed (present 154 < 160); the Run 480
+frame-180 chain shows a black clear **before** four translated graphics PSOs
+(first=3035/2619/5441 `dsv=20`, then first=4481 `dsv=0`) and a black present; no
+refused PSO, no clear-after, no degenerate count; the unmeasured candidates are
+viewport/scissor and a black sampled texture/vertex colour.
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
+
 | item | state | evidence |
 |---|---|---|
 | N1: XMem export layer over `riptide-mem` | 13 exports bound; reservations, commits, physical allocation, mapping, refcounts and release go through `AddressSpace`; diagnostics/statistics still provisional | `crates/riptide-loader/src/hle/xmem.rs`; `2026-12-02-missing-classification.md` |
