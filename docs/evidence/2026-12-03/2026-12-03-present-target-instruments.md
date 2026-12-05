@@ -7648,6 +7648,58 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 427: the slot-57 pairs are raw graphics code, not in the dumped containers; the Ms PSOs are not gated by slot 57
+
+`RIPTIDE_PSO57_DUMP` wrote 48 `CreateGraphicsPipelineStateX` records. Each is
+the root word plus six `{address, length}` pairs. Record 01:
+
+```text
+pair0  388  pipeline state     08 d8 05 40 04 00 00 00 60 00 10 00 ...
+pair1  188  hash / metadata    07 bc e7 76 00 10 00 00 ...
+pair2  512  VS code            2e 8d 80 d5 ... (GFX10)
+pair3  208  VS metadata        02 00 00 00 c4 00 00 00 76 00 00 00 ...
+pair4  512  PS code            df a4 80 d5 ... (GFX10)
+pair5  176  PS metadata        02 00 00 00 a4 00 00 00 76 00 00 00 ...
+```
+
+The lengths vary per record (VS 160-1600 B, PS 320-576 B); every code pair is
+console GFX10 machine code (first word `...80d5`), not DXBC. The log prints
+`slot57 no match vs=false ps=false` for the first calls; the rest fail silently.
+
+**Why the cache match cannot work.** `CachedGraphics` stores the *console
+containers* (`vs_container`/`ps_container`) and
+`create_graphics_pipeline_state_x_inner` searches them with `windows()` for the
+raw `pair(2)`/`pair(4)` fragments. The container holds the machine code
+zlib-packed inside `XBCH`, so a raw fragment is never a byte substring. A direct
+check decompressed the `XDAT`/`XBCH`/`FSSM` native code of the three dumps
+(`stream-vs-dump-291`, `riptide-gfx-dump-143s`, `riptide-gfx-dump-138`: 24,891
+containers, 11,989 parsed) and searched record 01's 512-byte VS/PS fragments:
+**0 hits**. So the slot-57 fragments are not subranges of the stored containers,
+compressed or decompressed; they are code the title compiles/patches for these
+written-stream pipelines.
+
+**Slot 57 is not the Ms gate.** The 2,930 `stage=Ms` PSOs are created through
+the pack/graphics path (`D3D12-PSO graphics object=... stage=Ms`), and
+`D3D12-PSO graphics failed` is 0. The slot-57 calls are separate graphics
+VS/PS PSOs; their `E_NOTIMPL` does not stop the Ms PSOs. `DrawMeshTasks`/
+`DispatchMesh` remains 0, and the present stays all-zero
+(`hash=0x7f2c361deb0f2325`). The mesh draw is gated by the title's content/
+streaming state, not by slot-57 PSO creation.
+
+**Next exact step.** The six-packet graphics-native format needs an `FSSM`
+multi-stage assembler (pair0 state, pair1 hash, pair2/pair3 VS code/meta,
+pair4/pair5 PS code/meta) analogous to `fspx_from_packets`, plus a runtime
+capture of the code (the fragments are not in the existing dumps), then the
+offline pack and a slot-57 lookup. That is a multi-step feature; this turn
+records the packet map, the failed cache-match reason and the decompressed
+search. In parallel, the actual colour gate is the title's content state that
+would issue the Ms draw; no PSO creation failure blocks it.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
