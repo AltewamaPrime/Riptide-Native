@@ -100,7 +100,7 @@ if ($Changed) {
         Write-Output ("error: -Changed needs {0} inside a git repository" -f $root)
         exit 2
     }
-    $diff = Invoke-GitCapture -Repository $repoRoot -Arguments @('diff', '--name-only', '--diff-filter=AM', ("{0}...HEAD" -f $Changed))
+    $diff = Invoke-GitCapture -Repository $repoRoot -Arguments @('diff', '--name-only', '--diff-filter=AMR', ("{0}...HEAD" -f $Changed))
     $changedPaths = @($diff.Output)
     if ($diff.ExitCode -ne 0) {
         Write-Output ("error: git diff against {0} failed" -f $Changed)
