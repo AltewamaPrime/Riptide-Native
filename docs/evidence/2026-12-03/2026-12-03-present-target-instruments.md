@@ -7596,6 +7596,58 @@ paste/erase limitation, pairs and class-erase stay parked; probes off by
 default; hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 426: the slot-67 runtime lookup works, but slot 67 is a preload
+
+**The handler.** `create_console_pipeline` now rebuilds the same `FSPX`/`ACCC`
+container the offline tool writes from the four runtime packets (the FSPX
+header, four 16-byte entries and the slices; one `ACCC` part with a zero
+digest), calls `native_pack::translated(&container, 1, 0)`, creates the root
+signature and the host compute PSO through the existing
+`HostPipelineDevice::create_compute_pipeline`, and registers it. No runtime
+translation. A miss falls through to the old named refusal.
+
+**Fingerprint note.** The new `src/bin/fspx.rs` is part of the translator's
+source hash (`build.rs` hashes every `.rs` under `src`). With it present, a
+binary built on the 3499fd8 shader source still mismatched the pack
+(`translated=absent`, `native_refused=2682`). Moving the tool aside for the
+pack-matching build and rebuilding the shader restored `translated=2666` and the
+pack keys. So any shader-crate source addition invalidates the whole pack; the
+runtime pack must be rebuilt at the binary's source hash (or the tool kept out
+of `src`).
+
+**Result with the merged pack** (`wave32-143-slot67-v2.hsh`, 5 of the first 8
+records merged):
+
+```text
+NATIVE-PSO registered slot67=1 ... dxil=2640
+NATIVE-PSO registered slot67=5 ... dxil=2636
+NATIVE-PSO registered slot67=6 ... dxil=3396
+NATIVE-PSO registered slot67=8 ... dxil=4056
+NATIVE-PSO registered slot67=7 ... dxil=4608
+slot67 is not in the pack                 2684
+dispatches                                 978
+draws                                    10835
+presents                                  1045
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+The five dumped records are created from the pack (no runtime translation), but
+the title calls slot-67 ~2,689 times with per-instance/per-material program
+sets; only the first eight are dumped, so 2,684 miss and fall back to slot-62
+`CreateComputePipelineStateX` (which succeeds except the 18 Cs). The frame is
+unchanged. This matches run 359: slot 67 is a preload/diagnostic, not the colour
+gate.
+
+**Pivot.** The runtime slot-67 handler is kept (it is exact and the offline key
+works), but the next independent path is the slot-57 graphics-X path and the
+2,930 `stage=Ms` PSOs: which creation call gates the mesh draw, and whether the
+slot-57 written-stream fragments need the same offline assembly/pack key.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676

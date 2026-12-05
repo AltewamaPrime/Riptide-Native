@@ -2494,7 +2494,8 @@ impl PipelineDevice for HostPipelineDevice {
             size: bytes.map_or(0, <[u8]>::len),
         };
         if std::env::var_os("RIPTIDE_INPUT_FORMATS").is_some() {
-            static SEEN: Mutex<Option<HashSet<(String, u32, u32, u32, u32)>>> = Mutex::new(None);
+            type FormatKey = (String, u32, u32, u32, u32);
+            static SEEN: Mutex<Option<HashSet<FormatKey>>> = Mutex::new(None);
             let mut seen = SEEN.lock().unwrap_or_else(|error| error.into_inner());
             let seen = seen.get_or_insert_with(HashSet::new);
             let vs_len = desc.vs.map_or(0, <[u8]>::len);
@@ -2911,11 +2912,62 @@ fn console_pipeline_pairs(desc: usize, max_pairs: usize) -> (u64, Vec<(usize, us
     (root, pairs)
 }
 
+/// Rebuild the `FSPX`/`ACCC` container the offline `riptide-shader-fspx` tool
+/// writes from the same four slot-67 packets. The bytes must match the offline
+/// pack entry exactly: the pack key hashes the container.
+fn slot67_container(pairs: &[(usize, usize)]) -> Option<Vec<u8>> {
+    if pairs.len() < 4 {
+        return None;
+    }
+    let mut slices: Vec<Vec<u8>> = Vec::with_capacity(4);
+    for &(at, len) in pairs.iter().take(4) {
+        if len == 0 || !desc_readable(at, len) {
+            return None;
+        }
+        // SAFETY: desc_readable checked the title's packet bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(at as *const u8, len) }.to_vec();
+        slices.push(bytes);
+    }
+    let kinds = [0u32, 1, 6, 7];
+    let base = 0x10 + 16 * slices.len();
+    let total = base + slices.iter().map(Vec::len).sum::<usize>();
+    let mut fspx = Vec::with_capacity(total);
+    fspx.extend_from_slice(b"FSPX");
+    fspx.extend_from_slice(&1u32.to_le_bytes());
+    fspx.extend_from_slice(&(slices.len() as u32).to_le_bytes());
+    fspx.extend_from_slice(&(total as u32).to_le_bytes());
+    let mut offset = base;
+    for (kind, slice) in kinds.iter().zip(&slices) {
+        fspx.extend_from_slice(&kind.to_le_bytes());
+        fspx.extend_from_slice(&(offset as u32).to_le_bytes());
+        fspx.extend_from_slice(&(slice.len() as u32).to_le_bytes());
+        fspx.extend_from_slice(&0u32.to_le_bytes());
+        offset += slice.len();
+    }
+    for slice in &slices {
+        fspx.extend_from_slice(slice);
+    }
+    // One `ACCC` part, the same layout the offline tool writes (a zero digest
+    // is accepted by the pack builder and the runtime decoder).
+    let table = 0x20 + 4;
+    let total = table + 8 + fspx.len();
+    let mut container = Vec::with_capacity(total);
+    container.extend_from_slice(b"DXBC");
+    container.extend_from_slice(&[0; 16]);
+    container.extend_from_slice(&1u16.to_le_bytes());
+    container.extend_from_slice(&0u16.to_le_bytes());
+    container.extend_from_slice(&(total as u32).to_le_bytes());
+    container.extend_from_slice(&1u32.to_le_bytes());
+    container.extend_from_slice(&(table as u32).to_le_bytes());
+    container.extend_from_slice(b"ACCC");
+    container.extend_from_slice(&(fspx.len() as u32).to_le_bytes());
+    container.extend_from_slice(&fspx);
+    Some(container)
+}
+
 thread_local! {
-    /// The last slot-67 (0x218) creation this thread refused, for the
-    /// `RIPTIDE_FOLLOW_SLOT67` diagnostic: the reference says the title
-    /// follows a refusal with a creation through a written method on the
-    /// same thread.
+    /// `RIPTIDE_FOLLOW_SLOT67` diagnostic: the last slot-67 creation this
+    /// thread refused, for the reference's "followed by a written method" shape.
     static SLOT67_REFUSED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
@@ -2960,9 +3012,9 @@ fn note_slot67_followed(method: &'static str) -> Option<u64> {
 /// is keyed by DXBC containers, so console machine code has no pack key; name
 /// the refusal instead of reading the root signature as a stream size.
 extern "system" fn create_console_pipeline(
-    _this: *mut DeviceObject,
+    this: *mut DeviceObject,
     desc: *const c_void,
-    _iid: *const Guid,
+    iid: *const Guid,
     out: *mut *mut c_void,
 ) -> i32 {
     if !out.is_null() {
@@ -3046,6 +3098,76 @@ extern "system" fn create_console_pipeline(
             pairs.len(),
             describe_caller()
         );
+    }
+    if !dxbc && let Some(container) = slot67_container(&pairs) {
+        match crate::hle::native_pack::translated(&container, 1, 0) {
+            Ok(host_shader) => {
+                let host = if this.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    // SAFETY: checked non-null; the device lives for the call.
+                    unsafe { (*this).host }
+                };
+                if !host.is_null() {
+                    match crate::hle::native_bind::create_root_signature(host, &host_shader) {
+                        Some(translated_root) => {
+                            let mut device = HostPipelineDevice { host, iid };
+                            let pipeline = ComputePipelineDesc {
+                                root_signature: &translated_root,
+                                cs: &host_shader.dxil,
+                                node_mask: 1,
+                                flags: 0,
+                            };
+                            match device.create_compute_pipeline(&pipeline) {
+                                Ok(object) => {
+                                    // SAFETY: the caller's out pointer is writable.
+                                    unsafe { *out = object };
+                                    let dxil = host_shader.dxil.len();
+                                    crate::hle::native_bind::register_pso(
+                                        object,
+                                        host_shader,
+                                        None,
+                                        None,
+                                        translated_root,
+                                        0,
+                                        0,
+                                        false,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        false,
+                                        false,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        false,
+                                        false,
+                                        Vec::new(),
+                                        [0; 32],
+                                    );
+                                    eprintln!(
+                                        "NATIVE-PSO registered slot67={call} pso={object:p} root={translated_root:p} dxil={dxil}"
+                                    );
+                                    return S_OK;
+                                }
+                                Err(error) => eprintln!(
+                                    "D3D12-PSO slot67 host create failed slot67={call} hr={:#x}",
+                                    error.0 as u32
+                                ),
+                            }
+                        }
+                        None => eprintln!("D3D12-PSO slot67 root signature failed slot67={call}"),
+                    }
+                }
+            }
+            Err(error) => eprintln!("D3D12-PSO slot67 is not in the pack: {error}"),
+        }
     }
     if dxbc {
         note_missing_hr(
@@ -12760,7 +12882,7 @@ fn resolve_scene(
                                 let m14 = [component(r14, 0), component(r14, 1), component(r14, 3)];
                                 let x = px * m13[0] + py * m13[1] + m13[2];
                                 let y = px * m14[0] + py * m14[1] + m14[2];
-                                let inside = x >= -1.0 && x <= 1.0 && y >= -1.0 && y <= 1.0;
+                                let inside = (-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&y);
                                 eprintln!(
                                     "SCENE-VERT n={n} idx={index} color0={color0:08x} color1={color1:08x} z={z} r13={r13} r14={r14} pos=[{px},{py}] blk13={m13:?} blk14={m14:?} clip=[{x},{y}] inside={inside}"
                                 );
