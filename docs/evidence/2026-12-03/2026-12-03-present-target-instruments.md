@@ -8090,6 +8090,42 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 442: the slot-57 signature blob is a length-prefixed element list
+
+Across the 48 dumped slot-57 records the pair1 blob has a fixed header and
+variable-length elements. Header: `+0x00` a per-pipeline hash, `+0x04` `0x1000`,
+`+0x4c` the element count; lengths 80/120/152/188 correspond to 0/1/2/3
+elements, and the semantic names are identical wherever they appear.
+
+Element framing (record 01, 3 elements):
+
+```text
++0x50: u32 9   "POSITION\0"   (9 = name length incl. null)
++0x5d: 23 bytes of fields, first nonzero 0x0600
++0x74: u32 6   "COLOR\0"      (6 = 5 + null)
++0x97: u32 9   "TEXCOORD\0"   (9 = 8 + null)
++0xbc: end (188)
+```
+
+So each element is `u32 name-length (incl. null) | name | fields` with the
+fields ~23-25 bytes and no 4-byte alignment between elements; the names are
+`POSITION` (8), `COLOR` (5), `TEXCOORD` (8). The per-element count in the header
+matches the number of records (1/2/3). The field bytes are the compiled
+signature data (the `0x0600` for POSITION and `0x1c.` for COLOR are visible);
+their exact mapping to the FSSM `usage/row/mask/VGPR` (VS inputs) and
+`usage/row/parameter/slot` (VS outputs / PS inputs) is the next decode.
+
+**Next exact step.** Write the length-prefixed signature reader and map the
+field bytes to the FSSM stage tables (VS inputs/outputs, PS inputs) using the
+pair0 stage state; then `fssm_from_graphics_packets(pair0..pair5)` ? FSSM ?
+`ACCC`, a synthetic fixture, and one captured slot-57 record translated offline
+with a pack key.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
