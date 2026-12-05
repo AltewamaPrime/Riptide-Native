@@ -8619,6 +8619,41 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 458: the console scene VS container is not available offline (pack, dumps, minidumps all lack it); offline correctness hunt exhausted
+
+Followed every offline source that could hold the console scene VS container to
+decode its `COLOR1` component, so the swizzle lead could be confirmed or ruled
+out.
+
+### Results
+
+- **Pack** (`crates/riptide-pack/src/lib.rs`): an entry is `key hash + stage +
+  translated blob`; "the source bytes and flags of an entry are not kept in a
+  pack". The console container is not stored.
+- **Gfx/stream dumps** (`stream-vs-dump-291`, `riptide-gfx-dump-143s`,
+  `riptide-gfx-dump-138`): the 5-input `COLOR/POSITION/SV_VertexID` containers
+  there are `POSITION/COLOR/TEXCOORD/NORMAL/SV_VertexID` - a different VS, not
+  the scene one (`COLOR0/COLOR1/POSITION/SV_VertexID/SV_InstanceID`).
+- **Crash minidumps** (`riptide-wall-404-cache/temp/*.dmp`): they do contain
+  console DXBC containers (DXIL + `ISG1`), but every scene-like one is 4-input
+  (`COLOR/POSITION/SV_VertexID/SV_InstanceID`, one `COLOR`), and **none** is the
+  two-`COLOR` 5-input scene VS shape.
+- The run cache holds only the title DLL images and the minidumps; no shader
+  containers.
+
+### Consequence
+
+The `COLOR1` swizzle (`.z` vs `.y`) cannot be confirmed or ruled out from any
+offline artifact; obtaining the console scene VS container requires a bounded
+runtime dump. The offline translation-correctness hunt is exhausted, so the
+fallback is the ADR 0027 decision proposal (opt-in cached runtime translation,
+or a bounded console-container dump first).
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
