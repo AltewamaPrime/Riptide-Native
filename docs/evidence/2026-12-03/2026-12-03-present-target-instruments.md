@@ -6982,6 +6982,134 @@ No colour. Offline only; no runtime translation; no game data in the repo;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 draft.
 
+## Run 404: the 18 refused Cs are not the colour gate; the indexed scene pass writes nothing
+
+This run answers the two questions before the per-instruction pair transform.
+
+### 1. A failed compute PSO skips the pass; it is not dispatched null and not retried
+
+The wrapper that creates these compute PSOs starts at
+`game_scarlett_master.exe+0x247fd30`. Disassembled from the title image:
+
+```text
+0x247fe66: call qword ptr [r10 + 0x1f0]   ; CreateComputePipelineStateX
+0x247fe6d: mov  dil, 1
+0x247fe70: test eax, eax
+0x247fe72: jns  0x247fe82                 ; HRESULT >= 0: success
+0x247fe74: mov  rcx, [rsi + 0x118]        ; failure report
+0x247fe7b: call 0x140108660
+0x247fe80: xor  edi, edi                  ; return false
+0x247fe82: ...
+0x247fec0: mov  eax, edi                  ; the bool result
+0x247fed0: ret
+```
+
+On success the wrapper also stores the pipeline at `[rsi+0x120]`; on `E_FAIL`
+it returns 0 and leaves it null. The observed caller at `+0xf9fb81` returns
+that bool (`mov edi,eax` then `mov eax,edi; ret`), so the pass's continuation is
+gated on the create result. A second caller at `+0x247fd00` forces `al=1` but
+still has a null pipeline pointer.
+
+Runtime evidence (run 399, 150 s):
+
+```text
+18  SHADER-PREPARE            (one per refused key; no repeats)
+598 NATIVE-BIND pipeline graphics=false   (every compute bind)
+597 D3D12-STREAM dispatches
+0   Dispatch without a bound host pipeline
+0   SetPipelineState ... refused
+0   Dispatch with a non-compute host pipeline
+```
+
+So the 18 are **skipped**: no bind, no dispatch, no null-pipeline dispatch, and
+no retry. With a PSO present the wrapper returns true (or leaves a non-null
+pointer), which is the same gate, so the pass would take its normal
+bind/dispatch path; today it does not.
+
+### 2. The WORLD pass samples no texture; its input is the title's vertex buffer
+
+Run 393 `DRAW-BIND WORLD`:
+
+```text
+DRAW-BIND WORLD stage=Ps rtv=28 dsv=20 root_views=[1463ff80, 0, ...]
+  VS dxil=3035 srvs=[0]   PS dxil=1983 srvs=[]
+```
+
+`root_views[0] = 0x1463ff80` is a host GPU address. The backing record is
+
+```text
+D3D12-RESOURCE backing va=0x32400000 ... gpu=0x14600000 size=0xae00000
+```
+
+so the root SRV is the 182,452,224-byte committed buffer at offset
+`0x1463ff80 - 0x14600000 = 0x3ff80`. The loader uploaded it from the title's
+own memory:
+
+```text
+ROOT-SRV-UPLOAD resource=0x22c3a2be4c0 title=0x32400000 offset=0x3ff80 bytes=100 ...
+ROOT-SRV-VERT offset=0x3ff80 positions=[[-1,1,0],[-1,-3,0],[3,1,0]]
+  second=[[0,0,0,1],[0,0,0,1],[0,0,0,1]]
+```
+
+`dxc -dumpbin` of PS 1983 shows **no resource bindings**: it stores the
+TEXCOORD input `(0,0,0,1)` to `SV_Target`. The WORLD RTV is therefore a
+deliberate opaque-black fullscreen pass, and its input is title vertex data,
+not a compute-produced texture. None of the 18 Cs is its producer.
+
+### 3. The steady-state content is an indexed graphics pass, and it writes nothing
+
+`RIPTIDE_DRAW_TRACE_FROM=2000` (run 403) gives a steady frame:
+
+```text
+#2000 dsv=20 rtv=28 vs=2619  ps=2873 vertices=3    target=0x1062120000 3840x2160 fmt=28 blend=false cull=3
+#2001 dsv=20 rtv=28 vs=5441  ps=3032 vertices=60   target=0x1062120000 blend=true src=5 dst=6
+#2002 ... vertices=3231   #2003 3948   #2004 4596   #2005 3765
+#2006 ... 2856   #2007 2556   #2008 1797
+#2009 dsv=0  rtv=28 vs=4481  ps=3237 vertices=3    target=<present plane>
+#2010 dsv=20 rtv=28 vs=3035  ps=1983 vertices=3    target=0x1062120000
+#2011 dsv=20 rtv=28 vs=2619  ps=2873 vertices=3    target=0x1062120000
+```
+
+The title is past the loading phase: every frame draws indexed geometry with
+`vs=5441 ps=3032` into the offscreen that the UI composites. These are the
+content/UI draws, not the 18 compute passes.
+
+`RIPTIDE_READBACK_PRODUCER=5441` (run 404) reads the offscreen immediately
+after the first `vs=5441` draw:
+
+```text
+D3D12-POST-DRAW resource=... bytes=33177600 nonzero=4147200
+  first_rgba=Some([0,0,0,255]) hash=0xa374632a16076d25
+```
+
+Half the pixels are non-zero and the hash is exactly the half-covered black
+image the `2619/2873` mask leaves; the indexed draws add no pixels. `dxc
+-dumpbin` of PS 3032 shows **no resource bindings and no sample**: it combines
+the vertex COLOR/TEXCOORD values and writes `alpha = clamp(red) * COLOR1.w`.
+So the content colour does not come from a compute texture either.
+
+`dxc -dumpbin` of VS 5441 shows the transform reads `CB0` (48 bytes of root
+constants), takes a heap index from it (`createHandleFromHeap`), then loads the
+actual matrix from a **CBV through the descriptor heap**. If that heap cell is
+unbound or zero, the positions collapse and the alpha-blended indexed draws
+write nothing. That matches the unchanged readback.
+
+### Verdict
+
+The 18 refused wave64 compute PSOs are **not the colour gate**: they never
+dispatch, the WORLD pass samples no texture, and the steady-state content pass
+(`vs=5441 ps=3032`) samples no compute output. The real producer of the
+missing colour is the indexed content pass, whose VS transform CBV and/or IA
+vertex data are the next variable. The pair port stays out of the colour path
+and its skeleton is not used.
+
+Next single variable: an env-gated probe that dumps the `vs=5441` draw's
+binding (root constants, heap CBV, table descriptors) and IA vertices, then
+resolve whether the transform CBV is zero/unbound. No runtime shader
+translation; no game data in the repo; `widen` unused; erase limitation parked;
+probes off by default; hooks env-gated/off; class-erase off; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
