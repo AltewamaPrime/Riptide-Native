@@ -158,6 +158,67 @@ class ParsingTests(unittest.TestCase):
     def test_no_keyword_means_no_closing_issue(self):
         self.assertEqual(_mod.parse_closing_issues("Refs #7 and #8", REPO), ())
 
+    def test_ignores_a_fenced_code_reference(self):
+        body = "Example:\n```text\nCloses #950\n```\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_an_inline_code_reference(self):
+        self.assertEqual(
+            _mod.parse_closing_issues("Use `Closes #950` in the body.\n", REPO),
+            (),
+        )
+
+    def test_unterminated_fence_does_not_leak_its_content(self):
+        body = "Closes #957\n\n```text\nCloses #950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_fenced_example_does_not_hide_a_real_reference(self):
+        body = "Example:\n```\nCloses #950\n```\n\nCloses #957\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_ignores_a_tilde_fenced_code_reference(self):
+        body = "~~~\nCloses #950\n~~~\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_a_blockquote_fenced_code_reference(self):
+        body = "> ~~~\n> Closes #950\n> ~~~\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_blockquote_fence_ends_with_its_container(self):
+        body = "> ```\n> Closes #950\n\nCloses #957\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_fence_removal_separates_the_surrounding_paragraphs(self):
+        body = "Use `\n```\ncode\n```\nCloses #957 and `x\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_accepts_a_full_issue_url_for_the_audited_repository(self):
+        body = "Closes https://github.com/Nixitov/Riptide-Native/issues/950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (950,))
+
+    def test_ignores_a_full_issue_url_for_another_repository(self):
+        body = "Closes https://github.com/other/repo/issues/950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_a_full_issue_url_inside_inline_code(self):
+        body = "`Closes https://github.com/Nixitov/Riptide-Native/issues/950`\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_unmatched_backticks_do_not_span_paragraphs(self):
+        body = "Use `one.\n\nCloses #957\n\nUse `two.\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_inline_code_can_span_lines_within_a_paragraph(self):
+        body = "Use `code\nCloses #950\nmore` here.\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_deduplicates_url_and_short_forms_of_the_same_issue(self):
+        body = (
+            "Closes https://github.com/Nixitov/Riptide-Native/issues/12\n"
+            "Fixes #12\n"
+        )
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (12,))
+
 
 class PayloadTests(unittest.TestCase):
     def test_normalizes_string_and_object_labels_and_assignees(self):

@@ -31,15 +31,20 @@ from dataclasses import dataclass
 
 DEFAULT_REPO = "Nixitov/Riptide-Native"
 
-# GitHub's closing keywords, case-insensitive, optionally with a colon and an
-# explicit owner/repo qualifier. The keyword and reference must stay on one
-# line, as they do for GitHub's own parser.
+# GitHub's closing keywords, case-insensitive, optionally with a colon and
+# either an explicit owner/repo qualifier or a full issue URL. The keyword and
+# reference must stay on one line, as they do for GitHub's own parser.
 CLOSING_RE = re.compile(
     r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b"
     r"[ \t]*:?[ \t]*"
-    r"(?:(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?"
-    r"#(?P<number>[0-9]+)"
+    r"(?:"
+    r"https://github\.com/(?P<url_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
+    r"/issues/(?P<url_number>[0-9]+)"
+    r"|(?:(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#(?P<number>[0-9]+)"
+    r")"
 )
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+QUOTE_START_RE = re.compile(r"^ {0,3}>[ \t]?")
 OWNER_RE = re.compile(r"(?im)^[ \t]*(?:[-*][ \t]+)?owner[ \t]*:[ \t]*(.+?)[ \t]*$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 UNASSIGNED = {"unassigned", "none", "nobody", "tbd", "n/a"}
@@ -112,17 +117,124 @@ def issue_from_payload(payload: dict) -> Issue:
     )
 
 
+def _split_blockquote(line: str) -> tuple[int, str]:
+    """Return the blockquote depth and the content after its markers."""
+    depth = 0
+    rest = line
+    while True:
+        match = QUOTE_START_RE.match(rest)
+        if not match:
+            return depth, rest
+        rest = rest[match.end() :]
+        depth += 1
+
+
+def _strip_fenced_code(body: str) -> str:
+    """Remove fenced code blocks, up to the end for an unterminated fence."""
+    kept = []
+    fence = None
+    for line in (body or "").splitlines(keepends=True):
+        probe = line.rstrip("\r\n")
+        depth, content = _split_blockquote(probe)
+        if fence is not None:
+            marker, length, fence_depth = fence
+            if depth < fence_depth:
+                # The blockquote that held the fence ended; process the line.
+                fence = None
+            elif depth == fence_depth and re.fullmatch(
+                r" {0,3}" + re.escape(marker) + "{%d,}[ \t]*" % length, content
+            ):
+                fence = None
+                continue
+            else:
+                continue
+        match = FENCE_OPEN_RE.fullmatch(content)
+        if not match:
+            kept.append(line)
+            continue
+        marker, info = match.groups()
+        # A backtick fence cannot carry a backtick in its info string.
+        if marker[0] == "`" and "`" in info:
+            kept.append(line)
+            continue
+        # A fence is a block boundary: keep a blank line so inline parsing
+        # cannot pair text from before and after it.
+        kept.append("\n")
+        fence = (marker[0], len(marker), depth)
+    return "".join(kept)
+
+
+def _closing_ticks(text: str, index: int, size: int) -> int | None:
+    """Return the start of the next backtick run exactly `size` long."""
+    while index < len(text):
+        if text[index] != "`":
+            index += 1
+            continue
+        start = index
+        while index < len(text) and text[index] == "`":
+            index += 1
+        if index - start == size:
+            return start
+    return None
+
+
+def _strip_inline_spans(text: str) -> str:
+    """Remove inline code spans from one paragraph, keeping line breaks."""
+    pieces = []
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            pieces.append(text[index])
+            index += 1
+            continue
+        start = index
+        while index < len(text) and text[index] == "`":
+            index += 1
+        size = index - start
+        closing = _closing_ticks(text, index, size)
+        if closing is None:
+            pieces.append(text[start:index])
+            continue
+        removed = text[start : closing + size]
+        pieces.append("\n" * removed.count("\n") or " ")
+        index = closing + size
+    return "".join(pieces)
+
+
+def _strip_inline_code(text: str) -> str:
+    """Remove inline code spans per paragraph, keeping blank lines.
+
+    A code span cannot cross a blank line, so an unmatched backtick in one
+    paragraph must not pair with a backtick in a later one.
+    """
+    pieces = []
+    paragraph = []
+    for line in text.splitlines(keepends=True):
+        if line.strip(" \t\r\n"):
+            paragraph.append(line)
+            continue
+        if paragraph:
+            pieces.append(_strip_inline_spans("".join(paragraph)))
+            paragraph.clear()
+        pieces.append(line)
+    if paragraph:
+        pieces.append(_strip_inline_spans("".join(paragraph)))
+    return "".join(pieces)
+
+
 def parse_closing_references(body: str) -> tuple[ClosingRef, ...]:
     """Return every Closes/Fixes/Resolves reference, in body order."""
+    body = _strip_inline_code(_strip_fenced_code(body))
     refs = []
     seen = set()
-    for match in CLOSING_RE.finditer(body or ""):
-        repo = match.group("repo")
-        key = (int(match.group("number")), repo.casefold() if repo else None)
+    for match in CLOSING_RE.finditer(body):
+        repo = match.group("url_repo") or match.group("repo")
+        number = int(match.group("url_number") or match.group("number"))
+        key = (number, repo.casefold() if repo else None)
         if key in seen:
             continue
         seen.add(key)
-        refs.append(ClosingRef(number=key[0], repo=repo))
+        refs.append(ClosingRef(number=number, repo=repo))
     return tuple(refs)
 
 
