@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 318** · **Closed issues: 552**
+**Merged PRs: 319** · **Closed issues: 556**
 
 **Merged PRs**
+- [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
 - [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
 - [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
 - [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
 - [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
 - [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
-- [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
-- _... and 308 more._
+- _... and 309 more._
 
 **Closed issues**
+- [#959 \[claim\] flag a PR that closes an issue claimed by someone else (#957)](https://github.com/Nixitov/Riptide-Native/issues/959)
 - [#957 ci(tools): flag a PR that closes an issue claimed by someone else](https://github.com/Nixitov/Riptide-Native/issues/957)
 - [#956 \[claim\] a capped log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/issues/956)
 - [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
 - [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
 - [#946 \[claim\] cover hle::files console-path mapping and refusals (#943)](https://github.com/Nixitov/Riptide-Native/issues/946)
-- [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
-- _... and 542 more._
+- _... and 546 more._
 <!-- dashboard:end -->
 
 ## The pipeline
