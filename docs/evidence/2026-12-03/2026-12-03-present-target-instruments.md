@@ -8059,6 +8059,37 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 441: the async/task-queue subsystem is implemented; no gate there
+
+`hle::xasync` implements `XTaskQueueCreate`, `GetPort`,
+`CreateComposite`, `DuplicateHandle`, `CloseHandle`, `Dispatch`,
+`SubmitDelayedCallback`, `Terminate`, `Register/UnregisterMonitor`,
+`Get/SetCurrentProcessTaskQueue` and the `XAsyncBegin/Schedule/Complete`
+blocks with a real work/completion dispatch. The stable log contains **no**
+`XTaskQueue`/`XAsync`/`SubmitCallback` lines (the title does not exercise them
+in the run window), and the 3,262 `callback` lines are D3D12 allocator callbacks
+(`D3D12-ALLOCATOR ... -> S_OK (recorded; host allocator allocates internally)`).
+So the async subsystem is not a stall gate.
+
+**Cumulative.** The loader/subsystem family is exhausted: copy barrier, Map
+shadow, committed IA, deadlock, DStorage, GameInput, QAPI, window focus, async -
+all either fixed or not the gate. The scene/UI draws are issued with a full
+viewport and a valid PSO/IA/index/transform chain, but the stable per-draw block
+is ~2e-7 with the degenerate pair (`r13=r14`), the Ms bank is created and never
+bound, and a 900 s run does not change the frame. The two remaining paths are
+both large:
+
+1. the slot-57 graphics-native assembler (v2 metadata decoder done; pair0/pair1
+   stage/signature decode + FSSM payload + fixture + offline pack), whose code
+   is not any dumped container's native code (Run 440);
+2. the title content-state logic that would bind the Ms bank and issue
+   `DrawMeshTasks`, which needs dynamic tracing of the title's own state machine.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
