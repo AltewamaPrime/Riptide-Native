@@ -144,6 +144,7 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 | `docs/ARCHITECTURE.md` | components, ownership, data flow from title call to GPU |
 | `docs/journal.md` | append-only record of what was tried, measured, rejected |
 | `docs/decisions/` | architecture decision records (ADRs) |
+| `docs/glossary.md` | plain-language definitions of the HLE, PSO, shader, run and milestone terms |
 | `docs/evidence/` | logs and screenshots by date, each with the command that made it |
 | `docs/plans/` | slice plans, including the shader writer/converter split |
 | `CONTRIBUTING.md` | how to build, how to pick a task, the evidence rule |
