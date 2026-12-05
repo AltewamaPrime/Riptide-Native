@@ -9310,6 +9310,16 @@ fn present_copy_and_readback(
                 match read(resource) {
                     Ok(pixels) => {
                         let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                        let rgb_nonzero = pixels
+                            .chunks_exact(4)
+                            .filter(|pixel| pixel[0] | pixel[1] | pixel[2] != 0)
+                            .count();
+                        let (mut max_r, mut max_g, mut max_b) = (0u8, 0u8, 0u8);
+                        for pixel in pixels.chunks_exact(4) {
+                            max_r = max_r.max(pixel[0]);
+                            max_g = max_g.max(pixel[1]);
+                            max_b = max_b.max(pixel[2]);
+                        }
                         let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
                             let start = index & !3;
                             [
@@ -9320,7 +9330,7 @@ fn present_copy_and_readback(
                             ]
                         });
                         eprintln!(
-                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} first_rgba={first_rgba:?} hash={:#x}",
+                            "D3D12-POST-DRAW resource={resource:p} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} hash={:#x}",
                             pixels.len(),
                             fnv1a(&pixels)
                         );

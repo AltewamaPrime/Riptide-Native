@@ -8411,6 +8411,61 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 451: the frame contains zero non-black pixels; the content draws produce pure black
+
+Two checks: rank the recurring refusals, then measure the RGB content of the
+draw target.
+
+### The frequent refusals are per-frame profiling/probe slots, not a gate
+
+Ranking every refused/missing line in the long logs:
+
+```text
+1278  D3D12-LIST probe slot=70   (a=obj b=1 c=1, then a=0 b=0 c=resource; d=stack)
+ 426  D3D12-LIST probe slot=126  (a=0 b=stack c=ptr d=0x60000020 e=stack)
+ 426  D3D12-LIST probe slot=75   (a=0 b=stack c=0   d=0x60000020)
+   2  MISSING-D3D12 Device.CreateGraphicsPipelineStateX
+```
+
+Slots 70/126/75 fire once or three times per frame with a stack pointer and the
+constant `0x60000020`, i.e. profiling/query calls the title tolerates; the
+loaders return `E_NOTIMPL` and the title keeps running. There are no
+allocation/section failures (only three `hr=0x8007...`), so no small
+unhandled-API gate surfaced here.
+
+### The draw target has no colour at all
+
+`D3D12-POST-DRAW` now also counts non-black RGB pixels and the maximum channel:
+
+```text
+D3D12-POST-DRAW bytes=33177600 nonzero=4147200 rgb_nonzero=0 max_rgb=[0,0,0]
+                 first_rgba=[0,0,0,255] hash=0xa374632a16076d25
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+So the half-screen that is non-zero is **alpha only** (`[0,0,0,255]`); every RGB
+channel is 0 across the whole 3840x2160 target (`max_rgb=[0,0,0]`). No draw in
+the frame writes a non-black colour. The `vs=5441` quads carry green vertex
+colours (`COLOR1` G varies) but none reach the target, so either those draws do
+not rasterise on the host or their PS outputs black.
+
+### Conclusion
+
+The frame is black for exactly one reason: the content pipeline path produces no
+coloured pixels. The transform, the composite and the present are not the
+colour source. That leaves the runtime-compiled content pipelines (slot-57,
+corpus non-converging; or the never-dispatched mesh path) as the only gate, as
+recorded in Runs 449-450.
+
+The RGB counters are inside the existing env-gated `RIPTIDE_READBACK_PRODUCER`
+probe and change no default behaviour. `riptide-shader` restored to HEAD; loader
+tests 273 pass; fmt 0.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
