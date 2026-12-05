@@ -9695,6 +9695,76 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 478: the GameInput reading stream now advances (seq 1?2?3, bounded 64-reading history); the title stopped the 392M-call drain but its frame-cadence read skipped the 50 ms down reading
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1`. The key values/ABI, device and
+rendering are unchanged; this is the reading-stream variable only.
+
+### What changed
+
+- Each reading is now its own immutable object (`ReadingObject`): vtable first,
+  then `seq`, `timestamp_us`, `kind`, the key snapshot and the gamepad buttons.
+  `GetSequenceNumber` returns the advancing `seq`; `GetTimestamp`, `GetKeyCount`,
+  `GetKeyState`, `GetGamepadState` read the snapshot (no more live-clock reads).
+- `GetCurrentReading` returns the newest reading; `GetNextReading(reference, ...)`
+  returns the reading after the reference, or
+  `GAMEINPUT_E_READING_NOT_FOUND (0x838A0003)` when the reference is the newest.
+  `GetPreviousReading` is the mirror. It no longer returns the same object forever.
+- `Stream` keeps a bounded **64-reading** ring and pumps the scripted timeline
+  (initial 0 keys, down 2 keys at 2.00 s, release 0 keys at 2.05 s) once the
+  clock passes each event, so a late reader finds the whole press. Evicted slots
+  are leaked, not freed, because the title may still hold the pointer.
+- TDD: sequence strictly advances `[1, 2, 3]` across the press; the history is
+  `[0 keys, 2 keys, 0 keys]`; a reader that first polls at 3 s still finds all
+  three; walking forward reaches the newest then `None`; the ring stays at 64.
+
+### In the title
+
+```text
+VINPUT get-current-reading n=1 kind=0x10 seq=1
+VINPUT get-next-reading   n=1 kind=0x10 next=None
+VINPUT get-current-reading n=2 kind=0x10 seq=1
+VINPUT get-next-reading   n=2 kind=0x10 next=None
+VINPUT get-current-reading n=3 kind=0x10 seq=3
+VINPUT get-next-reading   n=3 kind=0x10 next=None
+VINPUT get-current-reading n=4 kind=0x10 seq=3
+VINPUT get-next-reading   n=4..16 kind=0x10 next=None
+VINPUT get-key-count n=1..2 seq=1 count=0
+VINPUT get-key-count n=3..8 seq=3 count=0
+```
+
+- Distinct `seq` read: **{1, 3}**. `seq=2` (the down reading) appears **0**
+  times; `keys=2` and `GetKeyState` appear **0** times. The title jumped from
+  `seq=1` to `seq=3` between two `GetCurrentReading` calls, so it never saw the
+  50 ms press; `GetNextReading` was then handed the newest reading (`seq=3`) and
+  correctly returned `None`.
+- The 392M-call drain is **gone**: only 4 `GetCurrentReading`, 16
+  `GetNextReading` and 8 `GetKeyCount` calls, all in the first ~70 presents; the
+  title then stops polling input and continues rendering.
+- The title no longer stays in the old keyboard spin. It proceeds to the
+  pre-game path:
+  `presents=162`, `draws=1191`, `stage=Ms 2930` (mesh PSOs are created again,
+  vs `stage=Ms 0` in the old VINPUT runs), `MESH-BIND=0`, `Game State: absent`,
+  present `nonzero=0 hash=0x7f2c361deb0f2325`, device removal `0`. This matches
+  the no-VINPUT baseline (~171 presents, `stage=Ms 2930`).
+
+### The next exact state
+
+The title is now at the **pre-game mesh/PSO path** (`stage=Ms 2930`, black
+presents, `Game State` absent), and the reading stream no longer blocks it. The
+one input-side gap observed is the **missed press**: a down that starts and ends
+between two frame-cadence `GetCurrentReading` calls is only in the history, and
+this title does not walk the history from an old reference, so it is skipped.
+The reference solves exactly this by returning a press that came and went
+between two `GetCurrentReading` calls once (its `missed` snapshot). If the key is
+meant to gate this screen, the next input requirement is that missed-press
+delivery; otherwise the next non-input state is the mesh/graphics PSO path
+behind the `E_NOTIMPL` wall.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

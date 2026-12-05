@@ -9,7 +9,7 @@
 //!
 //! Behavioural reference: `victory-hle/src/modules/gameinput.rs:765-777, 1099-1122`.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
@@ -21,6 +21,9 @@ pub const S_OK: i32 = 0;
 pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+/// `GAMEINPUT_E_READING_NOT_FOUND`: no reading after the reference (the
+/// reference shim's answer, 0x838A0003).
+pub const GAMEINPUT_E_READING_NOT_FOUND: i32 = 0x838A_0003_u32 as i32;
 const SLOTS: usize = 22;
 
 /// The object the title sees: its first word is the method table.
@@ -173,11 +176,6 @@ fn scripted_buttons(elapsed: u64) -> u32 {
 
 const KEYBOARD_KIND: u32 = 0x0000_0010;
 
-/// The kind the title last asked for; `GetInputKind` reports it so the reading
-/// matches the query (the console enum differs from the PC v0 one).
-static REQUESTED_KIND: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(KEYBOARD_KIND);
-
 /// USB HID keyboard usages (GameInput key states use HID usages, not PS/2
 /// set-1). Enter/Space are the scripted confirm keys; W/A are kept for the
 /// keyboard pad's movement later.
@@ -209,6 +207,15 @@ struct KeyState {
     is_dead_key: u8,
 }
 
+impl KeyState {
+    const ZERO: KeyState = KeyState {
+        scan_code: 0,
+        code_point: 0,
+        virtual_key: 0,
+        is_dead_key: 0,
+    };
+}
+
 const SCRIPTED_PRESS: [KeyState; 2] = [
     KeyState {
         scan_code: HID_KEY_ENTER,
@@ -223,16 +230,6 @@ const SCRIPTED_PRESS: [KeyState; 2] = [
         is_dead_key: 0,
     },
 ];
-const NO_KEYS: [KeyState; 0] = [];
-
-/// Enter and Space held only in [2.0 s, 2.05 s) — a 50 ms press, then released.
-fn scripted_keys(elapsed: u64) -> &'static [KeyState] {
-    if (KEY_DOWN_MS..KEY_UP_MS).contains(&elapsed) {
-        &SCRIPTED_PRESS
-    } else {
-        &NO_KEYS
-    }
-}
 
 #[repr(C)]
 struct GamepadState {
@@ -264,7 +261,6 @@ const IID_READING: [u8; 16] = [
 static DEVICE_VTABLE: OnceLock<[usize; 22]> = OnceLock::new();
 static DEVICE_OBJECT: OnceLock<Object> = OnceLock::new();
 static READING_VTABLE: OnceLock<[usize; 25]> = OnceLock::new();
-static READING_OBJECT: OnceLock<Object> = OnceLock::new();
 
 /// A full 320-byte `GameInputDeviceInfo` with valid sub-pointers: `gamepadInfo`
 /// at 256, `uiNavigationInfo` at 272 and `displayName` at 296 (`GameInputString`:
@@ -336,40 +332,154 @@ fn device_object() -> *const Object {
     })
 }
 
-fn reading_object() -> *const Object {
-    READING_OBJECT.get_or_init(|| Object {
-        vtable: READING_VTABLE
-            .get_or_init(|| {
-                [
-                    reading_query_interface as *const () as usize, // 0
-                    add_ref as *const () as usize,                 // 1
-                    release as *const () as usize,                 // 2
-                    reading_input_kind as *const () as usize,      // 3
-                    reading_sequence as *const () as usize,        // 4
-                    reading_timestamp as *const () as usize,       // 5
-                    reading_device as *const () as usize,          // 6
-                    reading_raw_report as *const () as usize,      // 7
-                    reading_count0 as *const () as usize,          // 8 axis count
-                    reading_count0 as *const () as usize,          // 9 axis state
-                    reading_count0 as *const () as usize,          // 10 button count
-                    reading_count0 as *const () as usize,          // 11 button state
-                    reading_count0 as *const () as usize,          // 12 switch count
-                    reading_count0 as *const () as usize,          // 13 switch state
-                    reading_key_count as *const () as usize,       // 14 key count
-                    reading_key_state as *const () as usize,       // 15 key state
-                    reading_false as *const () as usize,           // 16 mouse
-                    reading_count0 as *const () as usize,          // 17 touch count
-                    reading_count0 as *const () as usize,          // 18 touch state
-                    reading_false as *const () as usize,           // 19 motion
-                    reading_false as *const () as usize,           // 20 arcade
-                    reading_false as *const () as usize,           // 21 flight
-                    reading_gamepad as *const () as usize,         // 22 gamepad state
-                    reading_false as *const () as usize,           // 23 racing
-                    reading_ui_nav as *const () as usize,          // 24 ui nav
-                ]
-            })
-            .as_ptr(),
+fn reading_vtable() -> &'static [usize; 25] {
+    READING_VTABLE.get_or_init(|| {
+        [
+            reading_query_interface as *const () as usize, // 0
+            add_ref as *const () as usize,                 // 1
+            release as *const () as usize,                 // 2
+            reading_input_kind as *const () as usize,      // 3
+            reading_sequence as *const () as usize,        // 4
+            reading_timestamp as *const () as usize,       // 5
+            reading_device as *const () as usize,          // 6
+            reading_raw_report as *const () as usize,      // 7
+            reading_count0 as *const () as usize,          // 8 axis count
+            reading_count0 as *const () as usize,          // 9 axis state
+            reading_count0 as *const () as usize,          // 10 button count
+            reading_count0 as *const () as usize,          // 11 button state
+            reading_count0 as *const () as usize,          // 12 switch count
+            reading_count0 as *const () as usize,          // 13 switch state
+            reading_key_count as *const () as usize,       // 14 key count
+            reading_key_state as *const () as usize,       // 15 key state
+            reading_false as *const () as usize,           // 16 mouse
+            reading_count0 as *const () as usize,          // 17 touch count
+            reading_count0 as *const () as usize,          // 18 touch state
+            reading_false as *const () as usize,           // 19 motion
+            reading_false as *const () as usize,           // 20 arcade
+            reading_false as *const () as usize,           // 21 flight
+            reading_gamepad as *const () as usize,         // 22 gamepad state
+            reading_false as *const () as usize,           // 23 racing
+            reading_ui_nav as *const () as usize,          // 24 ui nav
+        ]
     })
+}
+
+/// One immutable reading in the stream: a COM object whose first word is the
+/// reading vtable, plus the snapshot the title reads back. `seq` advances on
+/// every new reading, exactly as the reference does.
+#[repr(C)]
+struct ReadingObject {
+    vtable: *const usize,
+    seq: u64,
+    timestamp_us: u64,
+    kind: u32,
+    key_count: u32,
+    keys: [KeyState; 2],
+    buttons: u32,
+}
+// SAFETY: boxed readings live for the process (never freed), the vtable is a
+// static table, and every field is plain data.
+unsafe impl Send for ReadingObject {}
+unsafe impl Sync for ReadingObject {}
+
+/// Bounded history, one per device (the reference keeps 64).
+const HISTORY_CAP: usize = 64;
+/// The scripted transitions in order: down at 2.00 s (two keys), release at
+/// 2.05 s. `pump` appends each one once the clock passes it, so a reader that
+/// polls late still finds the whole press in the history.
+const SCRIPT_EVENTS: [(u64, u32); 2] = [(KEY_DOWN_MS, 2), (KEY_UP_MS, 0)];
+
+#[derive(Default)]
+struct Stream {
+    history: VecDeque<Box<ReadingObject>>,
+    next_seq: u64,
+    next_event: usize,
+    started: bool,
+}
+
+impl Stream {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Append the initial reading and every scripted transition the clock has
+    /// passed. Idempotent: a call between transitions adds nothing.
+    fn pump(&mut self, now_ms: u64) {
+        if !self.started {
+            self.started = true;
+            self.push(0, 0);
+        }
+        while self.next_event < SCRIPT_EVENTS.len() && SCRIPT_EVENTS[self.next_event].0 <= now_ms {
+            let (at_ms, key_count) = SCRIPT_EVENTS[self.next_event];
+            self.push(at_ms, key_count);
+            self.next_event += 1;
+        }
+    }
+
+    fn push(&mut self, at_ms: u64, key_count: u32) {
+        self.next_seq += 1;
+        let keys = if key_count >= SCRIPTED_PRESS.len() as u32 {
+            SCRIPTED_PRESS
+        } else {
+            [KeyState::ZERO; 2]
+        };
+        let object = Box::new(ReadingObject {
+            vtable: reading_vtable().as_ptr(),
+            seq: self.next_seq,
+            timestamp_us: at_ms * 1000,
+            kind: KEYBOARD_KIND,
+            key_count,
+            keys,
+            buttons: scripted_buttons(at_ms),
+        });
+        self.history.push_back(object);
+        while self.history.len() > HISTORY_CAP {
+            if let Some(old) = self.history.pop_front() {
+                // The title may still hold this pointer; the ring is
+                // process-lifetime, so leak the slot rather than free it.
+                std::mem::forget(old);
+            }
+        }
+    }
+
+    fn current_ptr(&self) -> Option<*const ReadingObject> {
+        self.history.back().map(|r| &**r as *const ReadingObject)
+    }
+
+    fn current_seq(&self) -> u64 {
+        self.history.back().map_or(0, |r| r.seq)
+    }
+
+    #[cfg(test)]
+    fn current_key_count(&self) -> u32 {
+        self.history.back().map_or(0, |r| r.key_count)
+    }
+
+    fn position(&self, reference: *const ReadingObject) -> Option<usize> {
+        self.history
+            .iter()
+            .position(|r| std::ptr::eq(&**r as *const ReadingObject, reference))
+    }
+
+    fn next_ptr(&self, reference: *const ReadingObject) -> Option<*const ReadingObject> {
+        let index = self.position(reference)?;
+        self.history
+            .get(index + 1)
+            .map(|r| &**r as *const ReadingObject)
+    }
+
+    fn previous_ptr(&self, reference: *const ReadingObject) -> Option<*const ReadingObject> {
+        let index = self.position(reference)?;
+        index
+            .checked_sub(1)
+            .and_then(|i| self.history.get(i))
+            .map(|r| &**r as *const ReadingObject)
+    }
+}
+
+fn stream() -> &'static Mutex<Stream> {
+    static STREAM: OnceLock<Mutex<Stream>> = OnceLock::new();
+    STREAM.get_or_init(|| Mutex::new(Stream::new()))
 }
 
 extern "system" fn reading_query_interface(
@@ -394,15 +504,19 @@ extern "system" fn reading_query_interface(
     }
     E_NOINTERFACE
 }
-extern "system" fn reading_input_kind(_: *const Object) -> u32 {
-    let kind = REQUESTED_KIND.load(std::sync::atomic::Ordering::Relaxed);
-    if kind == 0 { KEYBOARD_KIND } else { kind }
+/// SAFETY: every reading pointer the HLE hands out is a live `ReadingObject`
+/// (boxed in the stream and never freed).
+unsafe fn as_reading(this: *const Object) -> &'static ReadingObject {
+    unsafe { &*(this as *const ReadingObject) }
 }
-extern "system" fn reading_sequence(_: *const Object, _kind: u32) -> u64 {
-    0
+extern "system" fn reading_input_kind(this: *const Object) -> u32 {
+    unsafe { as_reading(this).kind }
 }
-extern "system" fn reading_timestamp(_: *const Object) -> u64 {
-    timestamp_now()
+extern "system" fn reading_sequence(this: *const Object, _kind: u32) -> u64 {
+    unsafe { as_reading(this).seq }
+}
+extern "system" fn reading_timestamp(this: *const Object) -> u64 {
+    unsafe { as_reading(this).timestamp_us }
 }
 extern "system" fn reading_device(_: *const Object, out: *mut *mut c_void) {
     if !out.is_null() {
@@ -416,29 +530,41 @@ extern "system" fn reading_raw_report(_: *const Object, _out: *mut *mut c_void) 
 extern "system" fn reading_count0(_: *const Object, _a: u32, _b: *mut c_void) -> u32 {
     0
 }
-extern "system" fn reading_key_count(_: *const Object) -> u32 {
-    let elapsed = elapsed_ms();
-    let count = scripted_keys(elapsed).len() as u32;
+extern "system" fn reading_key_count(this: *const Object) -> u32 {
+    // SAFETY: `this` is a live reading.
+    let reading = unsafe { as_reading(this) };
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    let edge = LAST.swap(count, std::sync::atomic::Ordering::Relaxed) != count;
+    let edge =
+        LAST.swap(reading.key_count, std::sync::atomic::Ordering::Relaxed) != reading.key_count;
     if n <= 8 || edge || n.is_multiple_of(1000) {
-        eprintln!("VINPUT get-key-count n={n} elapsed_ms={elapsed} count={count}");
+        eprintln!(
+            "VINPUT get-key-count n={n} seq={} count={}",
+            reading.seq, reading.key_count
+        );
     }
-    count
+    reading.key_count
 }
-extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_void) -> u32 {
-    let elapsed = elapsed_ms();
-    let keys = scripted_keys(elapsed);
+extern "system" fn reading_key_state(this: *const Object, count: u32, out: *mut c_void) -> u32 {
+    // SAFETY: `this` is a live reading.
+    let reading = unsafe { as_reading(this) };
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST_LEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    let len = keys.len() as u32;
-    let edge = LAST_LEN.swap(len, std::sync::atomic::Ordering::Relaxed) != len;
+    let edge =
+        LAST_LEN.swap(reading.key_count, std::sync::atomic::Ordering::Relaxed) != reading.key_count;
     if n <= 8 || edge || n.is_multiple_of(1000) {
-        eprintln!("VINPUT get-key-state n={n} elapsed_ms={elapsed} keys={len} count={count}");
-        for (index, key) in keys.iter().enumerate() {
+        eprintln!(
+            "VINPUT get-key-state n={n} seq={} keys={} count={}",
+            reading.seq, reading.key_count, count
+        );
+        for (index, key) in reading
+            .keys
+            .iter()
+            .take(reading.key_count as usize)
+            .enumerate()
+        {
             eprintln!(
                 "VINPUT key[{index}] scan={:#x} code={:#x} vk={:#x} dead={} size={}",
                 key.scan_code,
@@ -452,31 +578,29 @@ extern "system" fn reading_key_state(_: *const Object, count: u32, out: *mut c_v
     if out.is_null() || count == 0 {
         return 0;
     }
-    let n = (count as usize).min(keys.len());
+    let written = (count as usize).min(reading.key_count as usize);
     // SAFETY: the caller passed room for `count` 12-byte GameInputKeyState
     // entries; zero each slot so the tail padding is deterministic.
     unsafe {
         let dst = out.cast::<KeyState>();
-        for (index, key) in keys.iter().take(n).enumerate() {
+        for (index, key) in reading.keys.iter().take(written).enumerate() {
             let at = dst.add(index).cast::<u8>();
             std::ptr::write_bytes(at, 0, std::mem::size_of::<KeyState>());
             dst.add(index).write(*key);
         }
     }
-    n as u32
+    written as u32
 }
 extern "system" fn reading_false(_: *const Object, _out: *mut c_void) -> u8 {
     0
 }
-extern "system" fn reading_gamepad(_: *const Object, out: *mut GamepadState) -> u8 {
-    let buttons = scripted_buttons(elapsed_ms());
+extern "system" fn reading_gamepad(this: *const Object, out: *mut GamepadState) -> u8 {
+    // SAFETY: `this` is a live reading.
+    let buttons = unsafe { as_reading(this).buttons };
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if n == 1 || n.is_multiple_of(50) {
-        eprintln!(
-            "VINPUT get-gamepad-state n={n} buttons={buttons:#x} elapsed_ms={}",
-            elapsed_ms()
-        );
+        eprintln!("VINPUT get-gamepad-state n={n} buttons={buttons:#x}");
     }
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
@@ -541,21 +665,29 @@ extern "system" fn virt_current_reading(
     if out.is_null() {
         return E_INVALIDARG;
     }
+    let mut state = stream().lock().unwrap_or_else(|error| error.into_inner());
+    state.pump(elapsed_ms());
+    let current = state.current_ptr();
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static LAST_KIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    let changed = LAST_KIND.swap(_kind, std::sync::atomic::Ordering::Relaxed) != _kind;
-    if n <= 4 || changed || n.is_multiple_of(1000) {
-        eprintln!("VINPUT get-current-reading n={n} kind={_kind:#x}");
+    if n <= 4 || n.is_multiple_of(1000) {
+        eprintln!(
+            "VINPUT get-current-reading n={n} kind={_kind:#x} seq={}",
+            state.current_seq()
+        );
     }
-    REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: checked non-null.
-    unsafe { *out = reading_object() as *mut c_void };
-    S_OK
+    match current {
+        Some(reading) => {
+            // SAFETY: checked non-null; the reading lives in the stream's ring.
+            unsafe { *out = reading as *mut c_void };
+            S_OK
+        }
+        None => GAMEINPUT_E_READING_NOT_FOUND,
+    }
 }
 extern "system" fn virt_next_reading(
     _: *const Object,
-    _reference: *mut c_void,
+    reference: *mut c_void,
     _kind: u32,
     _device: *mut c_void,
     out: *mut *mut c_void,
@@ -567,21 +699,33 @@ extern "system" fn virt_next_reading(
     if out.is_null() {
         return E_INVALIDARG;
     }
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static LAST_KIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    let changed = LAST_KIND.swap(_kind, std::sync::atomic::Ordering::Relaxed) != _kind;
-    if n <= 4 || changed || n.is_multiple_of(1000) {
-        eprintln!("VINPUT get-next-reading n={n} kind={_kind:#x}");
+    if reference.is_null() {
+        return E_INVALIDARG;
     }
-    REQUESTED_KIND.store(_kind, std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: checked non-null.
-    unsafe { *out = reading_object() as *mut c_void };
-    S_OK
+    let mut state = stream().lock().unwrap_or_else(|error| error.into_inner());
+    state.pump(elapsed_ms());
+    let next = state.next_ptr(reference as *const ReadingObject);
+    let seq = next.map(|reading| {
+        // SAFETY: `next` points into the stream's ring.
+        unsafe { (*reading).seq }
+    });
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n <= 16 || n.is_multiple_of(1000) {
+        eprintln!("VINPUT get-next-reading n={n} kind={_kind:#x} next={seq:?}");
+    }
+    match next {
+        Some(reading) => {
+            // SAFETY: checked non-null.
+            unsafe { *out = reading as *mut c_void };
+            S_OK
+        }
+        None => GAMEINPUT_E_READING_NOT_FOUND,
+    }
 }
 extern "system" fn virt_previous_reading(
     _: *const Object,
-    _reference: *mut c_void,
+    reference: *mut c_void,
     _kind: u32,
     _device: *mut c_void,
     out: *mut *mut c_void,
@@ -593,9 +737,20 @@ extern "system" fn virt_previous_reading(
     if out.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: checked non-null.
-    unsafe { *out = reading_object() as *mut c_void };
-    S_OK
+    if reference.is_null() {
+        return E_INVALIDARG;
+    }
+    let mut state = stream().lock().unwrap_or_else(|error| error.into_inner());
+    state.pump(elapsed_ms());
+    let previous = state.previous_ptr(reference as *const ReadingObject);
+    match previous {
+        Some(reading) => {
+            // SAFETY: checked non-null.
+            unsafe { *out = reading as *mut c_void };
+            S_OK
+        }
+        None => GAMEINPUT_E_READING_NOT_FOUND,
+    }
 }
 fn deliver_device(callback: DeviceCallback, context: *mut c_void, token: u64) {
     callback(
@@ -760,6 +915,9 @@ mod tests {
 
     #[test]
     fn the_virtual_reading_and_device_are_wired() {
+        let mut stream = Stream::new();
+        stream.pump(0);
+        let reading = stream.current_ptr().expect("reading") as *const Object;
         let mut state = GamepadState {
             buttons: 0,
             left_trigger: 0.0,
@@ -769,9 +927,8 @@ mod tests {
             right_x: 0.0,
             right_y: 0.0,
         };
-        assert_eq!(reading_gamepad(std::ptr::null(), &mut state), 1);
-        REQUESTED_KIND.store(KEYBOARD_KIND, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(reading_input_kind(std::ptr::null()), KEYBOARD_KIND);
+        assert_eq!(reading_gamepad(reading, &mut state), 1);
+        assert_eq!(reading_input_kind(reading), KEYBOARD_KIND);
         assert_eq!(device_get_status(std::ptr::null()), DEVICE_CONNECTED);
         assert!(!device_get_info(std::ptr::null()).is_null());
     }
@@ -829,7 +986,7 @@ mod tests {
         assert_eq!(device[3], device_get_info as *const () as usize);
         assert_eq!(device[21], device_noop as *const () as usize);
 
-        let _ = reading_object();
+        let _ = reading_vtable();
         let reading = READING_VTABLE.get().expect("reading vtable");
         assert_eq!(reading.len(), 25);
         assert_eq!(reading[3], reading_input_kind as *const () as usize);
@@ -840,20 +997,61 @@ mod tests {
     }
 
     #[test]
-    fn the_scripted_keys_press_enter_and_space_after_two_seconds() {
-        assert!(scripted_keys(0).is_empty());
-        assert!(scripted_keys(1999).is_empty());
-        assert_eq!(scripted_keys(2000), &SCRIPTED_PRESS[..]);
-        assert_eq!(scripted_keys(2049), &SCRIPTED_PRESS[..]);
-        // The release is inside the sampled burst: keys=2 in [2000, 2050), none
-        // at 2050 or later.
-        assert_eq!(scripted_keys(2000).len(), 2);
-        assert_eq!(scripted_keys(2049).len(), 2);
-        assert!(scripted_keys(2050).is_empty());
-        assert!(scripted_keys(5000).is_empty());
+    fn the_stream_advances_through_the_press_and_release() {
+        let mut stream = Stream::new();
+        stream.pump(0);
+        assert_eq!((stream.current_seq(), stream.current_key_count()), (1, 0));
+        stream.pump(1200);
+        assert_eq!((stream.current_seq(), stream.current_key_count()), (1, 0));
+        stream.pump(2000);
+        assert_eq!((stream.current_seq(), stream.current_key_count()), (2, 2));
+        stream.pump(2050);
+        assert_eq!((stream.current_seq(), stream.current_key_count()), (3, 0));
+        // Sequence numbers strictly advance across the 50 ms press.
+        let seqs: Vec<u64> = stream.history.iter().map(|r| r.seq).collect();
+        assert_eq!(seqs, vec![1, 2, 3]);
         // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
         assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));
         assert_eq!((HID_KEY_W, HID_KEY_A), (0x1A, 0x04));
+    }
+
+    #[test]
+    fn a_late_reader_still_finds_the_down_and_up_in_history() {
+        let mut stream = Stream::new();
+        // First read after both transitions: the pump adds the initial reading
+        // and both scripted states, so the whole 50 ms press is still reachable.
+        stream.pump(3000);
+        let counts: Vec<u32> = stream.history.iter().map(|r| r.key_count).collect();
+        assert_eq!(counts, vec![0, 2, 0]);
+        assert_eq!(stream.history.len(), 3);
+        let seqs: Vec<u64> = stream.history.iter().map(|r| r.seq).collect();
+        assert_eq!(seqs, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn walking_forward_reaches_the_newest_then_stops() {
+        let mut stream = Stream::new();
+        stream.pump(2050);
+        let first = &**stream.history.front().expect("first") as *const ReadingObject;
+        let second = stream.next_ptr(first).expect("down");
+        let third = stream.next_ptr(second).expect("up");
+        // SAFETY: both pointers are live readings in the stream.
+        assert_eq!(unsafe { (*second).key_count }, 2);
+        assert_eq!(unsafe { (*third).key_count }, 0);
+        assert!(stream.next_ptr(third).is_none());
+        assert!(std::ptr::eq(third, stream.current_ptr().expect("current")));
+        assert!(stream.previous_ptr(first).is_none());
+    }
+
+    #[test]
+    fn the_history_is_bounded() {
+        let mut stream = Stream::new();
+        for at_ms in 0..(HISTORY_CAP as u64 + 20) {
+            stream.push(at_ms, 0);
+        }
+        assert_eq!(stream.history.len(), HISTORY_CAP);
+        // The newest survives; the oldest was dropped.
+        assert_eq!(stream.current_seq(), HISTORY_CAP as u64 + 20);
     }
 
     #[test]
