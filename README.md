@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 307** · **Closed issues: 529**
+**Merged PRs: 308** · **Closed issues: 530**
 
 **Merged PRs**
+- [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
 - [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
 - [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
 - [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#904 ci: run the claims, run-bounded and dashboard-commit self-tests (#902)](https://github.com/Nixitov/Riptide-Native/pull/904)
 - [#901 fix(tools): make tls-boundary-check portable (#899)](https://github.com/Nixitov/Riptide-Native/pull/901)
 - [#898 test(tools): make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/pull/898)
-- [#895 docs(decisions): record slot-85, copy-size and present-offscreen deviations (#877)](https://github.com/Nixitov/Riptide-Native/pull/895)
-- _... and 297 more._
+- _... and 298 more._
 
 **Closed issues**
+- [#912 test(loader): cover the native pack decoder's named failures](https://github.com/Nixitov/Riptide-Native/issues/912)
 - [#907 docs(plans): mark N3-entry historical and link the current frontier](https://github.com/Nixitov/Riptide-Native/issues/907)
 - [#919 \[claim\] mark the N2 RegisterPagePool contract implemented (#905)](https://github.com/Nixitov/Riptide-Native/issues/919)
 - [#905 docs(plans): mark the N2 RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/issues/905)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#908 docs(decisions): reconcile ADR 0026 and ADR 0016 status with the code](https://github.com/Nixitov/Riptide-Native/issues/908)
 - [#851 fix(evidence): check a renamed evidence entry in the changed-only gate](https://github.com/Nixitov/Riptide-Native/issues/851)
 - [#878 docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/issues/878)
-- [#903 \[claim\] execute the claims, run-bounded and dashboard-commit self-tests in CI (#902)](https://github.com/Nixitov/Riptide-Native/issues/903)
-- _... and 519 more._
+- _... and 520 more._
 <!-- dashboard:end -->
 
 ## The pipeline
