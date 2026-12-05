@@ -871,6 +871,30 @@ pub fn assemble_slot57(
     stage: Slot57Stage,
     options: Slot57AssembleOptions,
 ) -> Result<Vec<u8>, Slot57Unknown> {
+    assemble_slot57_with_signature(pairs, stage, options, None)
+}
+
+/// The flags word of a serialized root signature: the `RTS0` part's data
+/// `+0x14`. Verified against D3D12's own deserializer in Run 496 (the same
+/// blob reports `flags=0x801`).
+fn slot57_rts0_flags(blob: &[u8]) -> Option<(u32, usize)> {
+    let at = blob.windows(4).position(|window| window == b"RTS0")?;
+    let flags_at = at + 8 + 0x14;
+    let bytes = blob.get(flags_at..flags_at + 4)?;
+    Some((u32::from_le_bytes(bytes.try_into().ok()?), flags_at))
+}
+
+/// [`assemble_slot57`] with the pipeline's root signature, when the caller
+/// has it. The signature's flags decide whether the directly indexed
+/// CBV/SRV/UAV heap occupies user SGPR 0: the six packets do not carry it,
+/// and `D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` (0x800)
+/// is what makes a program read `s[0:1]` as the heap base.
+pub fn assemble_slot57_with_signature(
+    pairs: &[&[u8]; 6],
+    stage: Slot57Stage,
+    options: Slot57AssembleOptions,
+    signature: Option<&[u8]>,
+) -> Result<Vec<u8>, Slot57Unknown> {
     let mut hasher = blake3::Hasher::new();
     for pair in pairs {
         hasher.update(&(pair.len() as u64).to_le_bytes());
@@ -910,7 +934,28 @@ pub fn assemble_slot57(
         in_packet: 0,
     })?;
 
-    let mut layout = Vec::with_capacity(meta.resources.len());
+    let heap_indexed = if let Some(blob) = signature {
+        match slot57_rts0_flags(blob) {
+            Some((flags, _)) => flags & 0x800 != 0,
+            None => {
+                let in_packet = blob
+                    .windows(4)
+                    .position(|window| window == b"RTS0")
+                    .unwrap_or(0);
+                return Err(Slot57Unknown {
+                    record,
+                    field: "root signature RTS0 flags".to_owned(),
+                    offset: 0,
+                    size: blob.len(),
+                    in_packet,
+                });
+            }
+        }
+    } else {
+        false
+    };
+
+    let mut layout = Vec::with_capacity(meta.resources.len() + 1);
     for (index, resource) in meta.resources.iter().enumerate() {
         let Some(sgprs) = slot57_sgprs(resource.root, resource.dwords) else {
             return Err(Slot57Unknown {
@@ -931,6 +976,15 @@ pub fn assemble_slot57(
         entry[12..16].copy_from_slice(&resource.register.to_le_bytes());
         entry[16] = resource.user_data;
         entry[17] = resource.slot;
+        layout.extend_from_slice(&entry);
+    }
+    if heap_indexed {
+        // The directly indexed CBV/SRV/UAV heap is the 32-bit heap address in
+        // user SGPR 0 (the code reads `s[0:1]`; the tracer needs no high half
+        // for a heap). Root type 5 is `RootType::ResourceHeap`.
+        let mut entry = [0u8; ENTRY_SIZE as usize];
+        entry[0..4].copy_from_slice(&5u32.to_le_bytes());
+        entry[8..12].copy_from_slice(&1u32.to_le_bytes());
         layout.extend_from_slice(&entry);
     }
 
@@ -1587,6 +1641,85 @@ mod tests {
         assert_eq!(error.in_packet, 0x10 + 0x05);
         assert_eq!(error.size, metadata.len());
         assert_eq!(error.record.len(), 16);
+    }
+
+    #[test]
+    fn a_heap_indexed_signature_adds_the_resource_heap_layout() {
+        let metadata = v2_metadata(&[(3, 8, 4, 1, 0)]);
+        let mut rts0 = vec![0u8; 0x20];
+        rts0[0..4].copy_from_slice(&2u32.to_le_bytes());
+        rts0[0x14..0x18].copy_from_slice(&0x801u32.to_le_bytes());
+        let signature = crate::dxbc::build(&[(crate::dxbc::FourCC(*b"RTS0"), &rts0)]);
+        let code = [1u8, 2, 3, 4];
+        let empty: &[u8] = &[];
+        let pairs: [&[u8]; 6] = [empty, empty, &code, &metadata, empty, empty];
+        let container = assemble_slot57_with_signature(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        let parsed = crate::dxbc::Container::parse(&container).expect("container");
+        let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
+        let program = native_programs(dxil.data).expect("programs").remove(0);
+        let heap = program
+            .layout
+            .iter()
+            .find(|param| param.root == RootType::ResourceHeap)
+            .expect("the directly indexed heap");
+        assert_eq!(heap.user_data, 0);
+        assert_eq!(heap.sgprs, 1);
+        assert_eq!(heap.slot, 0);
+        // Without the flag, no heap entry is added.
+        let mut plain = vec![0u8; 0x20];
+        plain[0..4].copy_from_slice(&2u32.to_le_bytes());
+        let plain = crate::dxbc::build(&[(crate::dxbc::FourCC(*b"RTS0"), &plain)]);
+        let container = assemble_slot57_with_signature(
+            &pairs,
+            Slot57Stage::Vertex,
+            Slot57AssembleOptions::default(),
+            Some(&plain),
+        )
+        .expect("assemble");
+        let parsed = crate::dxbc::Container::parse(&container).expect("container");
+        let dxil = parsed.part(crate::dxbc::FourCC::DXIL).expect("DXIL");
+        let program = native_programs(dxil.data).expect("programs").remove(0);
+        assert!(
+            !program
+                .layout
+                .iter()
+                .any(|param| param.root == RootType::ResourceHeap)
+        );
+    }
+
+    #[test]
+    #[ignore = "reads a slot-57 record and its root signature from the env"]
+    fn the_heap_indexed_ps_stops_at_the_packed_high_half() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_PS_RECORD") else {
+            return;
+        };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_PS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57_with_signature(
+            &parts,
+            Slot57Stage::Pixel,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        // The signature's 0x800 flag puts the directly indexed heap at user 0,
+        // which resolves the "no root parameter" class; the record's code then
+        // derives the address high half with `s_bfe_u32 s13, s13` (0x34), which
+        // the tracer does not follow.
+        let error = crate::emit::translate(&container).expect_err("still refused");
+        assert!(
+            format!("{error}").contains("an untracked high half"),
+            "unexpected: {error}"
+        );
     }
 
     #[test]

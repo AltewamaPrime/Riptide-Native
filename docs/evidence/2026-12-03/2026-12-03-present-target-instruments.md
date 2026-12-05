@@ -10979,6 +10979,79 @@ No runtime translation; no runtime path; no pack change; dumps in temp; the
 sample is 250/100, not the full corpus; diagnostics off by default; #500
 draft.
 
+## Run 496: the un-named `s[0:1]` is the directly indexed CBV/SRV/UAV heap base (signature 178be3dd624a4978, flags 0x801); the sample is unchanged
+
+**Run 495 first (restated).** The missing field is absent, not unknown: no
+root-signature structure in the six packets of 3,000 records; descriptor
+`+0x00` is not dumped; `two computed terms` is 155/247 Vs refusals.
+
+### Capture
+
+One 120 s default capture (no providers, no VINPUT) with two bounded dumps:
+
+- `RIPTIDE_ROOT_SIG_DUMP=<dir>`: each distinct `CreateRootSignature` blob once
+  as `<hash>.blob` plus `root-signatures.tsv` (`hash, node_mask, size, first
+  three RDEF words`), and one deserialized parameter table printed per hash.
+  **105 distinct signatures**; the blobs are the title's bytes, in temp.
+- `RIPTIDE_PSO57_UNIQUE_DUMP=<dir>`: 25,208 records again, plus
+  `pso57-signatures.tsv` (`record, +0x00 pointer, signature hash`) from the
+  in-memory handle map - 24,487 records mapped.
+
+### The three records that read `s[0:1]`
+
+`008016ddcc47b045`, `000004e2402c0acb` and `000f54356bfc45d0` all point at
+signature **`178be3dd624a4978`** (160 B). Deserialized table:
+
+| param | type | visibility | register / ranges | width |
+|---|---|---|---|---|
+| 0 | descriptor table | ALL | range SRV reg 2 space 1; range CBV reg 0 space 1 | 1 SGPR (32-bit heap offset) |
+| 1 | root constants | ALL | reg 500, count 2 | 2 SGPRs |
+
+flags `0x801` = `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT` (0x1) +
+`CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` (0x800).
+
+**No parameter puts a 64-bit descriptor at user 0:1.** The code copies
+`s[0:1]` (`0x30 s_mov_b64 s[12:13], s[0:1]`) and loads a descriptor with it
+(`0x48 s_load_dwordx4 s[12:15], s[12:13], null`): `s[0:1]` is the
+**directly indexed CBV/SRV/UAV heap base** the driver supplies, not a root
+parameter. The v2 `0x41` users 8 and 9 are the table and the constants.
+
+### Decode and result
+
+`native::assemble_slot57_with_signature` reads the flags at the `RTS0` part's
+`+0x14` (verified: the same blob reports `flags=0x801` through D3D12's own
+deserializer); bit `0x800` adds a `ResourceHeap` layout entry at user SGPR 0
+(one SGPR). A signature without a readable `RTS0` flags word fails as
+`Slot57Unknown` naming `root signature RTS0 flags`, the blob length and the
+in-packet offset. Tests:
+`a_heap_indexed_signature_adds_the_resource_heap_layout` (0x801 adds the entry,
+plain flags do not) and `the_heap_indexed_ps_stops_at_the_packed_high_half`
+(record + captured blob, `#[ignore]`, env
+`RIPTIDE_SLOT57_HEAP_PS_RECORD`/`_SIGNATURE`).
+
+The chosen record **still refuses**, at a different named limit:
+`GFX10 code at 0x48: an address with an untracked high half`. The code derives
+the address high half (`0x34 s_bfe_u32 s13, s13, lit(0x00080000)`), which the
+tracer does not follow. That is a translator heap-indexing gap, not a missing
+signature field; the layout class moved exactly as the decode predicts.
+
+### Sample (same definition: 250 Vs, 100 Ps)
+
+| stage | 494 baseline (empty / 0x41) | 496 with signature heap | delta |
+|---|---|---|---|
+| Vs | 3/250 (1.2 %) / 3/250 | **3/250 (1.2 %)** | 0 |
+| Ps | 6/100 (6.0 %) / 14/100 (14.0 %) | **14/100 (14.0 %)** | 0 |
+
+Signatures were captured for 232/250 Vs and 93/100 Ps sample records. The Ps
+top refusal moved from `0x48 no root parameter` (70) to `0x48 an untracked
+high half` **64** plus `0x48 no root parameter` 6, then `0x1c8 a hardware SGPR
+input` 4, `0xa8 two computed terms` 3, `0x54 no root parameter` 2. Vs is
+unchanged (`0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8).
+`two computed terms` stays 155/247 Vs and 4/86 Ps - untouched, as instructed.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; one
+capture; sample not the full corpus; #500 draft.
+
 ## Counters
 
 - pso=60676

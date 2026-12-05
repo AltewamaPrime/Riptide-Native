@@ -1771,6 +1771,7 @@ extern "system" fn create_root_signature(
                 .lock()
                 .expect("root signature blobs")
                 .insert(handle, bytes.to_vec());
+            dump_root_signature_files(handle, node_mask);
         }
     }
     hr
@@ -1779,6 +1780,67 @@ extern "system" fn create_root_signature(
 fn root_signature_blobs() -> &'static Mutex<HashMap<usize, Vec<u8>>> {
     static BLOBS: OnceLock<Mutex<HashMap<usize, Vec<u8>>>> = OnceLock::new();
     BLOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `RIPTIDE_ROOT_SIG_DUMP=<dir>` (off by default): write each distinct root
+/// signature blob once, with its hash, node mask, size and the first three
+/// `RDEF` words, and print its deserialized parameter table once. `1` keeps
+/// the older in-memory-only behaviour used by the slot-67 dump.
+fn dump_root_signature_files(handle: usize, node_mask: u32) {
+    let Some(value) = std::env::var_os("RIPTIDE_ROOT_SIG_DUMP") else {
+        return;
+    };
+    if value == "1" {
+        return;
+    }
+    let dir = std::path::PathBuf::from(value);
+    let Some(blob) = root_signature_blobs()
+        .lock()
+        .ok()
+        .and_then(|blobs| blobs.get(&handle).cloned())
+    else {
+        return;
+    };
+    static WRITTEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let hash = blake3::hash(&blob).to_hex()[..16].to_string();
+    let mut written = WRITTEN
+        .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !written.insert(hash.clone()) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(format!("{hash}.blob")), &blob);
+    // The RDEF part's first words, printed for the offline reader: the
+    // deserialized table below is authoritative.
+    let rdef = blob
+        .windows(4)
+        .position(|window| window == b"RDEF")
+        .and_then(|at| blob.get(at + 8..at + 20))
+        .map(|words| {
+            words
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| format!("{:08x}", u32::from_le_bytes(*chunk)))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_else(|| "none".to_owned());
+    if let Ok(mut index) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("root-signatures.tsv"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(index, "{hash}\t{node_mask}\t{}\t{rdef}", blob.len());
+    }
+    eprintln!(
+        "ROOT-SIG-HASH object={handle:#x} hash={hash} node_mask={node_mask} bytes={} rdef={rdef}",
+        blob.len()
+    );
+    dump_root_signature(handle);
 }
 
 const IID_ID3D12_ROOT_SIGNATURE_DESERIALIZER: Guid = Guid {
@@ -3163,6 +3225,24 @@ fn dump_pso57_unique(folder: &std::path::Path, desc: *const c_void) {
     .is_ok()
     {
         WRITTEN.fetch_add(1, Ordering::Relaxed);
+    }
+    // Map this pipeline to the root signature its descriptor points at
+    // (`+0x00`, outside the six pairs). The hash is of the recorded blob;
+    // `none` when the blob was not kept (`RIPTIDE_ROOT_SIG_DUMP` not a dir).
+    let pointer = words[0] as usize;
+    let signature = root_signature_blobs()
+        .lock()
+        .ok()
+        .and_then(|blobs| blobs.get(&pointer).cloned())
+        .map(|blob| blake3::hash(&blob).to_hex()[..16].to_string())
+        .unwrap_or_else(|| "none".to_owned());
+    if let Ok(mut map) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join("pso57-signatures.tsv"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(map, "{key:016x}\t{pointer:#x}\t{signature}");
     }
 }
 
