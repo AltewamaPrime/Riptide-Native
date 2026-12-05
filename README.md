@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 325** · **Closed issues: 566**
+**Merged PRs: 326** · **Closed issues: 567**
 
 **Merged PRs**
+- [#973 fix(tools): match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/pull/973)
 - [#972 docs(contributing): add the PowerShell dashboard refresh](https://github.com/Nixitov/Riptide-Native/pull/972)
 - [#969 fix(tools): report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/pull/969)
 - [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
 - [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
 - [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
-- [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
-- _... and 315 more._
+- _... and 316 more._
 
 **Closed issues**
+- [#965 fix(tools): match GitHub's closing-reference grammar in claim-conflicts](https://github.com/Nixitov/Riptide-Native/issues/965)
 - [#970 \[claim\] add the PowerShell dashboard refresh to CONTRIBUTING (#961)](https://github.com/Nixitov/Riptide-Native/issues/970)
 - [#961 docs(contributing): give the PowerShell form of the dashboard refresh](https://github.com/Nixitov/Riptide-Native/issues/961)
 - [#967 \[claim\] report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/issues/967)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#963 \[claim\] flag claim issues whose parent issue is already closed (#962)](https://github.com/Nixitov/Riptide-Native/issues/963)
 - [#962 tools: flag claim issues whose parent issue is already closed](https://github.com/Nixitov/Riptide-Native/issues/962)
 - [#824 \[claim\] reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/issues/824)
-- [#814 fix(tools): reject an XMem trace record without fn](https://github.com/Nixitov/Riptide-Native/issues/814)
-- _... and 556 more._
+- _... and 557 more._
 <!-- dashboard:end -->
 
 ## The pipeline
