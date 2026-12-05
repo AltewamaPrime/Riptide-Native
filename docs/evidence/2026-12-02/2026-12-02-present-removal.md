@@ -1,3 +1,8 @@
+command: CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine WINEDEBUG=-all cargo test -p riptide-render --target x86_64-pc-windows-gnu
+date: 2026-12-02
+host: Rust 1.98.1 on Linux with Wine 11.23
+result: The full Wine command passed 51 tests with one ignored.
+
 # Offline device-removal diagnostics for Present
 
 Refs #136 and #135. Base: `41a86ec`.

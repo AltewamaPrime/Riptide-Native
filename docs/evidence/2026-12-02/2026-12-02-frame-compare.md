@@ -1,3 +1,8 @@
+command: cargo run --locked --quiet -p riptide-render --example frame_compare -- a.raw b.raw --width 2 --height 2 --pitch 8 --threshold-db 12
+date: 2026-12-02
+host: Rust 1.98.1 on Linux
+result: This command exited 0 because the PSNR is above 12 dB.
+
 # Offline RGBA8 frame comparison
 
 Refs #131 and #130. These checks use synthetic frames. They do not use a GPU or
