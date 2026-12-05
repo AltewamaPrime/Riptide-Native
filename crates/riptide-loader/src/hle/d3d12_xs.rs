@@ -10910,6 +10910,18 @@ extern "system" fn list_reset(
         eprintln!("D3D12-LIST reset allocator failed kind={list_kind} hr={allocator_hr:#x}");
         return allocator_hr;
     }
+    // The title can reset a list it left open (the observed failure is a
+    // reset with `closed=0` and 79 calls since the last reset). The host
+    // refuses to reset an open list with E_INVALIDARG, so close it first; the
+    // close also records the pending plane passes.
+    if unsafe { (*this).closed } == 0 {
+        let close_hr = list_close(this);
+        if close_hr < 0 {
+            eprintln!("D3D12-LIST reset close-open failed hr={close_hr:#x}");
+            return close_hr;
+        }
+        eprintln!("D3D12-LIST reset close-open ptr={this:p} calls={calls}");
+    }
     let reset = unsafe { host_method::<HostListReset>(host, pc::list::RESET) };
     let hr = bracket_call(list_device_host, "List.Reset", || {
         // SAFETY: a host command list, the reset host allocator and a null pipeline.

@@ -4991,6 +4991,51 @@ appeared; presents are the uniform mask.
 No game data in the repo; dumps are in temp. Class-erase off, slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 333-335: the appdata0.rpf "wall" is an open-list D3D12 reset, and the fix removes it
+
+**Diagnosis (run 333).** The breakpoint at `+0x2474ce1` is preceded by a loader
+failure, not a file open:
+
+```
+D3D12-LIST reset state ptr=0x21e408e6780 calls=307 reset_calls=228
+  closed=0 kind=0 allocator=0x21e42881bc0
+D3D12-LIST reset failed kind=0 hr=0x80070057
+BREAKPOINT rip=+0x2474ce1 ... rsi=0x80070057 owner=memory
+  path key buffer: appdata0.rpf / ppdata0.rpf
+```
+
+`0x80070057` is `E_INVALIDARG` from the **host command-list Reset**. The list
+was open (`closed=0`) with 79 calls since the last reset; D3D12 refuses to
+reset an open list. The `appdata0.rpf`/`ppdata0.rpf` strings are the title's
+memory-owner/path-key labels at the assert, not the failing call. The earlier
+`appdata0.rpf` mount is separate and succeeded: `GetFileAttributesW` and
+`CreateFileW` both opened `G:\appdata0.rpf`, and the filesystem/DStorage HLE
+did not reject a valid argument.
+
+**Loader fix.** `list_reset` now closes an open list with pending calls before
+the host reset (`list_close`, which also records the pending plane passes). The
+fix is in `d3d12_xs.rs` and logs `D3D12-LIST reset close-open`; a failed close
+returns its HRESULT.
+
+**Run 334 (no-op after=100, limit=2048).** No `reset failed` lines and no
+breakpoint; the resets report `closed=1` and the run reaches **119 presents**
+before the erase fault returns at `+0x538d68e` (the no-op's 2048-skip bound was
+exhausted). **Run 335 (limit=20000).** The no-op skips 20000 nodes and reaches
+**114 presents** before the same erase family faults at `+0x538d67b` (first
+bitmap clear) after the bound. The reset wall is gone; the erase remains the
+next wall. No colour/menu frame appears; presents stay the uniform mask
+(`nonzero=0`, `equal=true`).
+
+**Header note (run 332).** The copy shift (`dest+0x20`, `0x87`) leaves the
+erase's `begin=0`; the real pool bounds are on the caller stack
+(`stack_b8=0x7f9ff0c80`, `stack_c0=0x7f9ff1c80`). The erase reads
+`out+0x18` (`rbx+0x18`), which is 0. The copy is not the cause of the zero
+begin.
+
+The no-op and shift remain diagnostic/off by default. No game data in the
+repo; dumps are in temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
