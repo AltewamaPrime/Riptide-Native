@@ -5982,6 +5982,48 @@ The slot-40 change is the only production code change; the skip modes remain
 off by default and named. Hooks env-gated/off; class-erase off; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 367: the IA console GPU VA resolves; the scene draws and closes, then a new title AV
+
+**The resolution.** `host_buffer_address` now, after the title-range lookup and
+the host-GPU registry, reads the page table: `xmem::query_backing` returns the
+page's committed backing/offset (or the physical page's backing through
+`AddressSpace::physical_backing`), and the resource whose title page has the
+same backing owns the host buffer. The byte offset is the page delta plus the
+within-page byte; a page that is not committed/mapped, or a backing with no
+resource, fails by name. The new `riptide-mem` accessor has a unit test.
+
+**Run 367 (signature skip).** The scene's IA addresses were `0xdc3ef30`,
+`0xdc3df10`, . (the heap layout changed from run 366's `0xd04a.`/`0xd04b.`).
+They resolved and the IA path logged:
+
+```text
+D3D12-IA IASetVertexBuffers address=0xdc3ef30 ... title_va=0xdc3ef30 readable=true ...
+IA-UPLOAD IASetVertexBuffers address=0xdc3ef30 location=0x1463ef30 host=... offset=0x3ef30 size=4080 hash=...
+```
+
+No IA refusal remained. The mesh draws record (240), the direct lists close
+`hr=0x0` repeatedly, 81 presents. The run's addresses were already registered,
+so the new page-table fallback was not exercised this time; it is in place for
+the unregistered case.
+
+**New wall.** The present image is still `nonzero=0 equal=true
+hash=0x7f2c361deb0f2325`. The title then hits an AV at
+`game_scarlett_master.exe+0x2215c35` (`EXCEPTION first 0xc0000005`), in the same
+function family as the earlier `+0x2215eca` Breakpad frame; the crash state has
+a corrupted container/stack (`AV-CONTAINER container=0x7fff7095b208 .
+c8=0xcccccccccccccccc`, `rsi` on the stack, `r14` a DLL address). The erase
+probes fired only in the crash dump (`INSERT-FAULT node=0x24153ffb58 .
+foreign=true`), not as the cause; the signature skip avoided the erase faults.
+The colour present did not appear.
+
+**Next single variable.** Diagnose the title AV at `+0x2215c35` (the scene's
+post-draw code and the corrupted container/stack), not the erase; do not
+widen the skip. The IA binds and list closes are no longer the wall.
+
+No colour; the erase limitation stays parked. Skip modes off by default and
+named; hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

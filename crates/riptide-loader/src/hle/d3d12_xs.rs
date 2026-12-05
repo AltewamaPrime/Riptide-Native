@@ -11264,8 +11264,50 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
             return Some(address);
         }
     }
+    // The console GPU VA aliases the resource's backing. The page table is the
+    // source of truth: the page's backing and offset name the bytes, and the
+    // resource whose title page has the same backing owns the host buffer.
+    let state = crate::hle::xmem::query_page(address);
+    let Some((backing, offset)) = crate::hle::xmem::query_backing(address) else {
+        eprintln!(
+            "D3D12-LIST {label} address={address:#x} page={state:?} is not mapped or committed -> E_INVALIDARG"
+        );
+        return None;
+    };
+    for &entry in registry.iter() {
+        let pointer = entry as *mut ResourceObject;
+        if pointer.is_null() {
+            continue;
+        }
+        // SAFETY: the registry only holds live resource objects.
+        let object = unsafe { &*pointer };
+        if object.title_address == 0 || object.gpu_address == 0 {
+            continue;
+        }
+        let Some((resource_backing, resource_offset)) =
+            crate::hle::xmem::query_backing(object.title_address)
+        else {
+            continue;
+        };
+        if resource_backing != backing || offset < resource_offset {
+            continue;
+        }
+        let within = address & ((riptide_mem::PAGE_SIZE as u64) - 1);
+        let resource_bytes = (offset - resource_offset) + within;
+        if object.desc.dimension == 1
+            && object.desc.width != 0
+            && resource_bytes >= u64::from(object.desc.width)
+        {
+            continue;
+        }
+        eprintln!(
+            "D3D12-LIST {label} address={address:#x} page={state:?} backing={backing} offset={offset:#x} -> resource title={:#x} gpu={:#x} bytes={resource_bytes:#x}",
+            object.title_address, object.gpu_address
+        );
+        return Some(object.gpu_address + resource_bytes);
+    }
     eprintln!(
-        "D3D12-LIST {label} address={address:#x} is not a registered title range or a host buffer -> E_INVALIDARG"
+        "D3D12-LIST {label} address={address:#x} page={state:?} backing={backing} offset={offset:#x} has no registered resource -> E_INVALIDARG"
     );
     None
 }

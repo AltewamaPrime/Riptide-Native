@@ -163,6 +163,16 @@ pub fn query_page(address: u64) -> riptide_mem::PageState {
     space().query(address)
 }
 
+/// The backing and byte offset of the page containing `address`, when the page
+/// is committed or mapped; `None` for a free or reserved page.
+pub fn query_backing(address: u64) -> Option<(riptide_mem::Backing, u64)> {
+    match space().query(address) {
+        riptide_mem::PageState::Committed { backing, offset } => Some((backing, offset)),
+        riptide_mem::PageState::Mapped { physical } => space().physical_backing(physical),
+        riptide_mem::PageState::Free | riptide_mem::PageState::Reserved => None,
+    }
+}
+
 /// The host base of the 0x283 pool, once the title has allocated it.
 pub fn pool_283_base() -> usize {
     POOL_283_BASE.load(Ordering::Acquire)
