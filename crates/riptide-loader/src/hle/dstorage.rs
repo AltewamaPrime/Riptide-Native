@@ -31,6 +31,21 @@ const END_OF_FILE: i32 = 0x8007_0026_u32 as i32;
 const INVALID_DATA: i32 = 0x8007_000d_u32 as i32;
 const SLOTS: usize = 16;
 
+fn content_trace() -> bool {
+    std::env::var_os("RIPTIDE_CONTENT_TRACE").is_some()
+}
+
+fn compression_label(compression: &Compression) -> String {
+    match compression {
+        Compression::None => "none".to_owned(),
+        Compression::Zlib => "zlib".to_owned(),
+        Compression::BcPack {
+            format,
+            intermediate_size,
+        } => format!("bcpack{format}/intermediate={intermediate_size:?}"),
+    }
+}
+
 /// The factory interface the title asks for.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -485,7 +500,16 @@ fn status_entry(this: StatusRef, index: u32) -> i32 {
 
 extern "system" fn is_complete(this: StatusRef, index: u32) -> bool {
     note_slot("StatusArray.IsComplete", 3, None);
-    status_entry(this, index) != E_PENDING
+    let hr = status_entry(this, index);
+    let done = hr != E_PENDING;
+    if content_trace() && done {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+        if n <= 256 {
+            eprintln!("CONTENT complete n={n} index={index} hr={hr:#010x}");
+        }
+    }
+    done
 }
 
 extern "system" fn get_hresult(this: StatusRef, index: u32) -> i32 {
@@ -946,6 +970,24 @@ extern "system" fn enqueue_request(this: QueueRef, request: *const Request) {
         let read = unsafe { request.as_ref() }
             .ok_or(E_INVALIDARG)
             .and_then(Read::decode);
+        if content_trace() {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+            if n <= 256 {
+                match &read {
+                    Ok(read) => eprintln!(
+                        "CONTENT enqueue n={n} offset={} source_size={} dest_size={} compression={}",
+                        read.offset,
+                        read.source_size,
+                        read.destination_size,
+                        compression_label(&read.compression)
+                    ),
+                    Err(hr) => eprintln!("CONTENT enqueue n={n} error={hr:#010x}"),
+                }
+            } else if n == 257 {
+                eprintln!("CONTENT enqueue cap=256 (further requests not printed)");
+            }
+        }
         state.pending.push(Command::Read(read));
     }
 }
@@ -988,7 +1030,15 @@ extern "system" fn submit(this: QueueRef) {
     let queue = &unsafe { &*this }.state;
     let mut state = queue.state.lock().unwrap_or_else(|e| e.into_inner());
     if !state.closed && !state.pending.is_empty() {
+        let count = state.pending.len();
         queue.send(std::mem::take(&mut state.pending), None);
+        if content_trace() {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+            if n <= 256 {
+                eprintln!("CONTENT submit n={n} commands={count}");
+            }
+        }
     }
 }
 

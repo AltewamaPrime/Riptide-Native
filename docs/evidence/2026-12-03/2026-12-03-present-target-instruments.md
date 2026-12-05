@@ -10286,6 +10286,45 @@ by default; no rendering/blend/present change; no runtime translation; game data
 only in temp; one capture, no second GPU run; #500 draft. Device removal
 `0x887a0005` = 0.
 
+## Run 486: the content chain - archives open and shader reads complete, but no world/content read is issued
+
+One 120 s default capture (no XUSER/XGAMESAVE/XNETWORKING, no VINPUT) with
+`RIPTIDE_CONTENT_TRACE=1` only. 359 presents / 3,273 draws / 291 dispatches;
+`Game State` absent; present black (`nonzero=0`, hash `0x7f2c361deb0f2325`);
+device removal `0x887a0005` = 0.
+
+### Chain table
+
+| stage | observation |
+|---|---|
+| archives / mounts | **60 open lines**: 12 core RPFs (`appdata0`, `common`, `movies`, `shaders`, `anim`, `data`, `levels`, `navmeshes`, `packs`, `textures`, `audio`, `script`) + 48 `G:\.\data\ttdb\*.ttpf` world packs (ui, graphics, weapons, vehicles, peds, terrain, maps, interiors, props, lighting, platform, vfx, octa_imposters) and `pack\core_bvh4/core_licenses` |
+| file reads / DStorage | **256+ `EnqueueRequest`** (cap 256): source_size 1,813-28,997 B, dest 65,536 B, compression `zlib`; offsets **274,192,320-276,177,728** (a ~2 MB range in one file); first-256 source total **1,868,568 B (1.87 MB)**, dest total **16,777,216 B**; largest request **28,997 B** |
+| Submit | 256+ (cap 256); largest batch **3,677** commands |
+| completion | 256+ `StatusArray.IsComplete`, **all `hr=0x00000000`** |
+| resource creation | **5 `CreateCommittedResource`**: 4 × `dim=1 19680x1 fmt=0`, 1 × `dim=1 352x1 fmt=0`, all `at_present=0`; **no committed texture (dim=2/3)**; `CreatePlacedResourceX=30` (startup placed path), `CreateResource=0` |
+| bind | `MESH-BIND=0`; no Ms PSO bound (the prior runs' 6 non-Ms PSOs) |
+
+### Acceptance: (b) the world/content read is never issued
+
+The archive/mount stage is present (60 opens, all at boot), the reads are issued
+and the completions succeed (`hr=0x0`), so (a) and (c) do not hold. But the
+DStorage reads are **shader-sized**: source 1.8-29 KB, dest 64 KB, offsets
+274.2-276.2 MB (one shader range), first-256 total 1.87 MB, largest 29 KB. That
+is a boot-size shader precompile, not a world stream. The 48 `ttdb_*` world packs
+and the texture packs are **opened but never read**: every logged request's
+offset is in the 274-276 MB range, not in the packs' small-offset ranges. The
+committed resources are 5 buffers (`dim=1`), no texture; the placed textures are
+the startup path.
+
+So the first absent stage is the **world/content DStorage read** (b at the
+content stage); if it were issued, the next missing stage would be (d) a world
+texture created from it. The completions are healthy (not c), and the Ms bind is
+later (e).
+
+No behaviour change; `RIPTIDE_CONTENT_TRACE` is off by default; no
+rendering/blend/present change; no runtime translation; game data only in temp;
+one capture, no second GPU run; #500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

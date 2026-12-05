@@ -1640,6 +1640,21 @@ extern "system" fn create_committed_resource(
         requested.flags,
         describe_caller()
     );
+    if std::env::var_os("RIPTIDE_CONTENT_TRACE").is_some() {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n <= 256 {
+            eprintln!(
+                "CONTENT resource n={n} dim={} width={} height={} format={} flags={:#x} at_present={}",
+                requested.dimension,
+                requested.width,
+                requested.height,
+                requested.format,
+                requested.flags,
+                presents()
+            );
+        }
+    }
     oracle_after_call(device.host, "Device.CreateCommittedResource");
     if hr < 0 || host_resource.is_null() {
         eprintln!(
