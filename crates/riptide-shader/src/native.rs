@@ -1873,6 +1873,62 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads a captured record and its signature from the env"]
+    fn a_record_whose_base_is_an_undeclared_user_data_dword_gets_past_the_class() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_BASE_PS_RECORD") else {
+            return;
+        };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_BASE_PS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57_with_signature(
+            &parts,
+            Slot57Stage::Pixel,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        // Ps `2df7972b9d4c7924`: the base is `s10`, a user-data SGPR the FSSM
+        // resource table does not list. As a root-constants dword the record
+        // gets past the address and stops at the next class; that class is a
+        // later build.
+        let error = crate::emit::translate(&container).expect_err("still refused");
+        let text = format!("{error}");
+        assert!(text.contains("an opaque lane mask"), "unexpected: {text}");
+    }
+
+    #[test]
+    #[ignore = "reads a captured record and its signature from the env"]
+    fn a_record_with_a_bit_mask_sampler_word_gets_past_the_class() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_BFM_PS_RECORD") else {
+            return;
+        };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_BFM_PS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57_with_signature(
+            &parts,
+            Slot57Stage::Pixel,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        // Ps `5b57ba1b153299c1`: the sampler word is `s_bfm_b64 ..., 2, 54`.
+        // Folded to a constant the sampler is a `Source::Constant` and the
+        // record stops at the next class, not at the address.
+        let error = crate::emit::translate(&container).expect_err("still refused");
+        let text = format!("{error}");
+        assert!(
+            text.contains("an interpolated attribute the stage data does not list"),
+            "unexpected: {text}"
+        );
+    }
+
+    #[test]
     fn finds_graphics_programs() {
         let native = xbch(&fssm(&[(HwStage::Vs, &VS_CODE), (HwStage::Ps, &PS_CODE)]));
         let data = part(&[(0x0a, b"xbop"), (KIND_NATIVE, &native)]);

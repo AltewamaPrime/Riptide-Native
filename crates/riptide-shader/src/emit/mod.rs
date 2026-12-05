@@ -93,7 +93,7 @@ mod wave;
 mod workaround;
 
 use crate::dxbc::{Container, FourCC};
-use crate::native::{HwStage, NativeProgram, RootType};
+use crate::native::{HwStage, NativeProgram, RootParam, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
@@ -613,6 +613,78 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 mod water_light_writers;
 mod water_tile_append;
 
+/// Treat an input SGPR the metadata does not declare as a root-constants
+/// dword when the code uses it as a scalar-load base (Run 503). The FSSM
+/// resource table lists tables, descriptors and heaps; the title passes
+/// other table pointers and addresses in root constants, which stay in the
+/// user-data SGPRs it does not list. A base that is not an input, is
+/// already covered, or is also used as an offset keeps the tracer's named
+/// error.
+fn extend_root_constants(native: &mut NativeProgram, p: &ir::Program) {
+    use crate::gfx10::{Fields, Operand};
+    if !matches!(native.stage, HwStage::Vs | HwStage::Ps) {
+        return;
+    }
+    let stage = native.stage;
+    let covered = |code: u8| {
+        native.layout.iter().any(|r| {
+            let first = stage.user_sgpr(r.user_data);
+            u32::from(code)
+                .checked_sub(first.into())
+                .is_some_and(|d| d < r.sgprs)
+        })
+    };
+    let code_of = |op: &Operand| match *op {
+        Operand::Scalar { code, .. } => Some(code),
+        _ => None,
+    };
+    let mut bases = Vec::new();
+    let mut offsets = std::collections::BTreeSet::new();
+    for block in &p.blocks {
+        for inst in &block.insts {
+            match &inst.fields {
+                Fields::Smem { base, soffset, .. } => {
+                    if let Some(code) = code_of(base) {
+                        bases.push(code);
+                    }
+                    if let Some(code) = code_of(soffset) {
+                        offsets.insert(code);
+                    }
+                }
+                Fields::Flat {
+                    saddr: Some(saddr), ..
+                } => {
+                    if let Some(code) = code_of(saddr) {
+                        bases.push(code);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut add = Vec::new();
+    for code in bases {
+        if offsets.contains(&code) || covered(code) {
+            continue;
+        }
+        if p.inputs.iter().any(|(reg, _)| *reg == ir::Reg::S(code)) {
+            add.push(code);
+        }
+    }
+    add.sort_unstable();
+    add.dedup();
+    for code in add {
+        native.layout.push(RootParam {
+            root: RootType::Constants,
+            table_offset_dwords: 0,
+            sgprs: 1,
+            base_register: 500,
+            user_data: code,
+            slot: 0,
+        });
+    }
+}
+
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
@@ -644,6 +716,7 @@ fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
         water_light_writers::rewrite(&c.digest, &mut native);
     }
     let p = crate::spill::build(&native)?;
+    extend_root_constants(&mut native, &p);
     // Structurisation first: tracing per-lane descriptors needs it (its
     // failure is reported after the earlier stages').
     let st = structure::structure(&p);

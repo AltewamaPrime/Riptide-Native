@@ -11512,6 +11512,89 @@ No fix was made in this build. Offline; no runtime translation/path; no pack
 change; dumps and the result TSVs in temp (`corpus-502\run502-shaders.tsv`,
 `run502-pipelines.tsv`); #500 draft.
 
+## Run 503: unify the base resolution (unclaimed user-data SGPRs are root constants) and fold s_bfm_b64 constants - #2 2,157 -> 1,137, #3 2,068 -> 12, translated share unchanged
+
+**Run 502 first (restated).** Full corpus: 1,006/11,331 = 8.88 % (Ps 468/9,991
+= 4.68 %, Vs 538/1,340 = 40.15 %); pipelines 261/10,276 = 2.54 %. The plan
+doc's Run-492 split is corrected to Ps 9,991 / Vs 1,340.
+
+### What the two classes actually are (evidence)
+
+All 2,157 #2 refusals in the corpus are `base_none` with `input=S(n)` and
+`param=none`: an input user-data SGPR the FSSM resource table does not list
+(census: s10 150, s15 86, s18 26, s14 10, s16 9, s11 7, s12 6, s19 6 in the
+sampled records). #3 is 298/300 `s_bfm_b64` in the sampled Ps records, e.g.
+`s_bfm_b64 s[76:77], 2, 54` building a sampler-descriptor word; `classify`
+reads the low dword as a built buffer address and asks `address()`, which
+refuses. The remaining #3 are XOR-built buffer descriptors (e.g.
+`4e05caae7b9d3014`: `s_xor_b32` around `s[12:15]`).
+
+So the two classes are not the same question: #2 is a base outside the
+resource table (a root-constants dword by elimination), #3 is mostly a
+constant descriptor word mistaken for a base.
+
+### The change
+
+- `emit::extend_root_constants` (called in `translate_plain` after the IR is
+  built): an input SGPR the layout does not cover, used as a `Smem`/`Flat`
+  base and not also used as an offset, gets a synthetic `Constants` root
+  parameter at its user-data index. The tracer and the lowerer then read the
+  title's root-constant dword. A base that is none of the four kinds keeps
+  the named `an address in an SGPR that is no root parameter` /
+  `an address not from a root parameter`.
+- `resource::copy_source`: `s_bfm_b64` with constant operands is folded to its
+  constant word(s), like the existing `s_bfm_b32` case, so a bit-mask sampler
+  word is `Source::Constant` and does not become an address base.
+
+TDD: `a_64_bit_bit_mask_word_is_a_constant` (RED: the origin is a value;
+GREEN: `Const(0)` and `Const(0x00C0_0000)`); captured
+`a_record_whose_base_is_an_undeclared_user_data_dword_gets_past_the_class`
+(Ps `2df7972b9d4c7924`, signature `86d11b52f4269c2b`) and
+`a_record_with_a_bit_mask_sampler_word_gets_past_the_class` (Ps
+`5b57ba1b153299c1`, signature `b05e021e6c367421`), both RED at the base class
+and GREEN at the next class.
+
+### Full corpus (whole set, 60 s)
+
+| stage | Run 502 | Run 503 | delta |
+|---|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) | 0 |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) | 0 |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** | 0 |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) | 0 |
+
+| class | Run 502 | Run 503 |
+|---|---|---|
+| #2 `an address in an SGPR that is no root parameter` | 2,157 (Ps 1,552, Vs 605) | **1,137** (Ps 922, Vs 215) |
+| #3 `an address not from a root parameter` | 2,068 (Ps 2,054, Vs 14) | **12** (Ps 8, Vs 4) |
+| `an interpolated attribute the stage data does not list` | 2,484 | **3,808** |
+| `an opaque lane mask` | 2,024 | **3,264** |
+| `a compressed export` | 694 | **718** |
+| `a typed root view` | 1 | **383** |
+| `a lane mask read as data` | 341 | 368 |
+| `an input the signature lacks` | 59 | 75 |
+| `a descriptor outside the heaps` | 0 | 37 |
+
+No #2/#3 shader translates fully: the 3,076 records that left the two classes
+all stop at a later class (interpolated attribute, opaque lane mask,
+compressed export, typed root view), which this build is not allowed to
+touch. The 1,006 already translated still translate and validate (DXC
+v1.10.2611, exit 0) - no regression.
+
+### Honest caveat
+
+The accepted root-constants base is the title's user-data dword; its runtime
+value is not verifiable offline. When the later classes are fixed and the
+first such shader translates, log the base dword and the derived descriptor
+index in lowering and compare them with the loader's root-constant upload and
+descriptor-table mapping (and bounds-check the index against the heap); a
+dword that is not a table pointer becomes a wild index, which the bounds
+check catches. The validator cannot: it proves the DXIL is well formed, not
+that the address is the title's.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676

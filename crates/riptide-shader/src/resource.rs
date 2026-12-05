@@ -2496,6 +2496,24 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
         let (w, at) = (inline(*w)? & 31, inline(*at)? & 31);
         return Some(Moved::Const(((1u32 << w) - 1) << at));
     }
+    // The 64-bit mask the same compiler makes for a sampler word
+    // (`s_bfm_b64 s[76:77], 2, 54`): fold the word this copy asks for. The
+    // constants are what make an immediate sampler a `Source::Constant`;
+    // unfolded, the descriptor's low dword is read as an address base.
+    if inst.name() == "s_bfm_b64"
+        && k < 2
+        && let [first, second] = &src[..]
+    {
+        let value = |op: &Operand| match *op {
+            Operand::Const(c) => inline(c),
+            Operand::Literal(x) => Some(x),
+            _ => None,
+        };
+        if let (Some(w), Some(at)) = (value(first), value(second)) {
+            let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
+            return Some(Moved::Const((mask >> (32 * k)) as u32));
+        }
+    }
     let src = src.first()?;
     match (inst.name(), *src) {
         ("s_mov_b32" | "s_mov_b64", Operand::Scalar { code, .. }) if code != NULL => {
@@ -3093,6 +3111,24 @@ pub(crate) mod tests {
         assert_eq!(value(1, 0), Term::Const(0x00FF_F000));
         assert_eq!(value(2, 0), Term::Const(0x1850_0000));
         assert_eq!(value(2, 1), Term::Const(0));
+    }
+
+    #[test]
+    fn a_64_bit_bit_mask_word_is_a_constant() {
+        // `s_bfm_b64 s[76:77], 2, 54` (Ps `5b57ba1b153299c1`): the sampler
+        // word the console builds with a bit mask. Unfolded, the low dword is
+        // read as an address base and the descriptor refuses; folded, it is a
+        // constant and the sampler is a `Source::Constant`.
+        let code: Vec<u8> = [0x92CC_B682, S_ENDPGM] // s_bfm_b64 s[76:77], 2, 54
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+        let block = &p.blocks[0];
+        let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+        assert_eq!(value(0), Term::Const(0));
+        assert_eq!(value(1), Term::Const(0x00C0_0000));
     }
 
     #[test]
