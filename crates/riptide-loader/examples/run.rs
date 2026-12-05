@@ -12,6 +12,7 @@
 #[cfg(windows)]
 mod windows_impl {
 
+    use std::ffi::c_void;
     use std::fs::File;
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -164,6 +165,9 @@ mod windows_impl {
     static EVENT_TRACE_HITS: AtomicUsize = AtomicUsize::new(0);
     static EVENT_WAIT_HITS: AtomicUsize = AtomicUsize::new(0);
     static NT_QUERY_OBJECT: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_CREATE_SEM_EX: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL_CREATE_SEM: AtomicUsize = AtomicUsize::new(0);
+    static SEM_CREATE_HITS: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
@@ -563,6 +567,88 @@ mod windows_impl {
         0
     }
 
+    extern "system" fn create_sem_ex_hook(
+        attrs: *mut c_void,
+        initial: i32,
+        maximum: i32,
+        name: *const u16,
+        flags: u32,
+        access: u32,
+    ) -> isize {
+        let original = ORIGINAL_CREATE_SEM_EX.load(Ordering::Acquire);
+        let handle = if original != 0 {
+            // SAFETY: the saved IAT value is the original CreateSemaphoreExW.
+            let call: extern "system" fn(*mut c_void, i32, i32, *const u16, u32, u32) -> isize =
+                unsafe { std::mem::transmute(original) };
+            call(attrs, initial, maximum, name, flags, access)
+        } else {
+            0
+        };
+        let n = SEM_CREATE_HITS.fetch_add(1, Ordering::Relaxed);
+        if n < 32 || handle == 0x870 || handle == 0x874 || handle == 0x878 {
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            let stack = frames
+                .iter()
+                .take(captured)
+                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                .collect::<Vec<_>>()
+                .join(" <- ");
+            eprintln!(
+                "SEM-CREATE ex handle={handle:#x} initial={initial} max={maximum} flags={flags:#x} access={access:#x} stack={stack}"
+            );
+        }
+        handle
+    }
+
+    extern "system" fn create_sem_hook(
+        attrs: *mut c_void,
+        initial: i32,
+        maximum: i32,
+        name: *const u16,
+    ) -> isize {
+        let original = ORIGINAL_CREATE_SEM.load(Ordering::Acquire);
+        let handle = if original != 0 {
+            // SAFETY: the saved IAT value is the original CreateSemaphoreW.
+            let call: extern "system" fn(*mut c_void, i32, i32, *const u16) -> isize =
+                unsafe { std::mem::transmute(original) };
+            call(attrs, initial, maximum, name)
+        } else {
+            0
+        };
+        let n = SEM_CREATE_HITS.fetch_add(1, Ordering::Relaxed);
+        if n < 32 || handle == 0x870 || handle == 0x874 || handle == 0x878 {
+            let mut frames = [std::ptr::null_mut(); 16];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            let stack = frames
+                .iter()
+                .take(captured)
+                .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                .collect::<Vec<_>>()
+                .join(" <- ");
+            eprintln!(
+                "SEM-CREATE w handle={handle:#x} initial={initial} max={maximum} stack={stack}"
+            );
+        }
+        handle
+    }
+
     fn install_event_hooks(base: usize) {
         if std::env::var_os("RIPTIDE_EVENT_TRACE").is_none() {
             return;
@@ -573,6 +659,8 @@ mod windows_impl {
         let set_slot = base + 0x6793b18;
         let wait_slot = base + 0x6793b20;
         let iat_page = base + 0x6793b00;
+        let create_ex_slot = base + 0x6793ac8;
+        let create_w_slot = base + 0x6793ee8;
         // SAFETY: the slots are the title's bound IAT entries (readable).
         let original_release = unsafe { std::ptr::read_volatile(release_slot as *const usize) };
         let original_set = unsafe { std::ptr::read_volatile(set_slot as *const usize) };
@@ -601,8 +689,35 @@ mod windows_impl {
             *(wait_slot as *mut usize) = event_wait_hook as *const () as usize;
         }
         let _ = unsafe { VirtualProtect(iat_page as *const _, 0x28, old, &mut old) };
+        // CreateSemaphoreExW / CreateSemaphoreW slots (separate pages).
+        let original_create_ex = unsafe { std::ptr::read_volatile(create_ex_slot as *const usize) };
+        let original_create_w = unsafe { std::ptr::read_volatile(create_w_slot as *const usize) };
+        ORIGINAL_CREATE_SEM_EX.store(original_create_ex, Ordering::Release);
+        ORIGINAL_CREATE_SEM.store(original_create_w, Ordering::Release);
+        for (slot, handler) in [
+            (create_ex_slot, create_sem_ex_hook as *const () as usize),
+            (create_w_slot, create_sem_hook as *const () as usize),
+        ] {
+            let mut old2 = 0u32;
+            // SAFETY: the slot is a title IAT entry; make it writable.
+            let ok2 = unsafe {
+                VirtualProtect(
+                    slot as *const _,
+                    8,
+                    windows_sys::Win32::System::Memory::PAGE_READWRITE,
+                    &mut old2,
+                )
+            };
+            if ok2 != 0 {
+                // SAFETY: the slot is writable and holds the bound import.
+                unsafe {
+                    *(slot as *mut usize) = handler;
+                    let _ = VirtualProtect(slot as *const _, 8, old2, &mut old2);
+                }
+            }
+        }
         eprintln!(
-            "EVENT-TRACE installed release={release_slot:#x} set={set_slot:#x} wait={wait_slot:#x} original_release={original_release:#x} original_set={original_set:#x} original_wait={original_wait:#x}"
+            "EVENT-TRACE installed release={release_slot:#x} set={set_slot:#x} wait={wait_slot:#x} create_ex={create_ex_slot:#x} create_w={create_w_slot:#x} original_release={original_release:#x} original_set={original_set:#x} original_wait={original_wait:#x} original_create_ex={original_create_ex:#x} original_create_w={original_create_w:#x}"
         );
         // Resolve ntdll!NtQueryObject for the exit handle's type log.
         let ntdll = unsafe {

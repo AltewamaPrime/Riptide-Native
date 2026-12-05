@@ -4514,6 +4514,47 @@ off by default. No game data in the repo; the dumps and packs are in temp.
 Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 316-317: the 0x870 group is created by the title init on the harness thread
+
+**Creation.** The new `SEM-CREATE` hooks caught the group:
+
+```
+SEM-CREATE ex handle=0x870 initial=0 max=32767 flags=0x0 access=0x100002
+stack=0x166245a(CreateSemaphoreExW) <- 0x5ca7b5b <- 0x23ceeda <- 0x2241177
+<- 0x81b253 <- 0x53ec04f <- 0x53ebf3a <- 0x661f0 <- 0x1d109c9 <- 0x5a91c0d
+<- 0x56a1e5a(title) <- run.exe+0xd5e6e <- run.exe+0x362ba <- run.exe+0x16fe83
+<- BaseThreadInitThunk
+```
+
+The same call creates `0x874` (`0x5ca7b69`) and `0x878` (`0x5ca7b77`); all
+three are `CreateSemaphoreExW(NULL, 0, 32767, NULL, 0, 0x100002)` (initial 0,
+max 32767). The creator is the title init `0x23ceed0` (`0x5ca7b50`), called on
+the loader's game thread (`run.exe` is the thread entry, then the title
+`0x56a1e5a`/`0x5a91c0d`/...).
+
+**The init wait.** `0x23ceed0` then waits on the global handle
+`[rip+0x7e41daa]` with a 10 ms sleep loop (`0x23cef37`..`0x23cef53`), then
+sets `[rsi+0x1440]=1`, `[rip+0x7e41e0e]=1`, `[rip+0x7e41e09]=0`: the
+startup/renderer handshake.
+
+**The roles.** `0x870` (`[rsi+0x28]`) is the game loop's exit/transition;
+`0x874` (`[rsi+0x30]`, released at `0x23cf0e0`) is a different semaphore;
+`0x878` (`[rsi+0x38]`, the frame body's wait) is the menu/transition.
+**No `ReleaseSemaphore(0x870)` occurs**; the producer is not the title's
+`ReleaseSemaphore` import, and the harness thread (`run.exe`) only starts the
+title init.
+
+**Next variable.** Enumerate the title's threads/start functions (`0x55e8b00`
+main vs the `0x2215ea0` workers) and check the `xg_xs`/`chad` release path and
+the loader's `CreateThread` HLE. The missing producer is a second title thread
+(renderer/streamer) or a DLL signal, not the teardown. The loop cannot leave
+the `0x870` wait without it; the observed `+0x538d68e` exit is a separate
+teardown/watchdog path.
+
+The sem-create/event/state hooks are env-gated and off by default. No game
+data in the repo; the dumps and packs are in temp. Class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
