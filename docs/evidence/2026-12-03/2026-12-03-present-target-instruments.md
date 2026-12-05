@@ -5864,6 +5864,68 @@ No game data in the repository. Probes are off; hooks env-gated/off;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Runs 362-365: the targeted erase skip moves the fault; no colour present
+
+**Run 362 - the hardcoded table/node skips nothing.** `RIPTIDE_ERASE_SKIP_TABLE=0xdf94730f0`,
+`RIPTIDE_ERASE_SKIP_NODE=0xdf9ff0fe0`: `ERASE-SKIP-TARGET ... hits=0`. The
+fault node moved: `EXCEPTION first 0xc0000005 rip=+0x538d68e`, then
+`ERASE-FAULT node=0xdf9ae9180 begin=0xdf9ae8d30 end=0xdf9ae9d30 n0=0x7
+n8=0xffffffffffffff state=0xf7 key=0xa0` - the same table. 86 presents, 256
+draws, pso=60735, image zero. The fault node address is not stable between
+runs; the table is.
+
+**Run 363 - the table+mismatch skip stalls the load.** Table 0xdf94730f0 with
+`RIPTIDE_ERASE_SKIP_MISMATCH=1` skipped the table's early nodes
+(`n=0.. node=0xdf947f010 begin=0xa0f0 state=0x45 key=0x60`, ...): the
+state/key mismatch is not unique to the fault. The load stopped at 69
+presents, 497 resources / 481,009,664 bytes, 0 dispatches, 0 indexed draws;
+`BREAKPOINT ... +0x22106e0`; timeout 300 s. Those nodes are needed; skipping
+them starves the streaming.
+
+**Run 364 - the table+signature skip reaches the scene, then faults
+elsewhere.** Table 0xdf94730f0, `RIPTIDE_ERASE_SKIP_STATE=0xf7`,
+`RIPTIDE_ERASE_SKIP_KEY=0xa0`: one hit (`node=0xdfa130040 begin=0
+state=0xf7 key=0xa0`). The load reached the scene: 6,935 resources /
+6,608,760,832 bytes (6.61 GB), 16 dispatches, first
+`DrawIndexedInstanced indices=30 instances=1 from=+0x2748db` at frame ~86,
+256 draws, 86 presents, image zero. The process then faulted at
+`+0x5389fbe` on a **foreign node**:
+`ERASE-FAULT node=0xdf9473350 table=0x7ffeb06f95e0 begin=0xccccccccccccccc3
+end=0xec83485357565641 foreign=true`. The first fault (+0x538d68e) is gone;
+the next is the class-based foreign erase, outside the hash-erase trampoline.
+At the same scene draw: `MISSING-D3D12 List.SetGraphicsRoot32BitConstants
+from +0x32472 -> E_NOTIMPL` (slot 40).
+
+**Run 365 - the signature key is racy; the page+0x430 block is not a
+descriptor.** Repeating the signature with the block read: the logged
+`key=0xfffffffffffffc0` while the condition needed 0xa0, so the trampoline's
+`ERASE_TRACE_KEY` global is overwritten by another thread's erase between the
+check and the log - the scene's erases are multithreaded. The node/page read
+is per call: page `0xdfa130000`, `read(page+0x430) = 0xdfa12dd70` (size 0xd,
+low 0xfa12dd70, not the descriptor's own low), so the `0x1000.` SBA
+descriptor is not at page+0x430 for this page. The `out[0x18]` begin read
+0xb306. (garbage for this call), so its bit/word are not usable.
+
+**The correct index for the run-360 fault node.** node `0xdf9ff0fe0`,
+`out[0x18] = 0xdf9ff0c80`: `node - begin = 0x360`, so the correct bitmap
+values are bit `0x36`, word `3` - the expected values. A page+0x440 SBA
+begin would give `0xba0` / bit `0xba` / word `0xb`, so the SBA descriptor is
+not the correct begin for this node. The correct begin is the fault's
+`out[0x18]`; because the key/begin/end globals race, a reliable index test
+needs those as per-call trampoline arguments. No index fix was made; the
+erase limitation stays parked.
+
+**Next walls.** The fatal foreign-node class erase at `+0x5389fbe`, and the
+named `List.SetGraphicsRoot32BitConstants` (slot 40) E_NOTIMPL at the scene
+draw. No colour present: `nonzero=0 equal=true hash=0x7f2c361deb0f2325`; the
+first dispatch and first indexed draw are recorded, but the foreign fault is
+in the same frame, before the next present.
+
+The skip modes are `RIPTIDE_ERASE_SKIP_TABLE`/`_NODE`, `_MISMATCH`,
+`_STATE`/`_KEY`, all off by default and named. Hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

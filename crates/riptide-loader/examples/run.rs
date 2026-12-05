@@ -186,6 +186,17 @@ mod windows_impl {
     static ERASE_NOOP_LIMIT: AtomicUsize = AtomicUsize::new(0);
     static ERASE_NOOP_AFTER: AtomicUsize = AtomicUsize::new(0);
     static ERASE_NOOP_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_SKIP_TARGET_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_SKIP_MISMATCH_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_SKIP_SIGNATURE_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static ERASE_SKIP_STATE: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_SKIP_KEY: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_SKIP_TARGET_TABLE: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_SKIP_TARGET_NODE: AtomicUsize = AtomicUsize::new(0);
+    static ERASE_SKIP_TARGET_HITS: AtomicUsize = AtomicUsize::new(0);
     static ERASE_BEGIN_GUARD_ENABLED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     static ERASE_TRACE_ENABLED: std::sync::atomic::AtomicBool =
@@ -544,6 +555,26 @@ mod windows_impl {
         ERASE_LAST_BEGIN.store(ERASE_TRACE_BEGIN.load(Ordering::Relaxed), Ordering::Relaxed);
         ERASE_LAST_OUT.store(out, Ordering::Relaxed);
         ERASE_LAST_KEY.store(ERASE_TRACE_KEY.load(Ordering::Relaxed), Ordering::Relaxed);
+        // `RIPTIDE_ERASE_SKIP_TABLE`/`_NODE`: skip only the one table/node pair
+        // (the erase-fault node at 0x538d68e), not every erase. Returning 1
+        // takes the not-found path, as the no-op does, but only for the two
+        // addresses the run names.
+        if ERASE_SKIP_TARGET_ENABLED.load(Ordering::Acquire)
+            && table == ERASE_SKIP_TARGET_TABLE.load(Ordering::Relaxed)
+            && node == ERASE_SKIP_TARGET_NODE.load(Ordering::Relaxed)
+        {
+            let n = ERASE_SKIP_TARGET_HITS.fetch_add(1, Ordering::Relaxed);
+            if n < 8 {
+                eprintln!(
+                    "ERASE-SKIP-TARGET n={n} node={node:#x} table={table:#x} n0={:#x} n8={:#x} out={out:#x} out18={:#x} tid={}",
+                    read(node),
+                    read(node.wrapping_add(8)),
+                    read(out.wrapping_add(0x18)),
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                );
+            }
+            return 1;
+        }
         if ERASE_NOOP_ENABLED.load(Ordering::Acquire) {
             let presents = riptide_loader::hle::d3d12_xs::presents() as usize;
             if presents >= ERASE_NOOP_AFTER.load(Ordering::Acquire) {
@@ -591,6 +622,62 @@ mod windows_impl {
         ERASE_LAST_N0.store(n0, Ordering::Relaxed);
         ERASE_LAST_N8.store(n8, Ordering::Relaxed);
         let state = ((n8 & 0xf) << 4) | (n0 & 0xf);
+        // `RIPTIDE_ERASE_SKIP_STATE`/`_KEY`: the scene's fault class (state
+        // 0xf7 against key 0xa0) without a node address that moves between
+        // runs. Only nodes in `RIPTIDE_ERASE_SKIP_TABLE` with that exact
+        // state/key take the not-found path.
+        if ERASE_SKIP_SIGNATURE_ENABLED.load(Ordering::Acquire)
+            && table == ERASE_SKIP_TARGET_TABLE.load(Ordering::Relaxed)
+            && state == ERASE_SKIP_STATE.load(Ordering::Relaxed)
+            && ERASE_TRACE_KEY.load(Ordering::Relaxed) == ERASE_SKIP_KEY.load(Ordering::Relaxed)
+        {
+            let n = ERASE_SKIP_TARGET_HITS.fetch_add(1, Ordering::Relaxed);
+            if n < 8 {
+                let begin = read(out.wrapping_add(0x18));
+                let position = node.wrapping_sub(begin);
+                let page = node & !0xfff;
+                let block_at = page.wrapping_add(0x430);
+                let block = read(block_at);
+                let block_size = block >> 32;
+                let block_low = block & 0xffffffff;
+                let block_begin = block_at.wrapping_add(0x10);
+                let block_position = node.wrapping_sub(block_begin);
+                eprintln!(
+                    "ERASE-SKIP-SIGNATURE n={n} node={node:#x} begin={begin:#x} position={position:#x} bit={:#x} word={:#x} state={state:#x} key={:#x} page={page:#x} block={block:#x} block_size={block_size:#x} block_low={block_low:#x} block_begin={block_begin:#x} block_position={block_position:#x} block_bit={:#x} block_word={:#x} table={table:#x} tid={}",
+                    position >> 4,
+                    position >> 8,
+                    block_position >> 4,
+                    block_position >> 8,
+                    ERASE_TRACE_KEY.load(Ordering::Relaxed),
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                );
+            }
+            return 1;
+        }
+        // `RIPTIDE_ERASE_SKIP_MISMATCH`: the fault target by class, not by a
+        // node address that moves between runs. A hash node's low nibbles
+        // encode its state (`state << 4 == key`); the scene's fault nodes
+        // encode 0xf7 against key 0xa0 (delta +0xed0), which the
+        // negative-delta guard does not catch. Take the not-found path only
+        // for mismatches in `RIPTIDE_ERASE_SKIP_TABLE`.
+        if ERASE_SKIP_MISMATCH_ENABLED.load(Ordering::Acquire)
+            && table == ERASE_SKIP_TARGET_TABLE.load(Ordering::Relaxed)
+            && (state << 4) != ERASE_TRACE_KEY.load(Ordering::Relaxed)
+        {
+            let n = ERASE_SKIP_TARGET_HITS.fetch_add(1, Ordering::Relaxed);
+            if n < 8 {
+                let begin = read(out.wrapping_add(0x18));
+                let position = node.wrapping_sub(begin);
+                eprintln!(
+                    "ERASE-SKIP-MISMATCH n={n} node={node:#x} begin={begin:#x} position={position:#x} bit={:#x} word={:#x} state={state:#x} key={:#x} table={table:#x} tid={}",
+                    position >> 4,
+                    position >> 8,
+                    ERASE_TRACE_KEY.load(Ordering::Relaxed),
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                );
+            }
+            return 1;
+        }
         if ERASE_DELTA_GUARD_ENABLED.load(Ordering::Acquire) {
             let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
             let delta = (state << 4) as isize - key as isize;
@@ -765,7 +852,25 @@ mod windows_impl {
         let trace = std::env::var_os("RIPTIDE_ERASE_TRACE").is_some();
         let fill_begin = std::env::var_os("RIPTIDE_ERASE_FILL_BEGIN").is_some();
         let delta_guard = std::env::var_os("RIPTIDE_ERASE_DELTA_GUARD").is_some();
-        if !guard && !noop && !begin_guard && !trace && !fill_begin && !delta_guard {
+        let parse = |name: &str| -> Option<usize> {
+            let value = std::env::var(name).ok()?;
+            let value = value.trim();
+            let value = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"))
+                .unwrap_or(value);
+            usize::from_str_radix(value, 16).ok()
+        };
+        let skip_table = parse("RIPTIDE_ERASE_SKIP_TABLE");
+        let skip_node = parse("RIPTIDE_ERASE_SKIP_NODE");
+        let skip_mismatch = std::env::var_os("RIPTIDE_ERASE_SKIP_MISMATCH").is_some();
+        let skip_state = parse("RIPTIDE_ERASE_SKIP_STATE");
+        let skip_key = parse("RIPTIDE_ERASE_SKIP_KEY");
+        let skip_signature = skip_state.is_some() && skip_key.is_some();
+        let skip_target =
+            skip_table.is_some() && (skip_node.is_some() || skip_mismatch || skip_signature);
+        if !guard && !noop && !begin_guard && !trace && !fill_begin && !delta_guard && !skip_target
+        {
             return;
         }
         ERASE_GUARD_ENABLED.store(guard, Ordering::Release);
@@ -773,6 +878,23 @@ mod windows_impl {
         ERASE_TRACE_ENABLED.store(trace, Ordering::Release);
         ERASE_FILL_BEGIN_ENABLED.store(fill_begin, Ordering::Release);
         ERASE_DELTA_GUARD_ENABLED.store(delta_guard, Ordering::Release);
+        if let Some(table) = skip_table {
+            ERASE_SKIP_TARGET_TABLE.store(table, Ordering::Release);
+            if let Some(node) = skip_node {
+                ERASE_SKIP_TARGET_NODE.store(node, Ordering::Release);
+            }
+            ERASE_SKIP_MISMATCH_ENABLED.store(skip_mismatch, Ordering::Release);
+            if let (Some(state), Some(key)) = (skip_state, skip_key) {
+                ERASE_SKIP_STATE.store(state, Ordering::Release);
+                ERASE_SKIP_KEY.store(key, Ordering::Release);
+                ERASE_SKIP_SIGNATURE_ENABLED.store(true, Ordering::Release);
+            }
+            ERASE_SKIP_TARGET_ENABLED.store(true, Ordering::Release);
+            eprintln!(
+                "ERASE-SKIP-TARGET enabled table={table:#x} node={:#x} mismatch={skip_mismatch} signature={skip_signature}",
+                skip_node.unwrap_or(0)
+            );
+        }
         eprintln!("ERASE-BEGIN-GUARD enabled={begin_guard} trace={trace} id=erase-begin-guard");
         if noop {
             let limit = std::env::var("RIPTIDE_ERASE_NOOP_LIMIT")
@@ -3156,6 +3278,17 @@ mod windows_impl {
                     ERASE_NOOP_LIMIT.load(Ordering::Relaxed),
                     ERASE_NOOP_SKIPS.load(Ordering::Relaxed),
                     riptide_loader::hle::d3d12_xs::presents()
+                );
+                eprintln!(
+                    "ERASE-SKIP-TARGET counters enabled={} mismatch={} signature={} table={:#x} node={:#x} state={:#x} key={:#x} hits={}",
+                    ERASE_SKIP_TARGET_ENABLED.load(Ordering::Relaxed),
+                    ERASE_SKIP_MISMATCH_ENABLED.load(Ordering::Relaxed),
+                    ERASE_SKIP_SIGNATURE_ENABLED.load(Ordering::Relaxed),
+                    ERASE_SKIP_TARGET_TABLE.load(Ordering::Relaxed),
+                    ERASE_SKIP_TARGET_NODE.load(Ordering::Relaxed),
+                    ERASE_SKIP_STATE.load(Ordering::Relaxed),
+                    ERASE_SKIP_KEY.load(Ordering::Relaxed),
+                    ERASE_SKIP_TARGET_HITS.load(Ordering::Relaxed)
                 );
                 eprintln!(
                     "ERASE-BEGIN-GUARD counters enabled={} hits={} normals={}",
