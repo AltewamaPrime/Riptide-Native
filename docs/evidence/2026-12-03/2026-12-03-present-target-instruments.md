@@ -7110,6 +7110,97 @@ translation; no game data in the repo; `widen` unused; erase limitation parked;
 probes off by default; hooks env-gated/off; class-erase off; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 410: the scene VS transform descriptor chain (probe `RIPTIDE_SCENE_RESOLVE`)
+
+The `vs=5441 / ps=3032` steady-state draw is now probed end to end. The
+probe is `RIPTIDE_SCENE_RESOLVE=<vs dxil length>`, read-only and off by
+default; it dumps the translated root declarations, the title roots, `b0`, the
+descriptor table cells, the CBV behind the cell, the heap index and the cell it
+selects, the IA vertices/index, and the PSO/blend state.
+
+**Pack fingerprint note.** `translation_fingerprint()` includes
+`VICTORY_SHADER_SOURCE_HASH`, so the pair-mode skeleton (`500121c`) changed the
+pack key. With HEAD's shader source the existing pack missed every key (runs
+405/406: `translated=absent`, `native_refused=2682`, draws=0). For runs 407-410
+the shader source was temporarily restored to `3499fd8` (the source the pack
+was built from); HEAD was restored afterwards. A run at HEAD needs a rebuilt
+pack.
+
+**Run 407** hit the known flaky early AV (56 presents). **Runs 408-410** were
+stable to steady state (1052/1189/1200 presents, 10,896/12,400/12,532 draws).
+
+### The draw is not transparent by design
+
+```text
+SCENE-RESOLVE indexed=true count=60 first=32 vs=5441 ps=3032 stage=Ps
+  rtv=28 dsv=20 blend=true src=5 dst=6 src_a=2 dst_a=6 mask=15
+  depth=false cull=1 layout=[("COLOR",0,0,0),("COLOR",1,0,4),("POSITION",0,0,8)]
+```
+
+`ps=3032` has no resource bindings and writes
+`alpha = clamp(red) * COLOR1.w`. The IA data is packed and **non-zero**:
+
+```text
+SCENE-RESOLVE ia view=0 ... stride=16 first8=[
+  v0=[ff2c2020, ff00c500, c6ffda00, c6ffc000]
+  v1=[ff2c2020, 0000f100, c6fffa00, c6fffa00]
+  ...]
+SCENE-RESOLVE index ... format=57 first12=[0,2,4,6,4,2,0,2,1,3,1,2]
+```
+
+`format=57` is `DXGI_FORMAT_R16_UINT`, so the index data is valid. COLOR0 is
+`0xff2c2020` and COLOR1 is `0xff00c500` (alpha `0xff`), so the draw is not a
+deliberate transparent mask. The offscreen readback after the first `5441`
+draw is still the half-covered black image
+(`nonzero=4,147,200`, `first_rgba=[0,0,0,255]`,
+`hash=0xa374632a16076d25`): the draw adds no pixels.
+
+### The first offender: the transform constant chain does not resolve
+
+```text
+SCENE-RESOLVE vs_decl user_data=[UserData { index: 8, slot: 0, root: Table, dword: 0 }]
+  dwords=12 cbvs=[] srvs=[] uavs=[]
+SCENE-RESOLVE ps_decl cbvs=[] srvs=[] uavs=[]
+SCENE-RESOLVE roots=[Some(Table { offset: 0x15bdbe0 }), Some(Constants([0, 0]))]
+  b0=["00000000",...,"015bdbe0",...]
+SCENE-RESOLVE table_host offset=0x15bdbe0 words=[
+  85936000, 00000004, 00000600, 1bcb6b7d, ...]
+SCENE-RESOLVE cbv table_host[0] gpu=0x485936000 size=1536
+SCENE-RESOLVE cbv ... bytes=[
+  33fe0000, 33fe0000, 33fe0000, 00000000,
+  3f800000, 3f800000, 3f800000, 3f800000,
+  38000c1b, ab1ffffe, 00000000, b3eae81e,
+  00000000, b8001269, 00000000, 34444e45]
+SCENE-RESOLVE cbv table_host[0] dword8=0x38000c1b heap_index=29360224
+SCENE-RESOLVE index_cell host at=... words=[00000000 x8] gpu=0x0 size=0
+SCENE-RESOLVE index_cell title ... unreadable
+```
+
+The scene VS reads its transform from a CBV: `cbufferLoadLegacy(CB0, 2)`,
+`lshr 5`, `createHandleFromHeap`. The table cell the title binds is a CBV
+descriptor (`gpu=0x485936000`, `size=0x600`), and the loader's upload behind it
+is non-zero. But the CBV's dword 8 (`0x38000c1b`) shifts to heap index
+**29,360,224**, far past the 1,000,000-cell host heap and the 327,680-cell title
+shadow; the cell it would select is all zeros (host) / unreadable (title). The
+shader therefore reads a zero matrix and `SV_Position` collapses to `(0,0)`.
+
+`root_views[0]=0x150bf270` is also stale: its title bytes are the WORLD pass's
+vertex header (`000008e3 ... 00000ee4`) plus `[-1,1,0,0,0,0,1,-1]`, i.e. the
+root SRV of an earlier draw, not a CBV. A table-bound draw does not clear it.
+
+**Caveat.** The upload is read at draw time, before `refresh_constant_upload`
+runs at submit, so the CBV bytes may be one frame stale. The next variable is to
+verify the same dword at submit (or log the exact host root parameter the
+translated CBV receives). The pair port stays out of the colour path.
+
+Next single variable: resolve the scene VS transform binding at submit - the
+CBV at the table cell and the heap index it carries - then correct the binding
+or heap sizing and re-measure the offscreen/present for the first non-black
+pixels. No runtime shader translation; no game data in the repo; `widen`
+unused; erase limitation parked; probes off by default; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676

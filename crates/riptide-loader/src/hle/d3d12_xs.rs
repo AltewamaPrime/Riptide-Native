@@ -10943,6 +10943,8 @@ static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
 static LAST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
 static IA_VIEWS: Mutex<Vec<(u64, u32, u32, u64)>> = Mutex::new(Vec::new());
+/// The last `IASetIndexBuffer` view: (title address, host location, size, format).
+static SCENE_INDEX_VIEW: Mutex<Option<(u64, u64, u32, u32)>> = Mutex::new(None);
 static OFFSCREEN_TITLE: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_RTV_DRAWS: AtomicU64 = AtomicU64::new(0);
 static OFFSCREEN_CLEARS: AtomicU64 = AtomicU64::new(0);
@@ -11558,6 +11560,9 @@ extern "system" fn list_index_buffer(
     }
     let call = unsafe { host_method::<HostIASetIndexBuffer>(host, pc::list::IA_SET_INDEX_BUFFER) };
     if view == 0 {
+        *SCENE_INDEX_VIEW
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
         // SAFETY: a live host list and the host's null view pointer.
         unsafe { call(host, std::ptr::null()) };
         return S_OK as u32 as u64;
@@ -11597,6 +11602,10 @@ extern "system" fn list_index_buffer(
         console.size,
         location,
     );
+    *SCENE_INDEX_VIEW
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) =
+        Some((console.address, location, console.size, console.format));
     // SAFETY: a live host list and the translated view.
     unsafe { call(host, &converted) };
     S_OK as u32 as u64
@@ -12325,6 +12334,284 @@ fn resolve_tint_descriptor(this: *mut ListObject, native: &crate::hle::native_bi
     }
 }
 
+/// `RIPTIDE_SCENE_RESOLVE=<vs dxil length>`: once per run, dump the first draw
+/// of that VS — its transform root CBV, the heap cell and CBV it indexes, the
+/// IA vertex/index data, and the PSO/blend state. Read-only, off by default.
+fn maybe_scene_probe(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    count: u32,
+    first: u32,
+    indexed: bool,
+) {
+    let Ok(want) = std::env::var("RIPTIDE_SCENE_RESOLVE") else {
+        return;
+    };
+    let Ok(want) = want.parse::<usize>() else {
+        return;
+    };
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    if vs_len != want {
+        return;
+    }
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    if SEEN.fetch_add(1, Ordering::Relaxed) < 4 {
+        resolve_scene(this, native, count, first, indexed);
+    }
+}
+
+fn resolve_scene(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    count: u32,
+    first: u32,
+    indexed: bool,
+) {
+    let pipeline = &native.binding.pipeline;
+    let vs_len = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    eprintln!(
+        "SCENE-RESOLVE indexed={indexed} count={count} first={first} vs={vs_len} ps={} stage={:?} rtv={} dsv={} blend={} src={} dst={} src_a={} dst_a={} mask={} depth={} cull={} layout={:?}",
+        pipeline.host.dxil.len(),
+        pipeline.host.stage,
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.write_mask,
+        pipeline.depth_enable,
+        pipeline.cull_mode,
+        pipeline.input_layout
+    );
+    if let Some(vs) = pipeline.vs.as_ref() {
+        eprintln!(
+            "SCENE-RESOLVE vs_decl user_data={:?} dwords={} cbvs={:?} srvs={:?} uavs={:?} indexed={:?}",
+            vs.user_data,
+            vs.user_data_dwords(),
+            vs.root_cbvs,
+            vs.root_srvs,
+            vs.root_uavs,
+            vs.root_indexed_views
+        );
+    }
+    eprintln!(
+        "SCENE-RESOLVE ps_decl cbvs={:?} srvs={:?} uavs={:?}",
+        pipeline.host.root_cbvs, pipeline.host.root_srvs, pipeline.host.root_uavs
+    );
+    let roots = native.binding.roots();
+    let b0 = native.binding.dwords().unwrap_or_default();
+    // SAFETY: the caller checked the list is non-null and live.
+    let (heap_start, record, root_views) =
+        unsafe { ((*this).heap_start, (*this).heap_record, (*this).root_views) };
+    eprintln!(
+        "SCENE-RESOLVE roots={roots:?} b0={:?} heap_start={heap_start:#x} record_start={:#x} host_start={:#x} stride={} host_count={} shadow_count={} root_views={root_views:x?}",
+        b0.iter()
+            .map(|value| format!("{value:08x}"))
+            .collect::<Vec<_>>(),
+        record.start,
+        record.host_start,
+        record.stride,
+        record.host_count,
+        record.shadow_count
+    );
+    let table = roots.iter().flatten().find_map(|root| match root {
+        riptide_render::roots::TitleRoot::Table { offset } => Some(*offset),
+        _ => None,
+    });
+    let view = roots
+        .iter()
+        .flatten()
+        .find_map(|root| match root {
+            riptide_render::roots::TitleRoot::View { address } => Some(*address),
+            _ => None,
+        })
+        .or_else(|| root_views.iter().copied().find(|&address| address != 0));
+    let mut candidates: Vec<(String, u64, u32)> = Vec::new();
+    if let Some(offset) = table {
+        for (label, base) in [
+            ("table_host", record.host_start),
+            ("table_title", record.start),
+        ] {
+            let cell = base.saturating_add(offset);
+            if base == 0 || !desc_readable(cell as usize, 64) {
+                eprintln!("SCENE-RESOLVE {label} offset={offset:#x} at={cell:#x} unreadable");
+                continue;
+            }
+            // SAFETY: desc_readable checked 64 bytes.
+            let words = unsafe { std::ptr::read_unaligned(cell as *const [u32; 16]) };
+            eprintln!("SCENE-RESOLVE {label} offset={offset:#x} at={cell:#x} words={words:08x?}");
+            for slot in 0..2 {
+                let entry = &words[slot * 8..slot * 8 + 8];
+                let gpu = u64::from(entry[0]) | (u64::from(entry[1]) << 32);
+                if gpu != 0 {
+                    candidates.push((format!("{label}[{slot}]"), gpu, entry[2]));
+                }
+            }
+        }
+    }
+    if let Some(address) = view {
+        eprintln!("SCENE-RESOLVE root_view host={address:#x}");
+        match read_title_range(address, 48) {
+            Some((at, bytes)) => {
+                eprintln!(
+                    "SCENE-RESOLVE root_view title={at:#x} dwords={:?}",
+                    dwords(&bytes)
+                )
+            }
+            None => eprintln!("SCENE-RESOLVE root_view host={address:#x} unreadable"),
+        }
+    }
+    let stride = u64::from(record.stride.max(32));
+    for (label, gpu, size) in candidates {
+        eprintln!("SCENE-RESOLVE cbv {label} gpu={gpu:#x} size={size}");
+        let upload_text = constant_uploads()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .find(|upload| upload.gpu == gpu)
+            .map(|upload| {
+                let len = usize::try_from(upload.host_bytes.min(64)).unwrap_or(0);
+                let mut bytes = vec![0u8; len];
+                // SAFETY: the persistent mapping covers host_bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(upload.cpu as *const u8, bytes.as_mut_ptr(), len)
+                };
+                eprintln!(
+                    "SCENE-RESOLVE cbv {label} upload title={:#x} size={} host_bytes={}",
+                    upload.title, upload.size, upload.host_bytes
+                );
+                dwords(&bytes)
+            });
+        let title_text = read_title_range(gpu, 48).map(|(at, bytes)| {
+            let text = dwords(&bytes);
+            eprintln!("SCENE-RESOLVE cbv {label} title={at:#x} dwords={text:?}");
+            text
+        });
+        let Some(text) = upload_text.or(title_text) else {
+            eprintln!("SCENE-RESOLVE cbv {label} gpu={gpu:#x} unreadable or not registered");
+            continue;
+        };
+        eprintln!("SCENE-RESOLVE cbv {label} bytes={text:?}");
+        let word = text
+            .get(8)
+            .and_then(|value| u32::from_str_radix(value, 16).ok())
+            .unwrap_or(0);
+        let index = u64::from(word >> 5);
+        eprintln!("SCENE-RESOLVE cbv {label} dword8={word:#x} heap_index={index}");
+        for (where_, base) in [("host", record.host_start), ("title", record.start)] {
+            let cell = base.saturating_add(index.saturating_mul(stride));
+            if base == 0 || !desc_readable(cell as usize, 32) {
+                eprintln!(
+                    "SCENE-RESOLVE index_cell {where_} base={base:#x} at={cell:#x} unreadable"
+                );
+                continue;
+            }
+            // SAFETY: desc_readable checked 32 bytes.
+            let words = unsafe { std::ptr::read_unaligned(cell as *const [u32; 8]) };
+            let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+            eprintln!(
+                "SCENE-RESOLVE index_cell {where_} at={cell:#x} words={words:08x?} gpu={gpu:#x} size={}",
+                words[2]
+            );
+            if where_ == "title" && gpu != 0 {
+                match read_title_range(gpu, 64) {
+                    Some((at, bytes)) => eprintln!(
+                        "SCENE-RESOLVE transform title={at:#x} dwords={:?}",
+                        dwords(&bytes)
+                    ),
+                    None => eprintln!("SCENE-RESOLVE transform gpu={gpu:#x} unreadable"),
+                }
+            }
+        }
+    }
+    let views = IA_VIEWS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    for (index, (address, size, stride, location)) in views.iter().enumerate() {
+        if *stride == 0 {
+            continue;
+        }
+        let want = (*size).min(stride.saturating_mul(8));
+        if !desc_readable(*address as usize, want as usize) {
+            eprintln!(
+                "SCENE-RESOLVE ia view={index} address={address:#x} size={size} stride={stride} unreadable"
+            );
+            continue;
+        }
+        let mut bytes = vec![0u8; want as usize];
+        // SAFETY: desc_readable checked the range.
+        unsafe {
+            std::ptr::copy_nonoverlapping(*address as *const u8, bytes.as_mut_ptr(), bytes.len())
+        };
+        let dword_count = (*stride as usize / 4).min(16);
+        let mut text = String::new();
+        for vertex in 0..8usize {
+            let base = vertex * *stride as usize;
+            if base + dword_count * 4 > bytes.len() {
+                break;
+            }
+            let mut values = Vec::with_capacity(dword_count);
+            for word in 0..dword_count {
+                let at = base + word * 4;
+                values.push(format!(
+                    "{:08x}",
+                    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
+                ));
+            }
+            text.push_str(&format!("v{vertex}=[{values:?}] "));
+        }
+        eprintln!(
+            "SCENE-RESOLVE ia view={index} address={address:#x} location={location:#x} size={size} stride={stride} first8=[{text}]"
+        );
+    }
+    if indexed {
+        let index_view = *SCENE_INDEX_VIEW
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match index_view {
+            Some((title, location, size, format)) => {
+                let width = if format == 1 { 4 } else { 2 };
+                let want = (size as usize).min(width * 12);
+                if title != 0 && desc_readable(title as usize, want) {
+                    let mut bytes = vec![0u8; want];
+                    // SAFETY: desc_readable checked the range.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(title as *const u8, bytes.as_mut_ptr(), want)
+                    };
+                    let indices: Vec<u32> = if width == 4 {
+                        let (chunks, _) = bytes.as_chunks::<4>();
+                        chunks
+                            .iter()
+                            .map(|chunk| u32::from_le_bytes(*chunk))
+                            .collect()
+                    } else {
+                        let (chunks, _) = bytes.as_chunks::<2>();
+                        chunks
+                            .iter()
+                            .map(|chunk| u32::from(u16::from_le_bytes(*chunk)))
+                            .collect()
+                    };
+                    eprintln!(
+                        "SCENE-RESOLVE index title={title:#x} location={location:#x} size={size} format={format} first12={indices:?}"
+                    );
+                } else {
+                    eprintln!("SCENE-RESOLVE index title={title:#x} unreadable");
+                }
+            }
+            None => eprintln!("SCENE-RESOLVE index none recorded"),
+        }
+    }
+}
+
 /// First `dsv=0` UI draw: compare the bound PSO (RTV/depth/blend/write mask/
 /// primitive), the RTV, viewport/scissor, topology, root signature and the
 /// draw parameters, and name the first mismatch.
@@ -12824,6 +13111,7 @@ extern "system" fn list_draw(
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_dump_offscreen_pso(this, native);
+    maybe_scene_probe(this, native, vertices as u32, first as u32, false);
     if std::env::var_os("RIPTIDE_TINT_RESOLVE").is_some()
         && native.binding.pipeline.vs.as_ref().map(|vs| vs.dxil.len()) == Some(2619)
     {
@@ -13148,6 +13436,7 @@ extern "system" fn list_draw_indexed(
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
     maybe_dump_offscreen_pso(this, native);
+    maybe_scene_probe(this, native, indices as u32, first as u32, true);
     if std::env::var_os("RIPTIDE_TINT_RESOLVE").is_some()
         && native.binding.pipeline.vs.as_ref().map(|vs| vs.dxil.len()) == Some(2619)
     {
