@@ -40,7 +40,7 @@ every slice; the conversation summary is not a substitute for it.
     subagent branches from a checkout another session is using.
 12. **The native session reloads its wall skills every turn after a compaction.** Load
     `systematic-debugging`, `verification-before-completion`, and the domain skills the
-    slice needs from the routing table in `docs/plans/parallel-throughput.md`: a title or
+    slice needs from the routing table in `docs/plans/throughput-v2.md`: a title or
     reference binary gets `reverse-engineering` plus the disassembler in use
     (`ida-reverse`, `radare2`, `ghidra-reverse`, or `binary-ninja-reverse`); GFX10
     ISA/container work adds `vm-and-bytecode-reverse`; a behaviour change adds
