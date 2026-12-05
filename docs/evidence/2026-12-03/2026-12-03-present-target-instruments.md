@@ -11420,6 +11420,98 @@ wild index, which the bounds check catches.
 No runtime translation; no runtime path; no pack change; dumps in temp; sample
 250/100; #500 draft; no master merge (as instructed).
 
+## Run 502: the whole corpus, not the sample - 1,006/11,331 shaders translate (8.88 %); the sample's Vs rate was not representative
+
+**Run 501 first (restated).** A root-constants dword used as an address base is
+the descriptor-table base: Ps no-root 80 -> 11 on the 250/100 sample, no new
+translation; the moved Ps records now stop at compressed export 32,
+interpolated attribute 20, opaque lane mask 19, not-from-root 13.
+
+### Corpus and budget
+
+Batch over all 25,208 six-packet records in
+`%TEMP%\opencode\rootsig-496\pso57` with the release build, one process,
+signature blobs from `rootsig-496\*.blob`. Budget 1800 s; **finished in 60.2 s**
+(pass 1 enumeration 0.9 s, unique shaders 30.1 s, pipelines 60.2 s).
+
+- 11,331 unique shaders = **Ps 9,991 + Vs 1,340**. Pair2 is pixel
+  (`exp mrt0`) and pair4 is vertex (`exp pos0`/`param*`), so the Run-492
+  corpus line's "Vs 9,991, Ps 1,340" uses the pre-Run-498 swapped labels; the
+  corrected split is the one above.
+- 10,277 distinct `(vs, ps)` keys, one of them the empty `(0,0)` record;
+  10,276 carry a program.
+
+### Unique-shader rates
+
+| stage | translated | total | share |
+|---|---|---|---|
+| Ps (pair2) | 468 | 9,991 | **4.68 %** |
+| Vs (pair4) | 538 | 1,340 | **40.15 %** |
+| all | **1,006** | **11,331** | **8.88 %** |
+
+271 shaders (2.39 %) do not assemble (version-2 graphics metadata not
+decodable); over the 11,060 that assemble the rate is 9.10 %.
+
+### Top refusal classes (unique shaders)
+
+The display appends " is not supported" to each `what`; the count is shaders.
+
+| # | class (`what`) | count | share | Ps | Vs |
+|---|---|---|---|---|---|
+| 1 | `an interpolated attribute the stage data does not list` | **2,484** | **21.92 %** | 2,484 | 0 |
+| 2 | `an address in an SGPR that is no root parameter` | **2,157** | **19.04 %** | 1,552 | 605 |
+| 3 | `an address not from a root parameter` | 2,068 | 18.25 % | 2,054 | 14 |
+| 4 | `an opaque lane mask` | 2,024 | 17.86 % | 1,996 | 28 |
+| 5 | `a compressed export` | 694 | 6.12 % | 694 | 0 |
+| 6 | `a lane mask read as data` | 341 | 3.01 % | 261 | 80 |
+| 7 | `assemble: version-2 graphics metadata` | 271 | 2.39 % | 271 | 0 |
+| 8 | `an input the signature lacks` | 59 | 0.52 % | 59 | 0 |
+
+Then `s_pack_hh_b32_b16` 45, `an image store of some channels` 42, `copies
+that do not settle` 39, `an address from a phi` 35.
+
+### Pipeline-weighted histogram
+
+Fully translated pipelines: **261 / 10,276 = 2.54 %**. Classes below count
+pipelines carrying the class in at least one stage (a class carried by many
+variants is visible even when its unique-shader count is smaller).
+
+| # | class | pipelines | Ps | Vs |
+|---|---|---|---|---|
+| 1 | `an interpolated attribute the stage data does not list` | 2,488 | 2,488 | 0 |
+| 2 | `an address in an SGPR that is no root parameter` | 2,478 | 1,664 | 814 |
+| 3 | `an opaque lane mask` | 2,092 | 2,022 | 70 |
+| 4 | `an address not from a root parameter` | 2,086 | 2,071 | 15 |
+| 5 | `a compressed export` | 701 | 701 | 0 |
+| 6 | `a lane mask read as data` | 500 | 261 | 239 |
+| 7 | `assemble: version-2 graphics metadata` | 271 | 271 | 0 |
+| 8 | `s_pack_hh_b32_b16` | 83 | 9 | 74 |
+
+### What the sample hid
+
+The bounded sample drew the first 250 *records* with a Vs and the first 100
+with a Ps, sorted by record name, without deduplicating code. The full corpus
+deduplicates by code. So the sample reported Vs 215/250 (86.0 %) but the
+corpus has Vs **538/1,340 = 40.15 %**; the Ps sample 3/100 (3.0 %) against the
+corpus **468/9,991 = 4.68 %**. The sample over-read Vs translation by more
+than 2x and is not a basis for corpus rates.
+
+### The one fix to choose next (not fixed in this build)
+
+By unique shaders, the largest single class is
+**`an interpolated attribute the stage data does not list`: 2,484 / 11,331 =
+21.92 %**; a fix that translated the whole class would take the share from
+8.88 % to 30.80 % (+21.92 points, an upper bound). Second is
+**`an address in an SGPR that is no root parameter`: 2,157 / 11,331 =
+19.04 %** (Ps 1,552, Vs 605). Third is `an address not from a root parameter`
+at 2,068 / 11,331 = 18.25 %, a near-tie with the second; if one address-basing
+fix covered both it would be 4,225 / 11,331 = 37.30 %, the largest combined
+target.
+
+No fix was made in this build. Offline; no runtime translation/path; no pack
+change; dumps and the result TSVs in temp (`corpus-502\run502-shaders.tsv`,
+`run502-pipelines.tsv`); #500 draft.
+
 ## Counters
 
 - pso=60676
