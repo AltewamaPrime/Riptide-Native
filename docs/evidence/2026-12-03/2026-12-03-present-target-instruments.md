@@ -4438,6 +4438,50 @@ dumps and packs are in temp. The teardown probe stays reverted; class-erase
 off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Run 312: the exit loop releases and waits on the same semaphore (a shutdown handshake)
+
+**Correction to run 308-311.** `0x4daa220` is not a frame limiter: it is
+`jmp 0x7330`, and `0x7330` is `xor r8d,r8d; jmp [ReleaseSemaphore IAT]`. So
+`0x23cf0e0 call 0x4daa220` is `ReleaseSemaphore([rsi+0x30], 1, NULL)`. The
+clock/sleep function is the separate `0x4daa230`.
+
+**Control flow.** `+0x23cf0d0`: `rcx=[rsi+0x30]`, `edx=1`, `call 0x4daa220`
+(ReleaseSemaphore); then `+0x23cf0e5` a virtual `[rsi+8]+0x28`; then the loop
+`+0x23cf0ef` does `WaitForSingleObject([rsi+0x28], 0)` (wrapper `0x5441be0`),
+exits to `+0x23cf106` on `WAIT_OBJECT_0`, else calls the frame `0x23cf210` and
+jumps back. `[rsi+0x28]` and `[rsi+0x30]` hold the same handle `0x874`, so the
+loop releases the semaphore and then exits on it. The release has no
+timeout/state branch around it; it is the loop's own handshake, not a
+per-frame handshake.
+
+**The semaphore.** The title imports `CreateSemaphoreW`/`CreateSemaphoreExW`
+and `ReleaseSemaphore`. `0x1662430` is `CreateSemaphoreExW(NULL, ecx,
+0x7FFF, NULL, 0, 0x100002)` (a counting semaphore, max 32767, initial = the
+caller's count); `0x55e8840` is `CreateSemaphoreW(NULL, 0, 1, NULL)` (a binary
+semaphore). The game thread is both the releaser (`+0x23cf0e0`) and the
+waiter (`+0x23cf0f3`); the other `ReleaseSemaphore` sites (`0x55e8bdd`,
+`0x55e904f`, `0x55e9349`, `0x55e945d`) are the thread-pool handoffs. There is
+no second "menu ready" thread in this handshake.
+
+**The frame state.** `0x23cf210` checks `[rsi+0xb8] | [rsi+0xa8]` (both zero
+takes another path), `call [rsi+0xc0]`, `cmp byte [global], 2; je 0x23cf3cb`,
+`call 0x23ceea0` (the load/update), `test bl` (its result), `cmp byte
+[rsi+0xcd], 1`. The exit branch `+0x23cf106` runs the cleanup (`0x2483f40`,
+`0xc9e5e0`, `0x5eb2a00`, `0x1f6e8e0`) and then the engine shutdown.
+
+**Launch mode.** The runner passes only `--exe`/`--cache`/`--no-entry`; no
+benchmark/QA/auto-exit argument is set. The exit is the title's own game-thread
+handshake.
+
+**Next variable.** The load-state decision that reaches this exit loop: the
+global `== 2` check (`0x23cf247`), `bl` from `0x23ceea0`, and `[rsi+0xcd]`.
+Read those at the release (or disassemble `0x23ceea0`/`0x23cf3cb`) to name the
+load state (menu ready vs failure), not the teardown.
+
+No game data in the repo; the dumps and packs are in temp. The event trace
+stays env-gated/off; class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
