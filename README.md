@@ -20,7 +20,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: not measured. Snapshot: 2026-12-04.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: not measured. Snapshot: 2026-12-05.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
@@ -36,33 +36,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 308** · **Closed issues: 530**
+**Merged PRs: 320** · **Closed issues: 558**
 
 **Merged PRs**
-- [#925 test(loader): cover the native pack decoder's named failures (#912)](https://github.com/Nixitov/Riptide-Native/pull/925)
-- [#924 docs(plans): mark N3-entry historical and link current STATUS frontier](https://github.com/Nixitov/Riptide-Native/pull/924)
-- [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
-- [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
-- [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
-- [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
-- [#888 fix: docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/pull/888)
-- [#904 ci: run the claims, run-bounded and dashboard-commit self-tests (#902)](https://github.com/Nixitov/Riptide-Native/pull/904)
-- [#901 fix(tools): make tls-boundary-check portable (#899)](https://github.com/Nixitov/Riptide-Native/pull/901)
-- [#898 test(tools): make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/pull/898)
-- _... and 298 more._
+- [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
+- [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
+- [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
+- [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
+- [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
+- [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
+- [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
+- [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
+- [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
+- [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
+- _... and 310 more._
 
 **Closed issues**
-- [#912 test(loader): cover the native pack decoder's named failures](https://github.com/Nixitov/Riptide-Native/issues/912)
-- [#907 docs(plans): mark N3-entry historical and link the current frontier](https://github.com/Nixitov/Riptide-Native/issues/907)
-- [#919 \[claim\] mark the N2 RegisterPagePool contract implemented (#905)](https://github.com/Nixitov/Riptide-Native/issues/919)
-- [#905 docs(plans): mark the N2 RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/issues/905)
-- [#915 \[claim\] count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/issues/915)
-- [#910 fix(tools): count direct IAT calls in wall-probe](https://github.com/Nixitov/Riptide-Native/issues/910)
-- [#916 \[claim\] reconcile ADR 0026 and ADR 0016 status with the code (#908)](https://github.com/Nixitov/Riptide-Native/issues/916)
-- [#908 docs(decisions): reconcile ADR 0026 and ADR 0016 status with the code](https://github.com/Nixitov/Riptide-Native/issues/908)
-- [#851 fix(evidence): check a renamed evidence entry in the changed-only gate](https://github.com/Nixitov/Riptide-Native/issues/851)
-- [#878 docs(shader): add the missing wave64-folded note and compute-only gate](https://github.com/Nixitov/Riptide-Native/issues/878)
-- _... and 520 more._
+- [#824 \[claim\] reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/issues/824)
+- [#814 fix(tools): reject an XMem trace record without fn](https://github.com/Nixitov/Riptide-Native/issues/814)
+- [#959 \[claim\] flag a PR that closes an issue claimed by someone else (#957)](https://github.com/Nixitov/Riptide-Native/issues/959)
+- [#957 ci(tools): flag a PR that closes an issue claimed by someone else](https://github.com/Nixitov/Riptide-Native/issues/957)
+- [#956 \[claim\] a capped log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/issues/956)
+- [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
+- [#952 \[claim\] add a pull-request template (#950)](https://github.com/Nixitov/Riptide-Native/issues/952)
+- [#949 \[claim\] document the dashboard refresh and fork approval in CONTRIBUTING (#944)](https://github.com/Nixitov/Riptide-Native/issues/949)
+- [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
+- [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
+- _... and 548 more._
 <!-- dashboard:end -->
 
 ## The pipeline
