@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zlib
 from decimal import Decimal
+from pathlib import Path
 
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -57,11 +58,11 @@ def _compare(root, exact=True, psnr=None, width=1, height=1, report_id=None, *, 
     }
     if report_id is not None:
         payload["id"] = report_id
-    path = os.path.join(root, "run/menu-idle-1440p.compare.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
+    path = Path(root, "run", "menu-idle-1440p.compare.json").resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle)
-    return path
+    return str(path)
 
 
 def _images(root, reference=None, actual=None):

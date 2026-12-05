@@ -11,10 +11,11 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 [![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
 [![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
 
-> **Status: N0 complete; nothing renders yet.** The title boots with our loader and
-> creates its own host `ID3D12Device`, real queues, fences, allocators, command lists,
-> descriptor heaps and resources. The generated progress panel below records the
-> current PSO/draw/present counts and the next wall.
+> **Status: N3 in progress; native pack live.** The title creates its own host
+> `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
+> and resources, and its submitted work reaches real draws and presents. The generated
+> [STATUS scoreboard](docs/STATUS.md) records
+> **60145 PSO objects, 223 draws, 74 presents**; the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
@@ -33,35 +34,35 @@ starts from zero at N0.
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-27..2026-12-04)
+### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 261** · **Closed issues: 436**
+**Merged PRs: 318** · **Closed issues: 552**
 
 **Merged PRs**
-- [#789 docs: backfill journal and NEXT for runs 139-144 (#751)](https://github.com/Nixitov/Riptide-Native/pull/789)
-- [#785 research(tools): scan every console slot call site (#750)](https://github.com/Nixitov/Riptide-Native/pull/785)
-- [#783 fix(tools): keep DEVICE runtime calls in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/783)
-- [#782 test(verify): check graphics-stage PSV0 resources (#748)](https://github.com/Nixitov/Riptide-Native/pull/782)
-- [#781 fix(tools): skip the breakpoint dump in CPP-THROW triage (#749)](https://github.com/Nixitov/Riptide-Native/pull/781)
-- [#779 fix(tools): classify CPP-THROW and terminate separately (#749)](https://github.com/Nixitov/Riptide-Native/pull/779)
-- [#777 test(render): draw through a shader-visible descriptor table](https://github.com/Nixitov/Riptide-Native/pull/777)
-- [#733 test(render): bisect the run-224 depth-UAV rejection on a fresh device](https://github.com/Nixitov/Riptide-Native/pull/733)
-- [#731 research(render): probe DXBC version, size, and PSV0 mutations (#583)](https://github.com/Nixitov/Riptide-Native/pull/731)
-- [#728 fix(render): validate per-vertex PSO input step rates](https://github.com/Nixitov/Riptide-Native/pull/728)
-- _... and 251 more._
+- [#960 ci(tools): flag a PR that closes a claimed issue (#957)](https://github.com/Nixitov/Riptide-Native/pull/960)
+- [#958 docs(process): a capped or sampled log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/pull/958)
+- [#953 docs(contributing): document dashboard refresh and fork approval](https://github.com/Nixitov/Riptide-Native/pull/953)
+- [#948 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/pull/948)
+- [#947 test(loader): cover hle::files console-path forwarding and error paths (#943)](https://github.com/Nixitov/Riptide-Native/pull/947)
+- [#941 test(loader): cover XAsync double-complete and cancel ordering](https://github.com/Nixitov/Riptide-Native/pull/941)
+- [#939 docs(plans): merge throughput plans and mark one superseded (#906)](https://github.com/Nixitov/Riptide-Native/pull/939)
+- [#935 test(loader): cover acphal shape-context error paths (#914)](https://github.com/Nixitov/Riptide-Native/pull/935)
+- [#928 test(render): cover the oversized root table offset error (#913)](https://github.com/Nixitov/Riptide-Native/pull/928)
+- [#926 fix(tools): include delay imports in pe_census detail sections (#911)](https://github.com/Nixitov/Riptide-Native/pull/926)
+- _... and 308 more._
 
 **Closed issues**
-- [#784 \[claim\] console slot call-site scan (#750)](https://github.com/Nixitov/Riptide-Native/issues/784)
-- [#780 \[claim\] graphics-stage PSV0 resource checks (#748)](https://github.com/Nixitov/Riptide-Native/issues/780)
-- [#778 \[claim\] classify CPP-THROW separately in triage (#749)](https://github.com/Nixitov/Riptide-Native/issues/778)
-- [#749 fix(tools): classify title CPP-THROW/terminate separately from E_NOTIMPL](https://github.com/Nixitov/Riptide-Native/issues/749)
-- [#776 \[claim\] GPU draw through a shader-visible descriptor table (#757)](https://github.com/Nixitov/Riptide-Native/issues/776)
-- [#732 \[claim\] fresh-device bisect of the depth-UAV rejection (#448)](https://github.com/Nixitov/Riptide-Native/issues/732)
-- [#730 \[claim\] host DXBC/PSV0 mutation probe (#583)](https://github.com/Nixitov/Riptide-Native/issues/730)
-- [#575 chore(ci): gate rustdoc with cargo doc --workspace --no-deps](https://github.com/Nixitov/Riptide-Native/issues/575)
-- [#566 test(tools): enforce the evidence metadata contract on changed entries only](https://github.com/Nixitov/Riptide-Native/issues/566)
-- [#589 fix(loader): validate title array counts before HLE slicing](https://github.com/Nixitov/Riptide-Native/issues/589)
-- _... and 426 more._
+- [#957 ci(tools): flag a PR that closes an issue claimed by someone else](https://github.com/Nixitov/Riptide-Native/issues/957)
+- [#956 \[claim\] a capped log cannot prove absence (#951)](https://github.com/Nixitov/Riptide-Native/issues/956)
+- [#951 docs(process): a capped log cannot prove absence](https://github.com/Nixitov/Riptide-Native/issues/951)
+- [#952 \[claim\] add a pull-request template (#950)](https://github.com/Nixitov/Riptide-Native/issues/952)
+- [#949 \[claim\] document the dashboard refresh and fork approval in CONTRIBUTING (#944)](https://github.com/Nixitov/Riptide-Native/issues/949)
+- [#944 docs(contributing): the two things that silently block a PR](https://github.com/Nixitov/Riptide-Native/issues/944)
+- [#945 \[claim\] block game payloads and oversized files in a PR diff (#942)](https://github.com/Nixitov/Riptide-Native/issues/945)
+- [#942 ci(tools): block game payloads and oversized files in a PR diff](https://github.com/Nixitov/Riptide-Native/issues/942)
+- [#946 \[claim\] cover hle::files console-path mapping and refusals (#943)](https://github.com/Nixitov/Riptide-Native/issues/946)
+- [#943 test(loader): cover hle::files console-path mapping and refusals](https://github.com/Nixitov/Riptide-Native/issues/943)
+- _... and 542 more._
 <!-- dashboard:end -->
 
 ## The pipeline
@@ -79,50 +80,34 @@ flowchart LR
   classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
   classDef todo fill:#57606a,color:#fff,stroke:#57606a;
   class A,B done;
-  class C,D,E active;
-  class F,G todo;
+  class C,D,E,F,G active;
 ```
 
-## Shader chain (current frontier)
+## Current state
 
-```mermaid
-flowchart LR
-  S[Console DXBC / XDAT] --> R[LLVM 3.7 reader]
-  R --> T[Typed module]
-  T --> W[DXIL 3.7 writer #91]
-  W --> P[Host-valid 49th PSO]
-
-  classDef done fill:#1f883d,color:#fff,stroke:#1f883d;
-  classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
-  classDef blocked fill:#cf222e,color:#fff,stroke:#cf222e;
-  class S,R done;
-  class T active;
-  class W,P blocked;
-```
-
-| wall | issue | state |
-|---|---|---|
-| LLVM 3.7 bitstream reader | #77 | **done** — the real 24,804-byte module parses end to end |
-| typed module (types, constants, functions, `!dx.*`) | #77 | **active** |
-| generic DXIL 3.7 writer | #91 | **open for a contributor** |
-| record / indirect / census modules | #100, #97, #99 | **merged**, ready to wire |
-| first `ExecuteCommandLists` | #56 | **blocked** on the writer |
-| first draw | — | after the submit |
+N3 is the active milestone. The native pack is live: the loader looks up each
+translated pipeline by key, decodes and verifies it, and does not translate at runtime
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-pack-live.md)). Queue submit and
+present are real
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)).
+The [STATUS scoreboard](docs/STATUS.md) records the same snapshot:
+**60145 PSO objects, 223 draws, 74 presents**, with evidence for each line linked there.
 
 ## Progress
 
 The progress panel above is generated from [`docs/STATUS.md`](docs/STATUS.md). The
 detailed milestone acceptance criteria and evidence remain in [`docs/PLAN.md`](docs/PLAN.md)
-and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block below is generated from
-GitHub. Nothing in this README is a hand-maintained counter.
+and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block above is generated from
+GitHub. The counters in the headline are quoted from the same STATUS snapshot.
 
 ## How to help
 
 - Read the pinned **[work board #12](https://github.com/Nixitov/Riptide-Native/issues/12)**.
 - Every slice is **claimed first**: a `[claim]` issue with the `claim` label, owner, scope,
   files, acceptance and a stop condition. Check the claims before starting.
-- Good offline first tasks: the parser, cache and barrier modules; the writer port (#91)
-  is the big one.
+- Good offline first tasks: the parser, cache and barrier modules; the open
+  [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  name the current slices.
 - No game files, no derived binaries, no assets; no DRM circumvention.
 
 Contributors so far: [@Quat3rnion](https://github.com/Quat3rnion),

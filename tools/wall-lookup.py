@@ -21,7 +21,12 @@ Exit code 0 when a signature matches, 1 when nothing matches.
 from __future__ import annotations
 
 import argparse
+import glob
+import os
 import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SIGNATURES = [
     {
@@ -161,7 +166,45 @@ def lookup(text):
     return hits
 
 
+def scan(directory, quiet=False):
+    files = glob.glob(os.path.join(str(directory), "**", "*.md"), recursive=True)
+    by_id = {}
+    multi = 0
+    hit_files = 0
+    for path in files:
+        text = open(path, encoding="utf-8", errors="replace").read()
+        hits = lookup(text)
+        if hits:
+            hit_files += 1
+            if len(hits) > 1:
+                multi += 1
+            for hit in hits:
+                by_id.setdefault(hit["id"], []).append(os.path.basename(path))
+    if not quiet:
+        print(f"scanned: {len(files)} files; matched: {hit_files}; ambiguous (2+): {multi}")
+        for key, paths in sorted(by_id.items(), key=lambda item: -len(item[1])):
+            print(f"  {len(paths):3d}  {key}")
+    return {
+        "files": len(files),
+        "matched": hit_files,
+        "ambiguous": multi,
+        "signatures": len(by_id),
+    }
+
+
 def self_test():
+    failed = 0
+    missing = [
+        signature
+        for signature in SIGNATURES
+        if not (REPO_ROOT / signature["evidence"]).is_file()
+    ]
+    for signature in missing:
+        print(f"FAIL evidence path for {signature['id']}: {signature['evidence']} not found")
+    status = "ok" if not missing else "FAIL"
+    print(f"{status} evidence paths: {len(SIGNATURES) - len(missing)}/{len(SIGNATURES)}")
+    failed += len(missing)
+
     fixtures = [
         (
             "run-214 removal",
@@ -183,13 +226,38 @@ def self_test():
             "device-slot-57-graphics-pso",
         ),
     ]
-    failed = 0
     for label, text, expected in fixtures:
         hits = lookup(text)
         ids = [hit["id"] for hit in hits]
         status = "ok" if expected in ids else "FAIL"
         print(f"{status:4s} {label}: expected {expected}, got {ids}")
         failed += expected not in ids
+
+    negative = (
+        "INFO loader: title exited before any device call\n"
+        "INFO host: adapter=offline-test queue=idle\n"
+    )
+    hits = lookup(negative)
+    if hits:
+        print(f"FAIL negative: unrelated log matched {[hit['id'] for hit in hits]}")
+        failed += 1
+    else:
+        print("ok negative")
+
+    summary = scan(REPO_ROOT / "docs/evidence", quiet=True)
+    if summary["files"] == 0 or summary["matched"] == 0:
+        print(
+            "FAIL scan: docs/evidence scanned {files} files; matched {matched}".format(
+                **summary
+            )
+        )
+        failed += 1
+    else:
+        print(
+            "ok scan: {files} files; matched: {matched}; ambiguous (2+): {ambiguous}".format(
+                **summary
+            )
+        )
     return failed
 
 
@@ -203,25 +271,7 @@ def main():
     if args.self_test:
         return 1 if self_test() else 0
     if args.scan:
-        import glob
-        import os
-
-        files = glob.glob(os.path.join(args.scan, "**", "*.md"), recursive=True)
-        by_id = {}
-        multi = 0
-        hit_files = 0
-        for path in files:
-            text = open(path, encoding="utf-8", errors="replace").read()
-            hits = lookup(text)
-            if hits:
-                hit_files += 1
-                if len(hits) > 1:
-                    multi += 1
-                for hit in hits:
-                    by_id.setdefault(hit["id"], []).append(os.path.basename(path))
-        print(f"scanned: {len(files)} files; matched: {hit_files}; ambiguous (2+): {multi}")
-        for key, paths in sorted(by_id.items(), key=lambda item: -len(item[1])):
-            print(f"  {len(paths):3d}  {key}")
+        scan(args.scan)
         return 0
     if not args.path:
         parser.print_help()

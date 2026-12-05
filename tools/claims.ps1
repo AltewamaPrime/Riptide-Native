@@ -19,7 +19,12 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     exit 2
 }
 
-$raw = gh issue list --state open --json number,title,labels,body
+# gh defaults to 30 issues; page past it so a growing claim queue stays visible.
+function Get-OpenIssues {
+    gh issue list --state open --limit 200 --json number,title,labels,body
+}
+
+$raw = Get-OpenIssues
 if ($LASTEXITCODE -ne 0) {
     Write-Output 'gh issue list failed; check `gh auth status` and the repository remote.'
     exit $LASTEXITCODE
@@ -37,19 +42,28 @@ $parsed = $raw | ConvertFrom-Json
 $claims = @($parsed | Where-Object { IsClaim $_ })
 
 # A title-only claim is still a claim; make the label match the title.
+# -Json documents raw gh JSON, so keep its stdout parseable even when a
+# title-only claim still needs the label repaired.
 foreach ($claim in $claims) {
     if ((LabelNames $claim) -notcontains 'claim') {
         try {
             gh issue edit $claim.number --add-label claim | Out-Null
-            Write-Output "added label 'claim' to #$($claim.number)"
+            if (-not $Json) {
+                Write-Output "added label 'claim' to #$($claim.number)"
+            }
         } catch {
-            Write-Output "could not add label 'claim' to #$($claim.number): $($_.Exception.Message)"
+            $message = "could not add label 'claim' to #$($claim.number): $($_.Exception.Message)"
+            if ($Json) {
+                [Console]::Error.WriteLine($message)
+            } else {
+                Write-Output $message
+            }
         }
     }
 }
 
 if ($Json) {
-    gh issue list --state open --json number,title,labels,body
+    Get-OpenIssues
     exit $LASTEXITCODE
 }
 

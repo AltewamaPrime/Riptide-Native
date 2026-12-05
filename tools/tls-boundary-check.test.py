@@ -1,6 +1,5 @@
 """Offline CLI test for tls-boundary-check.py with a fake objdump."""
 
-import os
 import subprocess
 import sys
 import tempfile
@@ -21,10 +20,9 @@ DATA_HEADER = (
 )
 
 
-def write_fake_objdump(bin_directory: Path, header: str, disassembly: str) -> None:
-    script = bin_directory / "objdump"
+def write_fake_objdump(directory: Path, header: str, disassembly: str) -> Path:
+    script = directory / "fake_objdump.py"
     script.write_text(
-        "#!/usr/bin/env python3\n"
         "import sys\n"
         "if '-h' in sys.argv:\n"
         f"    sys.stdout.write({header!r})\n"
@@ -32,20 +30,25 @@ def write_fake_objdump(bin_directory: Path, header: str, disassembly: str) -> No
         f"    sys.stdout.write({disassembly!r})\n",
         encoding="utf-8",
     )
-    script.chmod(0o755)
+    return script
 
 
 def run_check(binary: Path, header: str, disassembly: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as directory:
-        bin_directory = Path(directory)
-        write_fake_objdump(bin_directory, header, disassembly)
-        env = os.environ.copy()
-        env["PATH"] = f"{bin_directory}{os.pathsep}{env.get('PATH', '')}"
+        script = write_fake_objdump(Path(directory), header, disassembly)
         return subprocess.run(
-            [sys.executable, TOOL, "--binary", binary],
+            [
+                sys.executable,
+                TOOL,
+                "--binary",
+                str(binary),
+                "--objdump",
+                sys.executable,
+                "--objdump-arg",
+                str(script),
+            ],
             capture_output=True,
             text=True,
-            env=env,
         )
 
 

@@ -38,6 +38,16 @@
 *.appx
 *.msix
 
+# Game package and archive containers (rule #1)
+*.xex
+*.rpf
+*.pak
+*.pak2
+*.sga
+*.wad
+*.bik
+*.bk2
+
 # Capture / arena / frame artifacts (large, title-derived)
 *.bin
 *.hsh

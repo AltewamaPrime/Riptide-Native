@@ -498,6 +498,9 @@ mod tests {
 
     fn setup() -> MutexGuard<'static, ()> {
         let guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        // A panicking test must not leave a live allocation in the global slot
+        // for the next test to trip over.
+        let _ = AcpHalReleaseShapeContexts();
         *lock() = Heap::default();
         guard
     }
@@ -578,6 +581,34 @@ mod tests {
         assert_eq!(AcpHalAllocateShapeContexts(&mut contexts), E_FAIL);
         assert_eq!(AcpHalReleaseShapeContexts(), S_OK);
         assert!(ApuMapApuAddress(contexts.apu[4]).is_null());
+    }
+
+    #[test]
+    fn shape_contexts_reject_null_and_keep_the_slot_free() {
+        let _guard = setup();
+        assert_eq!(
+            AcpHalAllocateShapeContexts(std::ptr::null_mut()),
+            E_INVALIDARG
+        );
+        // The rejected call must not consume the one global allocation slot.
+        assert_eq!(ApuCreateHeap(64 << 20, 0), S_OK);
+        let mut contexts = ShapeContexts {
+            counts: [0, 0, 0, 0, 2, 0],
+            arrays: [std::ptr::null_mut(); 6],
+            apu: [0; 6],
+        };
+        assert_eq!(AcpHalAllocateShapeContexts(&mut contexts), S_OK);
+        assert!(!contexts.arrays[4].is_null());
+        assert_ne!(contexts.apu[4], 0);
+        assert_eq!(ApuMapApuAddress(contexts.apu[4]), contexts.arrays[4]);
+        assert_eq!(AcpHalReleaseShapeContexts(), S_OK);
+        assert!(ApuMapApuAddress(contexts.apu[4]).is_null());
+    }
+
+    #[test]
+    fn shape_contexts_release_without_allocation_fails() {
+        let _guard = setup();
+        assert_eq!(AcpHalReleaseShapeContexts(), E_FAIL);
     }
 
     #[test]

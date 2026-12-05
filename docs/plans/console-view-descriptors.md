@@ -23,12 +23,17 @@ four-word SRV header or the two-word RTV/DSV/UAV header.
 | 8 | TEXTURE3D | 7 | MostDetailedMip, MipLevels, ResourceMinLODClamp | code-derived |
 | 9 | TEXTURECUBE | 7 | MostDetailedMip, MipLevels, ResourceMinLODClamp | code-derived |
 | 10 | TEXTURECUBEARRAY | 9 | + FirstArraySlice, ArraySize | code-derived |
-| 11 | RAYTRACING_ACCELERATION_STRUCTURE | 5 | GPUVA(2 expected) | **UNKNOWN** |
+| 11 | RAYTRACING_ACCELERATION_STRUCTURE | 5 | GPUVA(2 expected) | **dead**: no console record found |
 
-The RTAS row is the one unresolved shape: the loader copies 5 words, while
-`D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV` holds a 64-bit `Location` and the PC
-union would make the description 6 words. No observed console RTAS record exists, so
-the loader is left at 5 and this row is marked unknown rather than guessed.
+The RTAS row is retired as **dead**, not unresolved. The loader copies 5 words,
+while `D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV` holds a 64-bit `Location` and
+the PC union would make the description 6 words; that 6-word map is only the PC
+structure, not a console record. No dimension-11 console SRV record was found in
+the available reference snapshots, the descriptor-research refs, or the available
+replay capture (the recorder nulls RTAS views), so no width is pinned and the
+loader is left at 5 rather than guessed. The pinned `public-v082 @ 70fb13b`
+tree was not present on the search host; see
+`docs/evidence/2026-12-04/2026-12-04-rtas-srv-width.md` for every searched source.
 
 ## UAV (`Device.CreateUnorderedAccessView`)
 
