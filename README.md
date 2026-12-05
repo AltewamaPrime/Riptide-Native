@@ -33,11 +33,12 @@ starts from zero at N0.
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-27..2026-12-04)
+### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 290** · **Closed issues: 496**
+**Merged PRs: 291** · **Closed issues: 497**
 
 **Merged PRs**
+- [#874 fix(tools): reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/pull/874)
 - [#867 fix(tools): keep CLI output readable on legacy Windows code pages (#853, claim #866)](https://github.com/Nixitov/Riptide-Native/pull/867)
 - [#865 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/pull/865)
 - [#863 fix(tools): report dashboard items past the first page (#854)](https://github.com/Nixitov/Riptide-Native/pull/863)
@@ -47,10 +48,10 @@ starts from zero at N0.
 - [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
 - [#846 test(tools): cover ordinal-only PE imports in the fixture](https://github.com/Nixitov/Riptide-Native/pull/846)
 - [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
-- [#841 fix(verify): require named DXIL entry points to resolve](https://github.com/Nixitov/Riptide-Native/pull/841)
-- _... and 280 more._
+- _... and 281 more._
 
 **Closed issues**
+- [#870 fix(tools): reject POSIX absolute paths on Windows in visual-regressions](https://github.com/Nixitov/Riptide-Native/issues/870)
 - [#866 \[claim\] CLI output survives legacy Windows code pages (#853)](https://github.com/Nixitov/Riptide-Native/issues/866)
 - [#853 fix(tools): make CLI output survive a legacy Windows code page](https://github.com/Nixitov/Riptide-Native/issues/853)
 - [#864 \[claim\] evidence-check unknown base on PowerShell 5.1 (#857)](https://github.com/Nixitov/Riptide-Native/issues/864)
@@ -60,8 +61,7 @@ starts from zero at N0.
 - [#860 \[claim\] verify arbitrary containers never panic (#852)](https://github.com/Nixitov/Riptide-Native/issues/860)
 - [#852 test(verify): add a deterministic no-panic pass over arbitrary containers](https://github.com/Nixitov/Riptide-Native/issues/852)
 - [#858 \[claim\] name pe_census load errors (#850)](https://github.com/Nixitov/Riptide-Native/issues/858)
-- [#850 fix(tools): fail cleanly on an unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/issues/850)
-- _... and 486 more._
+- _... and 487 more._
 <!-- dashboard:end -->
 
 ## The pipeline
