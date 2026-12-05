@@ -14618,6 +14618,18 @@ extern "system" fn list_pipeline(
     // SAFETY: a live host list and the registered host pipeline.
     unsafe { call(host, host_pso as *mut c_void) };
     clear_native(this);
+    if pipeline.host.stage == riptide_shader::HwStage::Ms
+        && std::env::var_os("RIPTIDE_MESH_BIND").is_some()
+    {
+        static MESH_BINDS: AtomicU64 = AtomicU64::new(0);
+        let n = MESH_BINDS.fetch_add(1, Ordering::Relaxed) + 1;
+        if n <= 8 {
+            eprintln!(
+                "D3D12-LIST SetPipelineState MESH-BIND n={n} pso={pso:#x} host={host_pso:#x} from={}",
+                describe_caller()
+            );
+        }
+    }
     let graphics = pipeline.host.stage != riptide_shader::HwStage::Cs;
     let translated_root = pipeline.root as *mut c_void;
     let mut native = crate::hle::native_bind::ListNative::new(pipeline);

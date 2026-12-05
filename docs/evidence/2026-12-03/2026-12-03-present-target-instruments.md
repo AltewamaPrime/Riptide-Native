@@ -8466,6 +8466,61 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 452-455: the title never binds the Ms bank or dispatches mesh - the content path is title-state-gated
+
+Directed at the mesh/content-state path, per the standing instruction.
+
+### Run 452: the app-state dispatcher only runs during boot
+
+With `RIPTIDE_APP_STATE` and `RIPTIDE_PHASE_DISPATCH`:
+
+```text
+APP-STATE n=0..3   state=0x1  cur 0->1  want 0->1->2   (tid 23440)
+PHASE-DISPATCH n=0..7  state 0->1->2  mode 0,1,2       (tid 23440)
+```
+
+Both hooks fire only a handful of times (4 and 8), all in early boot on one
+thread, and then never again over the run. The dispatcher reaches `state=2`
+early and stops being called, so it is a boot-time state machine, not a
+per-frame stall the loader can nudge.
+
+### Run 453-455: 2,930 Ms PSOs created, zero bound
+
+A capped diagnostic in `SetPipelineState` logs any bind whose pipeline stage is
+`Ms` (`RIPTIDE_MESH_BIND`, off by default):
+
+```text
+Run 453  120 s /  403 presents : stage=Ms creates=2930  MESH-BIND=0
+Run 454  360 s / 2284 presents : stage=Ms creates=2930  MESH-BIND=0  DrawMeshTasks/DispatchMesh=0
+Run 455   50 s /   69 presents : (gated probe, RIPTIDE_MESH_BIND=1)      MESH-BIND=0
+```
+
+So across 2,284 presents and 360 s the title creates all 2,930 mesh pipelines but
+**never selects one**: `SetPipelineState` is called ~2,000 times but never with a
+`Ms` pipeline, and `DrawMeshTasks`/`DispatchMesh`/`ExecuteIndirect` are never
+called (0). The title also never prints its own `Game State` marker and draws
+only ~9 UI draws per frame.
+
+### Conclusion and limitation
+
+The Ms bank is not gated by a loader refusal: the loader would resolve a
+registered Ms pipeline if the title bound one, but the title never does. The
+content/mesh path is therefore gated by the title's own load/state machine,
+which never advances to scene/mesh rendering in any window we can reach. The
+only constraint-compatible lever would be completing that load, and it depends
+on the runtime-compiled pipeline corpus (Runs 449-450, non-converging), which is
+out of scope for an offline pack. This is a genuine limitation, not a missing
+one-line fix.
+
+The `RIPTIDE_MESH_BIND` probe is env-gated and off by default; it only prints on
+an `Ms` bind (none occur). `riptide-shader` restored to HEAD; loader tests 273
+pass (the flaky clear-rect test failed one run, passed on re-run); fmt 0.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
