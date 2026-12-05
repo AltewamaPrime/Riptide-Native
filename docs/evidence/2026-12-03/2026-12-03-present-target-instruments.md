@@ -9613,6 +9613,88 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 477: the title reads only keyboard kind 0x10 (gamepad 0x40000 is registered but never read); the key is correct and ignored
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1`. No device, key or sequence
+change; only the kind/register logging committed in `39ab52f`.
+
+### The complete kind set and order
+
+```text
+VINPUT register-device ... input_kind=0x40000 status=0x1 enumeration=2   (gamepad)
+VINPUT register-device ... input_kind=0x10    status=0x1 enumeration=2   (keyboard)
+VINPUT get-current-reading n=1 kind=0x10
+VINPUT get-next-reading  n=1..392787000 kind=0x10
+```
+
+- Distinct read kinds = **{0x10}**. The title never requests
+  `GameInputKindGamepad = 0x40000` or `GameInputKindUiNavigation = 0x01000000`
+  for a reading, and never calls `GetGamepadState`/`GetUiNavigationState`
+  (0 each).
+- **The callback filter does not exclude the keyboard device:** it registers a
+  keyboard callback (`input_kind=0x10`, `status=0x1` connected, `enumeration=2`
+  blocking), our device (which advertises `Gamepad | Keyboard`) is delivered for
+  it, and the title then reads the keyboard reading. The gamepad callback
+  (`0x40000`) is registered and the device delivered, but the title never reads
+  gamepad state.
+
+### The key is correct but ignored
+
+`GetKeyCount` returns 0 ? **2 at 2000 ms** ? **0 at 2050 ms**; `GetKeyState`
+returns the 12-byte entries (`key[0] scan=0x28 code=0xd vk=0xd dead=0`,
+`key[1] scan=0x2c code=0x20 vk=0x20 dead=0`). Enter/Space are correct for the
+ABI and the title reads them (it calls `GetKeyState` only in the down window),
+but it does not act.
+
+### The title drains the reading stream forever
+
+```text
+get-next-reading = 392,792 lines (all kind=0x10)
+get-key-count    = 392,797 lines  (1:1 with GetNextReading)
+over ~76.7 s, with 702 presents (~9/s)
+```
+
+That is ~5.1M stream calls/s, ~**559k `GetNextReading` calls per present**. The
+loop starts after the first 2 frames and runs to the end of the run. But
+`virt_next_reading` ignores its `_reference`, always returns `S_OK` and the
+**same** reading object, and `GetSequenceNumber` (slot 4) returns **0** for
+every reading (`GetTimestamp` is live). The title therefore consumes an
+infinite, non-advancing stream and never sees the press delivered as a **new**
+reading event. This is the immediate input-side reason the correct key is
+ignored; the reference keeps a 64-reading history and advances through it.
+
+### The non-input state/wait
+
+All presents are black and no game state is reached:
+
+```text
+Game State: absent
+presents=702  draws=2107
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+verdict: E_NOTIMPL wall
+```
+
+The title is still at the known graphics wall
+(`Device.CreateGraphicsPipelineStateX` and `Device.ConsolePipeline` console
+machine code -> `E_NOTIMPL`); `stage=Ms 0` means no mesh PSO was ever created and
+every present is black. The `MISSING-QAPI` providers are the known boot-only
+classes (XPackage `af406016`, XPersistentStorage `f4faf4d4`, XDisplay
+`03f0fe74`, XAccessibility `3e241977`), not a user/network gate, and no
+MISSING/ERROR line appears after the input loop starts.
+
+So: the confirm kind is **not** a different kind (only `0x10` is read); the
+keyboard key is correct but ignored, and the next things to pursue are (1) the
+reading-stream new-event state (`GetNextReading` reference/history and a
+monotonic `GetSequenceNumber`) so the press arrives as a new reading, and (2)
+the downstream non-input wait, the game/PSO state (`Game State` absent,
+`stage=Ms 0`, black) behind the `ConsolePipeline`/`CreateGraphicsPipelineStateX`
+`E_NOTIMPL`.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
