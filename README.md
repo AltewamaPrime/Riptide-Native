@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 294** · **Closed issues: 503**
+**Merged PRs: 295** · **Closed issues: 505**
 
 **Merged PRs**
+- [#885 docs(architecture): point component map at existing crates (#876)](https://github.com/Nixitov/Riptide-Native/pull/885)
 - [#887 test(tools): resolve the run-wall child cwd alias (#882)](https://github.com/Nixitov/Riptide-Native/pull/887)
 - [#883 docs(plans): retire README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/pull/883)
 - [#880 ci: run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/pull/880)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#863 fix(tools): report dashboard items past the first page (#854)](https://github.com/Nixitov/Riptide-Native/pull/863)
 - [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
 - [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
-- [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
-- _... and 284 more._
+- _... and 285 more._
 
 **Closed issues**
+- [#876 docs(architecture): point the component map at crates that exist](https://github.com/Nixitov/Riptide-Native/issues/876)
+- [#886 \[claim\] resolve the run-wall cwd alias on Windows (#882)](https://github.com/Nixitov/Riptide-Native/issues/886)
 - [#882 fix(tools): resolve the child cwd alias in run-wall.test.py (#869 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/882)
 - [#881 \[claim\] retire the README-progress Phase 1 note (#879)](https://github.com/Nixitov/Riptide-Native/issues/881)
 - [#879 docs(plans): retire the README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/issues/879)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#872 \[claim\] reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/issues/872)
 - [#870 fix(tools): reject POSIX absolute paths on Windows in visual-regressions](https://github.com/Nixitov/Riptide-Native/issues/870)
 - [#866 \[claim\] CLI output survives legacy Windows code pages (#853)](https://github.com/Nixitov/Riptide-Native/issues/866)
-- [#853 fix(tools): make CLI output survive a legacy Windows code page](https://github.com/Nixitov/Riptide-Native/issues/853)
-- [#864 \[claim\] evidence-check unknown base on PowerShell 5.1 (#857)](https://github.com/Nixitov/Riptide-Native/issues/864)
-- _... and 493 more._
+- _... and 495 more._
 <!-- dashboard:end -->
 
 ## The pipeline
