@@ -189,9 +189,11 @@ const HID_KEY_ENTER: u32 = 0x28;
 const HID_KEY_SPACE: u32 = 0x2C;
 
 const KEY_DOWN_MS: u64 = 2000;
-const KEY_UP_MS: u64 = 2300;
+const KEY_UP_MS: u64 = 2050;
 
-/// Enter and Space held only in [2.0 s, 2.3 s) — a 300 ms press, then released.
+/// Enter and Space held only in [2.0 s, 2.05 s) — a 50 ms press, then released.
+/// The release sits inside the title's sampled burst (Run 474 polled
+/// `[2000, 2299]`), so both edges can be observed.
 fn scripted_keys(elapsed: u64) -> &'static [(u32, u32)] {
     if (KEY_DOWN_MS..KEY_UP_MS).contains(&elapsed) {
         &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
@@ -788,10 +790,14 @@ mod tests {
             &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
         );
         assert_eq!(
-            scripted_keys(2299),
+            scripted_keys(2049),
             &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
         );
-        assert!(scripted_keys(2300).is_empty());
+        // The release is inside the sampled burst: keys=2 in [2000, 2050), none
+        // at 2050 or later.
+        assert_eq!(scripted_keys(2000).len(), 2);
+        assert_eq!(scripted_keys(2049).len(), 2);
+        assert!(scripted_keys(2050).is_empty());
         assert!(scripted_keys(5000).is_empty());
         // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
         assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));

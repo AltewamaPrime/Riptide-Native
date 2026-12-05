@@ -9464,6 +9464,76 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 475: the 50 ms press moves the burst end to 2049 - the title's key loop follows the release, so both edges are observed (the up via GetKeyCount, not GetKeyState)
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking).
+The only change is the scripted window: Enter (`0x28`) + Space (`0x2C`) are down
+in `[2.00 s, 2.05 s)` (50 ms), then released. HID usages, key count/face/vtable
+and the gamepad sequence are unchanged; TDD pins `keys=2` at 2000 and 2049 and
+`keys=0` at 2050 and later.
+
+### What the title did
+
+```text
+VINPUT register-device -> connected pad (Start+A from 2 s)   (x2)
+VINPUT get-current-reading first call kind=0x10
+VINPUT get-next-reading first call
+VINPUT get-key-state n=1     elapsed_ms=2000 keys=2 count=2
+...
+VINPUT get-key-state n=149000 elapsed_ms=2049 keys=2 count=2
+```
+
+- `GetKeyState` is called **149,000+** times in `elapsed_ms` `[2000, 2049]`
+  (~3.0M/s, ~0.33 us/call with the throttled trace - this confirms Run 474's
+  ~47.6k/s was logging-bound, not the title's rate).
+- **Every one returns `keys=2`; there are zero `keys=0` samples and no call at
+  `elapsed_ms >= 2050`.**
+- `GetGamepadState`/`GetUiNavigationState` are never called.
+- The title does not advance: `Game State` absent, `presents=703`, `draws=2110`,
+  present `nonzero=0 hash=0x7f2c361deb0f2325`, `stage=Ms 0`, `MESH-BIND=0`,
+  device removal `0`.
+
+### The burst end follows the release - both edges are observed at the loop level
+
+Run 474 (release 2300) ended at `2299`; Run 475 (release 2050) ended at `2049`.
+Both bursts stop **exactly 1 ms before the release**, so the stop is not a fixed
+time or iteration budget - the loop is reacting to our key state.
+
+A `GetKeyState` call at `elapsed_ms >= 2050` would return `keys=0` and log an
+edge (the logger logs every key-count change). None exists, so the loop exits
+**before** the next `GetKeyState`: it must consult `GetKeyCount` each iteration
+and stop when it returns 0. `elapsed_ms` START corroborates that
+`GetKeyCount` is used: the first `GetKeyState` is at `elapsed_ms=2000`, i.e. 2 s
+after the clock started, and the only other `elapsed_ms` caller is
+`reading_key_count` (`reading_gamepad` is never invoked).
+
+So the title observes the press as: `GetKeyCount` 0 before 2000, nonzero in
+`[2000, 2050)`, 0 at 2050; its `GetKeyState` loop therefore reads only the down
+state and exits on the up. **Both edges are observed by the title** - the up
+through `GetKeyCount`, not through a `GetKeyState` sample - and it still does
+not advance.
+
+### The flow change persists
+
+`presents=703` (~7.8/s) and `stage=Ms 0` (vs ~171/2930 without VINPUT): the same
+faster interactive keyboard loop that reads the key and skips the mesh-PSO
+precompile, not a PSO reload and not stuck in the load loop. It still does not
+reach `Game State`, bind Ms, or draw colour.
+
+### Next exact requirement (reported, not applied)
+
+The title now sees a complete key down-then-up and does not act on it. The
+remaining question is what it matches: `scanCode`, `codePoint`, or whether this
+keyboard path is not the confirm at all (the title only ever asks for kind
+`0x10`; no gamepad/ui-navigation reading is requested). The exact next
+diagnostic is to log `GetKeyCount` (slot 14) and confirm it returns 2 then 0 at
+the release. Per instruction no repeated presses or reading history were added
+in this build.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
