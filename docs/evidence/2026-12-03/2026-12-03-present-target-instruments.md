@@ -5743,6 +5743,57 @@ the packs are in `%TEMP%\opencode`. All probes are off by default (the new
 dump requires `RIPTIDE_PSO67_DUMP`); hooks env-gated/off; class-erase off;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 359: every slot-67 refusal is followed by a slot-62 creation; slot 67 is diagnostic
+
+**The fallback, followed on the thread.** `RIPTIDE_FOLLOW_SLOT67=1` records the
+last slot-67 (`0x218`) call on the thread and logs the next written creation
+method and its result. Run 359 (60 s, the same settings):
+
+```text
+slot-67 calls            2,689
+followed                 2,689   (no FOLLOW none)
+method                   compute62 (device slot 62, CreateComputePipelineStateX)
+  2,671  hr=0x0                 (the PSO is created)
+     18  hr=0x80004005 (E_FAIL) (exactly the 18 wave64 Cs)
+```
+
+Every slot-67 call is followed on the same thread by slot 62, and the title's
+fallback creates the PSO for 2,671 of 2,689. Slot 67 is a preload/diagnostic,
+not the gate; the reference's 2,038/2,048 is the same shape. The only
+fallback failures are the 18 Cs already named by the pack merge.
+
+**Why Dispatch is still 0.** The title records and submits no compute work:
+
+- 88 compute command lists created and 88 closed (`kind=2`); in total only
+  5 `SyncBottomOfPipeX` and 6 `SyncTopOfPipeX` (UAV barriers). No
+  `Dispatch`, no `SetPipelineState`, no compute root signature and no copy on
+  any compute list.
+- Four compute queues were created; **all 129** `Queue.ExecuteCommandListsX`
+  submits are `queue_kind=0` (DIRECT). The compute queues never submit.
+- The run is still loading: by frame 65 it has created 490 resources (textures
+  and placed SRVs, e.g. 128x128 mips=6 format=77 and 64x64 format=98/77); the
+  direct queue keeps drawing the 3-vertex mask (`draws=187`,
+  `SetPipelineState=187`, `presents=64`) and the image stays zero.
+
+So the gate is the title's **loading/streaming state**, not the compute PSO
+set and not the submit path: the compute pass is not recorded while the loader
+is still creating resources, and the compute queues are not used at all.
+
+**Consequence for the slot-67 work.** The fallback succeeds, so the offline
+`E_INVALIDARG` on the vertical slice is not on the title's path; the FSPX
+assembler and the slot-67 runtime handler are **not needed for the first
+frame**. Do not implement them speculatively. The 18 Cs stay separate: they
+are the only fallback failures and still need the wave64 -> wave32 lowering.
+
+Run 359: `presents=64`, `draws=187`, `SetPipelineState=187`, `dispatches=0`,
+`translated=2671`, `native_refused=18`, `pso=53323`, `removed=absent`, image
+`nonzero=0 equal=true hash=0x7f2c361deb0f2325`, no `EXCEPTION` (timeout).
+
+No game data in the repository. The follow probe is off by default
+(`RIPTIDE_FOLLOW_SLOT67`); the dump probes stay off; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

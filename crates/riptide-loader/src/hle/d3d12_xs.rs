@@ -2713,6 +2713,20 @@ static LAST_GRAPHICS: OnceLock<Mutex<Option<CachedGraphics>>> = OnceLock::new();
 extern "system" fn create_graphics_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    let followed = note_slot67_followed("graphics57");
+    let hr = create_graphics_pipeline_state_x_inner(this, desc, iid, out);
+    if let Some(call) = followed {
+        eprintln!("D3D12-PSO FOLLOW-RESULT slot67={call} method=graphics57 hr={hr:#x}");
+    }
+    hr
+}
+
+fn create_graphics_pipeline_state_x_inner(
+    this: *mut DeviceObject,
+    desc: *const c_void,
     _iid: *const Guid,
     out: *mut *mut c_void,
 ) -> i32 {
@@ -2852,6 +2866,48 @@ fn console_pipeline_pairs(desc: usize, max_pairs: usize) -> (u64, Vec<(usize, us
     (root, pairs)
 }
 
+thread_local! {
+    /// The last slot-67 (0x218) creation this thread refused, for the
+    /// `RIPTIDE_FOLLOW_SLOT67` diagnostic: the reference says the title
+    /// follows a refusal with a creation through a written method on the
+    /// same thread.
+    static SLOT67_REFUSED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn slot67_follow_enabled() -> bool {
+    std::env::var_os("RIPTIDE_FOLLOW_SLOT67").is_some()
+}
+
+fn note_slot67_refused(call: u64) {
+    if !slot67_follow_enabled() {
+        return;
+    }
+    SLOT67_REFUSED.with(|slot| {
+        if let Some(previous) = slot.replace(Some(call)) {
+            eprintln!(
+                "D3D12-PSO FOLLOW none slot67={previous} next_slot67={call} thread={:?}",
+                std::thread::current().id()
+            );
+        }
+    });
+}
+
+fn note_slot67_followed(method: &'static str) -> Option<u64> {
+    if !slot67_follow_enabled() {
+        return None;
+    }
+    SLOT67_REFUSED.with(|slot| {
+        let call = slot.replace(None);
+        if let Some(call) = call {
+            eprintln!(
+                "D3D12-PSO FOLLOW slot67={call} method={method} thread={:?}",
+                std::thread::current().id()
+            );
+        }
+        call
+    })
+}
+
 /// Console device slot 67 (`0x218`): a console pipeline description of the
 /// same class as slot 57: the root signature word, then `{address, length}`
 /// pairs. The title's payload is the console GPU register state plus shader
@@ -2957,6 +3013,7 @@ extern "system" fn create_console_pipeline(
             E_NOTIMPL,
         );
     }
+    note_slot67_refused(call);
     E_NOTIMPL
 }
 
@@ -2967,6 +3024,20 @@ extern "system" fn create_console_pipeline(
 /// name instead of returning a placeholder pipeline. Dump the stream under
 /// `RIPTIDE_PSO86_DUMP`.
 extern "system" fn create_stream(
+    this: *mut DeviceObject,
+    desc: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    let followed = note_slot67_followed("stream86");
+    let hr = create_stream_inner(this, desc, iid, out);
+    if let Some(call) = followed {
+        eprintln!("D3D12-PSO FOLLOW-RESULT slot67={call} method=stream86 hr={hr:#x}");
+    }
+    hr
+}
+
+fn create_stream_inner(
     this: *mut DeviceObject,
     desc: *const c_void,
     iid: *const Guid,
@@ -3764,6 +3835,22 @@ fn process_memory() -> (usize, usize) {
 }
 
 extern "system" fn create_compute_pipeline_state_x(
+    this: *mut DeviceObject,
+    desc: *const c_void,
+    extensions: u32,
+    extended: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    let followed = note_slot67_followed("compute62");
+    let hr = create_compute_pipeline_state_x_inner(this, desc, extensions, extended, iid, out);
+    if let Some(call) = followed {
+        eprintln!("D3D12-PSO FOLLOW-RESULT slot67={call} method=compute62 hr={hr:#x}");
+    }
+    hr
+}
+
+fn create_compute_pipeline_state_x_inner(
     this: *mut DeviceObject,
     desc: *const c_void,
     extensions: u32,
