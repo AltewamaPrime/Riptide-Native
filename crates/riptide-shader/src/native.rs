@@ -565,6 +565,38 @@ pub fn fspx_program(part: &[u8]) -> Result<NativeProgram, ShaderError> {
     })
 }
 
+/// Assemble the four console pipeline packets (kind 0 pipeline registers,
+/// kind 1 hash, kind 6 GFX10 code, kind 7 metadata) into the `FSPX` form
+/// [`fspx_program`] reads. The slot-67 `ConsolePipeline` description hands the
+/// packets separately; this is the inverse of that split and is offline-only.
+pub fn fspx_from_packets(packet: &[u8], hash: &[u8], code: &[u8], metadata: &[u8]) -> Vec<u8> {
+    let parts: [(u32, &[u8]); 4] = [
+        (FSPX_PACKET, packet),
+        (1, hash),
+        (FSPX_CODE, code),
+        (FSPX_METADATA, metadata),
+    ];
+    let base = FSPX_HEADER + 16 * parts.len();
+    let total = base + parts.iter().map(|(_, data)| data.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"FSPX");
+    out.extend_from_slice(&FSPX_VERSION.to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    let mut offset = base;
+    for (kind, data) in parts {
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&(offset as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        offset += data.len();
+    }
+    for (_, data) in parts {
+        out.extend_from_slice(data);
+    }
+    out
+}
+
 fn u16_at(data: &[u8], at: usize) -> Result<u16, ShaderError> {
     data.get(at..at + 2)
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
@@ -1250,5 +1282,54 @@ mod tests {
         let mut bad_adler = good.clone();
         *bad_adler.last_mut().unwrap() ^= 1;
         assert!(unpack(&bad_adler).is_err());
+    }
+
+    #[test]
+    fn an_fspx_assembled_from_packets_parses_back() {
+        let mut packet = [0u8; 0x1c];
+        packet[0x0c..0x0e].copy_from_slice(&8u16.to_le_bytes());
+        packet[0x0e..0x10].copy_from_slice(&8u16.to_le_bytes());
+        packet[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+        // Bit 4 clear: wave64.
+        packet[0x12..0x14].copy_from_slice(&0u16.to_le_bytes());
+        packet[0x14..0x18].copy_from_slice(&3u32.to_le_bytes());
+        packet[0x18..0x1c].copy_from_slice(&0x18a_u32.to_le_bytes());
+        let code: Vec<u8> = [0xBF81_0000u32]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        let mut metadata = vec![0u8; FSPX_RECORDS + FSPX_RECORD];
+        let metadata_size = metadata.len() as u32;
+        metadata[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+        metadata[4..8].copy_from_slice(&(metadata_size - 0x14).to_le_bytes());
+        metadata[8..12].copy_from_slice(&(code.len() as u32 / 4).to_le_bytes());
+        metadata[20] = 0x40;
+        metadata[FSPX_RECORDS] = 0x43;
+
+        let fspx = fspx_from_packets(&packet, &[0u8; 16], &code, &metadata);
+        assert_eq!(&fspx[..4], b"FSPX");
+        let program = fspx_program(&fspx).expect("assembled FSPX parses");
+        assert_eq!(program.stage, HwStage::Cs);
+        assert!(program.wave64);
+        assert_eq!(program.code, code);
+        let StageIo::Cs(io) = program.io else {
+            panic!("compute stage expected");
+        };
+        assert_eq!(io.rsrc2, 0x18a);
+        assert_eq!(io.threads, [8, 8, 1]);
+
+        let entry = |index: usize| {
+            let at = FSPX_HEADER + 16 * index;
+            (
+                u32::from_le_bytes(fspx[at..at + 4].try_into().expect("4 bytes")),
+                u32::from_le_bytes(fspx[at + 4..at + 8].try_into().expect("4 bytes")) as usize,
+                u32::from_le_bytes(fspx[at + 8..at + 12].try_into().expect("4 bytes")) as usize,
+            )
+        };
+        assert_eq!(entry(0), (FSPX_PACKET, FSPX_HEADER + 64, packet.len()));
+        assert_eq!(entry(1).0, 1);
+        assert_eq!(entry(2).0, FSPX_CODE);
+        assert_eq!(entry(3).0, FSPX_METADATA);
+        assert_eq!(entry(3).1 + metadata.len(), fspx.len());
     }
 }

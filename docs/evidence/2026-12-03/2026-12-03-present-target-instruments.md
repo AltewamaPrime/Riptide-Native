@@ -7538,6 +7538,64 @@ No colour. Offline only; no runtime translation; `widen` unused; erase
 limitation parked; probes off by default; hooks env-gated/off; class-erase off;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 421: the slot-67 FSPX assembler and offline translation (first step)
+
+The four slot-67 packets are now assembled offline into the `FSPX` form the
+front end reads, and real records translate.
+
+- `native::fspx_from_packets(packet, hash, code, metadata)` writes the FSPX
+  header (`FSPX`, version 1, count 4, size) and the four 16-byte entries:
+  kind 0 pipeline registers, kind 1 hash, kind 6 GFX10 code, kind 7 metadata,
+  with the slices after the entry table. A synthetic fixture parses it back
+  (`stage=Cs`, wave64, threads `[8,8,1]`, the exact code bytes).
+- `riptide-shader-fspx <pair0> <pair1> <pair2> <pair3> <out.accc>` assembles the
+  four dumped packets, wraps the FSPX in an `ACCC` part, writes the container,
+  prints the parsed program, and runs the offline translator to write
+  `<out>.dxil`.
+
+On the dumped records (`RIPTIDE_PSO67_DUMP`, run 420, temp only):
+
+```text
+record 01: stage=Cs wave64=true vgprs=16 threads=[8,8,1] code=512
+           FSPX ok stage=Cs dxil=3328 user_data_dwords=8 samplers=1
+record 02: stage=Cs wave64=true vgprs=24 threads=[8,8,1] code=704
+           FSPX ok stage=Cs dxil=3984 user_data_dwords=8 samplers=1
+```
+
+The release one-entry pack proves the key path for the rebuilt container:
+
+```text
+NATIVE-PACK key stage=Cs
+  key=87e4f4c3f6eef4b22b00ed1145bc2ab342c76d48520b4c4e3e65a0d5f5e99bf4
+  debug_assertions=false
+NATIVE-PACK ok stage=Cs entries=1
+  key=87e4f4c3f6eef4b22b00ed1145bc2ab342c76d48520b4c4e3e65a0d5f5e99bf4
+  dxil=3396 pack=3631
+```
+
+So the offline translation and pack key for a slot-67 record exist; the record
+is a wave64 `Cs` program that translates (unlike the 18 Cs, which the merge
+still refuses).
+
+**Next exact step (not done).** Wire `create_console_pipeline` to assemble the
+same FSPX/ACCC from the runtime pairs, compute `native_pack_key(Cs, container,
+node_mask=1, flags=0)`, look the entry up (merge the 8 records into the runtime
+pack), and create the host compute PSO from the decoded `HostShader` through
+the existing compute-PSO path - no runtime translation. Then re-run and count
+the slot-67 creations that succeed and the mesh dispatch.
+
+**Caveat from run 359.** `RIPTIDE_FOLLOW_SLOT67=1` showed every slot-67 call is
+followed on the same thread by slot-62 `CreateComputePipelineStateX`, and the
+fallback creates the PSO for 2,671/2,689 (only the 18 Cs fail). Slot 67 is a
+preload/diagnostic, and Dispatch stayed 0 in that run; so the slot-67 handler
+may not change the frame. It is the requested offline path, not a proven colour
+gate.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation, pairs and class-erase stay parked; probes off by
+default; hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
