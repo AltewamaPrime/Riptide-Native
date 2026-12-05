@@ -201,7 +201,7 @@ arguments, and the log goes under `docs/evidence/` with the boot log.
 - `riptide-mem` starts device-free: a sparse page table, a physical-page pool, and
   the ten operations above, with synthetic tests. It does not start from
   `victory-gpu/src/memory.rs`, which is a mirror/cache.
-- `riptide-runtime` implements the XMem exports as a thin translation layer; it may
+- `crates/riptide-loader/src/hle/xmem.rs` implements the XMem exports as a thin translation layer; it may
   use Windows sections behind the arena trait, but the page table never sees a host
   handle.
 - `riptide-render` builds the shader directory from a `riptide-mem` snapshot; the
