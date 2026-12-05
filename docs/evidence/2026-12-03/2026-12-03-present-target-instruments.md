@@ -6480,6 +6480,37 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
 off by default; #500 is draft.
 
+## Run 387 follow-up: the IA vertices are correct; the composite samples a black texture
+
+The steady-state `D3D12-IA ... all=` bytes decode cleanly with stride 24
+(`POSITION` 3f, `COLOR` R8G8B8A8, `TEXCOORD` 2f):
+
+```text
+buffer 0x4dfef30: (-1,1) ffffffff (0,0) | (-1,-1) ffffffff (0,1) | (1,-1) ffffffff (1,1)
+buffer 0x4dfdf10: (0,0) ffffffff (0,0) | (0,2160) ffffffff (0,1) | (3840,2160) ffffffff (1,1)
+```
+
+Both fullscreen triangles carry **white** vertex colour and UVs that span the
+target. The earlier `ROOT-SRV-VERT second=[[0,0,0,1],.]` was a different
+buffer/attribute, not the black cause.
+
+So the geometry, colour and UVs are correct; the black output is the
+**sampled texture**. `RIPTIDE_READBACK_OFFSCREEN` on `title=0x1062120000` is
+black RGB with the fullscreen triangle's alpha coverage, and the present plane
+is `(0,0,0,255)`. The title is compositing a black (or unbound) texture in its
+loading phase.
+
+**Conclusion.** The black frame is not a vertex-colour or IA misread; it is the
+title's own black loading phase, sampled by a correct fullscreen triangle. The
+colour/menu frame needs the title's content to be loaded/rendered, which is
+still gated by the allocator fault. The composite's SRV texture (is it the
+black scene or one of the skipped views) is the next thing to name, but the
+menu itself waits on the allocator, the parked limitation.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
