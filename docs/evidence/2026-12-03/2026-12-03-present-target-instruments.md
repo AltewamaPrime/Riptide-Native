@@ -5461,6 +5461,48 @@ no-op itself leaks up to its bound, so growth is the probe's. All probes are
 off by default; hooks env-gated/off; class-erase off; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
 
+## Run 351-352: no Dispatch is ever called; the compute PSO creation at device slot 67 returns E_NOTIMPL
+
+**Dispatch trace.** `list_dispatch` increments `DISPATCH_CALLS` before any
+host call (`d3d12_xs.rs:12975-12990`); the stream logs
+`dispatches=0` for the whole 60 s run. There is no
+`D3D12-LIST dispatch` line and no `ExecuteIndirect` path call. The title
+never reaches a Dispatch: the compute setup exists (four COMPUTE queues at
+engines 1/2/3/0, COMPUTE command lists/allocators created from
+`+0x2478c3e`), but those lists close empty and no other list carries a
+dispatch.
+
+**The first missing PSO.** The title's compute PSO creation calls the device
+vtable at byte offset `0x218` (slot 67):
+
+```
++0x24800db: call qword ptr [rax + 0x218]   ; device slot 67
+  -> MISSING-D3D12 Device.Unknown from +0x24800db -> E_NOTIMPL
+  -> returned object is null
+```
+
+The graphics PSO X at `+0x247757e` calls `[rax + 0x1c8]` (slot 57) and is
+also `E_NOTIMPL` (`Device.CreateGraphicsPipelineStateX`). The HLE maps the
+console `CreateComputePipelineStateX` at slot 62, but its implementation is a
+stub:
+
+```
+create_compute_pipeline_state_x(...) -> note_missing_hr("Device.CreateComputePipelineStateX", E_NOTIMPL)
+```
+
+The title uses slot 67, so even that stub is not reached. The 18 wave64 Cs
+compute PSOs therefore are never created; the compute queue stays empty and
+the first Dispatch never issues. This is not a dropped/recorded dispatch: no
+Dispatch call exists to drop.
+
+**Decision.** The gate is the missing wave64 compute PSO support (console
+compute-pipeline-X at device slot 67, plus the unimplemented compute X
+handler). The next task is the paired-lane Cs port; do not add a dispatch
+drop fix. The erase-begin limitation stays parked; all probes off by default.
+
+No game data in the repo; dumps are in temp. Class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
