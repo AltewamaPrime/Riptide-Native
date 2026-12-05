@@ -4354,6 +4354,24 @@ fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
     IA_UPLOAD_STATES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// A committed title range bound directly as an IA buffer (console UMA memory
+/// with no registered D3D12 resource). `staging` is a host UPLOAD buffer that
+/// is kept for the process, `cpu` its persistent mapping, `gpu` its VA.
+struct CommittedIa {
+    address: u64,
+    size: u32,
+    /// Kept alive for the draws that reference it.
+    _staging: usize,
+    cpu: usize,
+    gpu: u64,
+}
+
+static COMMITTED_IA: OnceLock<Mutex<Vec<CommittedIa>>> = OnceLock::new();
+
+fn committed_ia() -> &'static Mutex<Vec<CommittedIa>> {
+    COMMITTED_IA.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 fn root_range_count(this: *mut ListObject, slot: usize, label: &'static str) -> u64 {
     // SAFETY: the caller checked the list is non-null and live.
     let root = unsafe {
@@ -5339,6 +5357,163 @@ fn upload_ia_buffer(
             stale: false,
             _staging: staging as usize,
         });
+}
+
+/// Create or refresh a host UPLOAD buffer over a committed title range that has
+/// no registered D3D12 resource. The console is UMA, so the title binds its own
+/// committed pages as vertex/index buffers; the PC host needs a GPU buffer with
+/// a VA. The buffer is retained for the process and refreshed from the title
+/// bytes on every bind. Returns the buffer's GPU VA, or `None` when the range is
+/// empty, unreadable, over the upload limit, or there is no device.
+fn upload_committed_ia(
+    this: *mut ListObject,
+    label: &'static str,
+    address: u64,
+    size: u32,
+) -> Option<u64> {
+    // IA buffers bound from title memory are whole ranges (the console's index
+    // and vertex buffers are hundreds of KB to a few MB), not the small
+    // one-time copy `ia_upload_eligible` gates. Cap at 16 MiB.
+    const COMMITTED_IA_LIMIT: u64 = 16 << 20;
+    let len = size as usize;
+    if address == 0 || size == 0 || u64::from(size) > COMMITTED_IA_LIMIT {
+        static FAILS: AtomicU64 = AtomicU64::new(0);
+        if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
+            eprintln!(
+                "IA-COMMITTED {label} address={address:#x} size={size} ineligible (size or address)"
+            );
+        }
+        return None;
+    }
+    // The page table is the source of truth: a committed console range can be
+    // model-only and not host-mapped at its numeric address.
+    let mut bytes = vec![0u8; len];
+    if !crate::hle::xmem::read(address, &mut bytes) {
+        static FAILS: AtomicU64 = AtomicU64::new(0);
+        if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
+            eprintln!(
+                "IA-COMMITTED {label} address={address:#x} size={size} model read failed (page={:?})",
+                crate::hle::xmem::query_page(address)
+            );
+        }
+        return None;
+    }
+    {
+        let states = committed_ia()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(state) = states
+            .iter()
+            .find(|state| state.address == address && state.size == size)
+        {
+            // SAFETY: the persistent mapping holds `len` bytes; the GPU may
+            // read while we refresh, which is the console's own UMA behaviour.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, len) };
+            return Some(state.gpu);
+        }
+        if states.len() >= 4096 {
+            eprintln!(
+                "IA-COMMITTED {label} address={address:#x} size={size} over the retained-buffer cap"
+            );
+            return None;
+        }
+    }
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return None;
+    }
+    // SAFETY: the device is live.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return None;
+    }
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: (len as u64).max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        eprintln!("IA-COMMITTED {label} address={address:#x} create failed hr={hr:#x}");
+        return None;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        eprintln!("IA-COMMITTED {label} address={address:#x} map failed hr={map_hr:#x}");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    // SAFETY: the mapping holds `len` bytes and the title range is committed.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, len) };
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(staging, pc::resource::GET_GPU_VIRTUAL_ADDRESS)(
+            staging,
+        )
+    };
+    if gpu == 0 {
+        eprintln!("IA-COMMITTED {label} address={address:#x} has no host GPU address");
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    let total = {
+        let mut states = committed_ia()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        states.push(CommittedIa {
+            address,
+            size,
+            _staging: staging as usize,
+            cpu: cpu as usize,
+            gpu,
+        });
+        states.len()
+    };
+    eprintln!("IA-COMMITTED {label} address={address:#x} gpu={gpu:#x} size={size} total={total}");
+    Some(gpu)
 }
 
 /// Title descriptor handles whose console view had no host-compatible
@@ -8959,10 +9134,16 @@ fn present_copy_and_readback(
         let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
         if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
             static DUMPED: AtomicU64 = AtomicU64::new(0);
-            if DUMPED.fetch_add(1, Ordering::Relaxed) < 2 {
+            let rgb_nonzero = presented
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
+            // Keep the first frame and the first frames that carry RGB colour.
+            if (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
+                && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
+            {
                 match std::fs::write(&path, &presented) {
                     Ok(()) => eprintln!(
-                        "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height}",
+                        "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height} rgb_nonzero={rgb_nonzero}",
                         presented.len()
                     ),
                     Err(error) => eprintln!("D3D12-PRESENT dump failed: {error}"),
@@ -11391,7 +11572,9 @@ extern "system" fn list_index_buffer(
         unsafe { call(host, std::ptr::null()) };
         return S_OK as u32 as u64;
     }
-    let Some(location) = host_buffer_address("IASetIndexBuffer", console.address) else {
+    let Some(location) = host_buffer_address("IASetIndexBuffer", console.address)
+        .or_else(|| upload_committed_ia(this, "IASetIndexBuffer", console.address, console.size))
+    else {
         return E_INVALIDARG as u32 as u64;
     };
     let converted = HostIndexBufferView {
@@ -11460,7 +11643,9 @@ extern "system" fn list_vertex_buffers(
         let view = unsafe {
             std::ptr::read_unaligned((views as *const ConsoleVertexBufferView).add(index))
         };
-        let Some(location) = host_buffer_address("IASetVertexBuffers", view.address) else {
+        let Some(location) = host_buffer_address("IASetVertexBuffers", view.address)
+            .or_else(|| upload_committed_ia(this, "IASetVertexBuffers", view.address, view.size))
+        else {
             return E_INVALIDARG as u32 as u64;
         };
         dump_ia_buffer(
@@ -21183,6 +21368,13 @@ mod tests {
         assert!(ia_upload_eligible(4080));
         assert!(!ia_upload_eligible(0));
         assert!(!ia_upload_eligible(1 << 20));
+        // A committed IA range is a fallback: empty, unreadable and
+        // deviceless ranges are refused instead of bound against a guessed VA.
+        assert!(upload_committed_ia(std::ptr::null_mut(), "test", 0, 16).is_none());
+        assert!(upload_committed_ia(std::ptr::null_mut(), "test", 0x1000, 16).is_none());
+        let mut bytes = [0u8; 256];
+        let address = bytes.as_mut_ptr() as u64;
+        assert!(upload_committed_ia(std::ptr::null_mut(), "test", address, 16).is_none());
         let mut views = HashSet::new();
         assert!(views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(!views.insert((0x1000usize, 0x400u64, 4080u32)));

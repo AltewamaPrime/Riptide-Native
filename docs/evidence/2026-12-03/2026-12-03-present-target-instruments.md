@@ -6390,6 +6390,54 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate (and the
 new dump) stay off by default; #500 is draft.
 
+## Run 386: the committed IA bind works; the frame is still black and the allocator fault remains
+
+**The gap.** `IASetIndexBuffer` (`0xd04b22480`) and `IASetVertexBuffers`
+(`0xd04a02400`/`0xd04a02480`) are committed title pages with no registered
+D3D12 resource. Their sizes are large (index `393216`, vertex `1179648` /
+`1179520` bytes), above the 64 KiB one-time IA-upload gate, and the pages are
+model-only: a direct pointer read at the console VA fails, so the first fallback
+attempt was refused as ineligible.
+
+**The fix.** `xmem::read(address, out)` copies through the page table's backing
+(the same model `query_backing` uses). `upload_committed_ia` keeps a retained
+host UPLOAD buffer over the committed range (cap 16 MiB, at most 4096 ranges),
+refreshes it from the title bytes on every bind, and returns its GPU VA. It is
+the fallback after `host_buffer_address` in `IASetIndexBuffer` /
+`IASetVertexBuffers`. Guard assertions cover empty, unmodelled and deviceless
+ranges; loader 272/272 serial.
+
+**Run 386.** Three committed buffers were created and bound:
+
+```text
+IA-COMMITTED IASetIndexBuffer  address=0xd04b22480 gpu=0x4833a0000 size=393216  total=1
+IA-COMMITTED IASetVertexBuffers address=0xd04a02400 gpu=0x487800000 size=1179648 total=2
+IA-COMMITTED IASetVertexBuffers address=0xd04a02480 gpu=0x487970000 size=1179520 total=3
+```
+
+The `has no registered resource -> E_INVALIDARG` failures for those pages are
+gone. The frame is unchanged: 87 presents, 259 draws, image `nonzero=0`, and
+the dump reports `rgb_nonzero=false`. The run ends at
+`game_scarlett_master.exe+0x5389fbe` (`info1=0xffffffffffffffff`), the
+foreign-class erase, with the same `-1` pointer.
+
+**Observation.** Run 385, before the 16 MiB cap (so the committed buffers were
+still refused), reached **1822 presents** in 300 s without the allocator fault;
+run 386 creates the three large upload buffers and faults at 87 presents. The
+erase fault is therefore timing/allocation dependent, not a fixed frame number,
+but the colour is still absent either way.
+
+**Limitation / next.** The committed IA binds now succeed, but the presented
+frame has no RGB and the allocator fault persists. Skip modes stay off by
+default and are not widened. The colour frame is now blocked by (a) the
+allocator fault and (b) the draws compositing black; the next independent path
+is the draw output (why the UI/scene draws produce a black opaque frame) rather
+than more erase work.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump
+off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676

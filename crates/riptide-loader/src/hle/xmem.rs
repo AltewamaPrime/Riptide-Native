@@ -177,6 +177,14 @@ pub fn query_backing(address: u64) -> Option<(riptide_mem::Backing, u64)> {
     }
 }
 
+/// Copy `out.len()` bytes of title memory at `address` from the page table's
+/// backing. This reaches model-only pages that are not host-mapped at the
+/// console VA, which a direct pointer read cannot. Returns false when the range
+/// is not fully committed/mapped.
+pub fn read(address: u64, out: &mut [u8]) -> bool {
+    space().read(address, out).is_ok()
+}
+
 /// The host base of the 0x283 pool, once the title has allocated it.
 pub fn pool_283_base() -> usize {
     POOL_283_BASE.load(Ordering::Acquire)
