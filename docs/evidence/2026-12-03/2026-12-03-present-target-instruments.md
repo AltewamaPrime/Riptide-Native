@@ -5794,6 +5794,76 @@ No game data in the repository. The follow probe is off by default
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Runs 360-361: the load progresses to the scene; the parked erase fault, not streaming, is the gate
+
+**Run 360 (same settings, 300 s target).** It ran 84.2 s and exited
+`0xC0000005`; the crash is the parked erase fault
+`EXCEPTION first 0xc0000005 rip=game_scarlett_master.exe+0x538d68e`, with the
+same `INSERT-FAULT`/`ERASE-FAULT node=0xdf9ff0fe0 begin=0xdf9ff0c80` family.
+The no-op never engaged: `after=100`, `presents=86`, `skips=0`.
+
+The load progressed steadily and reached the scene:
+
+```text
+presents 86, draws 256, SetPipelineState 256, pso=60735
+resources 6,932, bytes 6,608,564,224 (6.61 GB), hash of the frame 0x7f2c361deb0f2325
+frame 10  115 resources   395 MB   draws 25
+frame 20  124 resources   395 MB   draws 54
+frame 30  135 resources   396 MB   draws 85
+frame 40  145 resources   397 MB   draws 115
+frame 50  155 resources   397 MB   draws 145
+frame 60  453 resources   478 MB   draws 178
+frame 70  520 resources   486 MB   draws 205
+frame 80  6,918 resources 6.61 GB  draws 235  dispatches 10
+frame 87  6,930 resources 6.61 GB  draws 256  dispatches 16
+```
+
+The first dispatch is the `dispatches=1` frame at frame 71; the first indexed
+draw is `D3D12-LIST DrawIndexedInstanced indices=30 instances=1 first=0 base=0
+... from=game_scarlett_master.exe+0x2748db` at frame ~86. **No colour present
+appeared**: the erase fault is in the same frame as the first mesh draw, before
+the next present. The load is not a per-resource bottleneck: the scene burst
+creates ~6.4k resources and ~6.1 GB between frames 60 and 86 (~80
+resources/frame, ~78 MB/frame; ~78 MB/s average over the run). A
+`CPP-THROW com_error hr=0x80070057` from `D3D12Core.dll` was caught at frame 86
+(non-fatal; likely the UAV-barrier path), and the fatal is the erase fault.
+
+**Run 361 (no-op engaged from the start, `after=0`).** It ran 108.45 s and
+exited `0x80000003`; `ERASE-NOOP counters ... after=0 limit=200000
+skips=200000 presents=192`. The load **stalled**:
+
+```text
+presents 192, draws 571, SetPipelineState 571, pso=53323
+resources 616, bytes 488,808,448 (489 MB)
+dispatches 0, DrawIndexedInstanced 0, nonzero presents 0
+frame 20  125 resources 395 MB  frame 80 186 resources 399 MB
+frame 40  146 resources 397 MB  frame 100 206 resources 401 MB
+frame 60  166 resources 398 MB  frame 140 246 resources 403 MB
+                                  frame 180 295 resources 411 MB
+tail      616 resources 489 MB (frame 193)
+```
+
+At ~2.9 resources/frame (0.76 MB/frame) versus run 360's ~80 resources/frame,
+the no-op starves the streaming: the title keeps the mask (192 presents, 571
+draws) and never starts the compute/mesh pass. At the 200,000-skip limit the
+erases resume and the process faults at `game_scarlett_master.exe+0x258b000`
+(Breakpad `+0x55aa5eb`).
+
+**Conclusion (measured, no change made).** The loading/streaming state is not
+the gate: with the erase path running, the title loads 6.6 GB, starts compute
+at frame 71 and draws its first mesh at frame 86. The colour frame is blocked
+by the **parked erase fault** `+0x538d68e`, which fires at the scene start
+(~86 presents, 84 s) before the colour present. The `RIPTIDE_ERASE_NOOP`
+workaround is not a long-run fix: skipping every erase stalls the load at
+~489 MB and then hits its limit. Slot 67 and the FSPX assembler remain
+unnecessary for the first frame. The next work is the parked erase fault
+(selective, not the blanket no-op), not the loading path or the loader's
+per-resource creation.
+
+No game data in the repository. Probes are off; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676
