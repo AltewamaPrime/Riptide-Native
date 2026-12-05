@@ -6848,6 +6848,75 @@ game data in the repo; skip modes off by default and named; class-erase off; slo
 85, `0x89`/`0x20`/`0x87`, present-offscreen gate and dump off by default; #500 is
 draft.
 
+## Run 402 (scope): the exact `pair` mode, minimal first step
+
+Decision: implement the exact `pair` mode, not the approximate `widen` allowlist.
+This turn scopes it (item 4) because the transform is a new emitter body form,
+not a flag on the existing two-host-wave path.
+
+**Why the existing paths cannot be used.** For `group > 32` with LDS,
+`emit/lower.rs:1940-1963` keeps `wave = 64` unless the cross-lane and
+LDS-meeting checks pass; `emit/mod.rs:1042-1046` then refuses at
+`host_max_wave()==32`. The existing two-host-wave form (`halves`, `exchange`,
+`split_lds`, lines 2006-2015 and 2063-2077) assumes 64 host threads (two waves)
+and exact LDS order; it is not "one host thread carries lanes n and n+32". The
+`widen` allowlist (`emit/mod.rs:853-876`) takes branches wave-wide - approximate,
+explicitly not chosen.
+
+**The exact form.** A console 64-thread group runs as 32 host threads
+(`threads` halved per axis, e.g. 8x8x1 -> 8x4x1), `WaveSize=32`. Each host thread
+executes the console body twice:
+
+1. `pair = 0`: console lane `n = tid`; `exec` = the console wave's lane mask
+   with lanes 0..31 (the low half active for the group's wave).
+2. exchange: the half's cross-lane values are written to the program's LDS at
+   the console wave's own slots, an `s_barrier`, and
+3. `pair = 1`: console lane `n = tid + 32`; `exec` = the mask's high half; the
+   body reads the low half's exchange values exactly where the console program
+   reads lanes 32..63.
+
+No branch is widened; `s_cbranch`/`exec` use the console lane masks, so the
+control flow per console lane is identical to the console program. The two
+iterations are an emitter-level loop around the existing body, with
+`wave_base = pair`, so `exchange_halves` returns `(mine, other)` instead of the
+`small` `(mine, 0)`.
+
+**Minimal first step (the code).**
+
+- `emit/lower.rs`: add `pair: bool` to `Lower`/`Lowered`; when `pair`, set
+  `threads` to the halved host group, `wave = 32`, `halves = Some(lds_dwords)`
+  and `exchange = Some((lds, small=false, all))`, and emit the body inside a
+  two-iteration `pair` loop (a pair counter in LDS or a spare SGPR) with
+  `wave_base = pair`; `exec`/lane index use `tid + pair*32`; no `widen`.
+- `emit/mod.rs`: only `supported` changes: a pair-lowered program returns
+  `wave = Some(32)`, so the `wave == Some(64) && host_max_wave() == 32` refusal
+  no longer applies. The `pair` choice is made in `lower()` before the
+  `supported` check, only for `group > 32`, LDS, wave64, and a host wave max 32.
+- No digest allowlist; no runtime translation.
+
+**Minimal first step (the fixture).** A `riptide-shader` test builds a console
+compute from GFX10 words: `group 8x8x1`, one `ds_write_b32` + `s_barrier` +
+`ds_read_b32` exchange and one `buffer_store_dword` to a UAV (using the existing
+`0xD834_0000` write encoding and the tests' `s_load_dwordx4`/`buffer_store`
+words), `wave64=true`, `host_max_wave=32`. Expected: `Lowered.wave_size ==
+Some(32)`, a pair loop, and the exchange dwords; today it returns
+`Unsupported("no wave32 lowering for this wave64 program")`. A second test with
+`host_max_wave=64` keeps the wave64 body (the control).
+
+**Verification after the transform.** (1) the fixture green; (2) `native_pack
+--merge-manifest` for `18d957e62926ed3e` under `WAVE-HOST wave_max=32` emits the
+key (no `no wave32 lowering`); (3) the one-key host PSO creates on NVIDIA
+(no `E_OUTOFMEMORY`); (4) the title run with the temp pack shows the UAV
+producer dispatching; (5) watch the WORLD/scene RGB and the present hash. Then
+the other 15 `#854` keys, one at a time.
+
+**Status.** Scoping committed; no transform and no fixture code yet, and the
+approximate `widen` allowlist was not used. No colour.
+
+No runtime translation; no game data in the repo; erase limitation parked;
+probes off; hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
