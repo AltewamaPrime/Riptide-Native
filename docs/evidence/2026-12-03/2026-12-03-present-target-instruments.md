@@ -7744,6 +7744,38 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 430: none of the 2,930 `stage=Ms` PSOs is ever bound
+
+Parsing the stable log: `D3D12-PSO graphics object=... stage=Ms` names 2,930
+objects; the `NATIVE-BIND pipeline pso=...` set for the run has 6 distinct
+PSOs, and **none of the Ms objects is in it**. `DrawMeshTasks`/`DispatchMesh`
+is 0. The title creates the mesh bank and never binds or draws it.
+
+So the scene is not gated by an Ms PSO failure: no Ms creation fails, and no Ms
+PSO is used. The only graphics-bank creation failures are the 48 slot-57
+`CreateGraphicsPipelineStateX` records (raw VS/PS machine code, Run 427) and the
+slot-67 preloads (Run 426). The title stays in the loading/UI state: the
+vs=5441 content draws are issued with a stable, collapsed transform (Run 429),
+the Ms bank is never bound, and the present is all-zero.
+
+**Limitation recorded.** The remaining gate is the title's content/loading
+state, not a shader or PSO creation. The two independent paths left are both
+large:
+
+1. The graphics-native `FSSM` assembler for one slot-57 record (pair0 pipeline
+   state, pair1 hash, pair2/pair3 VS code/meta, pair4/pair5 PS code/meta; the
+   code is not in the existing dumps, so it must be captured at runtime), then
+   the offline pack and a slot-57 lookup. This is the VS/PS graphics bank the
+   title fails to create.
+2. The title's content-state logic that would bind the Ms bank and issue
+   `DrawMeshTasks`; no shader/PSO failure blocks it, and input/streaming/QAPI
+   checks found no smaller gate.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
