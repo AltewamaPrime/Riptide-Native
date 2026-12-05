@@ -9013,6 +9013,62 @@ No colour. Offline instrumentation + one short capture; no long GPU run; no
 runtime translation; game data only in temp; both providers env-gated/off by
 default; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 467: after XGameSave init the title queries the gamertag face, then polls XNetworking ~4,979 times - that is the post-init wait
+
+One variable: name the wait after XGameSave init. Added an uncached QueryApiImpl
+trace (`RIPTIDE_QAPI_TRACE`, every query with sequence, provider, IID) for the
+whole window; one short capture (90 s).
+
+### Order after `XGameSaveInitializeProviderResult`
+
+`XGAMESAVE init-result hr=0x0` is at log line 134813. The next queries are all
+**served** providers:
+
+```text
+n=3429..3431  073b7dcb (XThreading = xasync::PROVIDER, served)
+n=3432..3438  01acd177 (XUser class, served)
+n=3435,3439   01acd177 / cef4fac0 (the IXUserGamertag face - served)
+n=3443,3447 . 01acd177 / cef4fac0 (repeated)
+```
+
+So the title **does** request the gamertag face after game-save init (my earlier
+"never in the window" was only because Runs 463/464 stopped before this point).
+`XUserGetGamertag` slot 3 did not log a first call, so it returned before our log
+(the `used`/handle checks) - a separate follow-up.
+
+### The first still-NOT_SUPPORTED provider after init, and the poll
+
+```text
+n=3513 provider=37e56907-2f10-41e8-b72f-36edb185331a iid=bf2346b2-.   ; XNetworking
+```
+
+That is the first unserved provider after init (~394 log lines after it), and
+`37e56907` (XNetworking) is then queried **4,979 times** in 90 s - the dominant
+post-init activity. XPackage (`af406016`, 3 queries) and XPersistentStorage
+(`f4faf4d4`, 1 query) are **boot-only**, not re-requested after init. So the
+post-init wait is the **XNetworking connectivity poll**, not Package/Storage.
+
+### Implemented (offline; env-gated `RIPTIDE_XNETWORKING`, off by default)
+
+`crates/riptide-loader/src/hle/xnetwork.rs`: the 21-slot `kNetworkingVtable`
+(served for `37e56907` / `bf2346b2`), connectivity hint (slot 15) returns level
+**None** and `network_initialized=true`; the port, security and verify-certificate
+slots return `ERROR_NETWORK_UNREACHABLE` (0x800704D0); unknown slots log by slot
+and return `E_NOTIMPL`. TDD test
+`the_offline_hint_says_no_connectivity_and_is_initialized` passes. In-game
+verification needs the next single capture (a second GPU run was not started
+this turn).
+
+### Measurements (Run 467, XNetworking not yet served)
+
+`Game State: absent`; `presents=177`, `draws=1223`; present `nonzero=0
+hash=0x7f2c361deb0f2325`; `stage=Ms` created 2930, `MESH-BIND=0`; device removal
+0 lines (the intermittent `0x887a0005` did not return).
+
+No colour. Offline/one short capture; no second GPU run; no runtime translation;
+game data only in temp; providers env-gated/off by default; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

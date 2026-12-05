@@ -155,6 +155,13 @@ extern "system" fn query_api_impl(
     else {
         return NOT_SUPPORTED;
     };
+    // Uncached per-query trace (`RIPTIDE_QAPI_TRACE`): every QueryApiImpl in
+    // order, including repeats, so the first query after a marker is visible.
+    if std::env::var_os("RIPTIDE_QAPI_TRACE").is_some() {
+        static QAPI_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = QAPI_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        eprintln!("QAPI n={n} provider={provider} iid={iid}");
+    }
     if let Some((_, _, object)) = super::xasync::INTERFACES
         .iter()
         .chain(IDENTITY_INTERFACES.iter())
@@ -189,6 +196,19 @@ extern "system" fn query_api_impl(
     // The XGameSave provider is served only on request (`RIPTIDE_XGAMESAVE`).
     if std::env::var_os("RIPTIDE_XGAMESAVE").is_some()
         && let Some((_, _, object)) = super::xgamesave::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // The XNetworking provider is served only on request (`RIPTIDE_XNETWORKING`).
+    if std::env::var_os("RIPTIDE_XNETWORKING").is_some()
+        && let Some((_, _, object)) = super::xnetwork::INTERFACES
             .iter()
             .find(|(p, i, _)| *p == provider && *i == iid)
     {
