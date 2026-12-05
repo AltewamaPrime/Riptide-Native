@@ -10557,6 +10557,84 @@ No fix; the knob and diagnostics are off by default; no rendering/blend/present
 change; no runtime translation; game data only in temp; one capture, no second
 GPU run; #500 draft. Device removal `0x887a0005` = 0.
 
+## Run 490: XNetworking slot 4 (byte offset 0x20) is `QueryPreferredLocalUdpMultiplayerPortAsync` - now S_OK; the poll and the world are unchanged
+
+### The slot is 4, not 32
+
+The loader's `missing` helper logs `slot = SLOT * 8`, so `slot=0x20` (32) is
+the **byte offset** of vtable **index 4**. The reference `kNetworkingVtable`
+(the mandy shim, 21 slots) is:
+
+```text
+3  XNetworkingQueryPreferredLocalUdpMultiplayerPort
+4  XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync      <- 0x20
+5  XNetworkingQueryPreferredLocalUdpMultiplayerPortAsyncResult
+...
+15 XNetworkingGetConnectivityHint
+16 XNetworkingRegisterConnectivityHintChanged
+...
+20 XNetworkingQueryStatistics
+```
+
+The console interface really has **21 slots (0-20)**; the title calls **index 4
+(byte offset 0x20)** and **index 15** (the hint), and no slots 21+.
+
+### What was implemented (slot 4 + its result complement, slot 5)
+
+The reference answers the port query offline with a failed async: slot 4
+schedules `XAsyncRun(work -> ERROR_NETWORK_UNREACHABLE)`; slot 5 writes port 0
+and returns `XAsyncGetStatus`. Our HLE now does the same
+(`XAsyncRun` with a work returning `E_NETWORK_UNREACHABLE`, slot 5 `port=0` +
+`XAsyncGetStatus`), TDD'd by
+`the_port_async_fails_offline_and_the_result_is_zero`; still behind
+`RIPTIDE_XNETWORKING`; slot 15 and the level knob untouched.
+
+### Per-slot census: before / after
+
+| slot | method | before (Run 489) | after (Run 490) |
+|---|---|---|---|
+| 4 (0x20) | `QueryPreferredLocalUdpMultiplayerPortAsync` | **E_NOTIMPL** (1 `missing` line) | **S_OK**, `XNET.PortAsync=1`, `port-async hr=0x0` |
+| 5 | `...AsyncResult` | not called | **not called** (no `XNET.PortResult`) |
+| 15 | `GetConnectivityHint` | called ~7,000× | **`XNET.Hint=7,469`** |
+| 3 | `QueryPreferredLocalUdpMultiplayerPort` | not called | **not called** (no `XNET.Port`) |
+| 8-14 | security/certificate | not called | **not called** (no `XNET.Fail`) |
+
+`runtime method not implemented` count in Run 490: **0** (was 1 in Run 489).
+
+### One 120 s capture (XUSER=1, XNETWORKING=1, `RIPTIDE_XNETWORK_LEVEL=internet`, census + state trace)
+
+419 presents / 3,885 draws; `Game State` absent; device removal `0x887a0005` = 0.
+
+- QAPI at t=118: `QAPI.Query=7,623`, `QAPI.XNetworking=7,470` (98.0%) - the
+  previous run was 7,520, i.e. the **poll rate is unchanged**.
+- Render counters unchanged: **6** bound PSOs (Vs 3035/2619/4481/4305/5441 + 1
+  Cs); **`Bind.Ms=0`** (`Bind.Vs=1,557`, `Bind.Cs=338`); **no
+  `DrawMeshTasks`/`DispatchMesh`** (`Dispatch=338` compute); root constants
+  **1** all-zero blob; present `nonzero=0`, `hash=0x7f2c361deb0f2325`.
+
+### Acceptance
+
+- **Slot/method:** slot 4 (byte offset 0x20),
+  `XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync`; **call count 1,
+  HRESULT E_NOTIMPL ? S_OK** (the failed async is scheduled). Its result slot 5
+  was never called.
+- **The poll rate does not change:** `QAPI.XNetworking` 7,470 vs 7,520 (98.0%
+  both); the title keeps fetching the provider + hint each frame.
+- **The world pass does not start:** `Bind.Ms=0`, no mesh dispatch, zero root
+  constants, `Game State` absent, same black present.
+
+**The provider surface is not the gate.** The next candidate is the world
+pipeline, not the network: the startup log still shows
+`MISSING-D3D12 Device.CreateGraphicsPipelineStateX` and
+`Device.ConsolePipeline console machine code` returning E_NOTIMPL. The one
+bounded probe is a one-shot trace of `CreateGraphicsPipelineStateX` /
+`ConsolePipeline` (descriptor, subobjects, caller, return) to see what world
+pipeline the title asks for and whether that E_NOTIMPL is the gate.
+
+No rendering change; the new slot is behind `RIPTIDE_XNETWORKING`; diagnostics
+off by default; no runtime translation; game data only in temp; one capture, no
+second GPU run; #500 draft. Device removal `0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

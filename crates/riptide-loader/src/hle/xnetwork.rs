@@ -7,7 +7,7 @@
 
 use std::ffi::c_void;
 
-use super::xasync::E_INVALIDARG;
+use super::xasync::{AsyncBlock, E_INVALIDARG, XAsyncGetStatus, XAsyncRun};
 use super::xgameruntime::{Guid, Methods, Object, add_ref, missing};
 
 type HResult = i32;
@@ -50,6 +50,7 @@ struct ConnectivityHint {
 }
 
 extern "system" fn net_query_port(_: *const Object, port: *mut u16) -> HResult {
+    crate::hle::census::note("XNET.Port");
     if port.is_null() {
         return E_POINTER;
     }
@@ -59,7 +60,40 @@ extern "system" fn net_query_port(_: *const Object, port: *mut u16) -> HResult {
     E_NETWORK_UNREACHABLE
 }
 
+/// The offline work of `XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync`:
+/// there is no network, so the call completes with `ERROR_NETWORK_UNREACHABLE`.
+extern "system" fn fail_no_network(_: *mut AsyncBlock) -> HResult {
+    E_NETWORK_UNREACHABLE
+}
+
+extern "system" fn net_query_port_async(_: *const Object, block: *mut AsyncBlock) -> HResult {
+    crate::hle::census::note("XNET.PortAsync");
+    if block.is_null() {
+        return E_POINTER;
+    }
+    let hr = XAsyncRun(block, Some(fail_no_network));
+    eprintln!("XNETWORK port-async hr={hr:#010x}");
+    hr
+}
+
+extern "system" fn net_query_port_result(
+    _: *const Object,
+    block: *mut AsyncBlock,
+    port: *mut u16,
+) -> HResult {
+    crate::hle::census::note("XNET.PortResult");
+    if block.is_null() || port.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for the port.
+    unsafe { *port = 0 };
+    let hr = XAsyncGetStatus(block, false);
+    eprintln!("XNETWORK port-result port=0 hr={hr:#010x}");
+    hr
+}
+
 extern "system" fn net_fail(_: *const Object) -> HResult {
+    crate::hle::census::note("XNET.Fail");
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("XNETWORK fail -> E_NETWORK_UNREACHABLE");
@@ -71,6 +105,7 @@ extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut Connectivi
     if hint.is_null() {
         return E_POINTER;
     }
+    crate::hle::census::note("XNET.Hint");
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     let level = configured_level();
@@ -139,8 +174,8 @@ static VTABLE: Methods<21> = Methods([
     add_ref as *const (),               // 1  AddRef
     add_ref as *const (),               // 2  Release
     net_query_port as *const (),        // 3  QueryPreferredLocalUdpMultiplayerPort
-    missing::<4> as *const (),          // 4  ...Async
-    missing::<5> as *const (),          // 5  ...AsyncResult
+    net_query_port_async as *const (),  // 4  ...Async
+    net_query_port_result as *const (), // 5  ...AsyncResult
     missing::<6> as *const (),          // 6  RegisterPortChanged
     missing::<7> as *const (),          // 7  UnregisterPortChanged
     net_fail as *const (),              // 8  QuerySecurityInformationForUrlAsync
@@ -193,5 +228,31 @@ mod tests {
         assert_eq!(level_for(Some("local")), 2);
         assert_eq!(level_for(Some("INTERNET")), 3);
         assert_eq!(level_for(Some("bogus")), 1);
+    }
+
+    #[test]
+    fn the_port_async_fails_offline_and_the_result_is_zero() {
+        let mut block: crate::hle::xasync::AsyncBlock = unsafe { std::mem::zeroed() };
+        let hr = net_query_port_async(std::ptr::null(), &mut block);
+        assert!(
+            hr == S_OK || hr == E_NETWORK_UNREACHABLE,
+            "port-async hr={hr:#x}"
+        );
+        assert_eq!(
+            crate::hle::xasync::XAsyncGetStatus(&mut block, true),
+            E_NETWORK_UNREACHABLE
+        );
+        let mut port = 9u16;
+        let result = net_query_port_result(std::ptr::null(), &mut block, &mut port);
+        assert_eq!(port, 0);
+        assert_eq!(result, E_NETWORK_UNREACHABLE);
+        assert_eq!(
+            net_query_port_async(std::ptr::null(), std::ptr::null_mut()),
+            E_POINTER
+        );
+        assert_eq!(
+            net_query_port_result(std::ptr::null(), std::ptr::null_mut(), &mut port),
+            E_POINTER
+        );
     }
 }
