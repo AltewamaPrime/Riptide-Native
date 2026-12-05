@@ -8351,6 +8351,66 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 449-450: slot-57 corpus does not plateau; the scene renders black to an offscreen and a fullscreen composite targets the clear-to-black present
+
+### Run 449: the slot-57 corpus keeps growing
+
+Extending the distinct-code window (`RIPTIDE_PSO57_DISTINCT`) again showed
+~1:1 new code late and no plateau before the recurring crash:
+
+```text
+unique  total   dU/dT
+  200    2944   0.07
+  800    9259   0.16
+ 1700   11827   0.93
+ 2600   12807   0.96
+ 3100   13340   0.99
+```
+
+The run ended at `0xC0000374` (heap corruption) after 128 presents, at the same
+~13.3k calls the 90 s run reached. So within the reachable window the corpus is
+still producing new shader code for nearly every call; it is not a small fixed
+set, and an offline pack of "the" slot-57 set is not viable under the standing
+no-runtime-translation rule.
+
+### Run 450: the present target is cleared to transparent black; the scene draws to a different offscreen
+
+One run with `RIPTIDE_READBACK_PRODUCER=5441:3000` gives, in the same run:
+
+```text
+D3D12-LIST ClearRenderTargetView resource=0x1eeb828e2d0 color=[0.000,0.000,0.000,0.000]
+D3D12-PRESENT plane host=0x1eeb828e2d0            ; the present target == the cleared resource
+D3D12-POST-DRAW resource=0x1f3318cbd00 nonzero=4147200 first_rgba=[0,0,0,255]
+                                   hash=0xa374632a16076d25
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+So:
+
+- The present swapchain resource (`0x1eeb828e2d0`) is **cleared to
+  `(0,0,0,0)`** every frame (`ClearRenderTargetView color=[0.000,0.000,0.000,0.000]`).
+- The `vs=5441` scene draws target a **different** resource
+  (`0x1f3318cbd00`), an offscreen; its readback is `first_rgba=[0,0,0,255]`
+  (opaque **black**, not colour).
+- The `DRAW-STATE` fullscreen 3-vertex UI draw (`POSITION/COLOR/TEXCOORD`,
+  `indexed=false vertices=3`) targets the present resource
+  (`resource=0x2fd314de2b0` in Run 448 == the present host), i.e. it is the
+  offscreen->present composite. Its `rtv_title=0` is diagnostic only
+  (`resource_by_host` does not map the swapchain resource; the host RTV is
+  valid).
+
+So the black frame decomposes cleanly: the present target is cleared to
+transparent black, the fullscreen composite samples an offscreen that is opaque
+black, and the offscreen is opaque black because the scene content draws there
+produce no colour (RGB=0). The colour gate is therefore scene content, i.e. the
+runtime-compiled pipeline path (slot-57 / mesh), not the composite or the
+transform.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
