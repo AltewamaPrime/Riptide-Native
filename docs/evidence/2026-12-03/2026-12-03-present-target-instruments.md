@@ -9765,6 +9765,63 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Correction (2026-12-05): the runs 471-477 "interactive player-select loop" was our own non-advancing reading stream
+
+Runs 471-477 are kept, but their conclusion is **withdrawn**. The "interactive
+player-select loop" (presents ~700, `stage=Ms 0`) and the 392M-call
+`GetNextReading`/`GetKeyCount` drain were caused by this HLE, not by the title:
+`GetNextReading` always returned `S_OK` with the **same** reading object and
+`GetSequenceNumber` always returned **0**, so the title's reading-stream drain
+never terminated. Run 478 implemented the reference stream (distinct readings,
+advancing sequence, 64-reading bounded history, `GAMEINPUT_E_READING_NOT_FOUND`
+at the newest); the drain disappeared (28 input calls total) and the title
+matched the **no-input baseline** (`presents=162`, `stage=Ms 2930`). The
+player-select-loop conclusion is therefore withdrawn: runs 471-477 did not show
+a player-select state; they showed our infinite stream. The runs and their raw
+counters stay as recorded.
+
+## Run 479: the scripted press has no observable effect - keys disabled matches Run 478, so input is ruled out as the gate
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` **and**
+`RIPTIDE_VINPUT_NOKEYS=1`: the device is present and enumerated, the fixed
+stream/sequence/64-reading history are unchanged, but the scripted key timeline
+is empty, so no key is ever down. Everything else is identical to Run 478.
+TDD: `pump_with(3000, &[])` yields only the initial reading (`seq=1`, 0 keys);
+`pump_with` is the same pump the game path uses with `script_events()`.
+
+### Comparison with Run 478 (keys enabled)
+
+| counter | Run 478 (keys) | Run 479 (no keys) |
+|---|---|---|
+| presents | `162` | `173` |
+| draws | `1191` | `1280` |
+| `stage=Ms` | `2930` | `2930` |
+| `MESH-BIND` | `0` | `0` |
+| `Game State` | absent | absent |
+| `GetCurrentReading` / `GetNextReading` / `GetKeyCount` / `GetKeyState` | `4 / 16 / 8 / 0` | `4 / 16 / 8 / 0` |
+| distinct `seq` read | `{1, 3}` | `{1}` |
+| present | `nonzero=0`, `hash=0x7f2c361deb0f2325` | `nonzero=0`, `hash=0x7f2c361deb0f2325` |
+| device removal `0x887a0005` | `0` | `0` |
+
+The two runs are the same pre-game state: the input call counts are
+**identical**, `GetKeyState` is never called, `stage=Ms 2930` mesh PSOs are
+created in both, `MESH-BIND=0`, `Game State` is absent, and the present is the
+same black image with the same hash. `presents`/`draws` differ by ~7 %
+(162/1191 vs 173/1280), inside the no-input baseline range (~171 presents); the
+disabled run is, if anything, closer to the baseline.
+
+**Conclusion: the scripted press has no observable effect.** Input is ruled out
+as the gate. The title is at the **pre-game mesh/PSO path** (2,930 `Ms` PSOs
+created, `MESH-BIND=0`), not at a player-select prompt. This confirms the
+2026-12-05 correction: runs 471-477's "interactive player-select loop" was our
+own non-advancing reading stream, and the input thread never gated the frame.
+
+No missed-press snapshot was implemented; key values, device enumeration, the
+stream semantics and rendering are unchanged. One capture, no second GPU run.
+No colour. Offline/one short capture; no runtime translation; game data only in
+temp; all providers off by default; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen
+gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

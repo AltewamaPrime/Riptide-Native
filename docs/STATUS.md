@@ -3,7 +3,7 @@
 The scoreboard. Every line has evidence: a commit hash, a log path with its command,
 or a primary source. If it has none, it is not done.
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-05.
 
 <!-- progress:start -->
 ```toml
@@ -127,6 +127,17 @@ everything after this is the renderer.
 | #463: dead loader record/submit slice removed | The unreachable recorder slice is deleted with its 27 tests; live `d3d12_xs.rs` submit/present path untouched; unit tests 259 -> 232 | `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |
 
 ## In progress
+
+**Correction (2026-12-05):** the "interactive player-select loop" reported from
+runs 471-477 (and the 392M-call `GetNextReading`/`GetKeyCount` drain,
+`stage=Ms 0`) was caused by our own non-advancing reading stream —
+`GetNextReading` always returned `S_OK` with the same reading object and
+`GetSequenceNumber` always returned `0` — not by the title. Run 478 implemented
+the reference stream (distinct readings, advancing sequence, 64-reading history,
+`GAMEINPUT_E_READING_NOT_FOUND` at the newest); the drain disappeared and the
+title matched the no-input baseline (`presents=162`, `stage=Ms 2930`). The
+player-select-loop conclusion is withdrawn; the runs are kept.
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`.
 
 | item | state | evidence |
 |---|---|---|

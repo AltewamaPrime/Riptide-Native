@@ -3647,3 +3647,10 @@ native_refused=18`; the frame was black 103/103.
   the backfill's own record of the 26 pre-existing source files, the measured run
   entries (with runs 140-141 named as unmeasured), and the status-check and strict
   evidence-index commands.
+- **[Correction: the "interactive player-select" runs 471-477 were our non-advancing reading stream](evidence/2026-12-03/2026-12-03-present-target-instruments.md)**:
+  `GetNextReading` always returned `S_OK` with the same reading and
+  `GetSequenceNumber` was always 0, so the title's 392M-call drain never
+  terminated and the frame stayed in the apparent "interactive" loop
+  (`presents` ~700, `stage=Ms 0`). Run 478's fixed stream removed the drain and
+  the title matched the no-input baseline (`presents=162`, `stage=Ms 2930`); the
+  player-select-loop conclusion is withdrawn and the runs are kept.

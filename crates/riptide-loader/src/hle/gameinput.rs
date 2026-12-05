@@ -389,6 +389,17 @@ const HISTORY_CAP: usize = 64;
 /// polls late still finds the whole press in the history.
 const SCRIPT_EVENTS: [(u64, u32); 2] = [(KEY_DOWN_MS, 2), (KEY_UP_MS, 0)];
 
+/// `RIPTIDE_VINPUT_NOKEYS` keeps the device, the readings and the stream but
+/// never presses the scripted keys: it measures whether the press has any
+/// observable effect at all.
+fn keys_enabled() -> bool {
+    std::env::var_os("RIPTIDE_VINPUT_NOKEYS").is_none()
+}
+
+fn script_events() -> &'static [(u64, u32)] {
+    if keys_enabled() { &SCRIPT_EVENTS } else { &[] }
+}
+
 #[derive(Default)]
 struct Stream {
     history: VecDeque<Box<ReadingObject>>,
@@ -405,12 +416,16 @@ impl Stream {
     /// Append the initial reading and every scripted transition the clock has
     /// passed. Idempotent: a call between transitions adds nothing.
     fn pump(&mut self, now_ms: u64) {
+        self.pump_with(now_ms, script_events());
+    }
+
+    fn pump_with(&mut self, now_ms: u64, events: &[(u64, u32)]) {
         if !self.started {
             self.started = true;
             self.push(0, 0);
         }
-        while self.next_event < SCRIPT_EVENTS.len() && SCRIPT_EVENTS[self.next_event].0 <= now_ms {
-            let (at_ms, key_count) = SCRIPT_EVENTS[self.next_event];
+        while self.next_event < events.len() && events[self.next_event].0 <= now_ms {
+            let (at_ms, key_count) = events[self.next_event];
             self.push(at_ms, key_count);
             self.next_event += 1;
         }
@@ -1052,6 +1067,17 @@ mod tests {
         assert_eq!(stream.history.len(), HISTORY_CAP);
         // The newest survives; the oldest was dropped.
         assert_eq!(stream.current_seq(), HISTORY_CAP as u64 + 20);
+    }
+
+    #[test]
+    fn a_stream_without_events_never_presses_a_key() {
+        let mut stream = Stream::new();
+        // RIPTIDE_VINPUT_NOKEYS path: the device and the stream exist, but the
+        // scripted timeline is empty, so only the initial 0-key reading exists.
+        stream.pump_with(3000, &[]);
+        assert_eq!(stream.history.len(), 1);
+        assert_eq!(stream.current_seq(), 1);
+        assert_eq!(stream.current_key_count(), 0);
     }
 
     #[test]
