@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 298** · **Closed issues: 511**
+**Merged PRs: 299** · **Closed issues: 514**
 
 **Merged PRs**
+- [#898 test(tools): make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/pull/898)
 - [#895 docs(decisions): record slot-85, copy-size and present-offscreen deviations (#877)](https://github.com/Nixitov/Riptide-Native/pull/895)
 - [#893 docs(readme): replace the stale headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/pull/893)
 - [#892 docs(adr-0002): name the loader HLE module for XMem](https://github.com/Nixitov/Riptide-Native/pull/892)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#880 ci: run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/pull/880)
 - [#874 fix(tools): reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/pull/874)
 - [#867 fix(tools): keep CLI output readable on legacy Windows code pages (#853, claim #866)](https://github.com/Nixitov/Riptide-Native/pull/867)
-- [#865 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/pull/865)
-- _... and 288 more._
+- _... and 289 more._
 
 **Closed issues**
+- [#897 \[claim\] make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/issues/897)
+- [#896 fix(tools): make the capture-reference path assertion portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/896)
+- [#894 \[claim\] record slot-85, copy-size and present-offscreen deviations in ADR 0028 (#877)](https://github.com/Nixitov/Riptide-Native/issues/894)
 - [#877 docs(decisions): record slot-85, copy-size and present-offscreen deviations](https://github.com/Nixitov/Riptide-Native/issues/877)
 - [#890 \[claim\] replace the stale README headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/issues/890)
 - [#875 docs(readme): replace the "nothing renders" headline and blocked-writer table](https://github.com/Nixitov/Riptide-Native/issues/875)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#889 docs(decisions): replace the stale riptide-runtime reference in ADR 0002](https://github.com/Nixitov/Riptide-Native/issues/889)
 - [#884 \[claim\] point the architecture component map at crates that exist (#876)](https://github.com/Nixitov/Riptide-Native/issues/884)
 - [#876 docs(architecture): point the component map at crates that exist](https://github.com/Nixitov/Riptide-Native/issues/876)
-- [#886 \[claim\] resolve the run-wall cwd alias on Windows (#882)](https://github.com/Nixitov/Riptide-Native/issues/886)
-- [#882 fix(tools): resolve the child cwd alias in run-wall.test.py (#869 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/882)
-- [#881 \[claim\] retire the README-progress Phase 1 note (#879)](https://github.com/Nixitov/Riptide-Native/issues/881)
-- _... and 501 more._
+- _... and 504 more._
 <!-- dashboard:end -->
 
 ## The pipeline
