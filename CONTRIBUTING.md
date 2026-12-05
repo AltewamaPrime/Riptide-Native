@@ -157,6 +157,16 @@ python3 tools/status-refresh.py --snapshot-date "$SNAPSHOT_DATE"
 python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
 ```
 
+On Windows, use the PowerShell form. It works in both Windows PowerShell 5.1 and
+PowerShell 7; `Get-Date -AsUTC` exists only in PowerShell 7:
+
+```powershell
+$SNAPSHOT_DATE = [datetimeoffset]::Parse((git log -1 --format=%cI -- docs/STATUS.md)).UtcDateTime.ToString('yyyy-MM-dd')
+python tools/dashboard.py --readme README.md
+python tools/status-refresh.py --snapshot-date $SNAPSHOT_DATE
+python tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date $SNAPSHOT_DATE
+```
+
 `SNAPSHOT_DATE` is the commit date of `docs/STATUS.md`, not today's date. A local run
 without it falls back to today and writes a different snapshot. The `linux` job runs
 `progress.py --check` and fails with `progress: docs/status.svg is stale` or
