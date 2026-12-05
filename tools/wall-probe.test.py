@@ -6,7 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pe_test_fixture import run_tool, write_ordinal_pe_fixture, write_pe_fixture
+from pe_test_fixture import (
+    run_tool,
+    write_direct_iat_pe_fixture,
+    write_ordinal_pe_fixture,
+    write_pe_fixture,
+)
 
 TOOL = Path(__file__).resolve().with_name("wall-probe.py")
 
@@ -36,6 +41,17 @@ class WallProbeTest(unittest.TestCase):
                 'dlls: &["KERNEL32.dll"]\nHleExport { name: "GetCurrentProcessId" }\n',
                 encoding="utf-8",
             )
+            report = run_tool("wall-probe.py", "--exe", fixture, "--hle", hle, "--top", "5")
+
+        self.assertIn("imports: 1 symbols, 1 DLLs; console DLLs: 1", report)
+        self.assertIn("== uncovered console imports: 0 ==", report)
+        self.assertIn("     1  ours    KERNEL32.dll!GetCurrentProcessId", report)
+
+    def test_direct_iat_call_is_counted_once_and_non_iat_call_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = write_direct_iat_pe_fixture(root)
+            hle = self._write_hle(root)
             report = run_tool("wall-probe.py", "--exe", fixture, "--hle", hle, "--top", "5")
 
         self.assertIn("imports: 1 symbols, 1 DLLs; console DLLs: 1", report)

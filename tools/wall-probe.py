@@ -104,25 +104,33 @@ def sections(pe):
 
 
 def thunk_map(pe, iat):
+    """Map IAT-referencing instructions to the imported symbol.
+
+    Returns `(thunks, direct_calls)`. `thunks` maps `ff 25` `jmp [rip+disp]`
+    instruction RVAs; `direct_calls` maps `ff 15` `call qword ptr [rip+disp]`
+    instruction RVAs.
+    """
     text = sections(pe)[".text"].get_data()
     base = sections(pe)[".text"].VirtualAddress
-    out = {}
-    pos = 0
-    while True:
-        i = text.find(b"\xff\x25", pos)
-        if i < 0:
-            break
-        pos = i + 2
-        if i + 6 > len(text):
-            continue
-        rel = struct.unpack_from("<i", text, i + 2)[0]
-        target = base + i + 6 + rel
-        if target in iat:
-            out[base + i] = iat[target]
-    return out
+    thunks = {}
+    direct_calls = {}
+    for opcode, out in ((b"\xff\x25", thunks), (b"\xff\x15", direct_calls)):
+        pos = 0
+        while True:
+            i = text.find(opcode, pos)
+            if i < 0:
+                break
+            pos = i + 2
+            if i + 6 > len(text):
+                continue
+            rel = struct.unpack_from("<i", text, i + 2)[0]
+            target = base + i + 6 + rel
+            if target in iat:
+                out[base + i] = iat[target]
+    return thunks, direct_calls
 
 
-def call_sites(pe, thunks):
+def call_sites(pe, thunks, direct_calls, iat):
     import capstone
 
     all_sections = sections(pe)
@@ -142,21 +150,34 @@ def call_sites(pe, thunks):
         functions = [(text_base, text_base + len(text))]
 
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-    decoder.detail = False
+    decoder.detail = True
     counts = collections.Counter()
     imports_by_function = collections.defaultdict(collections.Counter)
     edges = collections.defaultdict(set)
     starts = {begin for begin, _end in functions}
     for begin, end in functions:
         for ins in decoder.disasm(text[begin - text_base:end - text_base], begin):
-            if ins.mnemonic != "call" or not ins.op_str.startswith("0x"):
+            if ins.mnemonic != "call":
                 continue
-            target = int(ins.op_str, 16)
-            if target in thunks:
-                counts[thunks[target]] += 1
-                imports_by_function[begin][thunks[target]] += 1
-            elif target in starts:
-                edges[begin].add(target)
+            if ins.op_str.startswith("0x"):
+                target = int(ins.op_str, 16)
+                if target in thunks:
+                    counts[thunks[target]] += 1
+                    imports_by_function[begin][thunks[target]] += 1
+                elif target in starts:
+                    edges[begin].add(target)
+                continue
+            # A direct `call qword ptr [rip+disp]` reaches the IAT slot itself.
+            operand = ins.operands[0]
+            if operand.type != capstone.x86.X86_OP_MEM:
+                continue
+            if operand.mem.base != capstone.x86.X86_REG_RIP:
+                continue
+            target = ins.address + ins.size + operand.mem.disp
+            symbol = direct_calls.get(ins.address)
+            if symbol is not None and target in iat:
+                counts[symbol] += 1
+                imports_by_function[begin][symbol] += 1
     return counts, imports_by_function, edges, functions
 
 
@@ -252,7 +273,7 @@ def main() -> int:
     pe = open_pe(args.exe)
     rows = import_table(pe)
     iat = {rva: (dll, name) for dll, name, rva in rows}
-    thunks = thunk_map(pe, iat)
+    thunks, direct_calls = thunk_map(pe, iat)
     print(f"image: {args.exe}")
     print(f"imports: {len(rows)} symbols, {len({d for d, _n, _r in rows})} DLLs; console DLLs: {len(console_dlls)}")
     print(f"HLE: {len(modules)} module files, {len(ours)} exports; reference exports: {len(ref)}")
@@ -269,7 +290,7 @@ def main() -> int:
     for dll, name, rva in uncovered:
         print(f"  {dll}!{name} iat_rva={rva:#x}")
 
-    counts, imports_by_function, edges, functions = call_sites(pe, thunks)
+    counts, imports_by_function, edges, functions = call_sites(pe, thunks, direct_calls, iat)
     print(f"\n== console imports by static call sites (top {args.top}) ==")
     rows2 = [(counts[(dll, name)], dll, name) for dll, name, _rva in rows if dll.lower() in console_dlls]
     for count, dll, name in sorted(rows2, reverse=True)[: args.top]:
