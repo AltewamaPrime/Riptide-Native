@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 331** · **Closed issues: 576**
+**Merged PRs: 332** · **Closed issues: 578**
 
 **Merged PRs**
+- [#989 docs(evidence): document how the README headline is sourced (#982)](https://github.com/Nixitov/Riptide-Native/pull/989)
 - [#985 ci: run each Python tool self-test in one job (#976)](https://github.com/Nixitov/Riptide-Native/pull/985)
 - [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
 - [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#972 docs(contributing): add the PowerShell dashboard refresh](https://github.com/Nixitov/Riptide-Native/pull/972)
 - [#969 fix(tools): report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/pull/969)
 - [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
-- [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
-- _... and 321 more._
+- _... and 322 more._
 
 **Closed issues**
+- [#982 docs(evidence): write down how the README headline counters are sourced](https://github.com/Nixitov/Riptide-Native/issues/982)
+- [#983 \[claim\] run each Python tool self-test in exactly one CI job (#976)](https://github.com/Nixitov/Riptide-Native/issues/983)
 - [#976 ci(tools): run each Python tool self-test in exactly one job](https://github.com/Nixitov/Riptide-Native/issues/976)
 - [#980 \[claim\] write the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/issues/980)
 - [#975 docs(plans): write the GameInput provider contract](https://github.com/Nixitov/Riptide-Native/issues/975)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#974 \[claim\] add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/issues/974)
 - [#950 docs(github): add a pull-request template with the one-variable and frozen-path checks](https://github.com/Nixitov/Riptide-Native/issues/950)
 - [#971 \[claim\] match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/issues/971)
-- [#965 fix(tools): match GitHub's closing-reference grammar in claim-conflicts](https://github.com/Nixitov/Riptide-Native/issues/965)
-- [#970 \[claim\] add the PowerShell dashboard refresh to CONTRIBUTING (#961)](https://github.com/Nixitov/Riptide-Native/issues/970)
-- _... and 566 more._
+- _... and 568 more._
 <!-- dashboard:end -->
 
 ## The pipeline
