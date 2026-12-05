@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 305** · **Closed issues: 525**
+**Merged PRs: 306** · **Closed issues: 527**
 
 **Merged PRs**
+- [#920 docs(n2): mark RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/pull/920)
 - [#917 fix(tools): count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/pull/917)
 - [#918 docs(adr): reconcile ADR 0026 and ADR 0016 status](https://github.com/Nixitov/Riptide-Native/pull/918)
 - [#856 fix(evidence): check renamed evidence entries in -Changed gate](https://github.com/Nixitov/Riptide-Native/pull/856)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#898 test(tools): make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/pull/898)
 - [#895 docs(decisions): record slot-85, copy-size and present-offscreen deviations (#877)](https://github.com/Nixitov/Riptide-Native/pull/895)
 - [#893 docs(readme): replace the stale headline and wall table (#875)](https://github.com/Nixitov/Riptide-Native/pull/893)
-- [#892 docs(adr-0002): name the loader HLE module for XMem](https://github.com/Nixitov/Riptide-Native/pull/892)
-- _... and 295 more._
+- _... and 296 more._
 
 **Closed issues**
+- [#905 docs(plans): mark the N2 RegisterPagePool contract implemented](https://github.com/Nixitov/Riptide-Native/issues/905)
+- [#915 \[claim\] count direct IAT calls in wall-probe (#910)](https://github.com/Nixitov/Riptide-Native/issues/915)
 - [#910 fix(tools): count direct IAT calls in wall-probe](https://github.com/Nixitov/Riptide-Native/issues/910)
 - [#916 \[claim\] reconcile ADR 0026 and ADR 0016 status with the code (#908)](https://github.com/Nixitov/Riptide-Native/issues/916)
 - [#908 docs(decisions): reconcile ADR 0026 and ADR 0016 status with the code](https://github.com/Nixitov/Riptide-Native/issues/908)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#903 \[claim\] execute the claims, run-bounded and dashboard-commit self-tests in CI (#902)](https://github.com/Nixitov/Riptide-Native/issues/903)
 - [#902 ci: execute the claims, run-bounded and dashboard-commit self-tests](https://github.com/Nixitov/Riptide-Native/issues/902)
 - [#900 \[claim\] make tls-boundary-check portable and drop its Windows allowlist entry (#899)](https://github.com/Nixitov/Riptide-Native/issues/900)
-- [#899 fix(tools): make tls-boundary-check.test.py portable and drop its Windows allowlist entry](https://github.com/Nixitov/Riptide-Native/issues/899)
-- [#897 \[claim\] make the capture-reference path assertion portable (#896)](https://github.com/Nixitov/Riptide-Native/issues/897)
-- _... and 515 more._
+- _... and 517 more._
 <!-- dashboard:end -->
 
 ## The pipeline
