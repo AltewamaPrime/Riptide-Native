@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 295** · **Closed issues: 505**
+**Merged PRs: 296** · **Closed issues: 507**
 
 **Merged PRs**
+- [#892 docs(adr-0002): name the loader HLE module for XMem](https://github.com/Nixitov/Riptide-Native/pull/892)
 - [#885 docs(architecture): point component map at existing crates (#876)](https://github.com/Nixitov/Riptide-Native/pull/885)
 - [#887 test(tools): resolve the run-wall child cwd alias (#882)](https://github.com/Nixitov/Riptide-Native/pull/887)
 - [#883 docs(plans): retire README-progress Phase 1 note](https://github.com/Nixitov/Riptide-Native/pull/883)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#865 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/pull/865)
 - [#863 fix(tools): report dashboard items past the first page (#854)](https://github.com/Nixitov/Riptide-Native/pull/863)
 - [#861 test(verify): deterministic no-panic pass over arbitrary containers (#852)](https://github.com/Nixitov/Riptide-Native/pull/861)
-- [#859 fix(tools): fail cleanly on unreadable or malformed PE in pe_census](https://github.com/Nixitov/Riptide-Native/pull/859)
-- _... and 285 more._
+- _... and 286 more._
 
 **Closed issues**
+- [#889 docs(decisions): replace the stale riptide-runtime reference in ADR 0002](https://github.com/Nixitov/Riptide-Native/issues/889)
+- [#884 \[claim\] point the architecture component map at crates that exist (#876)](https://github.com/Nixitov/Riptide-Native/issues/884)
 - [#876 docs(architecture): point the component map at crates that exist](https://github.com/Nixitov/Riptide-Native/issues/876)
 - [#886 \[claim\] resolve the run-wall cwd alias on Windows (#882)](https://github.com/Nixitov/Riptide-Native/issues/886)
 - [#882 fix(tools): resolve the child cwd alias in run-wall.test.py (#869 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/882)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#873 \[claim\] run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/issues/873)
 - [#869 fix(ci): run the Python tool gate on the Windows runner](https://github.com/Nixitov/Riptide-Native/issues/869)
 - [#872 \[claim\] reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/issues/872)
-- [#870 fix(tools): reject POSIX absolute paths on Windows in visual-regressions](https://github.com/Nixitov/Riptide-Native/issues/870)
-- [#866 \[claim\] CLI output survives legacy Windows code pages (#853)](https://github.com/Nixitov/Riptide-Native/issues/866)
-- _... and 495 more._
+- _... and 497 more._
 <!-- dashboard:end -->
 
 ## The pipeline
