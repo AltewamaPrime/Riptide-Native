@@ -7815,6 +7815,44 @@ paste/erase limitation and class-erase stay parked; probes off by default;
 hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
 #500 draft.
 
+## Run 432: window visibility/focus is not the gate
+
+The title process has one top-level window, the loader's swapchain window:
+
+```text
+focus pid=19164 hwnd=10028672 class=Static title=Riptide present visible=False
+```
+
+While the title ran, a second process called `ShowWindow(SW_SHOW)`,
+`SetWindowPos` and `SetForegroundWindow` on it. The run is unchanged:
+
+```text
+presents=1047 draws=10825 dispatches=976
+stage=Ms PSOs=2930  bound=6  Ms bound=0
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+```
+
+So window visibility/focus is **not** the gate. The title is a console-style
+application with only the loader's hidden swapchain window; it does not show,
+bind or draw the mesh bank when that window is made visible/foreground.
+
+**Cumulative state of the colour gate.** The scene/UI draws are issued with
+valid PSO/IA/indices/transform but the per-draw block is ~2e-7 and the block
+pair is degenerate (Runs 418/429); the Ms bank is created but never bound (Run
+430); the slot-57 graphics bank is the only creation failure but its code is
+raw GFX10 in a version-2 metadata form not present in the dumps (Runs 427/431).
+Input, streaming, QAPI and window focus found no smaller gate.
+
+**Remaining paths (both large).** The graphics-native `FSSM` assembler for one
+slot-57 record (v2 metadata decoder, stage data, synthetic fixture, offline pack
+and lookup), or the title content-state logic that would bind the Ms bank and
+issue `DrawMeshTasks`.
+
+No colour. Offline only; no runtime translation; game data only in temp; the
+paste/erase limitation and class-erase stay parked; probes off by default;
+hooks env-gated/off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off;
+#500 draft.
+
 ## Counters
 
 - pso=60676
