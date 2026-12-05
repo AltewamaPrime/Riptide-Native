@@ -64,13 +64,10 @@ ALLOWLIST = {
     ),
 }
 
-# These two assert path or tool behaviour that differs on Windows. They are
+# This test cannot run on this Windows host because objdump is missing. It is
 # executed and named here; Linux CI runs the same loop and fails on a real
-# regression. Each reason matches the failure seen on the Windows host.
+# regression.
 KNOWN_WINDOWS_FAILURES = {
-    "capture-reference.test.py": (
-        "Asserts POSIX '/' paths in diagnostic messages; Windows renders '\\'."
-    ),
     "tls-boundary-check.test.py": (
         "Its fixtures call objdump, which is not on this Windows host; Linux CI "
         "installs it."
