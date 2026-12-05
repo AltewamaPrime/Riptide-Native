@@ -178,10 +178,20 @@ const KEYBOARD_KIND: u32 = 0x0000_0010;
 static REQUESTED_KIND: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(KEYBOARD_KIND);
 
+/// USB HID keyboard usages (GameInput key states use HID usages, not PS/2
+/// set-1). Enter/Space are the scripted confirm keys; W/A are kept for the
+/// keyboard pad's movement later.
+#[allow(dead_code)] // kept available for the keyboard pad's movement
+const HID_KEY_A: u32 = 0x04;
+#[allow(dead_code)] // kept available for the keyboard pad's movement
+const HID_KEY_W: u32 = 0x1A;
+const HID_KEY_ENTER: u32 = 0x28;
+const HID_KEY_SPACE: u32 = 0x2C;
+
 /// Enter and Space held from 2 s on (scanCode, codePoint), for the keyboard face.
 fn scripted_keys(elapsed: u64) -> &'static [(u32, u32)] {
     if elapsed >= 2000 {
-        &[(0x1C, 0x0D), (0x39, 0x20)]
+        &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
     } else {
         &[]
     }
@@ -765,6 +775,12 @@ mod tests {
     fn the_scripted_keys_press_enter_and_space_after_two_seconds() {
         assert!(scripted_keys(0).is_empty());
         assert!(scripted_keys(1999).is_empty());
-        assert_eq!(scripted_keys(2000), &[(0x1C, 0x0D), (0x39, 0x20)]);
+        assert_eq!(
+            scripted_keys(2000),
+            &[(HID_KEY_ENTER, 0x0D), (HID_KEY_SPACE, 0x20)]
+        );
+        // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
+        assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));
+        assert_eq!((HID_KEY_W, HID_KEY_A), (0x1A, 0x04));
     }
 }

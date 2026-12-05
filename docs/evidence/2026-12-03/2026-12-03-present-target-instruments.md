@@ -9338,6 +9338,50 @@ No colour. Offline/one short capture; no second GPU run; no rendering change; no
 runtime translation; game data only in temp; all providers off by default;
 slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 473: HID scan codes read the same as PS/2 - the title reads the keys but a permanent hold is not treated as a press
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1`. The scripted key scan codes are
+now **USB HID usages** (Enter `0x28`, Space `0x2C`; W `0x1A`, A `0x04` kept for
+the keyboard pad later). TDD pins the code values.
+
+### Result
+
+```text
+VINPUT get-current-reading first call kind=0x10
+VINPUT get-next-reading first call
+VINPUT get-key-state first call count=2 keys=2
+Game State: absent
+presents=693  draws=2080
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+```
+
+The title calls `GetKeyState` and receives 2 keys again, exactly as with the
+PS/2 codes - so the **scan-code encoding is not the differentiator**. The title
+reads the keys but a **permanent hold** (down from 2 s onward) does not advance
+it. Per instruction, the sequence was **not** changed this build.
+
+### The reference's timing (next, but not changed here)
+
+The reference presses for 300 ms (or a `hold` seconds) and then **releases**; a
+slow-polling title can miss a short press entirely ("three 300 ms `b` presses did
+nothing, while 120 presses 0.5 s apart got through; one `b@1100:3` replaces
+them"). So the next lever is a **press/release transition or repeated presses**,
+not a permanent down. That is the exact observed requirement: a held key is not
+a press event.
+
+### The flow change persists
+
+`presents=693` (~7.7/s) and `stage=Ms 0` (vs 2930 without VINPUT): the title
+runs a different, **interactive-looking loop** that reads the keyboard and does
+not create the mesh-PSO precompile. It is not reloading the PSO library. Whether
+it is precisely the player-select prompt is unconfirmed, but it is a UI/input
+loop, not the pre-game load loop.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
