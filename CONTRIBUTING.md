@@ -129,6 +129,31 @@ Evidence: cargo test -p riptide-mem --test pages
 docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 ```
 
+## Before you mark a PR ready
+
+If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
+push. The dashboard job runs `bash tools/dashboard-commit.sh`, which runs these three
+generators; run them from the repository root and commit the regenerated `README.md`
+and `docs/status.svg` with the status change:
+
+```bash
+python3 tools/dashboard.py --readme README.md
+SNAPSHOT_DATE=$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)
+python3 tools/status-refresh.py --snapshot-date "$SNAPSHOT_DATE"
+python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
+```
+
+`SNAPSHOT_DATE` is the commit date of `docs/STATUS.md`, not today's date. A local run
+without it falls back to today and writes a different snapshot. The `linux` job runs
+`progress.py --check` and fails with `progress: docs/status.svg is stale` or
+`progress: README.md progress block is stale` when the generated files are behind.
+
+The first CI run on a pull request from a fork waits for a maintainer to approve it.
+Until then the run shows `action_required` and the pull request reports no checks.
+That is an approval wait, not a failure in your branch: say in the pull request that
+the first run is waiting for maintainer approval instead of guessing at the cause.
+#929 (run 47550580639) is an example.
+
 ## Reporting a security or legal issue
 
 Do not open a public issue for a legal takedown notice or a copy-protection concern.
