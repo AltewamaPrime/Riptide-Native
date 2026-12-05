@@ -11595,6 +11595,91 @@ that the address is the title's.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 504: the interpolated-attribute class is the fp16 VALU form, not a mode - all 3,808 collected, class 0, rates unchanged
+
+**Run 503 first (restated).** Base unification: #2 2,157 -> 1,137, #3 2,068 ->
+12; translations unchanged at 1,006/11,331 = 8.88 %. The moved records rest
+on interp 3,808, opaque 3,264, compressed 718, typed root view 383.
+
+### Diagnosis from the whole corpus (not one shader)
+
+All 3,808 interp refusals were replayed with a diagnostic at the exact `io.rs`
+lookup. By the first failing form:
+
+| form | count |
+|---|---|
+| `v_interp_p1ll_f16` | **3,808** |
+| `v_interp_p1_f32` / `p2_f32` / `mov_f32` | 0 |
+
+By the first missing attribute index:
+
+| attr | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| count | 91 | 633 | **1,038** | 881 | 700 | 322 | 100 | 21 | 22 |
+
+`chan` 0..3 and `high` true/false both spread (chan2 high=false 904, chan2
+high=true 568, chan1 high=false 534, ...). The decoder has no
+interpolation-mode field: `Operand::Attr` is only `{ index, chan, high }`,
+`high` the f16 half. So the refusal is **missing indices**, specifically the
+fp16 forms the synthesis never collected, not a mode.
+
+Cause: `slot57_exports` collected attrs only from `Fields::Vintrp`
+(`v_interp_p1/p2/mov`); `v_interp_p1ll_f16`/`v_interp_p2_f16` are
+`Fields::Valu`, so their attrs were absent from the synthesised pixel inputs.
+The diagnostic's `listed` set ends at the last VINTRP attr and the missing
+index is the next one.
+
+### The change
+
+`slot57_exports` also collects the attr (`v.src[0]`) and the barycentric VGPR
+(`v.src[1]`) of the fp16 VALU forms. The synthesised `PsInput.attr = row =
+index` correspondence is unchanged, and `slot57_missing_output` still refuses
+at assembly (named `Slot57Unknown`) a pixel attribute with no vertex output at
+that index. TDD: `a_record_with_a_fp16_interpolation_gets_past_the_class` (Ps
+`693fa5462b096123`, signature `b05e021e6c367421`) failed at the interpolated
+attribute and passes at the next class (`an opaque lane mask`).
+
+### Full corpus (whole set, 66 s)
+
+| stage | Run 503 | Run 504 | delta |
+|---|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) | 0 |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) | 0 |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** | 0 |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) | 0 |
+
+| class | Run 503 | Run 504 |
+|---|---|---|
+| `an interpolated attribute the stage data does not list` | 3,808 | **0** |
+| `an opaque lane mask` | 3,264 | **5,821** |
+| `a lane mask read as data` | 368 | **929** |
+| `an input the signature lacks` | 75 | **386** |
+| `a compressed export` | 718 | **760** |
+| `a descriptor outside the heaps` | 37 | **163** |
+| `s_pack_hh_b32_b16` | 45 | **162** |
+| `s_pack_ll_b32_b16` | 0 | **100** |
+| `a typed root view` | 383 | 383 |
+
+No interp record translates fully: they stop at the opaque lane mask (the
+largest), lane-mask-read, input-signature-lacks, compressed export and
+descriptor-outside-heaps, which this build may not touch. The 1,006 already
+translated still translate (rates unchanged).
+
+### Honest caveat
+
+The attribute names (`TEXCOORD<n>`) and the 32-bit input row are invented
+(Run 499); the fp16 attributes now use the same invented names and a 32-bit
+row with `fp16`/`pack2` left false (the two halves live in that row and
+`high` selects the half). No interpolation mode is invented: the packets have
+no mode field, and the form/half come from the instruction. When these
+shaders translate (after the opaque class), a runtime observation must compare
+the interpolated fp16 halves against the vertex `exp param<n>` values for the
+same index (dump one known attribute through both stages); the DXIL validator
+cannot tell that the invented name/row is the title's.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676

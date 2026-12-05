@@ -781,6 +781,24 @@ fn slot57_exports(code: &[u8]) -> Slot57Exports {
                     exports.bary_vgprs.push(reg);
                 }
             }
+            // The fp16 interpolation forms are VALU, not VINTRP: the attr is
+            // the first source (`v_interp_p1ll_f16 s, v, attr`) and the
+            // barycentric VGPR the second. The 32-bit VINTRP forms above do
+            // not collect them, so their attributes were missing from the
+            // synthesised pixel inputs (Run 504: all 3,808 interp refusals).
+            crate::gfx10::Fields::Valu(v)
+                if matches!(
+                    instruction.name(),
+                    Some("v_interp_p1ll_f16" | "v_interp_p2_f16")
+                ) =>
+            {
+                if let Some(crate::gfx10::Operand::Attr { index, .. }) = v.src.first() {
+                    exports.attrs.push(*index);
+                }
+                if let Some(crate::gfx10::Operand::Vector { reg, .. }) = v.src.get(1) {
+                    exports.bary_vgprs.push(*reg);
+                }
+            }
             _ => {}
         }
     }
@@ -1926,6 +1944,33 @@ mod tests {
             text.contains("an interpolated attribute the stage data does not list"),
             "unexpected: {text}"
         );
+    }
+
+    #[test]
+    #[ignore = "reads a captured record and its signature from the env"]
+    fn a_record_with_a_fp16_interpolation_gets_past_the_class() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_F16_PS_RECORD") else {
+            return;
+        };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_F16_PS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57_with_signature(
+            &parts,
+            Slot57Stage::Pixel,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        // Ps `693fa5462b096123`: `v_interp_p1ll_f16` at attribute 3, an fp16
+        // form. The fp16 forms are VALU, so the synthesis missed their
+        // attributes; collected, the record stops at the next class (an opaque
+        // lane mask), not at the interpolated attribute.
+        let error = crate::emit::translate(&container).expect_err("still refused");
+        let text = format!("{error}");
+        assert!(text.contains("an opaque lane mask"), "unexpected: {text}");
     }
 
     #[test]
