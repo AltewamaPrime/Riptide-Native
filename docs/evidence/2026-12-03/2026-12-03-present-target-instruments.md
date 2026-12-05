@@ -5342,6 +5342,58 @@ The run reaches 77 presents, 229 draws and faults at `+0x538d68e`; no
 hooks env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 349: the table is empty after +0x40; the block header carries the begin candidate
+
+**Full table (0xdf94730f0, run 349).**
+
+```
+q0=0x800000000000000b q8=0xdfa138fa0 q10=0xdfa11a690 q18=0x0
+q20=0xdfa130f70 q28..q100=0
+```
+
+The table holds a node/bitmap pointer but **no field equals or derives the
+real begin 0xdf983c440**; the entire region after +0x28 is zero.
+
+**Page header / node block.** Node `0xdf983cc40`, page `0xdf983c000`:
+
+```
+page q0=0x1e82003e5fc0 (SBA magic 0x5fc0) q10=0x1 q18=0xd00000000
+page+0x420=0xdf97b07e4 page+0x428=0xdf983d1f0
+page+0x430=0x1000f983c430
+page+0x438=0x401000000001010 page+0x440=0x7ffeb4e914a8
+node-0x20..=0x7ffeb8690008 0xdf983cc01 0xdf9473568 0xdf983cc30
+  0xdfa138fa1 0xdfa138fa0 0x7ffeb4e92ee0 0xd00000002
+```
+
+`0x1000f983c430` at `page+0x430` is a plausible **SBA block descriptor**:
+size `0x1000` (high 32) and start `0xdf983c430` (low 32 combined with the
+node's high 32). The node is inside `[0xdf983c430, 0xdf983d430)`, and the
+payload begin would be `start + 0x10 = 0xdf983c440` - exactly the missing
+begin (`node?begin=0x800`, index 0x80, word 8). The descriptor is at the block
+start minus 0x10, a 0x10-byte block header.
+
+**Insert 0x515af00.** It receives the table in `rcx`, the out struct in r9,
+and the node in r8; it reads `[r14+0x18]` (begin) and `[r14+0x10]` (bitmap)
+from the out struct. The table is not the begin source at insert time either;
+the out struct's begin is supplied by the caller (find/insert), and it is 0
+for the negative node.
+
+**Verdict.** No confirmed begin field exists in the table (empty after +0x40),
+the out struct (0), or the caller frame (0). The block descriptor at
+`page+0x430` is a **candidate** (start 0xdf983c430, size 0x1000, begin
+start+0x10 = 0xdf983c440), but its format is inferred from one qword. Also,
+the signed index with the filled begin would still be word 7, not the
+node-position word 8, because the code's `r9` uses `rbp` and a `-1`; the
+correct form is the direct node-position word `(node?begin)>>8`. Per the
+instruction not to guess, stop here and record the allocator limitation: the
+SBA block descriptor is the likely begin source, and the index must be the
+node-position word, not sar.
+
+The probes stay off by default and named/removable. No colour/menu frame;
+`+0x13360a3`/`+0x1884a` never returned; run 349 reaches 76 presents, 226
+draws. No game data in the repo; dumps are in temp. Class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

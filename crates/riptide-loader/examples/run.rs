@@ -649,6 +649,37 @@ mod windows_impl {
                         t(0x40),
                         unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                     );
+                    if z < 2 {
+                        let mut row = String::new();
+                        for off in (0..0x100).step_by(8) {
+                            row.push_str(&format!("{:x} ", t(off)));
+                        }
+                        eprintln!("ERASE-TABLE n={n} table={table:#x} q0..100={row}");
+                        let page = node & !0xfff;
+                        let mut prow = String::new();
+                        for off in (0..0x80).step_by(8) {
+                            prow.push_str(&format!("{:x} ", read(page.wrapping_add(off))));
+                        }
+                        eprintln!("ERASE-PAGE n={n} page={page:#x} q0..80={prow}");
+                        let mut crow = String::new();
+                        for off in (0xc00..0xd00).step_by(8) {
+                            crow.push_str(&format!("{:x} ", read(page.wrapping_add(off))));
+                        }
+                        eprintln!("ERASE-PAGE-C n={n} page+0xc00..d00={crow}");
+                        let mut brow = String::new();
+                        for off in (0x400..0x500).step_by(8) {
+                            brow.push_str(&format!("{:x} ", read(page.wrapping_add(off))));
+                        }
+                        eprintln!("ERASE-PAGE-4 n={n} page+0x400..500={brow}");
+                        let mut nrow = String::new();
+                        for off in (0..0x40).step_by(8) {
+                            nrow.push_str(&format!(
+                                "{:x} ",
+                                read(node.wrapping_sub(0x20).wrapping_add(off))
+                            ));
+                        }
+                        eprintln!("ERASE-NODE n={n} node-0x20..+0x20={nrow}");
+                    }
                 }
             }
         }
