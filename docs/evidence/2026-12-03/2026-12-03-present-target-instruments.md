@@ -6096,6 +6096,86 @@ limitation stays parked; skip modes off; hooks env-gated/off; class-erase
 off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is
 draft.
 
+## Runs 370-375: the watchdog is the title's heartbeat, stopped by a frame-sync wait
+
+**The assert path.** `RIPTIDE_STALL_PROBE` (diagnostic, off by default)
+installs two software breakpoints: one on the per-entry threshold branch at
+`+0x2215bdc` and one on the retry-exhaustion branch at `+0x2215c76`. Run 371
+hit the retry branch only:
+
+```text
+STALL-RETRY hit=1 last=0x67d2f4d92f tick=0x67d2f4d92f counter=0 tid=14704
+```
+
+`r15` equals the global tick at `+0x71b6338` and `ebp` has counted down to 0:
+the watchdog's 30 one-second polls saw no new heartbeat. The per-entry branch
+(slot `0x2215bdc`) did not fire, so the earlier `RIPTIDE_WATCHDOG_PASS` patch
+could not have helped. Likewise `0x71b6334` is not a job id: it is 1 while a
+stall-table record is live and 0 when the table is empty.
+
+**The stall table.** The watchdog walks up to 64 per-thread records at RVA
+`0x6844a20` (stride `0x48`: `u32 id`, `u32 count`, eight `u64` timestamps).
+Runs 370-372 sampled it every 250 ms (`STALL-PROBE`): exactly one record is
+live (`rec=1 entry=0/1 active=1`), its timestamp refreshes every ~0.5-0.7 s
+during the scene, and `mode=1` (the scan path) is what runs while it is live.
+
+**The beat.** The global tick at `0x71b6338` is written by the beat wrapper at
+`+0x22159f0`; its callers are `+0x120799`, `+0xc9e368`, and the task loop at
+`+0x1c82b67` / `+0x1c82bc1`. A breakpoint on the beat (`+0x22159f0`, run 373)
+names the last caller and thread:
+
+```text
+BEAT n=6 caller=+0x1c82b6c tid=4160
+BEAT n=7 caller=+0x1c82b6c tid=4160
+...
+MAIN-EXIT n=1 rip=+0x1c82baf tid=4160
+MAIN-EXIT n=2 rip=+0x1c82baf tid=15744
+```
+
+The `+0x1c82baf` exits are two worker loops draining, not the app quitting:
+beats continue on the main task thread (tid 412) up to `beats=195`, then stop.
+The current heartbeat is `0x691743353a` at the moment of the last frame and
+never changes again; `tick_age_s` grows 1.96, 2.96, ... 29.99 until the retry
+assert fires. The freeze coincides exactly with the last frame's
+`D3D12-QUEUE submit` / `D3D12-STREAM after submit` (run 373 lines 194833-194836:
+last present, last fence signal, last submit, then the freeze).
+
+**What the frame thread waits on.** Run 374 enabled `RIPTIDE_EVENT_TRACE` and
+logged the wait before it blocks. During the scene the frame thread (tid 2476)
+waits with `timeout=0xffffffff` on handle `0x8a4` through the game loop's
+frame-sync virtual (`+0x23cefe0` -> `call [rsi+0x60]`, return `+0x23cf00a`):
+
+```text
+EVENT-WAIT-ENTER n=244 handle=0x8a4 timeout=0xffffffff tid=2476
+  stack=+0x56a0d <- +0x4e7f358 <- +0x6259 <- +0x247d413 <- ... <- +0x23cf00a <- +0x2215eca
+```
+
+The title's SetEvent IAT never signals `0x8a4` (`EVENT-SET handle=0x8a4`
+count=0), so the frame thread blocks there forever. The main thread is the
+only thread still inside title code at the assert: the `STALL-THREAD` dump
+shows every worker parked and the beat thread waiting in ntdll.
+
+**Run 375.** The stuck-wait probe reported a transient loading wait on
+`0x8a8` (2.2 s, stack through `+0xa7c3f3` / `+0x120d76`), then this run ended
+early at 62 presents with `STATUS_SINGLE_STEP` (`0x80000004`) and the title's
+Breakpad upload. That early exit did not reproduce the retry assert; it is
+recorded as a flaky diagnostic run, not as a loader regression (the probes are
+off by default).
+
+**Conclusion / limitation.** The watchdog is the title's own hang detector.
+It is not the GPU queue value, the IA binds, the root constants, or the erase:
+the app's heartbeat stops because its frame thread blocks on a frame-sync
+event that is never signalled after the last submit. The presented image stays
+black for the same reason the frames stop. This blocker has repeated across
+runs 368-375, so it is recorded as the limitation. The next independent path
+is the frame-sync signal itself: name handle `0x8a4`'s object type and the
+render-side dependency that should signal it, then either make our present or
+fence path signal the frame or prove the render thread is the one stuck.
+
+No colour; all skip modes off by default and named; hooks env-gated/off;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

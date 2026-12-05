@@ -61,13 +61,13 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 29] = [
+    const HOOK_RVAS: [usize; 33] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
-        0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247,
+        0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
     ];
-    const HOOK_NAMES: [&str; 29] = [
+    const HOOK_NAMES: [&str; 33] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -97,8 +97,16 @@ mod windows_impl {
         "pump-result",
         "frame-tick",
         "tick-return",
+        "stall-entry",
+        "stall-retry",
+        "beat",
+        "main-exit",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 29] = [
+    static HOOK_ADDRESS: [AtomicUsize; 33] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -129,7 +137,11 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 29] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 33] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -249,6 +261,14 @@ mod windows_impl {
     static RELEASE_878: AtomicUsize = AtomicUsize::new(0);
     static RELEASE_87C: AtomicUsize = AtomicUsize::new(0);
     static HOOK_HITS: AtomicUsize = AtomicUsize::new(0);
+    static LAST_BEAT_TID: AtomicUsize = AtomicUsize::new(0);
+    static WAIT_STUCK_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    static WAIT_STUCK_HANDLE: AtomicUsize = AtomicUsize::new(0);
+    static WAIT_STUCK_START: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static WAIT_STUCK_FRAMES: [AtomicUsize; 12] = [const { AtomicUsize::new(0) }; 12];
+    static LAST_BEAT_CALLER: AtomicUsize = AtomicUsize::new(0);
+    static BEAT_TOTAL: AtomicUsize = AtomicUsize::new(0);
+    static MAIN_EXITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_HITS: AtomicUsize = AtomicUsize::new(0);
     static PHASE_GUARD_MENU: AtomicUsize = AtomicUsize::new(0);
     static AV_ENTRY_HITS: AtomicUsize = AtomicUsize::new(0);
@@ -321,6 +341,7 @@ mod windows_impl {
         let pump_result = std::env::var_os("RIPTIDE_PUMP_RESULT").is_some();
         let frame_tick = std::env::var_os("RIPTIDE_FRAME_TICK").is_some();
         let tick_return = std::env::var_os("RIPTIDE_TICK_RETURN").is_some();
+        let stall_probe = std::env::var_os("RIPTIDE_STALL_PROBE").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -372,6 +393,9 @@ mod windows_impl {
                 continue;
             }
             if index == 28 && !tick_return {
+                continue;
+            }
+            if (29..=32).contains(&index) && !stall_probe {
                 continue;
             }
             let address = base + rva;
@@ -1282,6 +1306,60 @@ mod windows_impl {
 
     extern "system" fn event_wait_hook(handle: usize, timeout: u32) -> u32 {
         let original = ORIGINAL_WAIT_SINGLE.load(Ordering::Acquire);
+        let tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() } as usize;
+        // Track the frame thread's infinite wait so the probe can report the
+        // one that never returns (the title's frame-sync event).
+        let tracked =
+            timeout == u32::MAX && tid == LAST_BEAT_TID.load(Ordering::Relaxed) && tid != 0;
+        if tracked {
+            let mut frames = [0usize; 12];
+            // SAFETY: the array has room; the call only records return addresses.
+            let captured = unsafe {
+                RtlCaptureStackBackTrace(
+                    0,
+                    frames.len() as u32,
+                    frames.as_mut_ptr() as *mut *mut c_void,
+                    std::ptr::null_mut(),
+                )
+            } as usize;
+            for (index, slot) in WAIT_STUCK_FRAMES.iter().enumerate() {
+                slot.store(
+                    if index < captured { frames[index] } else { 0 },
+                    Ordering::Relaxed,
+                );
+            }
+            WAIT_STUCK_HANDLE.store(handle, Ordering::Relaxed);
+            WAIT_STUCK_START.store(qpc_now(), Ordering::Relaxed);
+            WAIT_STUCK_ACTIVE.store(1, Ordering::Relaxed);
+        }
+        {
+            // Log the wait before it blocks: a wait that never returns is the
+            // frame stall, and the stack names the title caller.
+            static WAIT_ENTER: AtomicUsize = AtomicUsize::new(0);
+            let n = WAIT_ENTER.fetch_add(1, Ordering::Relaxed);
+            if n < 256 {
+                let mut frames = [std::ptr::null_mut(); 16];
+                // SAFETY: the array has room; the call only records return addresses.
+                let captured = unsafe {
+                    RtlCaptureStackBackTrace(
+                        0,
+                        frames.len() as u32,
+                        frames.as_mut_ptr(),
+                        std::ptr::null_mut(),
+                    )
+                } as usize;
+                eprintln!(
+                    "EVENT-WAIT-ENTER n={n} handle={handle:#x} timeout={timeout:#x} tid={} stack={}",
+                    tid,
+                    frames
+                        .iter()
+                        .take(captured)
+                        .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                        .collect::<Vec<_>>()
+                        .join(" <- ")
+                );
+            }
+        }
         let result = if original != 0 {
             // SAFETY: the saved IAT value is the original WaitForSingleObject.
             let call: extern "system" fn(usize, u32) -> u32 =
@@ -1290,6 +1368,9 @@ mod windows_impl {
         } else {
             0x102
         };
+        if tracked {
+            WAIT_STUCK_ACTIVE.store(0, Ordering::Relaxed);
+        }
         {
             // Trace the game loop's per-frame wait: the handle can change after
             // the loop entry (the state-point dump only sees the first value).
@@ -1819,6 +1900,122 @@ mod windows_impl {
             cursor = region_end.min(end);
         }
         cursor - address
+    }
+
+    fn qpc_now() -> u64 {
+        let mut counter = 0i64;
+        // SAFETY: plain QueryPerformanceCounter query.
+        unsafe {
+            windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut counter);
+        }
+        counter as u64
+    }
+
+    /// Diagnostic: dump the RIP and the return addresses on every other
+    /// thread's stack. Called just before the title's stall watchdog
+    /// `__fastfail`s so the call the main loop is blocked in is named. Each
+    /// thread is suspended only long enough to copy the registers and a fixed
+    /// window of its stack; formatting happens after it resumes, so a
+    /// suspended thread never holds a heap lock this thread needs.
+    fn log_thread_stacks() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            CONTEXT, CONTEXT_CONTROL_AMD64, GetThreadContext,
+        };
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread,
+            THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
+        };
+        // SAFETY: plain queries of our own process; each thread is resumed
+        // before any allocation or logging.
+        unsafe {
+            let process = GetCurrentProcessId();
+            let current = GetCurrentThreadId();
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if snapshot.is_null() || snapshot as isize == -1 {
+                eprintln!("STALL-THREAD snapshot failed");
+                return;
+            }
+            let mut entry: THREADENTRY32 = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            if Thread32First(snapshot, &mut entry) != 0 {
+                loop {
+                    if entry.th32OwnerProcessID == process && entry.th32ThreadID != current {
+                        let handle = OpenThread(
+                            THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME,
+                            0,
+                            entry.th32ThreadID,
+                        );
+                        if !handle.is_null() {
+                            let mut rip = 0usize;
+                            let mut rsp = 0usize;
+                            let mut stack = [0usize; 48];
+                            if SuspendThread(handle) != u32::MAX {
+                                let mut context: CONTEXT = std::mem::zeroed();
+                                context.ContextFlags = CONTEXT_CONTROL_AMD64;
+                                if GetThreadContext(handle, &mut context) != 0 {
+                                    rip = context.Rip as usize;
+                                    rsp = context.Rsp as usize;
+                                    for (index, slot) in stack.iter_mut().enumerate() {
+                                        let address = rsp.wrapping_add(index * 8);
+                                        if readable_len(address, 8) != 8 {
+                                            break;
+                                        }
+                                        *slot = std::ptr::read_volatile(address as *const usize);
+                                    }
+                                }
+                                ResumeThread(handle);
+                            }
+                            CloseHandle(handle);
+                            let mut frames = Vec::new();
+                            for slot in stack {
+                                if slot < 0x1000 {
+                                    continue;
+                                }
+                                if let Some((base, name)) = module_at(slot) {
+                                    frames.push(format!(
+                                        "{}+{:#x}",
+                                        name.rsplit('\\').next().unwrap_or(&name),
+                                        slot - base
+                                    ));
+                                    if frames.len() >= 10 {
+                                        break;
+                                    }
+                                }
+                            }
+                            let where_rip = module_at(rip)
+                                .map(|(base, name)| {
+                                    format!(
+                                        "{}+{:#x}",
+                                        name.rsplit('\\').next().unwrap_or(&name),
+                                        rip - base
+                                    )
+                                })
+                                .unwrap_or_else(|| format!("{rip:#x}"));
+                            eprintln!(
+                                "STALL-THREAD {}tid={} rip={rip:#x} {where_rip} rsp={rsp:#x} stack=[{}]",
+                                if entry.th32ThreadID as usize
+                                    == LAST_BEAT_TID.load(Ordering::Relaxed)
+                                {
+                                    "[BEAT] "
+                                } else {
+                                    ""
+                                },
+                                entry.th32ThreadID,
+                                frames.join(", ")
+                            );
+                        }
+                    }
+                    if Thread32Next(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+        }
     }
 
     fn runner_range() -> (usize, usize) {
@@ -3151,6 +3348,94 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 29 {
+                    // The per-entry stall branch at +0x2215bdc is about to
+                    // fire; name the record, entry, timestamp and age.
+                    static STALL_ENTRY_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let hit = STALL_ENTRY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if hit <= 8 {
+                        let (outer, entry, count, stamp_base, now) = unsafe {
+                            (
+                                (*context).Rbx as usize,
+                                (*context).Rdi as usize,
+                                (*context).R14 as usize,
+                                (*context).R13 as usize,
+                                (*context).R12 as usize,
+                            )
+                        };
+                        let stamp = if readable_len(stamp_base.wrapping_add(entry * 8), 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *((stamp_base + entry * 8) as *const u64) }
+                        } else {
+                            0
+                        };
+                        eprintln!(
+                            "STALL-ENTRY hit={hit} record={outer} entry={entry}/{count} stamp={stamp:#x} now={now:#x} age_ticks={} tid={}",
+                            (now as u64).saturating_sub(stamp),
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                        if hit == 1 {
+                            log_thread_stacks();
+                        }
+                    }
+                }
+                if index == 30 {
+                    // The retry-exhaustion branch at +0x2215c76: the global
+                    // tick at 0x71b6338 did not move for 30 polls.
+                    static STALL_RETRY_HITS: AtomicUsize = AtomicUsize::new(0);
+                    let hit = STALL_RETRY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if hit <= 8 {
+                        let base = riptide_loader::boot::main_base().unwrap_or(0);
+                        let (last, counter) =
+                            unsafe { ((*context).R15 as usize, (*context).Rbp as u32) };
+                        let tick = if base != 0 && readable_len(base + 0x71b6338, 8) == 8 {
+                            // SAFETY: the title's .data stays mapped.
+                            unsafe { *((base + 0x71b6338) as *const u64) }
+                        } else {
+                            0
+                        };
+                        eprintln!(
+                            "STALL-RETRY hit={hit} last={last:#x} tick={tick:#x} counter={counter} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                        if hit == 1 {
+                            log_thread_stacks();
+                        }
+                    }
+                }
+                if index == 31 {
+                    // The title's beat at +0x22159f0: the return address on
+                    // the stack names the loop that keeps the heartbeat alive.
+                    let caller = if readable_len(unsafe { (*context).Rsp as usize }, 8) == 8 {
+                        // SAFETY: the stack slot holds the return address.
+                        unsafe { *((*context).Rsp as *const usize) }
+                    } else {
+                        0
+                    };
+                    let tid = unsafe {
+                        windows_sys::Win32::System::Threading::GetCurrentThreadId() as usize
+                    };
+                    BEAT_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    LAST_BEAT_TID.store(tid, Ordering::Relaxed);
+                    LAST_BEAT_CALLER.store(caller, Ordering::Relaxed);
+                    static BEAT_LOGS: AtomicUsize = AtomicUsize::new(0);
+                    let n = BEAT_LOGS.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "BEAT n={n} caller={caller:#x} {} tid={tid}",
+                            riptide_loader::boot::describe(caller)
+                        );
+                    }
+                }
+                if index == 32 {
+                    // The game loop at +0x1c82baf leaves the beat loop.
+                    let n = MAIN_EXITS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n <= 4 {
+                        eprintln!("MAIN-EXIT n={n} rip={rip:#x} tid={}", unsafe {
+                            windows_sys::Win32::System::Threading::GetCurrentThreadId()
+                        },);
+                    }
+                }
                 if index == 2 {
                     // SAFETY: the context the system passes.
                     let (rcx, rdx) = unsafe { ((*context).Rcx as usize, (*context).Rdx as usize) };
@@ -3933,6 +4218,126 @@ mod windows_impl {
                         last = now;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            });
+        }
+        // Diagnostic: sample the title's per-thread stall table while it runs.
+        // The watchdog at +0x2215b80 walks up to 64 records (RVA 0x6844a20,
+        // stride 0x48: u32 id, u32 count, u64 timestamps[8]) and `__fastfail`s
+        // when an active thread's timestamp is older than its threshold, or
+        // when the global tick at RVA 0x71b6338 has not moved for 30 polls.
+        // `RIPTIDE_STALL_PROBE` names the stale record/entry and whether the
+        // scan (mode != 0) or the retry path (mode == 0) is the one firing.
+        // Read-only; no title bytes change.
+        if std::env::var_os("RIPTIDE_STALL_PROBE").is_some() {
+            let base = main.base();
+            std::thread::spawn(move || {
+                let mut frequency = 0i64;
+                // SAFETY: plain QueryPerformanceFrequency query.
+                unsafe {
+                    windows_sys::Win32::System::Performance::QueryPerformanceFrequency(
+                        &mut frequency,
+                    )
+                };
+                let scale = if frequency > 0 {
+                    1.0 / frequency as f64
+                } else {
+                    1.0
+                };
+                let table = base + 0x6844a20;
+                let heartbeat = base + 0x71b6338;
+                let mode_address = base + 0x71b6334;
+                let clock_slot = base + 0x6793150;
+                let tick_slot = base + 0x6793550;
+                let read_u32 =
+                    |address: usize| unsafe { std::ptr::read_volatile(address as *const u32) };
+                let read_u64 =
+                    |address: usize| unsafe { std::ptr::read_volatile(address as *const u64) };
+                for (label, slot) in [("heartbeat", clock_slot), ("watchdog", tick_slot)] {
+                    let target = read_u64(slot) as usize;
+                    eprintln!(
+                        "STALL-PROBE {label}-clock slot={slot:#x} target={target:#x} {}",
+                        riptide_loader::boot::describe(target)
+                    );
+                }
+                let mut last_oldest = u64::MAX;
+                let mut samples = 0u64;
+                loop {
+                    samples = samples.wrapping_add(1);
+                    let mut counter = 0i64;
+                    // SAFETY: plain QueryPerformanceCounter query.
+                    unsafe {
+                        windows_sys::Win32::System::Performance::QueryPerformanceCounter(
+                            &mut counter,
+                        )
+                    };
+                    let now = counter as u64;
+                    if WAIT_STUCK_ACTIVE.load(Ordering::Relaxed) != 0 {
+                        let start = WAIT_STUCK_START.load(Ordering::Relaxed);
+                        let age = now.saturating_sub(start);
+                        if age > (frequency as u64).saturating_mul(2) {
+                            let handle = WAIT_STUCK_HANDLE.load(Ordering::Relaxed);
+                            let frames: Vec<usize> = WAIT_STUCK_FRAMES
+                                .iter()
+                                .map(|slot| slot.load(Ordering::Relaxed))
+                                .filter(|frame| *frame != 0)
+                                .collect();
+                            eprintln!(
+                                "WAIT-STUCK handle={handle:#x} age_s={:.1} frames=[{}]",
+                                age as f64 * scale,
+                                frames
+                                    .iter()
+                                    .map(|frame| riptide_loader::boot::describe(*frame))
+                                    .collect::<Vec<_>>()
+                                    .join(" <- ")
+                            );
+                            WAIT_STUCK_ACTIVE.store(0, Ordering::Relaxed);
+                        }
+                    }
+                    let mode = read_u32(mode_address);
+                    let tick = read_u64(heartbeat);
+                    let mut oldest = (0u64, 0u32, 0usize, 0u32);
+                    let mut active = 0usize;
+                    for record in 0..64usize {
+                        let rec = table + record * 0x48;
+                        let id = read_u32(rec);
+                        let count = read_u32(rec + 4).min(8);
+                        if count == 0 {
+                            continue;
+                        }
+                        active += 1;
+                        for entry in 0..count as usize {
+                            let stamp = read_u64(rec + 8 + entry * 8);
+                            if stamp == 0 {
+                                continue;
+                            }
+                            let age = now.saturating_sub(stamp);
+                            if age > oldest.0 {
+                                oldest = (age, id, entry, count);
+                            }
+                        }
+                    }
+                    let tick_age = if tick != 0 {
+                        now.saturating_sub(tick)
+                    } else {
+                        0
+                    };
+                    if oldest.0.abs_diff(last_oldest) >= (frequency as u64 / 4).max(1)
+                        || samples % 4 == 0
+                    {
+                        let (age, id, entry, count) = oldest;
+                        eprintln!(
+                            "STALL-PROBE mode={mode} tick_age_s={:.2} oldest_s={:.2} rec={id} entry={entry}/{count} active={active} tick={tick:#x} beats={} beat_caller={:#x} beat_tid={} exits={}",
+                            tick_age as f64 * scale,
+                            age as f64 * scale,
+                            BEAT_TOTAL.load(Ordering::Relaxed),
+                            LAST_BEAT_CALLER.load(Ordering::Relaxed),
+                            LAST_BEAT_TID.load(Ordering::Relaxed),
+                            MAIN_EXITS.load(Ordering::Relaxed),
+                        );
+                        last_oldest = age;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             });
         }
