@@ -9119,6 +9119,63 @@ No colour. Offline/one short capture; no second GPU run; no runtime translation;
 game data only in temp; all providers env-gated/off by default; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 469: the player-select prompt is input-gated via GameInput; the first virtual-pad attempt crashes in the device callback (ABI not yet correct)
+
+One variable: a virtual controller press at the player-select prompt. One short
+capture (90 s) with `RIPTIDE_XUSER=1`, `RIPTIDE_XGAMESAVE=1`,
+`RIPTIDE_XNETWORKING=1`, `RIPTIDE_VINPUT=1`.
+
+### The input path
+
+The title's only input path is **GameInput**: `GameInputCreate`, then
+`RegisterDeviceCallback` (the same caller `game_scarlett_master.exe+0x592586e`
+that previously logged `MISSING-GAMEINPUT RegisterDeviceCallback`). Once a device
+exists it would call `GetCurrentReading`/`GetNextReading` and the reading's
+`GetGamepadState`. No XInput / RawInput / keyboard path appears. The reference
+records the prompt is input-gated (its "120 presses 0.5 s apart" got through), so
+a held Start+A pad is the right lever.
+
+### What happened
+
+Implemented an env-gated virtual pad (`RIPTIDE_VINPUT`, off by default) in
+`hle/gameinput.rs`: a connected device reported through
+`RegisterDeviceCallback`, and `GetCurrentReading`/`GetNextReading` returning an
+`IGameInputReading` whose `GetGamepadState` reports **Start+A held from 2 s**
+(TDD: `the_scripted_pad_presses_start_and_a_after_two_seconds`).
+
+The capture **crashed immediately** (`0xC0000005`, duration 1.80 s,
+`presents=0`, no `VINPUT` line):
+
+```text
+EXCEPTION first code=0xc0000005
+EXCEPTION fault r10=0x17faccf0000 (private/heap)
+EXCEPTION frame 5 0x7ffeb0eb586e game_scarlett_master.exe+0x592586e   ; RegisterDeviceCallback caller
+```
+
+So the crash is **inside our synchronous device-callback delivery** (the title's
+callback ran and dereferenced a pointer we supplied). The `IGameInputDevice` /
+`IGameInputReading` ABI is not correct yet - likely the device-info string
+pointers (e.g. `displayName` at offset 296 is a null pointer) or a reading vtable
+slot. The EXCEPTION frames put the fault under the title's `RegisterDeviceCallback`
+call site, exactly the input wait.
+
+Device removal: the intermittent `0x887a0005` did **not** occur (0 lines); this
+is an access violation in the new path, not a device removal.
+
+### Acceptance
+
+The title **does** poll input (it calls `RegisterDeviceCallback`), so the exact
+input wait is named: the **gamepad device/reading ABI**. The first virtual-pad
+attempt is not yet usable - it crashes in the callback before any frame - so the
+"does a press advance it?" question is not answered. `RIPTIDE_VINPUT` stays
+env-gated/off (baseline unchanged). Next: fix the device-info string pointers and
+the reading/device vtable slots against the reference `gameinput_abi.h`, then one
+short capture.
+
+No colour. Offline/one short capture; no second GPU run; no runtime translation;
+game data only in temp; all providers off by default; slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

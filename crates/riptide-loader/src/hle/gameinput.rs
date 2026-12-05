@@ -113,12 +113,8 @@ macro_rules! missing_method {
 
 const MISSING_HRESULT: u64 = E_NOTIMPL as u32 as u64;
 
-missing_method!(current_reading, "GetCurrentReading", MISSING_HRESULT);
-missing_method!(next_reading, "GetNextReading", MISSING_HRESULT);
-missing_method!(previous_reading, "GetPreviousReading", MISSING_HRESULT);
 missing_method!(temporal_reading, "GetTemporalReading", MISSING_HRESULT);
 missing_method!(register_reading, "RegisterReadingCallback", MISSING_HRESULT);
-missing_method!(register_device, "RegisterDeviceCallback", MISSING_HRESULT);
 missing_method!(
     register_guide,
     "RegisterSystemButtonCallback",
@@ -140,6 +136,313 @@ missing_method!(find_by_string, "FindDeviceFromPlatformString", 0);
 missing_method!(enable_oem, "EnableOemDevice", MISSING_HRESULT);
 missing_method!(set_focus_policy, "SetFocusPolicy", 0);
 
+// ---- Virtual pad (`RIPTIDE_VINPUT`): a connected gamepad with a scripted press ----
+//
+// The title's player-select prompt is input-gated (the reference saw it need
+// many slow presses), and its only input path is GameInput: `GameInputCreate`,
+// `RegisterDeviceCallback`, then `GetCurrentReading`/`GetNextReading` and the
+// reading's `GetGamepadState`. Off by default; nothing is injected otherwise.
+
+const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
+const GAMEPAD_MENU: u32 = 0x0000_0001; // Start
+const GAMEPAD_A: u32 = 0x0000_0004;
+const DEVICE_CONNECTED: u32 = 0x0000_0001;
+
+fn vinput() -> bool {
+    std::env::var_os("RIPTIDE_VINPUT").is_some()
+}
+fn timestamp_now() -> u64 {
+    // SAFETY: plain monotonic tick counter; microseconds is the console's unit.
+    (unsafe { GetTickCount64() }) * 1000
+}
+fn elapsed_ms() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+/// Start+A held from 2 s on, so a slow poller (a few frames/s) still sees it.
+fn scripted_buttons(elapsed: u64) -> u32 {
+    if elapsed >= 2000 {
+        GAMEPAD_MENU | GAMEPAD_A
+    } else {
+        0
+    }
+}
+
+#[repr(C)]
+struct GamepadState {
+    buttons: u32,
+    left_trigger: f32,
+    right_trigger: f32,
+    left_x: f32,
+    left_y: f32,
+    right_x: f32,
+    right_y: f32,
+}
+
+#[repr(C)]
+struct BatteryState {
+    charge_rate: f32,
+    max_charge_rate: f32,
+    remaining: f32,
+    full: f32,
+    status: u32,
+}
+
+type DeviceCallback = extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32);
+
+// GUID_IGameInputReading in memory order: 2156947A-E1FA-4DE0-A30B-D812931DBD8D.
+const IID_READING: [u8; 16] = [
+    0x7A, 0x94, 0x56, 0x21, 0xFA, 0xE1, 0xE0, 0x4D, 0xA3, 0x0B, 0xD8, 0x12, 0x93, 0x1D, 0xBD, 0x8D,
+];
+
+static DEVICE_VTABLE: OnceLock<[usize; 8]> = OnceLock::new();
+static DEVICE_OBJECT: OnceLock<Object> = OnceLock::new();
+static READING_VTABLE: OnceLock<[usize; 25]> = OnceLock::new();
+static READING_OBJECT: OnceLock<Object> = OnceLock::new();
+
+fn device_object() -> *const Object {
+    DEVICE_OBJECT.get_or_init(|| Object {
+        vtable: DEVICE_VTABLE
+            .get_or_init(|| {
+                [
+                    reading_query_interface as *const () as usize, // 0
+                    add_ref as *const () as usize,                 // 1
+                    release as *const () as usize,                 // 2
+                    device_get_info as *const () as usize,         // 3 GetDeviceInfo
+                    device_get_status as *const () as usize,       // 4 GetDeviceStatus
+                    device_battery as *const () as usize,          // 5 GetBatteryState
+                    reading_stub0 as *const () as usize,           // 6
+                    reading_stub0 as *const () as usize,           // 7
+                ]
+            })
+            .as_ptr(),
+    })
+}
+
+fn reading_object() -> *const Object {
+    READING_OBJECT.get_or_init(|| Object {
+        vtable: READING_VTABLE
+            .get_or_init(|| {
+                [
+                    reading_query_interface as *const () as usize, // 0
+                    add_ref as *const () as usize,                 // 1
+                    release as *const () as usize,                 // 2
+                    reading_input_kind as *const () as usize,      // 3
+                    reading_sequence as *const () as usize,        // 4
+                    reading_timestamp as *const () as usize,       // 5
+                    reading_device as *const () as usize,          // 6
+                    reading_raw_report as *const () as usize,      // 7
+                    reading_count0 as *const () as usize,          // 8 axis count
+                    reading_count0 as *const () as usize,          // 9 axis state
+                    reading_count0 as *const () as usize,          // 10 button count
+                    reading_count0 as *const () as usize,          // 11 button state
+                    reading_count0 as *const () as usize,          // 12 switch count
+                    reading_count0 as *const () as usize,          // 13 switch state
+                    reading_count0 as *const () as usize,          // 14 key count
+                    reading_count0 as *const () as usize,          // 15 key state
+                    reading_false as *const () as usize,           // 16 mouse
+                    reading_count0 as *const () as usize,          // 17 touch count
+                    reading_count0 as *const () as usize,          // 18 touch state
+                    reading_false as *const () as usize,           // 19 motion
+                    reading_false as *const () as usize,           // 20 arcade
+                    reading_false as *const () as usize,           // 21 flight
+                    reading_gamepad as *const () as usize,         // 22 gamepad state
+                    reading_false as *const () as usize,           // 23 racing
+                    reading_ui_nav as *const () as usize,          // 24 ui nav
+                ]
+            })
+            .as_ptr(),
+    })
+}
+
+extern "system" fn reading_query_interface(
+    this: *const Object,
+    iid: *const [u8; 16],
+    out: *mut *const c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    let bytes = if iid.is_null() {
+        [0u8; 16]
+    } else {
+        unsafe { *iid }
+    };
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = std::ptr::null() };
+    if bytes == IID_READING || bytes == [0u8; 16] {
+        // SAFETY: checked non-null.
+        unsafe { *out = this as *const c_void };
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
+extern "system" fn reading_input_kind(_: *const Object) -> u32 {
+    GAMEINPUT_KIND_GAMEPAD
+}
+extern "system" fn reading_sequence(_: *const Object, _kind: u32) -> u64 {
+    0
+}
+extern "system" fn reading_timestamp(_: *const Object) -> u64 {
+    timestamp_now()
+}
+extern "system" fn reading_device(_: *const Object, out: *mut *mut c_void) {
+    if !out.is_null() {
+        // SAFETY: caller passes room for a pointer.
+        unsafe { *out = device_object() as *mut c_void };
+    }
+}
+extern "system" fn reading_raw_report(_: *const Object, _out: *mut *mut c_void) -> u8 {
+    0
+}
+extern "system" fn reading_count0(_: *const Object, _a: u32, _b: *mut c_void) -> u32 {
+    0
+}
+extern "system" fn reading_false(_: *const Object, _out: *mut c_void) -> u8 {
+    0
+}
+extern "system" fn reading_gamepad(_: *const Object, out: *mut GamepadState) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller passes room for the state.
+        unsafe {
+            *out = GamepadState {
+                buttons: scripted_buttons(elapsed_ms()),
+                left_trigger: 0.0,
+                right_trigger: 0.0,
+                left_x: 0.0,
+                left_y: 0.0,
+                right_x: 0.0,
+                right_y: 0.0,
+            };
+        }
+    }
+    1
+}
+extern "system" fn reading_ui_nav(_: *const Object, out: *mut u32) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller passes room for the state.
+        unsafe { *out = 0 };
+    }
+    1
+}
+extern "system" fn device_get_info(_: *const Object) -> *const u8 {
+    static INFO: OnceLock<Box<[u8; 512]>> = OnceLock::new();
+    INFO.get_or_init(|| {
+        let mut info = Box::new([0u8; 512]);
+        info[0..4].copy_from_slice(&512u32.to_le_bytes()); // infoSize
+        info[104..108].copy_from_slice(&GAMEINPUT_KIND_GAMEPAD.to_le_bytes()); // supportedInput
+        info
+    })
+    .as_ptr()
+}
+extern "system" fn device_get_status(_: *const Object) -> u32 {
+    DEVICE_CONNECTED
+}
+extern "system" fn device_battery(_: *const Object, out: *mut BatteryState) {
+    if !out.is_null() {
+        // SAFETY: caller passes room for the state.
+        unsafe {
+            *out = BatteryState {
+                charge_rate: 0.0,
+                max_charge_rate: 0.0,
+                remaining: 100.0,
+                full: 100.0,
+                status: 3,
+            }
+        };
+    }
+}
+extern "system" fn reading_stub0(_: *const Object) -> i32 {
+    E_NOTIMPL
+}
+
+extern "system" fn virt_current_reading(
+    _: *const Object,
+    _kind: u32,
+    _device: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !vinput() {
+        note_missing("GetCurrentReading");
+        return E_NOTIMPL;
+    }
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { *out = reading_object() as *mut c_void };
+    S_OK
+}
+extern "system" fn virt_next_reading(
+    _: *const Object,
+    _reference: *mut c_void,
+    _kind: u32,
+    _device: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !vinput() {
+        note_missing("GetNextReading");
+        return E_NOTIMPL;
+    }
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { *out = reading_object() as *mut c_void };
+    S_OK
+}
+extern "system" fn virt_previous_reading(
+    _: *const Object,
+    _reference: *mut c_void,
+    _kind: u32,
+    _device: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !vinput() {
+        note_missing("GetPreviousReading");
+        return E_NOTIMPL;
+    }
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: checked non-null.
+    unsafe { *out = reading_object() as *mut c_void };
+    S_OK
+}
+extern "system" fn virt_register_device(
+    _: *const Object,
+    _device: *mut c_void,
+    _kind: u32,
+    _status: u32,
+    callback: Option<DeviceCallback>,
+    context: *mut c_void,
+    token: *mut u64,
+) -> i32 {
+    if !vinput() {
+        note_missing("RegisterDeviceCallback");
+        return E_NOTIMPL;
+    }
+    let value = 1u64;
+    if !token.is_null() {
+        // SAFETY: caller passes room for the token.
+        unsafe { *token = value };
+    }
+    eprintln!("VINPUT register-device -> connected pad (Start+A from 2 s)");
+    if let Some(callback) = callback {
+        callback(
+            value,
+            context,
+            device_object() as *mut c_void,
+            timestamp_now(),
+            DEVICE_CONNECTED,
+        );
+    }
+    S_OK
+}
+
 fn vtable() -> &'static VTable {
     VTABLE.get_or_init(|| {
         VTable([
@@ -147,12 +450,12 @@ fn vtable() -> &'static VTable {
             add_ref as *const () as usize,
             release as *const () as usize,
             timestamp as *const () as usize,
-            current_reading as *const () as usize,
-            next_reading as *const () as usize,
-            previous_reading as *const () as usize,
+            virt_current_reading as *const () as usize,
+            virt_next_reading as *const () as usize,
+            virt_previous_reading as *const () as usize,
             temporal_reading as *const () as usize,
             register_reading as *const () as usize,
-            register_device as *const () as usize,
+            virt_register_device as *const () as usize,
             register_guide as *const () as usize,
             register_keyboard as *const () as usize,
             stop_callback as *const () as usize,
@@ -252,5 +555,30 @@ mod tests {
             "{} has no claim",
             module.exports[0].name
         );
+    }
+
+    #[test]
+    fn the_scripted_pad_presses_start_and_a_after_two_seconds() {
+        assert_eq!(scripted_buttons(0), 0);
+        assert_eq!(scripted_buttons(1999), 0);
+        assert_eq!(scripted_buttons(2000), GAMEPAD_MENU | GAMEPAD_A);
+        assert_eq!(scripted_buttons(600_000), GAMEPAD_MENU | GAMEPAD_A);
+    }
+
+    #[test]
+    fn the_virtual_reading_and_device_are_wired() {
+        let mut state = GamepadState {
+            buttons: 0,
+            left_trigger: 0.0,
+            right_trigger: 0.0,
+            left_x: 0.0,
+            left_y: 0.0,
+            right_x: 0.0,
+            right_y: 0.0,
+        };
+        assert_eq!(reading_gamepad(std::ptr::null(), &mut state), 1);
+        assert_eq!(reading_input_kind(std::ptr::null()), GAMEINPUT_KIND_GAMEPAD);
+        assert_eq!(device_get_status(std::ptr::null()), DEVICE_CONNECTED);
+        assert!(!device_get_info(std::ptr::null()).is_null());
     }
 }
