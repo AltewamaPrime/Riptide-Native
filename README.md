@@ -20,7 +20,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: 930. Snapshot: 2026-12-05.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-05.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
