@@ -7291,6 +7291,90 @@ No colour. Offline only; no runtime translation; no game data in the repo;
 env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 417: the large scene draw's transform collapses it to a subpixel point; alpha is not the gate
+
+The VS 5441 math, extracted from the DXIL:
+
+```text
+%13 = fptosi(COLOR1.z * 2047.009 + 2.1)      ; transform-block register
+%14 = fptosi(COLOR1.z * 2047.009 + 2.4)      ; next block register
+%24 = cbufferLoadLegacy(CBV, %13)            ; block at %13
+%39, %54 = block at %13 + {4,12} bytes       ; components c1, c3
+%69, %84, %99 = block at %14 + {0,4,12}      ; components c0, c1, c3
+
+SV_Position.x = POSITION.x * reg[%13].c0
+              + POSITION.y * reg[%13].c1
+              + reg[%13].c3
+SV_Position.y = POSITION.x * reg[%14].c0
+              + POSITION.y * reg[%14].c1
+              + reg[%14].c3
+```
+
+`COLOR1.z` is the B byte of the UNORM8 COLOR1. For the steady-state scene
+vertices `COLOR1 = 0xff00c500`, so `z = 0` and `%13 = %14 = 2`.
+
+### The large (3231-index) draw
+
+`RIPTIDE_SCENE_RESOLVE=5441:3000` now selects the large draw. Its table cell is
+a CBV (`gpu=0x4813f9000`, `size=0x600`) whose first registers are
+
+```text
+reg0 = 343e8000 343e8000 343e8000 3f800000
+reg1 = 00000000 00000000 00000000 00000000
+reg2 = 348140c8 a806f8d5 00000000 3f3f7dbb
+```
+
+So `%13 = %14 = 2` gives `c0 = 0x348140c8 ? 2.95e-7`,
+`c1 = 0xa806f8d5 ? -1.1e-16`, `c3 = 0x3f3f7dbb ? 0.746`. With the vertex
+`POSITION = (-32749, -32736)`:
+
+```text
+x' = -32749 * 2.95e-7 + -32736 * -1.1e-16 + 0.746 ? 0.794
+y' = -32749 * 2.95e-7 + -32736 * -1.1e-16 + 0.746 ? 0.794
+```
+
+Every vertex of the draw collapses to roughly `(0.79, 0.79)` - a subpixel
+point. The transform block selected by `COLOR1.z = 0` has a scale ~1e4 too
+small, so the large scene draw cannot cover any pixel. (For comparison, the
+small 60-index draw's block had `c0 = 0x38000c1b ? 3.05e-5`, which does span
+clip space; the per-draw blocks differ.)
+
+### One-variable test 1: blend off
+
+`RIPTIDE_SCENE_OPAQUE=5441` forces `blend_enable = 0` for the scene VS. The
+readback after the large draw is still
+
+```text
+nonzero=4147200 first_rgba=[0,0,0,255] hash=0xa374632a16076d25
+```
+
+unchanged, so the PS alpha (and the blend) is **not** the gate.
+
+### One-variable test 2: transform scale
+
+`RIPTIDE_SCENE_SCALE=1` overwrites the size-1536 CBV at submit with
+`c0 = 0x38000000` (1/32768), `c1 = 0`, `c3 = 0`. The readback after the large
+draw is still unchanged. The draw-time probe still shows the pre-submit block
+(`0x348140c8`), so the override may not reach the draw before execution; the
+next step is to verify the override at execution (or compute the VS output on
+the CPU for the index-referenced vertices).
+
+Both runs hit the known flaky early crash after reaching the large draw
+(416: `0xC0000005` at 157 presents; 417: `0xC0000374` at 128 presents).
+
+**Where this leaves the gate.** The large scene draw is not transparent by
+design and its blend is not hiding it. The first concrete wrong value is the
+transform block selected by `COLOR1.z = 0`: its scale is ~2.95e-7, collapsing
+the geometry to a subpixel point. The next variable is the per-vertex block
+selection - verify `COLOR1.z`, the CBV block and the resulting `SV_Position` at
+execution, then correct the vertex attribute/CBV selection and re-measure the
+offscreen and present.
+
+No colour. Offline only; no runtime translation; no game data in the repo;
+`widen` unused; erase limitation parked; probes off by default; hooks
+env-gated/off; class-erase off; slot 85, `0x89`/`0x20`/`0x87`,
+present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676

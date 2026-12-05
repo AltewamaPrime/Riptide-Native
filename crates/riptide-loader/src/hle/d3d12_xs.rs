@@ -2606,7 +2606,11 @@ impl PipelineDevice for HostPipelineDevice {
                 instance_data_step_rate: element.instance_data_step_rate,
             })
             .collect();
-        let host_desc = HostGraphicsPipelineDesc {
+        let scene_opaque = std::env::var("RIPTIDE_SCENE_OPAQUE")
+            .ok()
+            .and_then(|want| want.parse::<usize>().ok())
+            .is_some_and(|want| desc.vs.map_or(0, <[u8]>::len) == want);
+        let mut host_desc = HostGraphicsPipelineDesc {
             root_signature: *desc.root_signature,
             vs: bytecode(desc.vs),
             ps: bytecode(desc.ps),
@@ -2646,6 +2650,20 @@ impl PipelineDevice for HostPipelineDevice {
             },
             flags: desc.flags,
         };
+        if scene_opaque {
+            // Diagnostic: replace the matching VS's blend with a plain write so
+            // the pass's colour is visible even when its PS alpha is zero.
+            host_desc.blend.alpha_to_coverage_enable = 0;
+            host_desc.blend.independent_blend_enable = 0;
+            for target in host_desc.blend.render_target.iter_mut() {
+                target.blend_enable = 0;
+            }
+            eprintln!(
+                "SCENE-OPAQUE vs={} ps={}",
+                desc.vs.map_or(0, <[u8]>::len),
+                desc.ps.map_or(0, <[u8]>::len)
+            );
+        }
         let call = unsafe {
             host_method::<HostCreateGraphicsPipelineState>(
                 self.host,
@@ -5784,9 +5802,21 @@ fn refresh_constant_uploads() {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let log = std::env::var_os("RIPTIDE_CBV_SUBMIT").is_some();
+    let scale = std::env::var_os("RIPTIDE_SCENE_SCALE").is_some();
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     for upload in uploads.iter() {
         refresh_constant_upload(upload);
+        if scale && upload.size == 1536 {
+            // Diagnostic: give the per-vertex transform block a 1/32768 scale
+            // and no offset, so the fixed-point positions span clip space.
+            let cpu = upload.cpu as *mut u8;
+            for (offset, value) in [(32usize, 0x3800_0000u32), (36, 0), (44, 0)] {
+                // SAFETY: the persistent mapping covers host_bytes >= 48.
+                unsafe {
+                    std::ptr::write_unaligned(cpu.add(offset) as *mut u32, value.to_le());
+                }
+            }
+        }
         if log && upload.size == 1536 {
             let n = LOGGED.fetch_add(1, Ordering::Relaxed);
             if n < 120 {
@@ -12391,12 +12421,22 @@ fn maybe_scene_probe(
     first: u32,
     indexed: bool,
 ) {
-    let Ok(want) = std::env::var("RIPTIDE_SCENE_RESOLVE") else {
+    let Ok(spec) = std::env::var("RIPTIDE_SCENE_RESOLVE") else {
         return;
     };
-    let Ok(want) = want.parse::<usize>() else {
+    let (want, minimum) = match spec.split_once(':') {
+        Some((want, minimum)) => (
+            want.parse::<usize>().ok(),
+            minimum.parse::<u32>().unwrap_or(0),
+        ),
+        None => (spec.parse::<usize>().ok(), 0),
+    };
+    let Some(want) = want else {
         return;
     };
+    if count < minimum {
+        return;
+    }
     let vs_len = native
         .binding
         .pipeline
