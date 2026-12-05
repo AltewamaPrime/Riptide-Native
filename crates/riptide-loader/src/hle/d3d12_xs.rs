@@ -11285,6 +11285,51 @@ fn probe_draw() -> u64 {
     }
     PROBE_DRAWS.fetch_add(1, Ordering::Relaxed) + 1
 }
+
+/// `RIPTIDE_STATE_TRACE=1` (diagnostic, off by default): change-detected
+/// bound-PSO and root-constant logging over the whole run.
+fn state_trace() -> bool {
+    std::env::var_os("RIPTIDE_STATE_TRACE").is_some()
+}
+
+fn note_bound_pso(pso: usize, stage: &str, vs_len: usize, ps_len: usize) {
+    if !state_trace() {
+        return;
+    }
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<usize>>> =
+        std::sync::OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if seen.insert(pso) {
+        eprintln!(
+            "BOUND-PSO new pso={pso:#x} stage={stage} vs={vs_len} ps={ps_len} distinct={}",
+            seen.len()
+        );
+    }
+}
+
+fn note_root_constants(slot: usize, dest: usize, values: &[u32]) {
+    if !state_trace() {
+        return;
+    }
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let text: Vec<String> = values.iter().map(|value| format!("{value:08x}")).collect();
+    let key = format!("slot={slot} dest={dest} values={text:?}");
+    if seen.insert(key) {
+        let all_zero = values.iter().all(|&value| value == 0);
+        eprintln!(
+            "ROOT-CONST new slot={slot} dest={dest} values={text:?} all_zero={all_zero} distinct={}",
+            seen.len()
+        );
+    }
+}
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
@@ -14766,6 +14811,27 @@ extern "system" fn list_pipeline(
     if heap_start != 0 {
         native.binding.set_heap_start(heap_start);
     }
+    let pipeline_stage = if native.binding.pipeline.ms.is_some() {
+        "Ms"
+    } else if native.binding.pipeline.vs.is_some() {
+        "Vs"
+    } else if graphics {
+        "Ps"
+    } else {
+        "Cs"
+    };
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len())
+        .unwrap_or(0);
+    let ps_len = if graphics {
+        native.binding.pipeline.host.dxil.len()
+    } else {
+        0
+    };
     let pointer = Box::into_raw(Box::new(native));
     // SAFETY: checked non-null; the box is owned by the list now.
     unsafe { (*this).native = pointer };
@@ -14779,8 +14845,9 @@ extern "system" fn list_pipeline(
     // SAFETY: a live host list and the translated root signature.
     unsafe { set_root(host, translated_root) };
     eprintln!(
-        "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p}"
+        "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p} stage={pipeline_stage} vs={vs_len} ps={ps_len}"
     );
+    note_bound_pso(pso, pipeline_stage, vs_len, ps_len);
     S_OK as u32 as u64
 }
 
@@ -15473,6 +15540,7 @@ extern "system" fn list_graphics_constants(
     native
         .binding
         .record_constants(slot as u8, dest as u32, values);
+    note_root_constants(slot, dest, values);
     set_translated_b0(this, native, "graphics constants", true)
 }
 

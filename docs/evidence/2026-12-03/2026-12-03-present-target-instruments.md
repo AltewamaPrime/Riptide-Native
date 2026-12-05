@@ -10189,6 +10189,103 @@ No behaviour change, no rendering/blend/present change, no GPU run; game data
 only in temp; gates off by default; #500 draft. Device removal in Run 482 was
 `0x887a0005` = 0.
 
+## Run 485: the three offline providers on - still 6 bound PSOs, 0 Ms, 0 mesh dispatch, 1 all-zero root blob, black present
+
+One 180 s capture with `RIPTIDE_XUSER=1`, `RIPTIDE_XGAMESAVE=1`,
+`RIPTIDE_XNETWORKING=1`; everything else default (no VINPUT, no probe frame, no
+rendering change). Diagnostic change-detected logs were enabled for this run only
+(`RIPTIDE_STATE_TRACE`, `RIPTIDE_MESH_BIND`, `RIPTIDE_QAPI_TRACE`; off by default
+in code). 884 presents / 9,037 draws / 814 dispatches; device removal
+`0x887a0005` = 0.
+
+### Per-30 s buckets
+
+| t (s) | presents | draws | dispatches | bound PSOs | root-const blobs | MESH-BIND | XUSER | XNET | present |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - |
+| 30 | 65 | 190 | 0 | 3 | 0 | 0 | 4 | 2 | black |
+| 60 | 68 | 199 | 0 | 3 | 0 | 0 | 4 | 4 | black |
+| 90 | 177 | 1,271 | 108 | **6** | **1** | 0 | 4 | 5 | black |
+| 120 | 420 | 3,944 | 351 | 6 | 1 | 0 | 4 | 7 | black |
+| 150 | 659 | 6,562 | 589 | 6 | 1 | 0 | 4 | 9 | black |
+| 180 | 884 | 9,037 | 814 | 6 | 1 | 0 | 4 | 11 | black |
+
+All presents `nonzero=0`, hash `0x7f2c361deb0f2325`.
+
+### (a) Bound PSO set / Ms
+
+```text
+BOUND-PSO new pso=0x147dc0dbc00 stage=Vs vs=3035 ps=1983 distinct=1
+BOUND-PSO new pso=0x14a769a5e30 stage=Vs vs=2619 ps=2873 distinct=2
+BOUND-PSO new pso=0x14a769a9790 stage=Vs vs=4481 ps=3237 distinct=3
+BOUND-PSO new pso=0x14ae1db9ac0 stage=Cs vs=0    ps=0    distinct=4
+BOUND-PSO new pso=0x14a5a7b7b20 stage=Vs vs=4305 ps=3032 distinct=5
+BOUND-PSO new pso=0x14a5bdcde60 stage=Vs vs=5441 ps=3032 distinct=6
+```
+
+**6 distinct bound PSOs, 5 Vs + 1 Cs, 0 Ms.** No growth beyond the default run's
+6, and no Ms PSO is ever bound.
+
+### (b) Mesh dispatch
+
+`MESH-BIND=0`, `DrawMeshTasks=0`, `DispatchMesh=0` over the whole run. **No.**
+
+### (c) Root constants
+
+```text
+ROOT-CONST new slot=1 dest=0 values=["00000000", "00000000"] all_zero=true distinct=1
+```
+
+**One distinct blob, all-zero.** No nonzero root constants appear.
+
+### (d) Game State / present
+
+`Game State: absent`; the present stays black (`nonzero=0`,
+`hash=0x7f2c361deb0f2325`). **No.**
+
+### XUser / XNetworking status the title reads
+
+```text
+XUSER query iid=01acd177-91f9-4763-a38e-ccbb55ce32e0
+XUSER register-for-change first call -> token 1 (never fires: the user never changes)
+XUSER add-async first call -> offline user
+XUSER get-id first call
+XNETWORK connectivity-hint n=1..10000 -> level None, initialized
+```
+
+The title adds the offline user and reads its id, but never calls
+`XUserGetState` or `XUserCheckPrivilege`. It polls the XNetworking connectivity
+hint ~10,000 times in 180 s (~55/s), always `level None, initialized`.
+
+### Verdict: the three providers are NOT the gate
+
+(a), (b), (c) and (d) are all **no**: the same 6 bound PSOs (0 Ms), no mesh
+dispatch, one all-zero root blob, no `Game State`, black present. Serving
+XUser/XGameSave/XNetworking changes nothing in the render state.
+
+### Next candidate: the world/content stream
+
+The title opens its RPFs and issues one DStorage request/status/submit
+(`EnqueueRequest`, `EnqueueStatus`, `Submit`, `StatusArray.IsComplete`), but the
+world render never binds an Ms PSO. The next candidate is the **content/world
+streaming load** - the asset read that must complete before the Ms bind.
+
+**The one probe:** a change-detected DStorage/asset-load trace for a bounded run
+- every `EnqueueRequest`/`Submit`/`StatusArray.IsComplete` with its offset/bytes
+and completion, plus the RPF/mount and stream counters. If no world-content
+request is ever issued or it never completes, the next measurement is the
+title's load-progress/state read.
+
+Secondary walls observed in the same run: `MISSING-GAMEINPUT RegisterDeviceCallback`
+(the input registration fails without VINPUT) and `MISSING-D3D12
+CreateGraphicsPipelineStateX` / `ConsolePipeline` E_NOTIMPL (a console world-pipeline
+path). They are alternatives to the content-stream candidate, not the provider.
+
+No behaviour change beyond the three env gates; the change-detected logs are off
+by default; no rendering/blend/present change; no runtime translation; game data
+only in temp; one capture, no second GPU run; #500 draft. Device removal
+`0x887a0005` = 0.
+
 ## Counters
 
 - pso=60676

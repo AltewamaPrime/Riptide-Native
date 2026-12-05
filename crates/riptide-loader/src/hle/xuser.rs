@@ -333,6 +333,10 @@ extern "system" fn user_state(
     }
     // SAFETY: caller passes room for the enum. SignedIn = 0.
     unsafe { *out = 0 };
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER get-state first call -> SignedIn");
+    }
     S_OK
 }
 
@@ -371,6 +375,10 @@ extern "system" fn user_check_privilege(
     if !reason.is_null() {
         // SAFETY: caller passes room for the reason. None = 0.
         unsafe { *reason = 0 };
+    }
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER check-privilege first call -> granted");
     }
     S_OK
 }

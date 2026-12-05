@@ -60,6 +60,10 @@ extern "system" fn net_query_port(_: *const Object, port: *mut u16) -> HResult {
 }
 
 extern "system" fn net_fail(_: *const Object) -> HResult {
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XNETWORK fail -> E_NETWORK_UNREACHABLE");
+    }
     E_NETWORK_UNREACHABLE
 }
 
