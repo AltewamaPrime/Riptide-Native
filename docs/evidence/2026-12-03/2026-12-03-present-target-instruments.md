@@ -6297,6 +6297,56 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Run 380: the copy barrier E_INVALIDARG is fixed; the erase wall and a Map wall remain
+
+**The bug.** `list_copy_texture_region_x` transitioned *both* endpoints to
+`D3D12_RESOURCE_STATE_RENDER_TARGET` after the copy. The source in the title's
+only copy is a buffer (`src_title=0x82c0000 182452224x1`, a 182 MB buffer), and
+D3D12Core rejects a buffer -> RENDER_TARGET barrier with E_INVALIDARG. The
+`_com_error` then unwound through our Rust frame (UB). The run-379 CPP-THROW
+frames pinned it: `transition_resource_to` (`d3d12_xs.rs:13330`) called at
+13412, the *source* restore.
+
+**The fix.** Capture each endpoint's recorded state with the new
+`resource_state` helper before the COPY_DEST/COPY_SOURCE transitions and
+restore those states afterwards (never a hardcoded RENDER_TARGET). A new test
+`resource_state_reads_the_record_and_defaults_to_common` covers the helper;
+loader suite 272/272 serial.
+
+**Run 380 (the fix as the only variable).** 82.86 s, 85 presents, 253 draws,
+pso 60,735, image `nonzero=0 hash=0x7f2c361deb0f2325`. The
+`CPP-THROW com_error hr=0x80070057` is gone: the copy path no longer throws.
+The fault moved from the foreign-class `+0x5389fbe` to the base parked erase
+`+0x538d68e` (`info0=0 info1=0xffffffffffffffff`), which is a bit clear
+`and dword ptr [rax + r9*4], ecx` with `rax = -1`.
+
+**What precedes the erase fault.** The last frames expose two upstream loader
+gaps:
+
+```text
+D3D12-LIST IASetIndexBuffer address=0xd04b22480 page=Committed { backing: 1202 } ... has no registered resource -> E_INVALIDARG
+D3D12-LIST IASetVertexBuffers address=0xd04a02480 page=Committed { backing: 1184 } ... has no registered resource -> E_INVALIDARG
+D3D12-RESOURCE map subresource=0 hr=0x80070057 ptr=0x0
+COPY-TEXTURE-X #1 dst_title=0xdcb788000 256x1 fmt=2 src_title=0x82c0000 182452224x1 ...
+HEADER-RESTORE ...
+```
+
+`ID3D12Resource::Map` on the GPU-local 256x1 texture returns E_INVALIDARG
+because the host resource is GPU-local; the console is UMA and maps it
+directly. The title then proceeds into the erase with a null/`-1` pointer.
+
+**Limitation / next.** The copy path is clean; the colour frame is now blocked
+by the parked erase fault `+0x538d68e` plus the console-UMA `Map` on a
+GPU-local resource (and two unregistered IA buffers). Skip modes stay off by
+default and are not widened. Next single variable: emulate the console `Map`
+for a GPU-local resource with a CPU-visible staging copy (map the staging
+buffer and copy on Unmap), which is the upstream cause of the `-1` cascade; the
+erase fault stays parked.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676

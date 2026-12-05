@@ -13331,6 +13331,20 @@ fn transition_resource_to(host: *mut c_void, resource: *mut c_void, target: u32)
     states.insert(resource as usize, target);
 }
 
+/// The last state recorded for `resource`, or COMMON when it has none. A copy
+/// captures both endpoints here and restores them afterwards; forcing a buffer
+/// to RENDER_TARGET (the old behaviour) makes D3D12Core throw E_INVALIDARG.
+fn resource_state(resource: *mut c_void) -> u32 {
+    if resource.is_null() {
+        return D3D12_RESOURCE_STATE_COMMON;
+    }
+    *rtv_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(resource as usize))
+        .unwrap_or(&D3D12_RESOURCE_STATE_COMMON)
+}
+
 /// Console list slot 85 (newer layout; old slot 83), `CopyTextureRegionX`:
 /// `(dst*, x, y, z, src*, source_box*, flags)`. The extra `flags` is not used
 /// by the title; the copy is the host `CopyTextureRegion` of the named region.
@@ -13394,6 +13408,11 @@ extern "system" fn list_copy_texture_region_x(
         resource_by_host(dst_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
     let (src_title, _, src_desc) =
         resource_by_host(src_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
+    // Restore both endpoints to the state they held before the copy. The old
+    // hardcoded RENDER_TARGET is wrong for a buffer source: D3D12Core rejects
+    // that barrier with E_INVALIDARG (run 379, a 182 MB source buffer).
+    let dst_before = resource_state(dst_host);
+    let src_before = resource_state(src_host);
     transition_resource_to(host, dst_host, D3D12_RESOURCE_STATE_COPY_DEST);
     transition_resource_to(host, src_host, D3D12_RESOURCE_STATE_COPY_SOURCE);
     let mapped_dst = map_copy_location(dst_location, dst_host);
@@ -13408,8 +13427,8 @@ extern "system" fn list_copy_texture_region_x(
     // SAFETY: a live host list, both locations mapped to live host resources,
     // and a source box that is either null or the title's own live box.
     unsafe { copy(host, &mapped_dst, x, y, z, &mapped_src, source_box) };
-    transition_resource_to(host, dst_host, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    transition_resource_to(host, src_host, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    transition_resource_to(host, dst_host, dst_before);
+    transition_resource_to(host, src_host, src_before);
     if n <= 8 {
         let box_text = if source_box.is_null() {
             "full".to_string()
@@ -19950,6 +19969,25 @@ mod tests {
         assert_eq!(mask_root_signature_flags(0x0100_0001), 0x0000_0001);
         assert_eq!(mask_root_signature_flags(0xff00_0000), 0);
         assert_eq!(mask_root_signature_flags(0xffff_ffff), 0x00ff_ffff);
+    }
+
+    #[test]
+    fn resource_state_reads_the_record_and_defaults_to_common() {
+        let pointer = 0x1234_5678usize as *mut c_void;
+        rtv_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(pointer as usize, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        assert_eq!(resource_state(pointer), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        rtv_states()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(pointer as usize));
+        assert_eq!(resource_state(pointer), D3D12_RESOURCE_STATE_COMMON);
+        assert_eq!(
+            resource_state(std::ptr::null_mut()),
+            D3D12_RESOURCE_STATE_COMMON
+        );
     }
 
     #[test]
