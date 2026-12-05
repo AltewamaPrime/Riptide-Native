@@ -1844,6 +1844,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads a two-term pixel record and its signature from the env"]
+    fn the_two_term_ps_is_tracked_and_stops_at_the_constants_base() {
+        let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_2TERM_PS_RECORD") else {
+            return;
+        };
+        let Some(path) = std::env::var_os("RIPTIDE_SLOT57_2TERM_PS_SIGNATURE") else {
+            return;
+        };
+        let signature = std::fs::read(path).expect("signature blob");
+        let parts = slot57_parts(&pairs);
+        let container = assemble_slot57_with_signature(
+            &parts,
+            Slot57Stage::Pixel,
+            Slot57AssembleOptions::default(),
+            Some(&signature),
+        )
+        .expect("assemble");
+        // Both register terms are tracked now; the base itself is a
+        // root-constants dword (`s11`), which the tracer only takes from a
+        // parameter's first dword, so the record stops at the next named class.
+        let error = crate::emit::translate(&container).expect_err("still refused");
+        let text = format!("{error}");
+        assert!(
+            text.contains("an address in an SGPR that is no root parameter"),
+            "unexpected: {text}"
+        );
+    }
+
+    #[test]
     fn finds_graphics_programs() {
         let native = xbch(&fssm(&[(HwStage::Vs, &VS_CODE), (HwStage::Ps, &PS_CODE)]));
         let data = part(&[(0x0a, b"xbop"), (KIND_NATIVE, &native)]);

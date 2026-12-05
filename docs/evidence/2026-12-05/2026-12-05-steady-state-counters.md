@@ -1,4 +1,5 @@
-title: The 300 s steady-state capture is the current dashboard source (#480 counters, republished 2026-12-05)
+﻿title: The 300 s steady-state capture is the current dashboard source (#480 counters, republished 2026-12-05)
+date: 2026-12-05
 host: Windows, NVIDIA RTX 5070, real D3D12 device (RIPTIDE_D3D12_REAL=1), default environment
 command: target\release\examples\run.exe --exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe --cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-wall-404-cache (300 s, default environment)
 result: 1,837 presents, 19,499 draws, 1,764 dispatches, 60,735 PSO objects; every present black (nonzero=0), MESH-BIND=0, Game State absent, device removal 0.

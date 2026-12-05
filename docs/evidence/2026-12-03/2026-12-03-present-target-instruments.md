@@ -11272,6 +11272,73 @@ research branch's windows check can go green for #500 and its children.
 No runtime translation; no runtime path; no pack change; dumps in temp; the
 sample is 250/100, not the full corpus; #500 draft.
 
+## Run 500: a second computed address term is tracked - the two-term class is 0 on both stages; all 73 move to a constants-dword base
+
+**Run 499 first (restated).** Index-linked signature synthesis: Vs 215/250,
+Ps 3/100; param-export and interpolation classes 0; the 300 s counters were
+published as `docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md`
+(60735 / 19499 / 1837; master's README shows the same with tests 930).
+
+### The change
+
+`Address` carries a second register-derived term (`dynamic2`). The tracer's
+`address()` no longer refuses when both the base sum and the offset register
+are computed: it keeps both terms, and the lowering adds both to the byte
+offset (global loads, scalar code loads, and a built descriptor's offset).
+Checks that need a single term (entry lookup, a root-indexed view, a first-lane
+source, a fetched descriptor's line-up) now require both terms absent.
+TDD: `the_two_term_ps_is_tracked_and_stops_at_the_constants_base` (the
+captured Ps `008016ddcc47b045`, signature `178be3dd624a4978`) failed at
+`offset 60, an address with two computed terms`, then passed that point.
+
+### What it exposed, one instruction later
+
+The record's two terms are a base copied out of a root-constants dword and a
+scaled index:
+
+```text
+0x30  s_mov_b32 s10, s11      ; the base low half is user data s11
+0x34  s_mov_b32 s11, 0
+0x38  s_lshl_b32 s9, s9, 4    ; the index, scaled by 16
+0x3c  s_load_dwordx4 s[16:19], s[10:11], s9
+```
+
+Both terms are now tracked, but the base itself is a **root-constants dword**
+(not a parameter's first dword), so the tracer stops at the next named class:
+`an address in an SGPR that is no root parameter`. That is the exact pattern
+for all 73 moved refusals.
+
+### Sample (250 Vs, 100 Ps, corrected stages)
+
+| stage | Run 499 | Run 500 | delta |
+|---|---|---|---|
+| Vs | 215/250 (86.0 %) | **215/250 (86.0 %)** | 0 |
+| Ps | 3/100 (3.0 %) | **3/100 (3.0 %)** | 0 |
+
+| class | Vs (499 -> 500) | Ps (499 -> 500) |
+|---|---|---|
+| `an address with two computed terms` | 12 -> **0** | 61 -> **0** |
+| `an address in an SGPR that is no root parameter` (constants-dword base) | 16 -> **28** | 19 -> **80** |
+| `a compressed export is not supported` | 0 -> 0 | 4 -> 4 |
+| `untracked high half` | 0 -> 0 | 0 -> 0 |
+
+The fix removes the two-term class generically but translates no new record in
+the sample: the two-term shapes all sit on a constants-dword base. No two-term
+shader is validated. The three records that translated before
+(`0009cb617bc76511`, `0140fcfe769a8159`, `014fe1a50868cf4a`) still translate
+and validate (DXC v1.10.2611, exit 0).
+
+### Next variable (named, not fixed)
+
+A base held in a root-constants dword: `sum()` treats a parameter's dword 0 as
+a base and any other dword as a computed term, so `s11` (constants user-data
+dword 2) yields no base. Supporting it means letting a constants dword be an
+address base, which the lowering would read as user data (the title puts a
+GPU VA in the root constants). Counts: Vs 28, Ps 80 of the sample.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
 ## Counters
 
 - pso=60676

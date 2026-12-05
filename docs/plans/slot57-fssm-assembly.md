@@ -100,36 +100,37 @@ record offset and the record hash; no default is filled.
 | root layout from the `0x41` records | **known for the observed root types** (Run 494): the user-SGPR count is the root type's width — table/resource heap/sampler heap `1` (32-bit heap address), descriptor `2` (64-bit address), root constants `dwords`, immediate sampler `0` (fixed in the root signature). The 0x41 `user_data` is the first user SGPR, `slot` the root slot, `table_offset` the range offset, `register` the base register | an unknown root type (none in this corpus: only 0, 1, 3, 4) fails as `Slot57Unknown` naming the type, the packet and the in-packet offset, and the record hash |
 | used table | **unknown**; left empty | the v2 fields after the table offset are the register and the view dimension, not the FSSM lower bound and stride; writing them as used entries changed the translation (0/4,000), so they stay out |
 | the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining refusals are the missing stage tables: the vertex output parameters (`exp param*`, 157/250 Vs) and the pixel input interpolation (`9/100 Ps`), not the address |
-| addresses with two computed terms | **translator capability gap**, not a container field: `resource.rs`'s tracer refuses an address formed from two computed terms. The layout now resolves the base; the terms are runtime values the tracer does not follow. Sample size: **Vs 155/247**, **Ps 4/86**; Vs per offset `0x3c` 36, `0x58` 10, `0x60` 10, `0x44` 9, `0xa4` 9, `0x80` 8, then 74 across 36 offsets; Ps `0xa8` 3, `0xac` 1. Not fixed here | `GFX10 code at 0xNN: an address with two computed terms is not supported` |
+| addresses with two computed terms | **supported (Run 500)**: `Address` carries a second register-derived term (`dynamic2`); the tracer accepts a base plus two tracked terms (`base + scaled index`), and the lowering adds both to the byte offset. The sample's 12 Vs and 61 Ps two-term refusals are gone | the next named class: the address base itself is a root-constants dword (`s_mov_b32 s10, s11; s_mov_b32 s11, 0`, then `s_load_dwordx4 ..., s[10:11], s9` with `s9 = index << 4`); the tracer only takes a base from a parameter's first dword, so these stop at `an address in an SGPR that is no root parameter` (Vs 28, Ps 80 of the sample) |
 | VS outputs, PS inputs | **guessed (synthesised, Run 499)**: vertex outputs from `exp param<n>`, pixel inputs from `v_interp attr<n>`, index-linked, names `TEXCOORD<n>`; VM inputs (IA layout) still unused | the console links by index; a title keying on semantics would get the right register flow and the wrong name; the DXIL validator cannot detect it |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
 
-### Bounded sample (Runs 494-499)
+### Bounded sample (Runs 494-500)
 
 The first 250 unique Vs and 100 unique Ps from the dump, sorted by record
 name, with a program and decodable metadata:
 
-| stage | empty (494) | 0x41 layout (494) | heap (496) | high-half (497) | stage fix (498) | signatures (499) |
+| stage | 494 | 496 | 497 | 498 | 499 | 500 |
 |---|---|---|---|---|---|---|
-| Vs | 3/250* | 3/250* | 3/250* | 3/250* | 64/250 | **215/250 (86.0 %)** |
-| Ps | 6/100* | 14/100* | 14/100* | 17/100* | 1/100 | **3/100 (3.0 %)** |
+| Vs | 3/250* | 3/250* | 3/250* | 64/250 | 215/250 | **215/250 (86.0 %)** |
+| Ps | 6/100* | 14/100* | 17/100* | 1/100 | 3/100 | **3/100 (3.0 %)** |
 
-* Runs 494-497 labelled pair2 as Vs and pair4 as Ps; those counts were the
-other stage. The corrected pairing is Run 498.
+\* Runs 494-497 labelled pair2 as Vs and pair4 as Ps; the corrected stages are
+Run 498. Before Run 499 the signatures were empty; Run 500 added the second
+address term.
 
-Refusals with the corrected stages and synthetic signatures:
-
-| class | Vs (250) | Ps (100) |
+| refusal class (corrected stages) | Vs (250) | Ps (100) |
 |---|---|---|
-| vertex param export / pixel interpolation | **0 / 0** (was 157 / 9) | — |
-| `an address with two computed terms` | 12 | 61 |
-| `a compressed export is not supported` | 0 | **4** |
-| `an address in an SGPR that is no root parameter` | 13 | 0 |
+| vertex param export / pixel interpolation | 0 | 0 |
+| `an address with two computed terms` | **0** (was 12) | **0** (was 61) |
+| `an address in an SGPR that is no root parameter` (base in a constants dword) | **28** (was 16, +12) | **80** (was 19, +61) |
+| `a compressed export is not supported` | 0 | 4 |
 | `untracked high half` | 0 | 0 |
-| pixel input with no vertex output (link) | — | 0 |
 
-`two computed terms` is untouched (Vs 12, Ps 61) and stays the next variable.
+All 73 two-term refusals moved to the constants-dword base class; none of
+them translates yet, so no two-term shader is validated. The three records
+that translated before Run 500 (`0009cb617bc76511`, `0140fcfe769a8159`,
+`014fe1a50868cf4a`) still translate and validate.
 
 ### Synthesised stage signatures — **GUESSED** (Run 499)
 
