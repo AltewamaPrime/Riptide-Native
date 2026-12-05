@@ -8957,6 +8957,18 @@ fn present_copy_and_readback(
             );
         }
         let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
+        if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
+            static DUMPED: AtomicU64 = AtomicU64::new(0);
+            if DUMPED.fetch_add(1, Ordering::Relaxed) < 2 {
+                match std::fs::write(&path, &presented) {
+                    Ok(()) => eprintln!(
+                        "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height}",
+                        presented.len()
+                    ),
+                    Err(error) => eprintln!("D3D12-PRESENT dump failed: {error}"),
+                }
+            }
+        }
         let equal = presented == plane_pixels;
         let mut squared = 0.0f64;
         for (&a, &b) in presented.iter().zip(plane_pixels.iter()) {

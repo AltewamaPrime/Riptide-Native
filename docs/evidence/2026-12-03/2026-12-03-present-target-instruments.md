@@ -6347,6 +6347,49 @@ No colour; erase limitation parked; skip modes off by default and named;
 class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
 #500 is draft.
 
+## Runs 381-382: the offscreen present is black; the non-zero bytes were alpha
+
+**The variable.** `RIPTIDE_PRESENT_OFFSCREEN=1` makes the present readback read
+the title's offscreen RTV target (`LAST_OFFSCREEN_TARGET`) instead of the
+swapchain plane. A new `RIPTIDE_PRESENT_DUMP=<path>` (off by default) writes the
+readback bytes so the result can be inspected rather than inferred from the
+count.
+
+**Run 381.** The image reported `nonzero=4147200` with a new hash
+`0xa374632a16076d25`, and `PRESENT-SOURCE source=0x2b026f8a310` (the offscreen
+target) while `PLANE-PAIR ... same=true`. That looked like progress, but the
+`nonzero` count includes every byte, alpha included.
+
+**Run 382 / decode.** The dump decodes to a single colour: every one of the
+8,294,400 pixels is `(0, 0, 0, 255)`.
+
+```text
+pixels 8294400  rgb_nonzero_pixels 0  alpha_nonzero_pixels 8294400
+distinct 1  [((0,0,0,255), 8294400)]
+```
+
+`nonzero=8294400` (one frame) is the alpha byte of every pixel;
+`nonzero=4147200` (the rest) is half the alpha bytes. The RGB is uniformly
+zero. `equal=true` and `plane_hash == hash` mean the offscreen source and the
+plane carry the same black opaque fill.
+
+**Conclusion.** The offscreen/readback path does not hold colour; the earlier
+non-zero count was alpha, not RGB. The present is a solid black opaque frame,
+so the colour frame is blocked by the scene not rendering (the allocator fault
+plus the unregistered IA buffers), not by the capture. `RIPTIDE_PRESENT_DUMP`
+is kept, off by default, so a future frame can be decoded instead of inferred.
+
+**Next independent path.** The IA committed-memory bind: `IASetIndexBuffer`
+(`0xd04b22480`) and `IASetVertexBuffers` (`0xd04a02480`) are committed title
+pages with no registered resource, so the draw gets no geometry. Creating a
+host upload buffer for the bound range (the loader already has the staging
+copy path) is independent of the parked erase and is the most likely way to get
+the UI draws to produce colour before the crash.
+
+No colour; erase limitation parked; skip modes off by default and named;
+class-erase off; slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate (and the
+new dump) stay off by default; #500 is draft.
+
 ## Counters
 
 - pso=60676
