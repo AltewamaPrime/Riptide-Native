@@ -5036,6 +5036,56 @@ The no-op and shift remain diagnostic/off by default. No game data in the
 repo; dumps are in temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 336-337: out+0x18 == 0 is not the not-found contract; the caller stack begin distinguishes the fault
+
+**Trace at 0x538d444 (run 336, trace+begin guard).** `out+0x18` is not
+consistently nonzero on normal calls, and `out+0x18 == 0` also occurs on early
+type-5 nodes:
+
+```
+ERASE-TRACE n=0 node=0xdf947f010 out18=0xa0f0 out20=0x10 key=0x60 stack_begin=0xa0f0 stack_end=0x10
+ERASE-TRACE n=1 node=0xdf947f070 out18=0xdf947f470 out20=0x0 key=0x20 stack_begin=0xdf947f470
+ERASE-TRACE n=2 node=0xdf947f090 out18=0x7ffeac5da0a6 out20=0xcc53eb040018188c key=0x70
+ERASE-TRACE n=3 node=0xdf947f100 out18=0x290 out20=0x0 key=0x30
+ERASE-TRACE n=4 node=0xdf947f130 out18=0x0 out20=0x0 key=0x10 stack_begin=0x0
+ERASE-TRACE n=5 node=0xdf9482010 out18=0x0 out20=0x0 key=0x10 stack_begin=0x0
+...
+```
+
+The values at `out+0x18` mirror the caller stack `[rsp+0xb8]`
+(`stack_begin`). The early `out18=0` calls have `stack_begin=0`, `key=0x10`,
+table `0xdf94730f0`; they are lookups with no caller pool.
+
+**Begin guard result (run 336).** The guard
+(`RIPTIDE_ERASE_BEGIN_GUARD`, `out+0x18 == 0` ? not-found) fired on those early
+nodes (`ERASE-BEGIN-GUARD n=0..6 node=0xdf947f130/0xdf9482010/...`) and
+stalled the load: `presents=1`, `draws=0`, timeout 180 s. The guard is too
+broad and is not widened.
+
+**Trace only (run 337).** The run reaches **119 presents, 358 draws** and
+faults at `+0x538d68e`. `INSERT-FAULT node=0xdf983cc40 node0=0xdf983ccf6
+node8=0xffffffffffffff node10=0x7ffeb2ba2ee0 begin=0x0 end=0xdfa130f70
+bucket=0xdfa11a690 foreign=true stack_b8=0xdf983c440 stack_c0=0xdf983d440`.
+The fault node **is inside** the caller stack pool
+(`0xdf983c440..0xdf983d440`), but `out+0x18` is 0. So `out+0x18 == 0` is not
+the title's not-found value for the fault: the caller stack carries the real
+pool begin/end, while the out struct was not filled.
+
+**Distinguishing field.** `[rsp+0xb8]` (caller pool begin, mirrored as
+`stack_begin`) is the discriminator: the early `out18=0` lookups have
+`stack_begin=0`; the fault has `out18=0` with `stack_begin=0xdf983c440` and
+the node inside `[stack_begin, stack_end)`. The correct fix is either filling
+`out+0x18` from the caller's `[rsp+0xb8]` when it is zero, or treating
+`out18==0 && stack_begin!=0` as the fault case. Per the instruction to name
+the field before changing anything, the guard is left as the off-by-default
+`out+0x18 == 0` probe and is not widened.
+
+No colour/menu frame appeared; `+0x13360a3`/`+0x1884a` never returned. Real
+erases still happen in the trace-only run (the nonzero `out18` samples).
+The trace/begin guard are env-gated/off; the no-op and copy shift remain off.
+No game data in the repo; dumps are in temp. Class-erase off, slot 85,
+`0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676
