@@ -5553,6 +5553,80 @@ and all probes stay off by default. No game data in the repo; dumps are in
 temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate
 stay; #500 is draft.
 
+## Run 357: the +0x24800db failure is device slot 67, a console pipeline description, not a stream
+
+**The "stream shader" was a misrouted description.** The `+0x24800db` call is
+`call [device vtable + 0x218]` (device slot 67) and passes `(desc, iid, out)`.
+The previous mapping sent it to `create_stream`; the description's first word
+is the **root signature object** (the immediately preceding `D3D12-ROOT-SIG
+object=...` names the same pointer), not a stream size. `stream_pipeline` read
+it as `StreamDesc.size` (`0x2d9fba6d920`, `0x15c7b30f9e0`, ...), failed
+`desc_readable`, and printed the generic "stream shader not in the pack". No
+subobject was parsed and no pack key was looked up, so there is no missing
+stream key to name.
+
+The slot-67 description is a console pipeline record of the same class as slot
+57: the root signature word, then four `{address, length}` pairs. Run 357
+(first eight calls):
+
+```text
+slot67 #1 pairs=4 sizes=[28, 20, 512, 344] magic=[7c, 7b, 80, d5] dxbc=false
+slot67 #2 pairs=4 sizes=[28, 20, 384, 280] magic=[0c, 21, 80, d5] dxbc=false
+slot67 #4 pairs=4 sizes=[28, 20, 704, 472] magic=[7f, 06, 80, d5] dxbc=false
+slot67 #5 pairs=4 sizes=[28, 20, 832, 472] magic=[33, 9b, 80, d5] dxbc=false
+slot67 #6 pairs=4 sizes=[28, 20, 512, 344] magic=[92, 0c, 80, d5] dxbc=false
+slot67 #7 pairs=4 sizes=[28, 20, 384, 280] magic=[bf, ce, 80, d5] dxbc=false
+```
+
+The third pair is console GPU machine code (the `XX XX 80 d5` shape the slot-57
+evidence already names as console machine code); the fourth is its metadata.
+The code prefixes occur in **none** of the 11,298 run-291 stream containers,
+the 11,228 gfx-143 containers, or the 7,694 gfx-138 containers, so this native
+form is not in those dumps and has no DXBC pack key.
+
+**The actual pack misses are the 18 Cs containers.** Run 357 logs 18
+`SHADER-PREPARE native console shader: native container <key> ... pipeline
+<key> (Cs) is not in the pack ... magic=[44,58,42,43] ... -> E_FAIL`. All 18
+are DXBC containers and all 18 are present in
+`%TEMP%\opencode\riptide-cs-dump-31` as `<container blake3>.bin`. The offline
+merge (node_mask=1, flags=0, the call's values) translated and verified each:
+
+```text
+NATIVE-PACK manifest merged=0 failed=18 mismatch=0 duplicate=0
+  pack=661000726
+  ... GFX10 code at 0x0: no wave32 lowering for this wave64 program is not supported
+```
+
+Every one fails as **wave64-only** (`no wave32 lowering`). The output pack is
+byte-identical to the input pack (SHA-256
+`5d1e425f3799364ab93408b15c3946adbdbd89ad8e484b97b31ddf2ba2353947` both
+sides), so a rerun with it is the same run.
+
+**Run 357 (named slot-67 handler).** `RIPTIDE_ERASE_NOOP` after=100, limit
+200000, reset fix, timeout 60 s: **65 presents, 190 draws,
+SetPipelineState=190, dispatches=0, translated=2671, native_refused=18**,
+pso=53323, `removed=absent`. The present image is still
+`nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`; no colour/menu
+frame; no `EXCEPTION` (timeout). The new refusal is named:
+
+```text
+MISSING-D3D12 Device.ConsolePipeline console machine code (native translator required)
+  from game_scarlett_master.exe+0x24800db -> E_NOTIMPL
+```
+
+and no `graphics stream failed ... not in the pack` line remains for slot 67.
+
+**Decision.** The gate is the **wave64 -> wave32 lowering for the 18 Cs**
+(and, separately, the console machine-code translator for slot 67); it is not
+a loader drop or a misrouted stream. The 18 containers are in the dump and the
+offline translator refuses them by name, so there is no key to merge. Stop; do
+not start the paired-lane port yet. The erase-begin limitation stays parked,
+all probes stay off by default, and the slot-67 mapping is the one
+behavior-neutral fix (still `E_NOTIMPL`, now named) with unit tests.
+
+No game data in the repo; dumps and packs are in temp. Class-erase off, slot
+85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay; #500 is draft.
+
 ## Counters
 
 - pso=60676

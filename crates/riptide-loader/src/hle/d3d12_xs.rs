@@ -2824,6 +2824,100 @@ fn dump_pso57(folder: &std::path::Path, call: u64, desc: *const c_void) {
     }
 }
 
+/// Read a console pipeline description: the root signature word, then up to
+/// `max_pairs` `{address, length}` pairs. Every word is guarded, so a short or
+/// unreadable description ends the list instead of faulting.
+fn console_pipeline_pairs(desc: usize, max_pairs: usize) -> (u64, Vec<(usize, usize)>) {
+    let word = |index: usize| -> Option<u64> {
+        let at = desc.checked_add(index.checked_mul(8)?)?;
+        if !desc_readable(at, 8) {
+            return None;
+        }
+        // SAFETY: desc_readable checked the word.
+        Some(unsafe { *(at as *const u64) })
+    };
+    let root = word(0).unwrap_or(0);
+    let mut pairs = Vec::new();
+    for index in 0..max_pairs {
+        let (Some(address), Some(length)) = (word(1 + 2 * index), word(2 + 2 * index)) else {
+            break;
+        };
+        let address = address as usize;
+        let length = length as usize;
+        if address <= 0x10000 || length == 0 || length > 1 << 20 {
+            break;
+        }
+        pairs.push((address, length));
+    }
+    (root, pairs)
+}
+
+/// Console device slot 67 (`0x218`): a console pipeline description of the
+/// same class as slot 57: the root signature word, then `{address, length}`
+/// pairs. The title's payload is the console GPU register state plus shader
+/// machine code and metadata, not the subobject stream slot 86 takes. The pack
+/// is keyed by DXBC containers, so console machine code has no pack key; name
+/// the refusal instead of reading the root signature as a stream size.
+extern "system" fn create_console_pipeline(
+    _this: *mut DeviceObject,
+    desc: *const c_void,
+    _iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: checked non-null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if desc.is_null() || out.is_null() || !desc_readable(desc as usize, 8) {
+        note_missing_hr("Device.ConsolePipeline", E_INVALIDARG);
+        return E_INVALIDARG;
+    }
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let (root, pairs) = console_pipeline_pairs(desc as usize, 4);
+    let mut shader = String::new();
+    let mut dxbc = false;
+    if let Some(&(address, length)) = pairs.get(2)
+        && length >= 4
+        && desc_readable(address, 4)
+    {
+        // SAFETY: checked readable.
+        let magic = unsafe { std::ptr::read_unaligned(address as *const [u8; 4]) };
+        dxbc = &magic == b"DXBC";
+        let hash = if desc_readable(address, length) {
+            // SAFETY: checked readable.
+            let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, length) };
+            blake3::hash(bytes).to_hex()[..16].to_string()
+        } else {
+            "unreadable".to_string()
+        };
+        shader = format!(
+            " shader={address:#x} bytes={length} magic={:02x?} dxbc={dxbc} blake3={hash}",
+            magic
+        );
+    }
+    if call <= 8 || std::env::var_os("RIPTIDE_PSO67_LOG").is_some() {
+        let sizes: Vec<usize> = pairs.iter().map(|(_, length)| *length).collect();
+        eprintln!(
+            "D3D12-PSO slot67 call #{call} root={root:#x} pairs={} sizes={sizes:?}{shader} from={}",
+            pairs.len(),
+            describe_caller()
+        );
+    }
+    if dxbc {
+        note_missing_hr(
+            "Device.ConsolePipeline DXBC shader but the console state is not decoded",
+            E_NOTIMPL,
+        );
+    } else {
+        note_missing_hr(
+            "Device.ConsolePipeline console machine code (native translator required)",
+            E_NOTIMPL,
+        );
+    }
+    E_NOTIMPL
+}
+
 /// Console device slot 86 (`0x2b0`): the written pipeline stream. The title
 /// passes `StreamDesc { size, stream }`; the stream is the reference's
 /// subobject format (kinds 8/10/11/12/15 ...). Build the host graphics PSO
@@ -19286,9 +19380,10 @@ fn device_vtable() -> &'static DeviceVTable {
         table[57] = create_graphics_pipeline_state_x as *const () as usize;
         // Console slot 86 (0x2b0): the written pipeline stream.
         table[86] = create_stream as *const () as usize;
-        // The title's newer console layout calls the pipeline stream at slot
-        // 67 (0x218) with (desc, iid, out), the same signature as slot 86.
-        table[67] = create_stream as *const () as usize;
+        // Console slot 67 (0x218): a console pipeline description of the same
+        // class as slot 57 (root signature, then console machine code), not a
+        // pipeline stream; name the refusal.
+        table[67] = create_console_pipeline as *const () as usize;
         // Console slot 62 (0x1f0): CreateComputePipelineStateX.
         table[62] = create_compute_pipeline_state_x as *const () as usize;
         table[39] = create_query_heap as *const () as usize;
@@ -23369,5 +23464,43 @@ mod allocator_callback_tests {
             ..ResourceDesc::default()
         };
         assert!(!is_depth_resource(&colour, 28));
+    }
+}
+
+#[cfg(test)]
+mod console_pipeline_tests {
+    use super::*;
+
+    #[test]
+    fn the_description_is_the_root_word_and_its_pairs() {
+        let words: [u64; 9] = [
+            0x1111, 0x10_0001, 28, 0x10_0002, 20, 0x10_0003, 512, 0x10_0004, 472,
+        ];
+        let (root, pairs) = console_pipeline_pairs(words.as_ptr() as usize, 4);
+        assert_eq!(root, 0x1111);
+        assert_eq!(
+            pairs,
+            vec![
+                (0x10_0001, 28),
+                (0x10_0002, 20),
+                (0x10_0003, 512),
+                (0x10_0004, 472)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_pair_ends_the_description() {
+        let words: [u64; 5] = [0x1111, 0x10_0001, 28, 0, 0];
+        let (root, pairs) = console_pipeline_pairs(words.as_ptr() as usize, 4);
+        assert_eq!(root, 0x1111);
+        assert_eq!(pairs, vec![(0x10_0001, 28)]);
+    }
+
+    #[test]
+    fn a_null_description_has_no_words() {
+        let (root, pairs) = console_pipeline_pairs(0, 4);
+        assert_eq!(root, 0);
+        assert!(pairs.is_empty());
     }
 }
