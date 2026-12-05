@@ -28,6 +28,7 @@ pub mod xapu;
 pub mod xasync;
 pub mod xg;
 pub mod xgameruntime;
+pub mod xgamesave;
 pub mod xmem;
 pub mod xuser;
 

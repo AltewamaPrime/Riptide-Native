@@ -8888,6 +8888,72 @@ No colour. Offline/short capture only; no long GPU run; no runtime translation;
 game data only in temp; probes off by default; hooks env-gated/off; slot 85,
 `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
 
+## Run 465: XGameSave provider served; the title calls the async init (slot 4) but does not advance past it in 90 s
+
+One variable: implement the offline XGameSave provider the title asks for next.
+
+### The query and the first call
+
+The title asks `provider=704c3f58-e629-4cc2-b197-30511b996fe2,
+iid=1bfff3af-f14a-40a3-8e35-9ada906593f9` (XGameSave; `kGameSaveClassId`). With
+`RIPTIDE_XGAMESAVE=1` the provider is served, and the first call is:
+
+```text
+XGAMESAVE init (async)
+```
+
+i.e. **slot 4 `XGameSaveInitializeProviderAsync`** - the title uses the async
+init, not the sync slot 3. No further XGameSave slot is called in the 90 s
+(no enumerate/read/write), and no `runtime method not implemented` for this
+object, so the first *missing* slot is not reached; the title stops at (or
+after) the async init without collecting further results we can see.
+
+### Provider shape (implemented, env-gated `RIPTIDE_XGAMESAVE`, off by default)
+
+`crates/riptide-loader/src/hle/xgamesave.rs`, 33-slot `kSaveVtable` order:
+functional init (sync 3 + async 4/5), close provider (6), quota (7), delete
+container (10), container info (13), enumerate containers (14), create/close
+container (16/17), enumerate blobs (18), create update / close / submit-blob
+write / submit-blob delete / submit update (23-27). Saves are files under
+`RIPTIDE_XGAMESAVE_DIR` or `%TEMP%\riptide-xgamesave\local-user\<container>\`,
+names %-encoded; no network, nothing in the repo. The read (20) and async
+read/submit/delete/folder slots (8,9,11,12,19,21,22,28-32) write caller buffers
+or schedule work and are mapped to `missing` (log + `E_NOTIMPL`) so a capture
+names the first one the title needs. TDD: `encode_round_trips_and_protects_the_dot`
+and `init_write_submit_read_back_through_the_files`.
+
+### Capture (90 s, `RIPTIDE_XUSER=1` + `RIPTIDE_XGAMESAVE=1`)
+
+```text
+XUSER query iid=01acd177-., register-for-change, add-async, get-id
+XGAMESAVE init (async)
+Game State: absent
+presents=169  draws=1124
+D3D12-PRESENT image nonzero=0 equal=true hash=0x7f2c361deb0f2325
+```
+
+The title reached and was served game-save async init, but did **not** advance
+past it: no `Game State`, no non-black pixels, no additional provider request.
+So the next lever is either completing/observing the async init
+(`XGameSaveInitializeProviderResult`, slot 5) or whatever gates the title before
+it uses a save at all.
+
+### Run-464 device removal (hr=0x887a0005)
+
+It appears **only** in Run 464, at ~present 160 (the run's end), as a
+`com_error hr=0x887a0005` raised from `D3D12Core.dll` (`CPP-THROW`). It did not
+reproduce in:
+- Run 450 and Run 454 (baselines, no XUser/XGameSave): 0 lines, 426 / 2284 presents;
+- Run 463 (`RIPTIDE_XUSER` only): 0 lines, 154 presents;
+- Run 465 (`RIPTIDE_XUSER`+`RIPTIDE_XGAMESAVE`): 0 lines, 169 presents.
+
+So it is an intermittent D3D12 device removal, not driven by the XUser or
+XGameSave providers. Existing captures only; no second GPU run.
+
+No colour. Offline unit tests + one short capture; no long GPU run; no runtime
+translation; game data only in temp; both providers env-gated/off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
