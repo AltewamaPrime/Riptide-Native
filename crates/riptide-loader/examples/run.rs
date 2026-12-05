@@ -1,4 +1,4 @@
-//! Maps, binds and starts the title. This is the live runner: it launches the
+﻿//! Maps, binds and starts the title. This is the live runner: it launches the
 //! user's own executable in this process and writes a loader report.
 //!
 //! ```text
@@ -487,32 +487,58 @@ mod windows_impl {
     /// bitmap. Valid hash nodes execute the original two instructions and
     /// continue. Enabled by `RIPTIDE_ERASE_GUARD`; removable with the
     /// `hash-metadata-guard` deviation.
-    extern "system" fn erase_guard_hit(state: usize, node: usize, table: usize, caller: usize) {
+    /// Classify the found node for the sentinel guard: 1 means bucket
+    /// head/sentinel (skip the unlink), 0 means a data node (normal erase).
+    extern "system" fn erase_guard_classify(
+        node: usize,
+        table: usize,
+        caller: usize,
+        out: usize,
+    ) -> usize {
+        let read = |address: usize| -> usize {
+            if address >= 0x1000 && readable_len(address, 8) == 8 {
+                // SAFETY: checked readable.
+                unsafe { *(address as *const usize) }
+            } else {
+                0
+            }
+        };
+        let n0 = read(node);
+        let n8 = read(node.wrapping_add(8));
+        let begin = read(out.wrapping_add(0x18));
+        let end = read(out.wrapping_add(0x20));
+        let foreign = riptide_loader::hle::resource_container::is_foreign_node(
+            node as u64,
+            begin as u64,
+            end as u64,
+        );
+        let sentinel = riptide_loader::hle::resource_container::is_sentinel_node(
+            node as u64,
+            n0 as u64,
+            n8 as u64,
+        );
+        if !foreign && !sentinel {
+            ERASE_GUARD_NORMALS.fetch_add(1, Ordering::Relaxed);
+            return 0;
+        }
         let n = ERASE_GUARD_HITS.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
-            let read = |address: usize| -> usize {
-                if address >= 0x1000 && readable_len(address, 8) == 8 {
-                    // SAFETY: checked readable.
-                    unsafe { *(address as *const usize) }
-                } else {
-                    0
-                }
-            };
-            let n0 = read(node);
-            let n8 = read(node.wrapping_add(8));
             let n10 = read(node.wrapping_add(0x10));
             let t0 = read(table);
-            let t10 = read(table.wrapping_add(0x10));
-            let t18 = read(table.wrapping_add(0x18));
+            let o10 = read(out.wrapping_add(0x10));
+            let o18 = read(out.wrapping_add(0x18));
+            let o20 = read(out.wrapping_add(0x20));
+            let o28 = read(out.wrapping_add(0x28));
             eprintln!(
-                "ERASE-GUARD n={n} id={} state={state:#x} node={node:#x} n0={n0:#x} n8={n8:#x} n10={n10:#x} table={table:#x} t0={} t10={t10:#x} t18={t18:#x} caller={} normals={} tid={}",
-                riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                "ERASE-GUARD n={n} id={} node={node:#x} n0={n0:#x} n8={n8:#x} n10={n10:#x} begin={begin:#x} end={end:#x} foreign={foreign} sentinel={sentinel} table={table:#x} t0={} out={out:#x} o10={o10:#x} o18={o18:#x} o20={o20:#x} o28={o28:#x} caller={} normals={} tid={}",
+                riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
                 riptide_loader::boot::describe(t0),
                 riptide_loader::boot::describe(caller),
                 ERASE_GUARD_NORMALS.load(Ordering::Relaxed),
                 unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
             );
         }
+        1
     }
 
     fn install_erase_metadata_guard(base: usize) {
@@ -527,7 +553,7 @@ mod windows_impl {
         if current != original {
             eprintln!(
                 "ERASE-GUARD refused id={} site={site:#x} found={} want=8b4e088b06",
-                riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
                 current
                     .iter()
                     .map(|b| format!("{b:02x}"))
@@ -556,57 +582,45 @@ mod windows_impl {
         if page == 0 {
             eprintln!(
                 "ERASE-GUARD refused id={} no page near {base:#x}",
-                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+                riptide_loader::hle::resource_container::SENTINEL_GUARD_ID
             );
             return;
         }
-        let normal_counter = (&ERASE_GUARD_NORMALS as *const AtomicUsize) as usize;
-        let helper = erase_guard_hit as *const () as usize;
+        let helper = erase_guard_classify as *const () as usize;
         let resume = base + 0x538d449;
         let notfound = base + 0x538d526;
         let mut code: Vec<u8> = Vec::new();
-        // state = ((node8 & 0xf) << 4) | (node0 & 0xf)
-        code.extend_from_slice(&[0x4c, 0x8b, 0x46, 0x08]); // mov r8,[rsi+8]
-        code.extend_from_slice(&[0x8b, 0x06]); // mov eax,[rsi]
-        code.extend_from_slice(&[0x44, 0x89, 0xc1]); // mov ecx,r8d
-        code.extend_from_slice(&[0xc1, 0xe1, 0x04]); // shl ecx,4
-        code.extend_from_slice(&[0x83, 0xe0, 0x0f]); // and eax,0xf
-        code.extend_from_slice(&[0x0f, 0xb6, 0xc9]); // movzx ecx,cl
-        code.extend_from_slice(&[0x09, 0xc1]); // or ecx,eax
-        code.extend_from_slice(&[0x83, 0xf9, 0x03]); // cmp ecx,3
-        let ja = code.len();
-        code.extend_from_slice(&[0x0f, 0x87, 0, 0, 0, 0]); // ja invalid
-        // Valid hash node: count, run the original two instructions, resume.
+        // classify(node, table, caller, out); al=1 means bucket head/sentinel.
+        code.extend_from_slice(&[0x48, 0x89, 0xf1]); // mov rcx,rsi
+        code.extend_from_slice(&[0x4c, 0x89, 0xf2]); // mov rdx,r14
+        code.extend_from_slice(&[0x4c, 0x8b, 0x04, 0x24]); // mov r8,[rsp]
+        code.extend_from_slice(&[0x49, 0x89, 0xd9]); // mov r9,rbx
         code.extend_from_slice(&[0x48, 0xb8]);
-        code.extend_from_slice(&normal_counter.to_le_bytes());
-        code.extend_from_slice(&[0xf0, 0x48, 0xff, 0x00]); // lock inc [rax]
+        code.extend_from_slice(&helper.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        code.extend_from_slice(&[0x84, 0xc0]); // test al,al
+        let jne = code.len();
+        code.extend_from_slice(&[0x0f, 0x85, 0, 0, 0, 0]); // jne sentinel
+        // Data node: the original two instructions, then resume.
         code.extend_from_slice(&[0x8b, 0x4e, 0x08]); // mov ecx,[rsi+8]
         code.extend_from_slice(&[0x8b, 0x06]); // mov eax,[rsi]
         code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
         code.extend_from_slice(&resume.to_le_bytes());
-        // Invalid: log (state, node, class), return the not-found path.
-        let invalid = code.len();
-        code.extend_from_slice(&[0x89, 0xc8]); // mov eax,ecx
-        code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
-        code.extend_from_slice(&[0x48, 0x89, 0xf2]); // mov rdx,rsi
-        code.extend_from_slice(&[0x4d, 0x89, 0xf0]); // mov r8,r14 (table)
-        code.extend_from_slice(&[0x4c, 0x8b, 0x0c, 0x24]); // mov r9,[rsp] (caller)
-        code.extend_from_slice(&[0x48, 0xb8]);
-        code.extend_from_slice(&helper.to_le_bytes());
-        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        // Sentinel/head: return the not-found path without unlinking.
+        let sentinel = code.len();
         code.extend_from_slice(&[0x31, 0xc0]); // xor eax,eax
         code.extend_from_slice(&[0x31, 0xf6]); // xor esi,esi
         code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
         code.extend_from_slice(&notfound.to_le_bytes());
-        let relative = invalid as i32 - (ja as i32 + 6);
-        code[ja + 2..ja + 6].copy_from_slice(&relative.to_le_bytes());
+        let relative = sentinel as i32 - (jne as i32 + 6);
+        code[jne + 2..jne + 6].copy_from_slice(&relative.to_le_bytes());
         // SAFETY: the page is RWX and large enough.
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
         let relative = page as i64 - (site as i64 + 5);
         if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
             eprintln!(
                 "ERASE-GUARD refused id={} trampoline {page:#x} out of rel32 range",
-                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+                riptide_loader::hle::resource_container::SENTINEL_GUARD_ID
             );
             return;
         }
@@ -623,7 +637,7 @@ mod windows_impl {
         if changed == 0 {
             eprintln!(
                 "ERASE-GUARD refused id={} VirtualProtect at {site:#x}",
-                riptide_loader::hle::resource_container::METADATA_GUARD_ID
+                riptide_loader::hle::resource_container::SENTINEL_GUARD_ID
             );
             return;
         }
@@ -638,8 +652,8 @@ mod windows_impl {
             windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
         }
         eprintln!(
-            "ERASE-GUARD installed id={} site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x} notfound={notfound:#x} normals={normal_counter:#x}",
-            riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+            "ERASE-GUARD installed id={} site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x} notfound={notfound:#x}",
+            riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
             code.len()
         );
     }
@@ -2699,7 +2713,7 @@ mod windows_impl {
                 );
                 eprintln!(
                     "ERASE-GUARD counters id={} hits={} normals={}",
-                    riptide_loader::hle::resource_container::METADATA_GUARD_ID,
+                    riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
                     ERASE_GUARD_HITS.load(Ordering::Relaxed),
                     ERASE_GUARD_NORMALS.load(Ordering::Relaxed)
                 );

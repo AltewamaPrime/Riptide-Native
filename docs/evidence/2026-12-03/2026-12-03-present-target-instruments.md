@@ -4888,6 +4888,62 @@ The guard is `hash-metadata-guard`; removal is documented in
 the repo; dumps are in temp. Class-erase off, slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate stay; #500 is draft.
 
+## Run 328-329: the sentinel marker is post-unlink; the out-struct fields are not the pool
+
+**Sentinel-only guard (run 328).** The `hash-sentinel-guard` classifier
+(`is_sentinel_node`: `n8` mask or a link outside the node's region) ran the
+whole pass but recorded `hits=0 normals=103476`: it never classified the fault
+node as a sentinel. The run still faulted at `+0x538d68e` with
+`presents=76, draws=226`. The guard site is `0x538d444`, before the unlink;
+the fault node's `n8` there is a normal heap link, not the mask.
+
+**The fault node (INSERT-FAULT, run 328).**
+
+```
+node=0xdf983cc40 node0=0xdf983ccf6 node8=0xffffffffffffff
+node10=0x7ffeb2ba2ee0 begin=0x0 end=0xdfa130f70 bucket=0xdfa11a690
+foreign=true
+```
+
+`n8=0xffffffffffffff` (masked `0x00ff_ffff_ffff_fff0`) is the end/head marker,
+and `n0=0xdf983ccf6` is a pool link. This marker is written by the unlink code
+(`0x538d61f`, `mov [rsi+r15+8],rax`) **after** the guard, so the guard cannot
+see it at `0x538d444`. The node is a data node at the guard and becomes the
+list terminator during the unlink.
+
+**Foreign/pool guard (run 329).** Adding `is_foreign_node(node, begin, end)`
+with the out-struct fields `[rbx+0x18]`/`[rbx+0x20]` fired on the valid
+type-5 nodes, not only the fault node:
+
+```
+ERASE-GUARD node=0xdf947f010 n0=0xdf947e465 n8=0xdf947e464 begin=0xa0f0 end=0x10
+  foreign=true
+ERASE-GUARD node=0xdf9480010 ... begin=0xa0f0 end=0x10 foreign=true
+```
+
+The out struct at the guard is not the table pool: valid type-5 nodes report
+`begin=0xa0f0 end=0x10`, while the fault reports `begin=0x0
+end=0xdfa130f70`. Returning not-found on `foreign` stalls the load:
+`presents=1, draws=0`, timeout 120 s; no `+0x538d68e` pass, no
+`+0x13360a3`/`+0x1884a`, no colour/menu frame.
+
+**Verdict.** The fault is not a bucket-head/data-node distinction that can be
+made at `0x538d444`: the sentinel marker appears only after the unlink, and the
+out-struct `+0x18`/`+0x20` fields are not the pool `[begin,end)`. The failure
+is the **post-unlink bitmap index/pool base**: the fault clears
+`[bitmap + index]` with the index derived from the out struct's `begin` (0 in
+this run; 300 in the earlier page dump) against a small bitmap, so the node
+looks sentinel-like only after its links are rewritten. Per the stop rule, the
+guard hit valid type-5 nodes and is not widened. Both classifiers stay off by
+default; the run still faults at `+0x538d68e`.
+
+The next variable is the out-struct/bitmap layout: identify the real pool
+`[begin,end)` and bitmap capacity fields (the observed `+0x10/+0x18/+0x20`
+are not it) before any sentinel or foreign guard is meaningful. No class
+whitelist and no widening. No game data in the repo; dumps are in temp.
+Class-erase off, slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate stay;
+#500 is draft.
+
 ## Counters
 
 - pso=60676
