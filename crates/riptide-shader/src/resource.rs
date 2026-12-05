@@ -963,7 +963,26 @@ impl<'a> Tracer<'a> {
             Term::Value(v) if self.inputs[v.0 as usize].is_some() => Term::Value(v),
             _ => hi,
         };
-        let s = self.sum(lo);
+        let mut s = self.sum(lo);
+        // A root-constants dword used as an address base is a descriptor-table
+        // pointer: the title passes the table's heap offset in its root
+        // constants and the code reads a descriptor from it. Promote it to the
+        // base only when the value is provably a constants parameter's dword;
+        // any other register term keeps the named `why_no_base` reason.
+        if s.base.is_none()
+            && let Some(v) = s.dynamic
+            && self.inputs[v.0 as usize].is_some_and(|reg| {
+                self.param_of(reg)
+                    .and_then(|(param, _)| self.layout.get(param))
+                    .is_some_and(|p| p.root == RootType::Constants)
+            })
+        {
+            s = Sum {
+                base: Some(v),
+                offset: s.offset,
+                dynamic: None,
+            };
+        }
         let base = s.base.ok_or_else(|| self.why_no_base(s.dynamic))?;
         // A base plus two register-derived terms: both are byte offsets added
         // to the same base, so the address keeps both (Run 500).
@@ -997,7 +1016,7 @@ impl<'a> Tracer<'a> {
             .param_of(reg)
             .ok_or("an address not from a root parameter")?;
         let high = match self.layout[param].root {
-            RootType::Table | RootType::SamplerHeap => None,
+            RootType::Table | RootType::SamplerHeap | RootType::Constants => None,
             // A two-SGPR heap entry is the 64-bit heap base the console packs
             // (the directly indexed CBV/SRV/UAV heap): its high half is the
             // second user SGPR, like a root descriptor.
@@ -3105,6 +3124,33 @@ pub(crate) mod tests {
                 offset: 36,
                 what: "a descriptor changed after loading"
             }
+        );
+    }
+
+    #[test]
+    fn a_constants_dword_used_as_an_address_base_is_the_table_base() {
+        // Ps `008016ddcc47b045`: the address base is a root-constants dword
+        // (`s_mov_b32 s10, s11` with `s11` a constants dword) and the index a
+        // scaled constants dword. The title passes a descriptor-table pointer
+        // in its root constants, so that dword is the address's base.
+        let r = track_words(
+            &[
+                0xBE8A_030B, // 0x00: s_mov_b32 s10, s11
+                0xBE8B_0380, // 0x04: s_mov_b32 s11, 0
+                0x8F09_8409, // 0x08: s_lshl_b32 s9, s9, 4
+                0xF408_0405,
+                0x1200_0000, // 0x0c: s_load_dwordx4 s[16:19], s[10:11], s9
+                S_ENDPGM,
+            ],
+            &[param(Constants, 8, 4)],
+            HwStage::Ps,
+        );
+        assert_eq!(r.scalar.len(), 1);
+        let a = r.scalar[0].1;
+        assert_eq!(a.param, 0, "the base is the root-constants parameter");
+        assert!(
+            a.dynamic.is_some(),
+            "the scaled constants dword is the computed index"
         );
     }
 

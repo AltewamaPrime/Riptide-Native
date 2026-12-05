@@ -11339,6 +11339,87 @@ GPU VA in the root constants). Counts: Vs 28, Ps 80 of the sample.
 No runtime translation; no runtime path; no pack change; dumps in temp; the
 sample is 250/100, not the full corpus; #500 draft.
 
+## Run 501: a root-constants dword used as an address base is the descriptor-table base - the Ps no-root class falls 80 -> 11, no new translation
+
+**Run 500 first (restated).** Two computed address terms: 12/61 -> 0/0 on the
+250 Vs / 100 Ps sample, translations unchanged (Vs 215/250, Ps 3/100), the
+class moved to the constants-dword base (Vs 28, Ps 80).
+
+### What the base is (evidence, not assumption)
+
+All three records load a 4-dword (16-byte) descriptor at a 16-byte stride from
+a **root-constants** dword:
+
+| record | base parameter | dword | index | where it stops |
+|---|---|---|---|---|
+| Ps `008016ddcc47b045` | `Constants` slot 1 (`s9..s12`) | **2** (`s11`) | `Constants` dword 0 (`s9`) `<< 4` | `0x124 a compressed export` |
+| Ps `000004e2402c0acb` | `Constants` slot 1 (`s9..s12`) | **2** (`s11`) | `Constants` dword 0 (`s9`) `<< 4` | same shape |
+| Ps `000e13c7257d623f` | `Constants` slot 4 (`s13..s16`) | **3** (`s16`) | immediate `+0x4b0` | same shape |
+
+For `008016ddcc47b045` the signature's `Table` pointer is `s8` (slot 0) and
+supplies the *resource* descriptor (`s_load_dwordx8 s[24:31], s[8:9]`, the
+`image_sample` `srsrc`); the constants dword supplies the *sampler* descriptor
+(`s_load_dwordx4 s[16:19], s[10:11], s9`, the `ssamp`). The constants dword is
+a descriptor-table pointer (a sampler table), not the resource `Table`.
+
+The earlier frame-180 claim of `b0` slot 8 = `0x0219dbe0` is not in this
+repository (no `0219dbe0` anywhere); the recorded `b0` evidence shows table
+offsets (`b0[8]=0x00b5ef00`, `>>5` = index 372600), which supports the
+table-pointer reading. The hypothesis holds.
+
+### The change
+
+`resource.rs` `address()`: a base-position dynamic is promoted to the base only
+when it is provably a `RootType::Constants` parameter's dword (`inputs[v]` maps
+through `param_of` to a `Constants` layout entry); `address()` accepts
+`Constants` for the (always-zero) high half. Any other register term keeps the
+named `an address in an SGPR that is no root parameter`. TDD:
+`a_constants_dword_used_as_an_address_base_is_the_table_base` (RED at offset 12
+with the named error, GREEN after); the captured record
+`the_two_term_ps_is_tracked_past_the_constants_base` now stops at
+`0x124 a compressed export is not supported`.
+
+### Sample (250 Vs / 100 Ps, corrected stages)
+
+| stage | Run 500 | Run 501 | delta |
+|---|---|---|---|
+| Vs | 215/250 (86.0 %) | 215/250 (86.0 %) | 0 |
+| Ps | 3/100 (3.0 %) | 3/100 (3.0 %) | 0 |
+
+| refusal class | Run 500 | Run 501 |
+|---|---|---|
+| Vs `an address in an SGPR that is no root parameter` | 28 | **27** |
+| Ps `an address in an SGPR that is no root parameter` | 80 | **11** |
+| Ps `a compressed export is not supported` | 4 | **32** |
+| Ps `an interpolated attribute the stage data does not list` | inside no-root | **20** |
+| Ps `an opaque lane mask is not supported` | 3 | **19** |
+| Ps `an address not from a root parameter` | not measured | **13** |
+| Ps `a typed root view is not supported` | 1 | **0** |
+| Vs `an address not from a root parameter` | 1 | 1 |
+| Vs `a lane mask read as data` | not measured | 5 |
+| Vs `a typed root view is not supported` | 1 | 1 |
+| Vs `s_pack_hh_b32_b16` | not measured | 1 |
+| Ps `s_pack_hh_b32_b16` | not measured | 1 |
+| Ps `copies that do not settle` | 0 | 1 |
+
+The Ps refusal set is 97: 32 compressed + 20 interp + 19 opaque + 13
+not-from-root + 11 no-root + 1 pack_hh + 1 copies. No record newly translates:
+the 69 Ps records that left the no-root class stop at later instructions
+(compressed export, interpolated attribute, opaque lane mask, not-from-root).
+On Vs the class falls by one (28 -> 27) with translations unchanged.
+
+### If a shader translates, how misaddressing would be caught
+
+The validator only proves the DXIL is well formed; it cannot know the derived
+descriptor. When the later classes are fixed and the first such shader
+translates, log the derived index `(base + offset) >> shift` in lowering and
+compare it with the loader's descriptor-table mapping (and bounds-check it
+against the heap size); a constants dword that is not a table pointer becomes a
+wild index, which the bounds check catches.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; sample
+250/100; #500 draft; no master merge (as instructed).
+
 ## Counters
 
 - pso=60676

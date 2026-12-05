@@ -1845,7 +1845,7 @@ mod tests {
 
     #[test]
     #[ignore = "reads a two-term pixel record and its signature from the env"]
-    fn the_two_term_ps_is_tracked_and_stops_at_the_constants_base() {
+    fn the_two_term_ps_is_tracked_past_the_constants_base() {
         let Some(pairs) = slot57_record_from_env("RIPTIDE_SLOT57_2TERM_PS_RECORD") else {
             return;
         };
@@ -1861,13 +1861,13 @@ mod tests {
             Some(&signature),
         )
         .expect("assemble");
-        // Both register terms are tracked now; the base itself is a
-        // root-constants dword (`s11`), which the tracer only takes from a
-        // parameter's first dword, so the record stops at the next named class.
+        // Both register terms are tracked and the root-constants base is now
+        // the table base (Run 501), so the record gets past 0x3c and stops at
+        // the next named class: the compressed export at the pixel end.
         let error = crate::emit::translate(&container).expect_err("still refused");
         let text = format!("{error}");
         assert!(
-            text.contains("an address in an SGPR that is no root parameter"),
+            text.contains("a compressed export is not supported"),
             "unexpected: {text}"
         );
     }
