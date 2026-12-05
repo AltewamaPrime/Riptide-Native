@@ -66,6 +66,12 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
    labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
    owner; do not start it. Comment on their claim instead. The tool adds the `claim`
    label when a title has the `[claim]` prefix but the label is missing.
+   A pull request must close the issue it claims. Run
+   `python tools/claim-conflicts.py --pr <n>` to print each issue the PR closes
+   with its claim owner, the PR author and `OK` or `CONFLICT`; a PR with no
+   `Closes #N` (also `Fixes` or `Resolves`) prints `NO-CLOSE`. `--check` audits
+   the open PR set and exits 1 on either row; `--allow <pr>` keeps a row visible
+   as `allowed` for a maintainer hand-off. CI runs `--check` as an advisory step.
 3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
    testable without the game) or the current milestone's next unchecked task in
    `docs/PLAN.md`.

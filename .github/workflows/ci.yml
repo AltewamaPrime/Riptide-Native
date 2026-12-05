@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -124,6 +126,16 @@ jobs:
             echo "== $test"
             "$RUNNER_TEMP/python-venv/bin/python" "$test" || exit 1
           done
+
+      # Advisory at first: the audit covers every open PR, so one unrelated
+      # PR can make the step exit 1. The tool prints one line per row and
+      # exits 1 on CONFLICT or NO-CLOSE (#957). Remove continue-on-error once
+      # the open set is clean.
+      - name: Check claim conflicts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/claim-conflicts.py --check --repo "${{ github.repository }}"
 
       - name: Check README progress
         run: python3 tools/progress.py --check --snapshot-date "$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)"
