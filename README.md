@@ -35,9 +35,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-28..2026-12-05)
 
-**Merged PRs: 291** · **Closed issues: 497**
+**Merged PRs: 292** · **Closed issues: 499**
 
 **Merged PRs**
+- [#880 ci: run the Python tool gate on the Windows runner (#869)](https://github.com/Nixitov/Riptide-Native/pull/880)
 - [#874 fix(tools): reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/pull/874)
 - [#867 fix(tools): keep CLI output readable on legacy Windows code pages (#853, claim #866)](https://github.com/Nixitov/Riptide-Native/pull/867)
 - [#865 fix(tools): name an unknown -Changed base under Windows PowerShell 5.1](https://github.com/Nixitov/Riptide-Native/pull/865)
@@ -47,10 +48,11 @@ starts from zero at N0.
 - [#855 fix(evidence): index command metadata text blocks (#811)](https://github.com/Nixitov/Riptide-Native/pull/855)
 - [#848 fix(tools): require host and matching dates in strict evidence checks](https://github.com/Nixitov/Riptide-Native/pull/848)
 - [#846 test(tools): cover ordinal-only PE imports in the fixture](https://github.com/Nixitov/Riptide-Native/pull/846)
-- [#844 fix(progress): accept only an integer or "not measured" tests value](https://github.com/Nixitov/Riptide-Native/pull/844)
-- _... and 281 more._
+- _... and 282 more._
 
 **Closed issues**
+- [#869 fix(ci): run the Python tool gate on the Windows runner](https://github.com/Nixitov/Riptide-Native/issues/869)
+- [#872 \[claim\] reject POSIX absolute paths on Windows (#870)](https://github.com/Nixitov/Riptide-Native/issues/872)
 - [#870 fix(tools): reject POSIX absolute paths on Windows in visual-regressions](https://github.com/Nixitov/Riptide-Native/issues/870)
 - [#866 \[claim\] CLI output survives legacy Windows code pages (#853)](https://github.com/Nixitov/Riptide-Native/issues/866)
 - [#853 fix(tools): make CLI output survive a legacy Windows code page](https://github.com/Nixitov/Riptide-Native/issues/853)
@@ -59,9 +61,7 @@ starts from zero at N0.
 - [#862 \[claim\] stop dashboard limit under-reporting (#854)](https://github.com/Nixitov/Riptide-Native/issues/862)
 - [#854 fix(tools): stop the dashboard under-reporting when limit exceeds one page](https://github.com/Nixitov/Riptide-Native/issues/854)
 - [#860 \[claim\] verify arbitrary containers never panic (#852)](https://github.com/Nixitov/Riptide-Native/issues/860)
-- [#852 test(verify): add a deterministic no-panic pass over arbitrary containers](https://github.com/Nixitov/Riptide-Native/issues/852)
-- [#858 \[claim\] name pe_census load errors (#850)](https://github.com/Nixitov/Riptide-Native/issues/858)
-- _... and 487 more._
+- _... and 489 more._
 <!-- dashboard:end -->
 
 ## The pipeline
