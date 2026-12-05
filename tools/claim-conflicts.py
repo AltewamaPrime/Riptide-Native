@@ -45,6 +45,14 @@ LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 UNASSIGNED = {"unassigned", "none", "nobody", "tbd", "n/a"}
 
 
+class NotFound(SystemExit):
+    """The GitHub API answered HTTP 404 for a requested resource.
+
+    A SystemExit subclass keeps the existing fail-loud exit for a 404 outside
+    the closing-issue lookup. Only that lookup treats it as a missing issue.
+    """
+
+
 @dataclass(frozen=True)
 class ClosingRef:
     number: int
@@ -294,10 +302,29 @@ class GitHub:
             raise SystemExit(f"error: cannot run gh: {error}")
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "").strip()
-            raise SystemExit(
+            message = (
                 f"error: gh api {path} failed (exit {completed.returncode}): {detail}"
             )
+            if re.search(r"\bHTTP 404\b", detail):
+                raise NotFound(message)
+            raise SystemExit(message)
         return decode_json(completed.stdout, paginate=paginate)
+
+
+def fetch_issues(github, numbers) -> dict[int, dict | None]:
+    """Fetch each closing issue, keeping a 404 as an empty slot.
+
+    `evaluate` turns an absent payload into the claim=missing row, so one
+    deleted or transferred issue does not abort the rest of the audit. Any
+    failure other than a 404 propagates.
+    """
+    issues = {}
+    for number in numbers:
+        try:
+            issues[number] = github.issue(number)
+        except NotFound:
+            issues[number] = None
+    return issues
 
 
 def positive(text: str) -> int:
@@ -340,7 +367,7 @@ def main(argv=None, *, client=None) -> int:
         payload = github.pull(args.pr)
         pull = pull_from_payload(payload)
         refs = parse_closing_issues(pull.body, args.repo)
-        issues = {number: github.issue(number) for number in refs}
+        issues = fetch_issues(github, refs)
         rows = evaluate([payload], issues, allowed, args.repo)
     else:
         pulls = github.open_pulls()
@@ -352,7 +379,7 @@ def main(argv=None, *, client=None) -> int:
                 for number in parse_closing_issues(pull.body, args.repo)
             }
         )
-        issues = {number: github.issue(number) for number in numbers}
+        issues = fetch_issues(github, numbers)
         rows = evaluate(pulls, issues, allowed, args.repo)
 
     for row in rows:
