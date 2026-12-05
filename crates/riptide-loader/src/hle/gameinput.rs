@@ -357,9 +357,13 @@ extern "system" fn reading_false(_: *const Object, _out: *mut c_void) -> u8 {
 }
 extern "system" fn reading_gamepad(_: *const Object, out: *mut GamepadState) -> u8 {
     let buttons = scripted_buttons(elapsed_ms());
-    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("VINPUT get-gamepad-state first call buttons={buttons:#x}");
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n == 1 || n.is_multiple_of(50) {
+        eprintln!(
+            "VINPUT get-gamepad-state n={n} buttons={buttons:#x} elapsed_ms={}",
+            elapsed_ms()
+        );
     }
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
@@ -445,6 +449,10 @@ extern "system" fn virt_next_reading(
     }
     if out.is_null() {
         return E_INVALIDARG;
+    }
+    static NEXT_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if NEXT_FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("VINPUT get-next-reading first call");
     }
     // SAFETY: checked non-null.
     unsafe { *out = reading_object() as *mut c_void };

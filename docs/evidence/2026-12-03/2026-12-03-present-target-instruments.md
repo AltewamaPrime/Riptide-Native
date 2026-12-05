@@ -9238,6 +9238,58 @@ No colour. Offline/one short capture; no runtime translation; game data only in
 temp; all providers off by default; slot 85, `0x89`/`0x20`/`0x87`,
 present-offscreen gate off; #500 draft.
 
+## Run 471: the corrected GameInput ABI survives; the title polls the **keyboard** (kind 0x10), not the gamepad
+
+One short capture (90 s) with `RIPTIDE_VINPUT=1` (+XUser/XGameSave/XNetworking),
+instrumented for callback delivery, `GetCurrentReading`/`GetNextReading`, and the
+scripted buttons.
+
+### The callback survives
+
+```text
+VINPUT register-device -> connected pad (Start+A from 2 s)   (x2)
+VINPUT get-current-reading first call kind=0x10
+VINPUT get-next-reading first call
+```
+
+No crash (the `enumerationKind`/6-arg callback fix from Run 470 works), and the
+title **does** poll input. But:
+
+- `kind=0x10` is **`GameInputKindKeyboard`** (the reference enum: Keyboard
+  `0x10`, Gamepad `0x40000`), so the title asks for a **keyboard reading**, not a
+  gamepad.
+- `GetGamepadState` is **never called**: our reading reports
+  `GetInputKind = Gamepad (0x40000)` with no keys, so the title's keyboard query
+  gets a non-keyboard reading and never sees a key. Start+A (a gamepad button)
+  is therefore never consulted - the virtual **pad** is the wrong device for
+  this prompt.
+
+### The next exact wait
+
+Serve a **keyboard** reading (`GameInputKindKeyboard = 0x10`) with
+`GetKeyCount`/`GetKeyState` and a key press (the title's prompts read the
+keyboard pad via GameInput), not a gamepad. Timing must respect the slow poller
+(the reference needed many presses / a long hold on the "Couldn't autosave"
+prompt). The press sequence was **not** changed in this build, per instruction.
+
+### Observations
+
+```text
+Game State: absent
+presents=711  draws=2131
+D3D12-PRESENT image nonzero=0 hash=0x7f2c361deb0f2325
+stage=Ms 0   MESH-BIND=0   deviceRemoval=0
+```
+
+Notably `presents=711` (vs ~171 before) and `stage=Ms 0` (vs 2930): the frame
+loop ran much faster and no mesh PSOs were created this run, so the input device
+changed the title's flow - but it did not reach `Game State`, bind Ms, or draw a
+non-black pixel. Device removal `0x887a0005` did not occur.
+
+No colour. Offline/one short capture; no second GPU run; no rendering change; no
+runtime translation; game data only in temp; all providers off by default;
+slot 85, `0x89`/`0x20`/`0x87`, present-offscreen gate off; #500 draft.
+
 ## Counters
 
 - pso=60676
