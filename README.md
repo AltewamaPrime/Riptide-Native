@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 380** · **Closed issues: 668**
+**Merged PRs: 381** · **Closed issues: 670**
 
 **Merged PRs**
+- [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
 - [#1130 docs(live-runs): document the pack-coverage fingerprint flag (#1123)](https://github.com/Nixitov/Riptide-Native/pull/1130)
 - [#1128 docs(glossary): apply review fixes to clear and present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1128)
 - [#1125 docs(glossary): define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1125)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1113 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/pull/1113)
 - [#1109 refactor(pack): move native_stage into riptide-pack](https://github.com/Nixitov/Riptide-Native/pull/1109)
 - [#1106 fix(tools): gate empty audits and legacy CS/MS coverage (#1103)](https://github.com/Nixitov/Riptide-Native/pull/1106)
-- [#1105 docs(glossary): add the compute and indirect vocabulary (#1094)](https://github.com/Nixitov/Riptide-Native/pull/1105)
-- _... and 370 more._
+- _... and 371 more._
 
 **Closed issues**
+- [#1124 tools: configure the host in native_pack_coverage before fingerprint and key audits](https://github.com/Nixitov/Riptide-Native/issues/1124)
+- [#1129 \[claim\] show the fingerprint flag in the pack-coverage docs (#1123)](https://github.com/Nixitov/Riptide-Native/issues/1129)
 - [#1123 docs(live-runs): show the fingerprint flag in the pack-coverage section](https://github.com/Nixitov/Riptide-Native/issues/1123)
 - [#1122 \[claim\] define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/issues/1122)
 - [#1116 docs(glossary): define clear and the present plane](https://github.com/Nixitov/Riptide-Native/issues/1116)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1119 \[claim\] stop describing the landed #369/#371 harnesses as active (#1118)](https://github.com/Nixitov/Riptide-Native/issues/1119)
 - [#1118 docs(plans): stop describing the landed #369/#371 harnesses as active](https://github.com/Nixitov/Riptide-Native/issues/1118)
 - [#1112 \[claim\] document the pack-coverage gate in live-runs (#1107)](https://github.com/Nixitov/Riptide-Native/issues/1112)
-- [#1107 docs(live-runs): document the pack-coverage gate in the Shader pack section](https://github.com/Nixitov/Riptide-Native/issues/1107)
-- [#1110 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/issues/1110)
-- _... and 658 more._
+- _... and 660 more._
 <!-- dashboard:end -->
 
 ## The pipeline
