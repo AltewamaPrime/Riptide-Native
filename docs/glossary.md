@@ -394,9 +394,9 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### Claim
 
-**Definition.** A claim is a GitHub issue labelled `claim` or titled `[claim] ...` that reserves a slice and its files to one owner before work starts.
+**Definition.** A claim is a GitHub issue labelled `claim`, titled `[claim] ...`, or carrying an assignee, as defined in [`tools/claim_state.py`](../tools/claim_state.py), that reserves a slice and its files to one owner before work starts.
 
-**Source.** `PROCESS.md:20-37`; `CONTRIBUTING.md:60-84`.
+**Source.** `PROCESS.md:20-39`; `CONTRIBUTING.md:60-84`.
 
 **Example.** Issue #991 is the claim for this glossary.
 

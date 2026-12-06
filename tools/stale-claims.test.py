@@ -1,10 +1,11 @@
 """Self-tests for tools/stale-claims.py. Run with python tools/stale-claims.test.py.
 
-The fixtures are the real claim shapes from 2026-12-05. #933 stayed open after
-its parent #914 closed; #963's parent #962 is still open; #962 cites the nine
-claims that were closed by hand; #921 names #909 in prose. A synthetic claim
-with no `#N` at all is the UNKNOWN case. No test touches the network: the fake
-client returns the payloads below and the reference states.
+The fixtures are mostly the real claim shapes from 2026-12-05. #933 stayed open
+after its parent #914 closed; #963's parent #962 is still open; #962 cites the
+nine claims that were closed by hand; #921 names #909 in prose. A synthetic
+claim with no `#N` at all is the UNKNOWN case, and #702 is the synthetic
+assignee-only claim. No test touches the network: the fake client returns the
+payloads below and the reference states.
 """
 
 import contextlib
@@ -79,7 +80,15 @@ CLAIM_TITLE_ONLY = {
     "body": "Owner: @someone\nStatus: active\n",
     "labels": [{"name": "documentation"}],
 }
-# Not a claim: neither the label nor the title prefix.
+# A claim signalled only by its assignee, with a parent in the body.
+CLAIM_ASSIGNEE_ONLY = {
+    "number": 702,
+    "title": "tidy the tool index",
+    "body": "Owner: @someone\nParent: #699\nStatus: active\n",
+    "labels": [{"name": "documentation"}],
+    "assignees": [{"login": "someone"}],
+}
+# Not a claim: no label, title prefix or assignee.
 ISSUE_NOT_CLAIM = {
     "number": 12,
     "title": "Work board: claim before you start",
@@ -223,10 +232,11 @@ class CodeFenceTests(unittest.TestCase):
 
 
 class ClaimTests(unittest.TestCase):
-    def test_label_or_title_prefix_marks_a_claim(self):
+    def test_label_title_prefix_or_assignee_marks_a_claim(self):
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_STALE)))
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_BODY_PARENT)))
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_TITLE_ONLY)))
+        self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_ASSIGNEE_ONLY)))
         self.assertFalse(_mod.is_claim(_mod.claim_from_payload(ISSUE_NOT_CLAIM)))
 
     def test_payload_accepts_string_and_object_labels(self):
@@ -351,6 +361,11 @@ class RowTests(unittest.TestCase):
         rows = _mod.evaluate([CLAIM_BODY_PARENT], STATES)
         self.assertEqual([row.line() for row in rows], ["#700 -> #699 closed STALE"])
 
+    def test_assignee_only_claim_reference_is_evaluated(self):
+        """The claim is supplied directly; this pins reference evaluation."""
+        rows = _mod.evaluate([CLAIM_ASSIGNEE_ONLY], STATES)
+        self.assertEqual([row.line() for row in rows], ["#702 -> #699 closed STALE"])
+
     def test_history_references_make_the_claim_stale(self):
         rows = _mod.evaluate(
             [CLAIM_HISTORY],
@@ -427,6 +442,11 @@ class CliTests(unittest.TestCase):
         code, lines = run_main(["--check"], self.client([CLAIM_LABEL_ONLY]))
         self.assertEqual(code, 0)
         self.assertEqual(lines, ["#950 -> - none UNKNOWN"])
+
+    def test_assignee_only_claim_is_checked(self):
+        code, lines = run_main(["--check"], self.client([CLAIM_ASSIGNEE_ONLY]))
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["#702 -> #699 closed STALE"])
 
     def test_non_claim_issues_are_skipped(self):
         code, lines = run_main(
