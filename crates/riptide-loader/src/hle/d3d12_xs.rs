@@ -5158,6 +5158,55 @@ fn mirror_bound_table(
         native.binding.set_table_offset(slot as u8, window);
         dump_bound_table_srv(label, record, window);
         upload_bound_table_srv(this, label, record, window);
+        // Diagnostic: the window copy is verbatim from the title shadow, so print
+        // both cells' eight descriptor dwords and resolve the copied cell's GPU
+        // address. This names a wrong/zero descriptor instead of a texture.
+        static WINDOW_CELLS_LOGGED: AtomicU64 = AtomicU64::new(0);
+        let stride = u64::from(record.stride.max(1));
+        for cell in 0..range {
+            if WINDOW_CELLS_LOGGED.fetch_add(1, Ordering::Relaxed) >= 8 {
+                break;
+            }
+            let source = record
+                .start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let copied = record
+                .host_start
+                .saturating_add(window)
+                .saturating_add(cell.saturating_mul(stride));
+            if source == 0 || !desc_readable(source as usize, 32) {
+                continue;
+            }
+            // SAFETY: desc_readable checked the 32-byte title cell.
+            let source_words = unsafe { std::ptr::read_unaligned(source as *const [u32; 8]) };
+            let mut copied_words = [0u32; 8];
+            if desc_readable(copied as usize, 32) {
+                // SAFETY: desc_readable checked the 32-byte copied cell.
+                copied_words = unsafe { std::ptr::read_unaligned(copied as *const [u32; 8]) };
+            }
+            let gpu = u64::from(copied_words[0]) | (u64::from(copied_words[1]) << 32);
+            eprintln!(
+                "DESC-TABLE-WINDOW-CELL slot={slot} cell={cell} source={source:#x} source_words={source_words:08x?} copied={copied:#x} copied_words={copied_words:08x?} same={}",
+                source_words == copied_words
+            );
+            match resource_by_gpu(gpu) {
+                Some((host, title, cell_offset, desc)) => {
+                    let at = title.saturating_add(cell_offset);
+                    eprintln!(
+                        "DESC-TABLE-WINDOW-RES cell={cell} gpu={gpu:#x} host={host:#x} title={title:#x} offset={cell_offset:#x} at={at:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x}",
+                        desc.dimension,
+                        desc.width,
+                        desc.height,
+                        desc.depth_or_array_size,
+                        desc.mip_levels,
+                        desc.format,
+                        desc.flags
+                    );
+                }
+                None => eprintln!("DESC-TABLE-WINDOW-RES cell={cell} gpu={gpu:#x} no-resource"),
+            }
+        }
         return;
     }
     // Queue the depth-plane pass for any twin UAV this table binds. The
@@ -9835,8 +9884,31 @@ fn present_copy_and_readback(
                                 pixels[start + 3],
                             ]
                         });
+                        let source =
+                            POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
+                        let source_format = POST_DRAW_FORMAT.load(Ordering::Relaxed);
+                        let sample_uv = |u: f32, v: f32| -> [u8; 4] {
+                            let w = (width as usize).max(1);
+                            let h = (height as usize).max(1);
+                            let x = ((u * w as f32) as usize).min(w - 1);
+                            let y = ((v * h as f32) as usize).min(h - 1);
+                            let index = (y * w + x) * 4;
+                            [
+                                pixels[index],
+                                pixels[index + 1],
+                                pixels[index + 2],
+                                pixels[index + 3],
+                            ]
+                        };
+                        let uv00 = sample_uv(0.0, 0.0);
+                        let uv01 = sample_uv(0.0, 1.0);
+                        let uv11 = sample_uv(1.0, 1.0);
+                        let uv_nonzero = [uv00, uv01, uv11]
+                            .iter()
+                            .filter(|pixel| pixel.iter().any(|&byte| byte != 0))
+                            .count();
                         eprintln!(
-                            "D3D12-POST-DRAW probe={} resource={resource:p} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} hash={:#x} grid={:?}",
+                            "D3D12-POST-DRAW probe={} resource={resource:p} source={source:p} format={source_format} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} uv_nonzero={uv_nonzero}/3 uv00={uv00:?} uv01={uv01:?} uv11={uv11:?} hash={:#x} grid={:?}",
                             frame_probe_active(),
                             pixels.len(),
                             fnv1a(&pixels),
@@ -11812,6 +11884,8 @@ fn note_root_constants(slot: usize, dest: usize, values: &[u32]) {
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
+static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
+static POST_DRAW_FORMAT: AtomicU32 = AtomicU32::new(0);
 static FIRST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
@@ -14204,6 +14278,8 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_SOURCE, 4)) };
     POST_DRAW_READBACK.store(readback as u64, Ordering::Relaxed);
     POST_DRAW_PENDING.store(true, Ordering::Relaxed);
+    POST_DRAW_SOURCE.store(resource as u64, Ordering::Relaxed);
+    POST_DRAW_FORMAT.store(host_desc.format, Ordering::Relaxed);
     eprintln!(
         "D3D12-POST-DRAW-ARM resource={resource:p} width={width} height={height} format={} row_pitch={row_pitch} bytes={bytes} readback={readback:p}",
         host_desc.format

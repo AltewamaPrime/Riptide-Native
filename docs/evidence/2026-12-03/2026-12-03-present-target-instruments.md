@@ -12770,6 +12770,101 @@ fingerprint compared at load, is the stable design; this run changes nothing in
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 520: the producer's offscreen is opaque black (RGB 0, alpha 255) and the composite's table cell 1 is a null SRV (address 0)
+
+One 120 s capture with the same pack and one new probe gate,
+`RIPTIDE_READBACK_PRODUCER=1`, which arms the existing one-shot
+`D3D12-POST-DRAW` readback on the first `dsv != 0` draw (the producer's
+offscreen) instead of the `dsv = 0` present target. Runner
+`67DA55D87E5AC38C4E674B51F2D051D2E52E3E7B044918536661D9FCA67076DD`.
+The probe only logs: draws 673, graphics PSOs 56,155, misses 3,903 lines /
+3,893 distinct (all Cs), present `nonzero=0` hash `0x7f2c361deb0f2325`
+(unchanged).
+
+### What the composite samples
+
+`UI-DRAW #10 target=0x222ac46e0a0`, and that host is the present plane
+(`D3D12-PRESENT plane host=0x222ac46e0a0 flags=0x300005`). The texture it
+reads is the producer's offscreen:
+
+- `D3D12-POST-DRAW-ARM resource=0x22556b33670 width=3840 height=2160 format=28 row_pitch=15360 bytes=33177600`
+- `RESOURCE-IDENTITY offscreen host=0x22556b33670 title=0xd5cd70000 gpu=0x0 dimension=3 width=3840 height=2160 format=28 flags=0x300001`
+  (the plane is `title=0x0 flags=0x300005`, so the two 3840x2160 targets are
+  distinguished by title/flags, not by the loader `gpu_address`, both `0`).
+- `D3D12-POST-DRAW source=0x22556b33670 format=28 bytes=33177600
+  nonzero=8294400 rgb_nonzero=0 max_rgb=[0,0,0] first_rgba=Some([0,0,0,255])
+  uv_nonzero=3/3 uv00=[0,0,0,255] uv01=[0,0,0,255] uv11=[0,0,0,255]
+  hash=0xfe9ce3c77ab8a325 grid=<all 64 cells [0,0,0,255]>`
+
+Every pixel is **opaque black**: the 8,294,400 nonzero bytes are exactly
+3840*2160 alpha bytes at 255; RGB is 0 at every grid cell and at all three
+composite UVs. So the composite samples a black RGB texel because its source is
+opaque black, and the present stays `0x7f2c361deb0f2325`.
+
+### The composite's descriptor table
+
+The first `graphics table` bound (the table whose cell 1 is the 3840x2160
+format-28 scene texture) is in range at host offset `0xb3ef00`, four cells,
+`mirrored=4 skipped=[]`:
+
+| cell | host address | resolved |
+|---|---|---|
+| 0 | `gpu=0x1fdd3000` | words `[1fdd3000,00000000,00000100,1bcb6b7d,1fdd3000,00000000,007f74c0,00800000]`; no exact resource, nearest 16-byte buffer `title_va=0xd49401c20` all zero |
+| 1 | **`gpu=0x0`** | `bound_table_resource` zero-matches the plane (`dimension=3 width=3840 height=2160 format=28 flags=0x300005`), `title_va=0x0 readable=false all=zeros` |
+| 2 | **`gpu=0x0`** | same as cell 1 |
+| 3 | `gpu=0xbf8000003f800000` | words `[3f800000,bf800000,00000000,ffffffff,3f800000,3f800000,00000000,00000000]` (floats, not a descriptor) |
+
+Cell 1's host descriptor **resource address is 0x0** (null); a live SRV in this
+heap has a nonzero host VA (cell 0 is `0x1fdd3000`). Because the loader registers
+both host-created 3840x2160 targets with `gpu_address=0`, the zero address
+zero-matches the plane rather than the offscreen, and the printed desc shape is
+the plane's. So the composite's scene-texture cell is a **null/ambiguous
+descriptor**, not a pointer to the offscreen.
+
+### The copied window cells (the `DESC-TABLE-WINDOW` tables)
+
+The `DESC-TABLE-WINDOW` tables are a different, windowed set (`slot=0`,
+`window=0x1e82800`, `cells=4`, totals 1..8). Their copied cells are CBV/float
+tables, not the scene SRV. For the first two windows
+(`title_offset=0x288ce260` and `0x288cd200`), source and copied words are
+identical (`same=true`):
+
+- window 1: cell0 `[736a1000,00000003,00000100,1bcb6b7d,736a1000,00000003,0dcda840,00800000]`
+  (GPU VA `0x3736a1000`); cell1 `[bf800000,3f800000,00000000,ffffffff,00000000,00000000,bf800000,bf800000]`;
+  cell2 `[00000000,ffffffff,00000000,3f800000,3f800000,bf800000,00000000,ffffffff]`;
+  cell3 `[3f800000,3f800000,0,0,0,0,0,0]` - floats (-1/1/0/NaN), not descriptors.
+- window 2: cell0 `[736a2000,00000003,0000001f,504f6c02,80000000,00000080,736a2000,00000003]`
+  resolves to a 128-byte buffer (`title_va=0x288cd180 format=0`);
+  cell1 `[f5200000,00000002,00070020,30080b1a,15420eff,0000086f,03000000,00000000]`
+  (`gpu=0x2f5200000` no-resource); cell2 `[736a3000,.]` (`gpu=0x3736a3000`);
+  cell3 all zero.
+
+So the scene SRV is the in-range `graphics table` cell 1, not a copied window
+cell; the window copy is correct (source == copied) but those tables are not the
+composite's texture table.
+
+### Acceptance
+
+The offscreen has nonzero bytes but **`rgb_nonzero=0`**, and the composite's UV
+samples are `[0,0,0,255]`: the composite samples black RGB. The exact
+composite-path fault named by the dwords/format is the **SRV binding**: the
+scene-texture cell's host descriptor resource address is `0x0` (null), while a
+live SRV in the same heap has a nonzero VA. The RTV format is not the cause of
+the offscreen zero: it is `28` (R8G8B8A8_UNORM, 4 bytes/texel) and alpha `255`
+survives the store. Independently, the offscreen RGB is zero, so even a correct
+SRV would sample black; the producer's colour output (PS store vs blend/clear)
+was not separated because the producer draw emits no `DRAW-STATE` (UI-only) and
+`RIPTIDE_DRAW_TRACE` was off. The next single variable is the null SRV cell
+(address 0 for the 3840x2160 scene texture), then the producer's RGB write.
+
+Diagnostics added, env-gated, no behaviour change: `D3D12-POST-DRAW` now prints
+`source`, `format`, `uv_nonzero`, `uv00/uv01/uv11`; the window path prints
+`DESC-TABLE-WINDOW-CELL` (source and copied eight dwords, `same`) and
+`DESC-TABLE-WINDOW-RES` (resolved resource/format/dimensions). No pack, compute
+node_mask, shadow, or key change.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676
