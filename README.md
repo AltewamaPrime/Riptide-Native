@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 418** · **Closed issues: 719**
+**Merged PRs: 419** · **Closed issues: 719**
 
 **Merged PRs**
 - [#1219 fix(xnetwork): online preferred UDP port (3074); Run 558 has no failing runtime provider call](https://github.com/Nixitov/Riptide-Native/pull/1219)
@@ -49,7 +49,7 @@ starts from zero at N0.
 - [#1211 fix(ia): refuse an unbacked IA view before the copy (IA-VIEW-INVALID); Run 552 survives the new pass](https://github.com/Nixitov/Riptide-Native/pull/1211)
 - [#1210 docs(evidence): Run 551 - XUser/XNetworking succeed; the title reaches the transition and then a new heap-corruption crash at frame 503](https://github.com/Nixitov/Riptide-Native/pull/1210)
 - [#1209 docs(evidence): Run 550 - the frame-488 transition is title-driven; only the benign IA fallback fails](https://github.com/Nixitov/Riptide-Native/pull/1209)
-- _... and 408 more._
+- _... and 409 more._
 
 **Closed issues**
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
