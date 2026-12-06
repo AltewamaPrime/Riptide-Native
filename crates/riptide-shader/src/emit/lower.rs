@@ -7451,6 +7451,20 @@ impl<'a> Lower<'a> {
                 let n = self.s.m.bin(c, Bin::Sub, z, a);
                 (self.s.m.select(c, neg, n, a), None)
             }
+            "s_absdiff_i32" => {
+                // |S0 - S1| of the wrapped 32-bit difference: the absolute
+                // value of INT_MIN stays INT_MIN. The sign bit becomes a mask
+                // (all ones when negative), so no signed compare is needed.
+                // The shared tail sets SCC to D != 0.
+                let (a, b) = (src32(self, 0)?, src32(self, 1)?);
+                let k31 = self.s.m.i32(31);
+                let d = self.s.m.bin(c, Bin::Sub, a, b);
+                let sign = self.s.m.bin(c, Bin::LShr, d, k31);
+                let z = self.s.m.i32(0);
+                let mask = self.s.m.bin(c, Bin::Sub, z, sign);
+                let x = self.s.m.bin(c, Bin::Xor, d, mask);
+                (self.s.m.bin(c, Bin::Sub, x, mask), None)
+            }
             "s_bitset0_b32" | "s_bitset1_b32" => {
                 // Sets (clears) bit src[4:0] of the destination it reads.
                 let old = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
@@ -11506,6 +11520,26 @@ impl<'a> Lower<'a> {
                 let (sh, op) = (
                     k(self, 8),
                     if name == "v_mad_i32_i24" {
+                        Bin::AShr
+                    } else {
+                        Bin::LShr
+                    },
+                );
+                let a = self.s.m.bin(c, Bin::Shl, a, sh);
+                let a = self.s.m.bin(c, op, a, sh);
+                let b = self.s.m.bin(c, Bin::Shl, b, sh);
+                let b = self.s.m.bin(c, op, b, sh);
+                let m = self.s.m.bin(c, Bin::Mul, a, b);
+                self.s.m.bin(c, Bin::Add, m, d)
+            }
+            "v_mad_u32_u16" | "v_mad_i32_i16" => {
+                // Only the low 16 bits of the first two sources multiply;
+                // the product keeps the full 32 bits and adds the whole
+                // third operand. The signed form sign-extends both halves.
+                let (a, b, d) = (s(self, 0)?, s(self, 1)?, s(self, 2)?);
+                let (sh, op) = (
+                    k(self, 16),
+                    if name == "v_mad_i32_i16" {
                         Bin::AShr
                     } else {
                         Bin::LShr
