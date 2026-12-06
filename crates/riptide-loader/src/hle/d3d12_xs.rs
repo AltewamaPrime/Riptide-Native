@@ -6171,6 +6171,31 @@ fn ia_bytes_summary(bytes: &[u8]) -> (usize, String) {
     (nonzero, first)
 }
 
+/// The bytes an IA buffer actually holds, and which source supplied them. The
+/// title writes the host mapping at the bind VA; the model shadow behind the
+/// page table can be stale or zero (Run 540: host `20202cff…`, shadow zero).
+/// Prefer the host range when it is a readable committed span; fall back to the
+/// page-table read only when the VA is not directly readable. A zero-length or
+/// unreadable range returns `None` without a dereference.
+fn read_ia_bytes(address: u64, len: usize) -> Option<(Vec<u8>, &'static str)> {
+    if len == 0 {
+        return None;
+    }
+    if title_pointer(address as usize, len).is_ok() {
+        let mut bytes = vec![0u8; len];
+        // SAFETY: title_pointer checked the whole span is readable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len);
+        }
+        return Some((bytes, "host"));
+    }
+    let mut bytes = vec![0u8; len];
+    if crate::hle::xmem::read(address, &mut bytes) {
+        return Some((bytes, "shadow"));
+    }
+    None
+}
+
 /// `RIPTIDE_IA_TRACE=1`: read-only write-history diagnostics for the committed
 /// IA ranges (sampled at frame boundaries, plus first-touch logs from every
 /// candidate write path). Off by default.
@@ -6396,19 +6421,19 @@ fn upload_committed_ia(
         }
         return None;
     }
-    // The page table is the source of truth: a committed console range can be
-    // model-only and not host-mapped at its numeric address.
-    let mut bytes = vec![0u8; len];
-    if !crate::hle::xmem::read(address, &mut bytes) {
+    // The title writes the host mapping at the bind VA; the model shadow can be
+    // stale or zero. Prefer the host bytes, and only fall back to the page
+    // table when the range is not directly readable.
+    let Some((bytes, source)) = read_ia_bytes(address, len) else {
         static FAILS: AtomicU64 = AtomicU64::new(0);
         if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
             eprintln!(
-                "IA-COMMITTED {label} address={address:#x} size={size} model read failed (page={:?})",
+                "IA-COMMITTED {label} address={address:#x} size={size} unreadable (host range and model shadow both failed; page={:?})",
                 crate::hle::xmem::query_page(address)
             );
         }
         return None;
-    }
+    };
     {
         let hash = fnv1a(&bytes);
         let mut states = committed_ia()
@@ -6544,7 +6569,7 @@ fn upload_committed_ia(
             let (nonzero, first64) = ia_bytes_summary(&bytes);
             let host_nonzero = host_bytes.iter().filter(|&&byte| byte != 0).count();
             eprintln!(
-                "IA-TITLE-SHADOW label={label} title={address:#x} size={size} host={staging:p} bytes={len} nonzero={nonzero} host_nonzero={host_nonzero} match={} first64={first64}",
+                "IA-TITLE-SHADOW label={label} source={source} title={address:#x} size={size} host={staging:p} bytes={len} nonzero={nonzero} host_nonzero={host_nonzero} match={} first64={first64}",
                 host_bytes.as_slice() == &bytes[..sample_len]
             );
         }
@@ -24906,6 +24931,50 @@ mod tests {
         let (nonzero, first) = ia_bytes_summary(&[0, 1, 2, 0]);
         assert_eq!(nonzero, 2);
         assert_eq!(first, "00010200");
+    }
+
+    #[test]
+    fn ia_upload_prefers_the_host_mapping_over_a_zero_shadow() {
+        let mut host = [0x11u8; 64];
+        host[0] = 0x20;
+        host[1] = 0x2c;
+        assert_eq!((host[0], host[1]), (0x20, 0x2c));
+        let address = host.as_ptr() as u64;
+        crate::hle::xmem::test_commit_shadow(address, &[0u8; 64]);
+        let (bytes, source) = read_ia_bytes(address, 64).expect("host bytes");
+        assert_eq!(source, "host");
+        assert_eq!(bytes.as_slice(), host.as_slice());
+    }
+
+    #[test]
+    fn ia_upload_uses_the_shadow_when_the_va_is_not_host_readable() {
+        let address = 0x0000_5000_0000_0000u64;
+        let shadow: Vec<u8> = (0..64u8).map(|index| index | 1).collect();
+        crate::hle::xmem::test_commit_shadow(address, &shadow);
+        let (bytes, source) = read_ia_bytes(address, 64).expect("shadow bytes");
+        assert_eq!(source, "shadow");
+        assert_eq!(bytes, shadow);
+    }
+
+    #[test]
+    fn ia_upload_refuses_an_unreadable_range_without_dereferencing() {
+        assert_eq!(read_ia_bytes(0, 16), None);
+        assert_eq!(read_ia_bytes(0x0000_9000_0000_0000, 16), None);
+    }
+
+    #[test]
+    fn ia_upload_reacquires_the_host_bytes_on_each_bind() {
+        let mut host = [1u8; 64];
+        let address = host.as_ptr() as u64;
+        crate::hle::xmem::test_commit_shadow(address, &[0u8; 64]);
+        let (first, first_source) = read_ia_bytes(address, 64).expect("first");
+        assert_eq!(first_source, "host");
+        host[0] = 9;
+        assert_eq!(host[0], 9);
+        let (second, second_source) = read_ia_bytes(address, 64).expect("second");
+        assert_eq!(second_source, "host");
+        assert_eq!(second[0], 9);
+        assert_ne!(first, second);
     }
 
     #[test]

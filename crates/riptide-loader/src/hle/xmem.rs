@@ -192,6 +192,24 @@ pub fn write(address: u64, bytes: &[u8]) -> bool {
     space().write(address, bytes).is_ok()
 }
 
+/// Test-only: commit a model shadow page over `address` and fill it with
+/// `bytes`, without any host mapping. Used to prove the IA source falls back to
+/// the page table when the title VA is not host-readable.
+#[cfg(test)]
+pub(crate) fn test_commit_shadow(address: u64, bytes: &[u8]) {
+    let page = riptide_mem::PAGE_SIZE;
+    let start = address & !(page - 1);
+    let end = address
+        .saturating_add(bytes.len() as u64)
+        .next_multiple_of(page);
+    let mut space = space();
+    // A parallel test may already own the same page; the shadow bytes are all
+    // the test needs, so an existing reservation/commit is fine.
+    let _ = space.reserve(start..end);
+    let _ = space.commit(start..end);
+    space.write(address, bytes).expect("test shadow write");
+}
+
 /// The state of the page containing `address` (read-only, for diagnostics).
 pub(crate) fn page_state(address: u64) -> riptide_mem::PageState {
     query_page(address)

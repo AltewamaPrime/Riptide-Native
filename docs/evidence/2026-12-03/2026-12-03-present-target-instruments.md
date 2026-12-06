@@ -14179,6 +14179,90 @@ of the host mapping for these `Committed` pages. The producing call is
 streaming refusal. No fix, rebind or shader change was made.
 
 
+## Run 541: the IA upload now reads the host mapping and B gains RGB - the first visible frame
+
+TDD red-first fix in `upload_committed_ia`: `read_ia_bytes` prefers the host
+range at the bind VA when `title_pointer` says it is a readable committed span,
+and falls back to `xmem::read` only when the VA is not directly readable.
+`xmem::read` is unchanged. Tests (written first, failed on the missing helper):
+`ia_upload_prefers_the_host_mapping_over_a_zero_shadow` (host bytes with a
+zero model shadow upload the host bytes),
+`ia_upload_uses_the_shadow_when_the_va_is_not_host_readable` (model-only page),
+`ia_upload_refuses_an_unreadable_range_without_dereferencing` (null and
+outside-user-space return `None`, no dereference), and
+`ia_upload_reacquires_the_host_bytes_on_each_bind` (the cache-hit refresh
+re-reads the host bytes). Loader 340 tests, `riptide-mem` all tests pass,
+clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`, `RIPTIDE_READBACK_TARGETS=900`,
+`RIPTIDE_FAILURE_CENSUS=1`, `RIPTIDE_CONTENT_TRACE=1` and the Run 538
+environment), same pack (`rebuild-528/native-merged.hsh`, 1,039,841,807 B),
+runner `F721390C8034205DF9C6B9A363AD0DAFCBFF23625B8B1B50EA24D9F8FD3933DB`.
+1,147 present images (1,147 accepted), 1,148 frames, 7,462 draws, 1,058
+dispatches, `copies=0`, 3.82 presents/s; no Breakpad, access violation or
+`INSERT-FAULT`.
+
+Two earlier attempts with `RIPTIDE_MESH_BIND=1` hit the pre-existing title
+`INSERT-FAULT` container fault at ~frame 77 (`node=0x7ffea80bd410`, title image
+`+0x538d410`), before the first large IA bind (~frame 655), so the fix had not
+run; the successful capture omits that flag. No `Ms` bind or `DrawMeshTasks`
+appears in it; the draws are `DrawIndexedInstanced`/`DrawInstanced`.
+
+### Upload source (all ten ranges, frame 900)
+
+`IA-TITLE-SHADOW` reports `source=host` for every range, `match=true` (the
+staging copy equals the host source for the first 64 bytes), nonzero source
+bytes vs the uploaded first-64 nonzero:
+
+| range | size | source | source nonzero | uploaded first-64 nonzero | first64 |
+|---|---|---:|---:|---:|---|
+| index `0xd04c39e00` | 393,216 | host | 287,119 | 30 | `00000200040006000400020000000200` |
+| vertex `0xd07684a80` | 1,179,648 | host | 84 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684b00` | 1,179,520 | host | 176 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684c00` | 1,179,264 | host | 55,635 | 42 | `ffffffff000000ff0028a1c500f0f9c6` |
+| vertex `0xd07687910` | 1,167,728 | host | 47,648 | 40 | `ffffffff000000ff00000ec4003cfac6` |
+| vertex `0xd0768b030` | 1,153,616 | host | 38,083 | 42 | `ffffffff000000ff0016c1c600f8f9c6` |
+| vertex `0xd0768f020` | 1,137,248 | host | 26,696 | 42 | `ffffffff000000ff00a883c600e8f9c6` |
+| vertex `0xd076924a0` | 1,123,808 | host | 17,205 | 42 | `ffffffff000000ff0084b5c600e4f9c6` |
+| vertex `0xd07694c60` | 1,113,632 | host | 10,223 | 42 | `ffffffff000000ff0038a5c500faf2c6` |
+| vertex `0xd076970a0` | 1,104,352 | host | 3,648 | 40 | `ffffffff000000ff0000e04000b8fac6` |
+
+The full range is copied to the persistent staging mapping, so the uploaded
+bytes are the host source; `IA-SAMPLE` still reads the model shadow and reports
+zero (unchanged by design).
+
+### Readback at frame 900
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 format=28 width=3840
+height=2160 bytes=33177600 nonzero=33162435 hash=0x6aa61c3a309e2da9
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[32,32,44,255],
+known=[32,32,44,255]]`
+
+`D3D12-TARGET-READBACK label=present format=28 width=3840 height=2160
+bytes=33177600 nonzero=16575140 hash=0x808d939b55123e38
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[0,0,0,0],
+known=[32,32,44,255]]`
+
+B has RGB: nonzero rises from 4,147,200 (alpha-only, Run 540) to 33,162,435,
+and the hash changes from `0xa374632a16076d25` to `0x6aa61c3a309e2da9`. The
+present is no longer black: `nonzero=0 hash=0x7f2c361deb0f2325` became
+`nonzero=16,575,140 hash=0x808d939b55123e38`; the present equals its source
+plane (`equal=true psnr_db=inf`). The frame is a uniform `[32,32,44,255]`
+surface; B is not cleared (the only clear colour in the run is `[0,0,0,0]`), so
+this is the offscreen passes' output. Acceptance branch 1: B gained RGB and the
+present hash changed with `nonzero>0` - the first visible frame.
+
+### Draws and mesh
+
+7,462 draws, 1,058 dispatches, 1,147 presents. The surviving run's mesh-bind
+logging was off; no `NATIVE-BIND` line with `Ms`, no `SetPipelineState ... Ms`
+and no `DrawMeshTasks` appears, and the draws are `DrawIndexedInstanced` /
+`DrawInstanced`. The `stage=Ms` lines are pipeline creations (58,011 PSO
+objects), not binds. The IA source change does not touch the mesh path.
+
+No shader, composite, ordering, `xmem`-wide read, pack or window change.
+
 ## Counters
 
 - pso=60676
