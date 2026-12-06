@@ -261,6 +261,7 @@ class CitationCheckTest(unittest.TestCase):
     def test_write_allowlist_with_no_problems_writes_an_empty_file(self):
         self.write("docs/specs/instructions/INDEX.md", "No citation here.\n")
         self.write("docs/glossary.md", "No citation here.\n")
+        self.write("docs/live-runs.md", "No citation here.\n")
         self.write("docs/plans/one.md", "No citation here.\n")
 
         result = self.run_check("--write-allowlist")
@@ -276,7 +277,7 @@ class CitationCheckTest(unittest.TestCase):
 
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn(
-            "checked 0 citation(s) in 3 file(s); 0 problem(s); "
+            "checked 0 citation(s) in 4 file(s); 0 problem(s); "
             "allowlist 0 entries, 0 stale",
             check.stdout,
         )
@@ -310,6 +311,7 @@ class CitationCheckTest(unittest.TestCase):
             "See `docs/target.md:9` and `docs/target.md:10`.\n",
         )
         self.write("docs/glossary.md", "No citation here.\n")
+        self.write("docs/live-runs.md", "No citation here.\n")
         self.write("docs/plans/one.md", "No citation here.\n")
 
         result = self.run_check("--write-allowlist")
@@ -328,7 +330,7 @@ class CitationCheckTest(unittest.TestCase):
 
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn(
-            "checked 2 citation(s) in 3 file(s); 0 problem(s); "
+            "checked 2 citation(s) in 4 file(s); 0 problem(s); "
             "allowlist 2 entries, 0 stale",
             check.stdout,
         )
@@ -339,16 +341,33 @@ class CitationCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("checked 0 citation(s) in 1 file(s); 0 problem(s)", result.stdout)
 
-    def test_default_targets_include_the_index_glossary_and_plans(self):
+    def test_default_targets_include_the_index_glossary_plans_and_live_runs(self):
         self.write("docs/specs/instructions/INDEX.md", "See `docs/missing.md:1`.\n")
         self.write("docs/glossary.md", "No citation here.\n")
+        self.write("docs/live-runs.md", "No citation here.\n")
         self.write("docs/plans/one.md", "No citation here.\n")
 
         result = self.run_check()
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("docs/missing.md:1: CITATION_CHECK_MISSING", result.stderr)
-        self.assertIn("checked 1 citation(s) in 3 file(s); 1 problem(s)", result.stdout)
+        self.assertIn("checked 1 citation(s) in 4 file(s); 1 problem(s)", result.stdout)
+
+    def test_default_targets_catch_a_broken_live_runs_citation(self):
+        self.write("docs/specs/instructions/INDEX.md", "No citation here.\n")
+        self.write("docs/glossary.md", "No citation here.\n")
+        self.write("docs/live-runs.md", "See `docs/missing.md:1`.\n")
+        self.write("docs/plans/one.md", "No citation here.\n")
+
+        result = self.run_check()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/live-runs.md:1: docs/missing.md:1: "
+            "CITATION_CHECK_MISSING: no such file",
+            result.stderr,
+        )
+        self.assertIn("checked 1 citation(s) in 4 file(s); 1 problem(s)", result.stdout)
 
     def test_a_path_outside_the_root_is_an_input_error(self):
         result = self.run_check("--path", "../outside.md")

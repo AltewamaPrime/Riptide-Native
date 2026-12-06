@@ -143,11 +143,12 @@ Every claim in a document, commit or PR needs one of:
 
 The `path:line` references are mechanical where they can be:
 `python tools/citation-check.py` checks `path:line` and `path:line-line` citations in
-`docs/specs/instructions/INDEX.md`, `docs/glossary.md` and `docs/plans/*.md`. A path
+`docs/specs/instructions/INDEX.md`, `docs/glossary.md`, `docs/live-runs.md` and
+`docs/plans/*.md`. A path
 that does not exist, a line past the end of the file, a blank single-line target, and
 a relative path that escapes the repository are named errors; `--path <file>` checks
 one file. It exits 1 on an unlisted problem and on a stale allowlist entry.
-`docs/citation-allowlist.txt` holds the known branch-relative references;
+`docs/citation-allowlist.txt` holds known-broken references (currently empty);
 `--write-allowlist` regenerates it, and a repaired reference must have its line
 removed or the stale check fails. It does not judge whether the cited line says the
 right thing.

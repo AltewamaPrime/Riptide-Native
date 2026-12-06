@@ -57,9 +57,9 @@ jobs:
       - name: Self-test citation-check
         run: python tools/citation-check.test.py
 
-      # docs/citation-allowlist.txt holds the seven branch-relative references
-      # from research/483-pso-gap; a repaired reference must have its line
-      # removed or the stale-entry check fails (#1062, #500).
+      # docs/citation-allowlist.txt holds known-broken references (currently
+      # empty); a repaired reference must have its line removed or the
+      # stale-entry check fails (#1062, #500).
       - name: Check the documentation citations
         run: python tools/citation-check.py
 
