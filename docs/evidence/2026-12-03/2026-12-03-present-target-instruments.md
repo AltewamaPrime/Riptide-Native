@@ -13297,6 +13297,96 @@ is the content/world pass or the constant colour producer, not the pack mask.
 
 No code, pack, probe, renderer, producer, offscreen, or UI change.
 
+## Run 528: dump coverage reaches 8,634 containers and clears the Vs/Ms misses, but 1,229 compute keys are never dumped and the producer is still the constant ps=1983 pass
+
+Two 300 s captures: a dump-only capture (`RIPTIDE_SHADER_DUMP`, same
+`rebuild-526` pack) and a verification capture with the merged pack, both on
+runner `F864A5E5.` (the post-master-merge build; Run 527 was `B91A49AB.`, so
+keys are compared only within this run pair). No code, probe, renderer,
+producer, offscreen or UI change.
+
+### 1. Dump capture
+
+- 8,634 `.bin`, 91,618,520 B. Distinct graphics containers 5,900: Vs 1,034,
+  Ps 3,297, Ms 1,569; compute/unclassified 2,734.
+- 896 presents, 818 dispatches, 0 draws, `MESH-BIND` 0, `DrawMeshTasks` 0,
+  `Game State` 0, device removal 0; every present `nonzero=0`,
+  `hash=0x7f2c361deb0f2325`. Dump mode logs `SHADER-GRAPHICS` (115,490 lines)
+  instead of `D3D12-PSO` lines, so the graphics PSO counter is 0 by design.
+- Misses: 61,914 lines / **6,496 distinct - Vs 1,034, Cs 3,893, Ms 1,569**
+  (no Ps). These are keys the current-fingerprint runtime derived but the
+  pre-merge `rebuild-526` pack did not hold; they are exactly the containers
+  the dump captured.
+
+### 2. Offline merge and rebuild
+
+- The 528 dump is a strict superset of the 518 dump: all 6,552 earlier
+  containers are present, plus 2,082 new - 8,634 total, nothing lost.
+- Manifest at node mask 0 / flags 0x0, merged onto
+  `riptide-native-wave32-gfx143-stream.hsh` with the current builder
+  (`--merge-manifest` + #1066 `key_node_mask`):
+
+  `merged=8600 failed=34 mismatch=0 duplicate=0 pack=1039841807`
+
+  Entries 11,243 (base) ? 19,843. Added by pack stage byte: **Vs 1,034 (0),
+  Ps 3,297 (1), Cs 2,700 (2), Ms 1,569 (6)**.
+- The 34 rejects are all compute: 17 `no wave32 lowering for this wave64
+  program`, 16 `an address with an untracked high half`, 1 `a lane mask
+  holding lanes elsewhere read as data`.
+- Offline key check for the dumped containers: every graphics key the dump
+  run printed resolves - **Vs 1,034/1,034, Ps 3,297/3,297, Ms 1,569/1,569,
+  0 missing**. Compute keys are not printed by the dump path; the equivalent
+  proof is the builder's own derive-and-store (`mismatch=0`) for the 2,700
+  compute containers plus the 34 named translator rejects = 2,734 dumped.
+
+### 3. Verification capture (merged pack, 1,039,841,807 B)
+
+Buckets are piecewise-linear between the tracing timestamps (224 anchors;
+the plain PSO/STREAM lines carry none), so boundaries are approximate.
+
+| t (s) | graphics PSOs | compute PSOs | draws | dispatches | presents | last stage |
+|---|---|---|---|---|---|---|
+| 30 | 6,962 | 95 | 0 | 0 | 1 | Vs |
+| 60 | 19,981 | 95 | 0 | 0 | 1 | Vs |
+| 90 | 33,002 | 95 | 0 | 0 | 1 | Vs |
+| 120 | 46,023 | 95 | 0 | 0 | 1 | Vs |
+| 150 | 50,470 | 2,724 | 106 | 0 | 36 | Vs |
+| 180 | 54,832 | 2,724 | 487 | 70 | 163 | Vs |
+| 210 | 56,155 | 2,724 | 949 | 224 | 317 | Ms |
+| 240 | 56,155 | 2,724 | 1,453 | 392 | 485 | Ms |
+| 270 | 58,011 | 2,724 | 1,867 | 530 | 624 | Vs |
+| 300 | 58,011 | 2,724 | **2,646** | **610** | **703** | Vs |
+
+End: `is not in the translation pack` **1,232 lines / 1,229 distinct, all
+Cs** (Vs, Ps, Ms zero). `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0,
+device removal 0, `Dispatch without a bound host pipeline` 0. All 703
+presents `nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`
+`plane_hash=0x7f2c361deb0f2325`.
+
+Frame facts: composite `UI-DRAW #10 vertices=3 first=0
+target=0x1f6b2c8d0b0` targets the present plane (`host=0x1f6b2c8d0b0`). The
+offscreen producer is still `stage=Vs first=3035 ps=1983` (20 PSO lines, 18
+of them the repeating `NATIVE-BIND pipeline . vs=3035 ps=1983`), i.e. the
+same constant `TEXCOORD0` pass as Runs 521-527, not a different PS. The
+composite descriptor table was not instrumented this run (probes were out of
+scope), so cell liveness is not re-measured here.
+
+### Acceptance
+
+- Misses dropped substantially and the steady loop still runs: within the
+  same fingerprint, distinct misses **6,496 ? 1,229** (Vs 1,034 ? 0,
+  Ms 1,569 ? 0, Cs 3,893 ? 1,229; 2,664 compute keys resolved, 98% fewer
+  miss lines). The only stage still missing is **Cs**; those containers are
+  outside the 2,734 compute containers the dump wrote (never assembled into
+  a dumpable container) plus the 34 translator rejects - dump coverage, not
+  a mask or fingerprint miss.
+- No `Ms` pipeline is bound and no `DrawMeshTasks` is issued (`MESH-BIND` 0,
+  `DrawMeshTasks` 0); every present stays black.
+- The producer is still the constant `ps=1983` pass. That is a title-content
+  question, not coverage: the run reaches the steady loop and the pack now
+  supplies every dumped Vs/Ps/Ms container and 2,700 compute containers, and
+  the offscreen is still written by the same constant pass. Stop here.
+
 ## Counters
 
 - pso=60676
