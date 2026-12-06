@@ -4943,6 +4943,9 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
     }
     let stride = u64::from(record.stride);
     let span = u64::from(record.logical_count).saturating_mul(stride);
+    // The title's CPU shadow only owns `shadow_count` cells; a cell past them is
+    // not descriptor memory (it can be another live allocation).
+    let backed = u64::from(record.shadow_count).saturating_mul(stride);
     let reserved = table_window_reserved_start(record);
     for cell in 0..count {
         let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
@@ -4962,6 +4965,7 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
         let from = record.start.saturating_add(cell_offset);
         let to = record.host_start.saturating_add(cell_offset);
         if cell_offset.saturating_add(stride) > span
+            || cell_offset.saturating_add(stride) > backed
             || !desc_readable(from as usize, stride as usize)
             || !desc_readable(to as usize, stride as usize)
         {
@@ -17837,6 +17841,11 @@ extern "system" fn create_descriptor_heap(
             "D3D12-DESC placement page={page:?} address={:#x} size={size}",
             placement.address
         );
+        let reserved = crate::hle::xmem::reserve_placement(placement.address, size);
+        eprintln!(
+            "DESC-HEAP-RESERVE-FULL address={:#x} size={size} reserved={} collision={:?}",
+            placement.address, reserved.reserved, reserved.collision
+        );
         shadow = crate::hle::xmem::commit_range(placement.address, size);
         eprintln!(
             "D3D12-DESC placement commit address={:#x} logical={} backed={}",
@@ -23015,6 +23024,54 @@ mod tests {
     }
 
     #[test]
+    fn a_table_cell_past_the_backed_shadow_is_not_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let bytes = 128usize;
+        // SAFETY: two private allocations owned by this test.
+        let source = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!source.is_null() && !host.is_null());
+        // SAFETY: the source allocation is `bytes` long.
+        unsafe { std::ptr::write_bytes(source as *mut u8, 0xAB, bytes) };
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: 4,
+            shadow_count: 2,
+            logical_count: 4,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        let (mirrored, skipped) = mirror_table_range(record, 0, 2);
+        assert_eq!(mirrored, 2);
+        assert!(skipped.is_empty());
+        let (mirrored, skipped) = mirror_table_range(record, 64, 2);
+        assert_eq!(mirrored, 0, "a cell past the backed shadow was mirrored");
+        assert_eq!(skipped, vec![0, 1]);
+        // SAFETY: the allocations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
     fn a_placed_heap_record_translates_its_cpu_handle() {
         let record = HeapRecord {
             start: 0x1000_0000,
@@ -23107,7 +23164,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()
@@ -23234,7 +23291,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()
@@ -23253,7 +23310,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()

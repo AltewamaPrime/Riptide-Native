@@ -24,7 +24,7 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, GetProcessHeap, HEAP_ZERO_MEMORY, HeapAlloc, HeapFree,
-    MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_MAPPED,
+    MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_FREE, MEM_MAPPED,
     MEM_PRESERVE_PLACEHOLDER, MEM_RELEASE, MEM_REPLACE_PLACEHOLDER, MEM_RESERVE,
     MEM_RESERVE_PLACEHOLDER, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile3,
     PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE, UnmapViewOfFile2, VirtualAlloc, VirtualAlloc2,
@@ -1029,6 +1029,12 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
         eprintln!("XMEM-MAP n={n} byte span overflows -> null");
         return std::ptr::null_mut();
     };
+    if let Some((start, length)) = inside_placement(address as u64, map_bytes as u64) {
+        eprintln!(
+            "XMEM-MAP refused inside placement address={address:p} n={n} bytes={map_bytes} range={start:#x}+{length:#x}"
+        );
+        return std::ptr::null_mut();
+    }
     // SAFETY: title_span checked `n` readable page numbers.
     let frames = unsafe { std::slice::from_raw_parts(pages, n) };
     let numbers: Vec<PageNumber> = frames
@@ -1306,6 +1312,113 @@ pub fn commit_range(address: u64, size: u64) -> PlacementShadow {
     }
 }
 
+/// The result of reserving a descriptor heap placement's full logical range.
+#[derive(Clone, Debug, Default)]
+pub struct PlacementReserve {
+    /// Bytes of `[address, address + size)` now owned by a plain reservation.
+    pub reserved: u64,
+    /// The first region inside the range that was already allocated, named.
+    pub collision: Option<String>,
+}
+
+static PLACEMENT_RANGES: OnceLock<Mutex<Vec<(u64, u64)>>> = OnceLock::new();
+
+fn placement_ranges() -> &'static Mutex<Vec<(u64, u64)>> {
+    PLACEMENT_RANGES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// True when `[address, address + size)` lies wholly inside a reserved
+/// descriptor-heap placement range.
+pub fn inside_placement(address: u64, size: u64) -> Option<(u64, u64)> {
+    let end = address.saturating_add(size);
+    placement_ranges()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .copied()
+        .find(|(start, length)| address >= *start && end <= start.saturating_add(*length))
+}
+
+/// Reserve a descriptor heap placement's whole logical range before anything
+/// else can take a range inside it. Free regions are reserved
+/// (`MEM_RESERVE`, `PAGE_NOACCESS`); an already allocated region is named as a
+/// collision and left alone (the caller must not widen the shadow over it).
+pub fn reserve_placement(address: u64, size: u64) -> PlacementReserve {
+    let mut result = PlacementReserve::default();
+    if address == 0 || size == 0 || address >= MAX_ADDRESS as u64 {
+        result.collision = Some(format!(
+            "invalid placement address={address:#x} size={size}"
+        ));
+        return result;
+    }
+    let start = address as usize;
+    let end = start.saturating_add(size as usize);
+    let mut at = start;
+    while at < end {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out structure and its size.
+        let read = unsafe {
+            VirtualQueryEx(
+                GetCurrentProcess(),
+                at as *const c_void,
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if read == 0 {
+            result.collision = Some(format!("query failed at={at:#x}"));
+            break;
+        }
+        let region_base = info.BaseAddress as usize;
+        let region_size = info.RegionSize;
+        let region_end = region_base.saturating_add(region_size).min(end);
+        let from = at.max(region_base);
+        if region_end <= from {
+            break;
+        }
+        if info.AllocationBase as usize == start {
+            // The placement's own reservation/commit: already ours.
+            result.reserved += (region_end - from) as u64;
+        } else if info.State == MEM_FREE {
+            // SAFETY: a queried free range; reserve it at its exact base.
+            let reserved = unsafe {
+                VirtualAlloc2(
+                    GetCurrentProcess(),
+                    from as *const c_void,
+                    region_end - from,
+                    MEM_RESERVE,
+                    PAGE_NOACCESS,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if reserved.is_null() || reserved as usize != from {
+                result.collision = Some(format!(
+                    "reserve failed base={from:#x} size={:#x} at={reserved:p} error={:?}",
+                    region_end - from,
+                    std::io::Error::last_os_error().raw_os_error()
+                ));
+                break;
+            }
+            result.reserved += (region_end - from) as u64;
+        } else {
+            result.collision = Some(format!(
+                "occupied base={region_base:#x} allocation={:#x} size={region_size:#x} state={:#x} protect={:#x}",
+                info.AllocationBase as usize, info.State, info.Protect
+            ));
+            break;
+        }
+        at = region_end;
+    }
+    if result.reserved > 0 {
+        placement_ranges()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push((address, result.reserved));
+    }
+    result
+}
+
 extern "system" fn xmem_map_physical_pages(
     address: *mut c_void,
     n: usize,
@@ -1579,6 +1692,86 @@ mod tests {
         assert_eq!(shadow.logical, size as u64);
         // SAFETY: the allocation above, released once.
         unsafe { VirtualFree(at, 0, MEM_RELEASE) };
+    }
+
+    #[test]
+    fn a_placement_reservation_spans_the_full_range_and_refuses_a_later_request() {
+        let size = PAGE * 32;
+        // SAFETY: a probe allocation owned by this test.
+        let probe = unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_NOACCESS) };
+        assert!(!probe.is_null(), "probe VirtualAlloc failed");
+        let base = probe as usize;
+        // SAFETY: the probe, released once.
+        unsafe { VirtualFree(probe, 0, MEM_RELEASE) };
+        let result = reserve_placement(base as u64, size as u64);
+        assert_eq!(
+            result.reserved, size as u64,
+            "collision={:?}",
+            result.collision
+        );
+        assert!(result.collision.is_none());
+        assert!(inside_placement((base + PAGE * 4) as u64, PAGE as u64).is_some());
+        // A later reservation request inside the range must fail.
+        // SAFETY: a request inside a range this test now owns.
+        let inside = unsafe {
+            VirtualAlloc2(
+                GetCurrentProcess(),
+                (base + PAGE * 4) as *const c_void,
+                PAGE,
+                MEM_RESERVE,
+                PAGE_NOACCESS,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(
+            inside.is_null(),
+            "an allocation inside the placement succeeded"
+        );
+        // SAFETY: the reservation this test made, released once.
+        unsafe { VirtualFree(base as *mut c_void, 0, MEM_RELEASE) };
+        placement_ranges()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+    }
+
+    #[test]
+    fn a_placement_reservation_names_an_existing_allocation_as_a_collision() {
+        let size = PAGE * 32;
+        // SAFETY: a probe allocation owned by this test.
+        let probe = unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_NOACCESS) };
+        assert!(!probe.is_null());
+        let base = probe as usize;
+        // SAFETY: the probe, released once.
+        unsafe { VirtualFree(probe, 0, MEM_RELEASE) };
+        // Occupy the middle with a private commit; the head stays free.
+        let mid = base + PAGE * 8;
+        // SAFETY: a private allocation owned by this test.
+        let occupied = unsafe {
+            VirtualAlloc(
+                mid as *mut c_void,
+                PAGE * 4,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!occupied.is_null());
+        let result = reserve_placement(base as u64, size as u64);
+        assert!(
+            result.collision.is_some(),
+            "the occupied region was not named"
+        );
+        assert!(result.reserved < size as u64);
+        // SAFETY: the allocations this test made, released once each.
+        unsafe {
+            VirtualFree(mid as *mut c_void, 0, MEM_RELEASE);
+            VirtualFree(base as *mut c_void, 0, MEM_RELEASE);
+        }
+        placement_ranges()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
     }
 
     #[test]

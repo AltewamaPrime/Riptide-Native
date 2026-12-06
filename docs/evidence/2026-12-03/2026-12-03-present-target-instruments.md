@@ -13025,6 +13025,84 @@ Diagnostics only; no producer, offscreen, pack, or shadow-backing change.
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 523: the collision is two title `XMemVirtualAlloc` placeholders; the mirror now skips them, but the table cell is never written by the title
+
+### The fix (narrow, TDD)
+
+- `xmem::reserve_placement(address, size)`: at a placed heap creation, reserve
+  the placement's whole logical range with `VirtualAlloc2(MEM_RESERVE,
+  PAGE_NOACCESS)`; the placement's own reservation counts as ours, a free region
+  is reserved, and the first foreign allocation is named and left alone. A later
+  `XMemMapPhysicalPages` inside a recorded placement range is refused
+  (`inside_placement` + the `map_pages` guard).
+- `mirror_table_range` refuses a cell past `shadow_count * stride` (the backed
+  cells), so it no longer mirrors another allocation's bytes.
+- Tests (322 pass): `a_placement_reservation_spans_the_full_range_and_refuses_a_later_request`,
+  `a_placement_reservation_names_an_existing_allocation_as_a_collision`,
+  `a_table_cell_past_the_backed_shadow_is_not_mirrored`. Three older mirror
+  tests that mirrored cells past their `shadow_count` were corrected to a fully
+  backed record.
+
+### The one capture (runner `66072384.`, same pack)
+
+`DESC-HEAP-RESERVE-FULL address=0x37a20000 size=39845888 reserved=10485760
+collision=Some("occupied base=0x38420000 allocation=0x38420000 size=0x100000
+state=0x1000 protect=0x4")`.
+
+The first foreign allocation sits exactly at the backed end
+(`0x37a20000 + 0xA00000 = 0x38420000`). `RIPTIDE_XMEM_TRACE=1` names both:
+
+- `XMEM-VIRTUAL request base=0x38420000 size=0x100000 ... from=game_scarlett_master.exe+0x1e865d5`
+  -> `replace-placeholder -> 0x38420000 size=0x100000`.
+- `XMEM-VIRTUAL request base=0x38520000 size=0x1b00000 ... from=game_scarlett_master.exe+0x1e86605`
+  -> `replace-placeholder -> 0x38520000 size=0x1b00000`; the
+  `D3D12-RESOURCE backing va=0x38520000 ... width=182452224 ... gpu=0x14600000`
+  `WriteHeavy` buffer (the producer's root SRV), `RESOURCE-WATCH probe ...
+  type=0x40000` = `MEM_MAPPED`.
+
+So the two colliding allocations are the **title's own** placeholder
+replacements (the 1 MiB reservation and the 182 MiB buffer's 27 MiB section),
+created before the descriptor-heap placement and honoured by our
+`xmem_virtual_alloc`; they are not a removable reservation of ours. The
+placement's own part is 10,485,760 B; the rest of the 39,845,888 B range is the
+title's resources.
+
+The composite's table cell is past the backing:
+`DESC-TABLE-CELL start=0x37a20000 offset=0xb3ef00 cell=0x3855ef00
+shadow_backed_end=0x38420000 cell_mbi=... allocation=0x38520000 ...` (the
+182 MiB buffer's mapped section). The title's descriptor writes stop at
+`DESC-INDEX-MAX ... max_address=0x3841f000`, i.e. the last backed cell, so the
+title **never wrote** the table cells at `+0xb3ef00`.
+
+### Result
+
+`DESC-TABLE-TARGET frame=2 ... mirrored=0 skipped=[0, 1, 2, 3]` - the mirror no
+longer copies the collision's floats. The host cells stay as the title left
+them (zero), the composite still samples zero, and the present is unchanged:
+`nonzero=0 hash=0x7f2c361deb0f2325`, draws 709, misses 3,903 (3,893 Cs).
+`XMEM-MAP refused inside placement` = 0 (the title's collision came through
+`MEM_REPLACE_PLACEHOLDER`, which returns before `map_pages`, and lies outside
+the 10.5 MiB part we could reserve).
+
+### Conclusion
+
+The placement range cannot be made ours end to end without moving the title's
+own 182 MiB buffer and 1 MiB reservation, which the title references; reserving
+at heap creation correctly reports them but cannot take them. The table cell is
+**never written by the title** (its descriptor writes stop at the backed end),
+so this is a title state: the title binds a table whose upper cells it has not
+filled, and those console VAs belong to the 182 MiB buffer's mapped section.
+What would fill it is the title's descriptor-heap fill for cells past
+`0x3841f000` (a virtual-heap write), not a layout change on our side. The fix
+therefore stops the wrong collision read (correct, TDD) but does not produce a
+non-null cell; the next variable is that title fill / the table offset pointing
+into the buffer.
+
+No producer, offscreen, pack, window, or renderer change; the shadow backing is
+not widened over the other allocation.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676
