@@ -14511,6 +14511,67 @@ polls a pad. That is a plausible input gate for the title/menu state, not a
 per-frame poll. The exact missing value and the minimal neutral-but-connected
 state are above; implementation is a separate build. No fix, no code change.
 
+## Run 545: VINPUT fixes the registration; the title now registers both a gamepad and a keyboard, polls the keyboard reading (0 keys), and never asks for the gamepad state
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, same pack/build, no code change
+(env switch only), runner
+`53049BC5D9BF61D0529F32D1B1E7A66AF60674933D8D4C2C459D8267DEC2031F` (same as
+Run 543h). 503 present images, 504 frames, 1,510 draws, 414 dispatches, no
+Breakpad/AV/`INSERT-FAULT`; the run stopped at the 300 s cap before the frame-900
+readback target.
+
+### Registration and polls
+
+`RegisterDeviceCallback`: **2 calls, both `S_OK` and connected**:
+
+`VINPUT register-device -> connected pad (Start+A from 2 s) input_kind=0x40000 status=0x1 enumeration=2`
+and the same with `input_kind=0x10`. No `MISSING-GAMEINPUT` and no
+`E_NOTIMPL` for the input path.
+
+Reading calls (sampled logs; the caps are first 4/8/16 then every 1000, and no
+`n=1000` line appeared, so fewer than 1000 of each):
+
+| method | observed | kind | result |
+|---|---:|---|---|
+| `GetCurrentReading` | n=1..4 | `0x10` keyboard | `S_OK`, seq 1/3 |
+| `GetKeyCount` | n=1..8 | `0x10` keyboard | count=0 |
+| `GetNextReading` | n=1..16 | `0x10` keyboard | `next=None` |
+| `GetGamepadState` | 0 | - | never called |
+| `GetUiNavigationState` | not logged | - | loader returns 1/0 if called |
+
+The title now polls an input reading, but only the **keyboard** kind `0x10`.
+It registers a gamepad (`0x40000`) and never asks for the gamepad reading or
+`GetGamepadState`, so the scripted gamepad Start+A from 2 s is not consumed.
+
+### Frame state
+
+- Pipeline set: unchanged, the same five offscreen pairs `4305/3032`,
+  `5441/3032`, `4481/3237`, `3035/1983`, `2619/2873`; no new vs/ps pair and no
+  menu/UI pass.
+- Draws/dispatches/presents: 1,510 / 414 / 503 over 504 frames (~3.0 draws per
+  frame; Run 543h was ~7.5 over 1,132 frames).
+- `Game State`: still absent (0 occurrences).
+- Last present: `nonzero=16,588,800 equal=true hash=0x325caac23e4fd25
+  plane_hash=0x325caac23e4fd25`; Run 543h at frame 900 was `nonzero=16,575,140
+  hash=0x808d939b55123e38`. The present hash changed, but without the frame-900
+  readback (the run stopped at 504) there are no samples, and the unchanged
+  pipeline set/absent `Game State` do not show a new scene or menu.
+- Failure census unchanged in kind: 25,450 `Device.CreateGraphicsPipelineStateX`
+  (last frame 54), 7,040 `QueryApiImpl`, 2,689 `Device.ConsolePipeline`,
+  1,495+499+499 `List.Probe`; no input failure. `MISSING-GAMEINPUT=0`.
+
+### Answer
+
+The `RIPTIDE_VINPUT` registration fix works: `RegisterDeviceCallback` now
+returns `S_OK` for a connected gamepad and keyboard, and the title polls input.
+But it polls the **keyboard** reading (`GameInputKindKeyboard = 0x10`), gets
+`GetKeyCount=0` and `GetNextReading=None`, and never calls `GetGamepadState`;
+the existing gamepad Start+A script is the wrong device for this poll. The
+missing piece is a keyboard key event (or whatever the title's keyboard prompt
+expects); the observed polls are listed above. The present hash changed but no
+new pipeline/`Game State` appeared, so nothing structural advanced. Stop here;
+do not try a different input source in this build. No code change, no fix.
+
 ## Counters
 
 - pso=60676
