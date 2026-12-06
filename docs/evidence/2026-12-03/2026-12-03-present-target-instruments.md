@@ -13103,6 +13103,70 @@ not widened over the other allocation.
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 524: the CPU-handle decoupling is not validated live - the title writes nothing to the returned shadow and crashes early; reverted
+
+### What the code requires (Phase 1)
+
+The CPU and GPU handles are already separate values:
+
+- `heap_cpu_start` returns `DescriptorHeapObject.start`; for a placed heap that
+  is the console placement address (`d3d12_xs.rs` heap creation sets
+  `start = placement.address`).
+- `heap_gpu_start` returns the host heap's GPU handle from
+  `GetGPUDescriptorHandleForHeapStart`.
+- `set_heap_start` is called with that **GPU** start
+  (`NATIVE-BIND heap host_gpu_start=...`), and `BindingState::record_table`
+  computes `offset = handle - heap_start` from it, so the table offset never
+  touches the CPU handle.
+- No code compares the CPU handle to the placement, derives the GPU handle from
+  it, or passes it to an export that assumes the console VA.
+
+So, statically, nothing required the equality. The decoupling was implemented:
+a private `count * stride` CPU shadow returned as the CPU handle, the host heap
+kept for the GPU side, and the mirror reading the shadow (`start = cpu_shadow`,
+`shadow_count = count`). TDD added `heap_cpu_start_returns_the_shadow_base`,
+`a_table_mirror_copies_the_shadow_descriptor`, and
+`a_gpu_table_handle_maps_to_the_host_heap`; the loader suite passed 330.
+
+### The one capture (runner `D5BD38CE.`, same pack)
+
+`D3D12-DESC cpu-shadow address=0x2a388260000 bytes=39845888
+placement=0x3c5f0000`, `D3D12-DESC placement ... start=0x2a388260000`;
+`DESC-INDEX-MAX watch va=0x2a388260000 bytes=39845888 logical=1245184
+stride=32 watched=true`.
+
+There is **no `DESC-INDEX-MAX index=.` summary**: the title wrote **nothing**
+to the returned shadow. The run produced `present=0`, `max draws=0`,
+`misses=0`, and crashed early: `DUMPS removed=1 bytes=21716025 crash_logs=1`,
+a Breakpad minidump, with a title `BREAKPOINT` at
+`game_scarlett_master.exe+0x1cf336c` (a null-vtable object;
+the path stack names `platform:/shaders/v2/sga_xbsx_final_aco` and
+`appdata0.rpf`).
+
+### Conclusion and revert
+
+The title did not use the returned host CPU handle before crashing, so the
+decoupling is not validated: it did not reach its descriptor writes in the
+shadow. Whether the early Breakpad breakpoint is the console-VA dependency or a
+flaky early crash cannot be separated from one capture, but the acceptance (a
+real descriptor, a live sample) is not met. Per the instruction, the CPU-shadow
+change was reverted: the heap is back to the Run 523 state
+(`reserve_placement` + `commit_range` + `start = placement.address`), which keeps
+the mirror from reading the collision. The GPU-handle regression test
+(`a_gpu_table_handle_maps_to_the_host_heap`) is kept. The next variable is the
+title's descriptor fill through the console placement VA (a title state), or a
+capture that reaches the descriptor writes before any early breakpoint.
+
+### Merge CI fixes (same commit)
+
+- `crates/riptide-render/tests/native_pack.rs` taken from master (consistent with
+  master's `fdad94f` `key_node_mask` bin; the branch's older integration tests
+  passed an argument the new bin rejects). 3 integration tests pass.
+- `docs/citation-allowlist.txt` regenerated with
+  `python tools/citation-check.py --write-allowlist`: 0 problems, 1 entry.
+
+No producer, offscreen, pack, window, or renderer change.
+
 ## Counters
 
 - pso=60676

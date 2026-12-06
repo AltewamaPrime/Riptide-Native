@@ -902,4 +902,38 @@ mod tests {
         let error = state.dwords().unwrap_err();
         assert!(error.to_string().contains("cannot be expressed"));
     }
+
+    #[test]
+    fn a_gpu_table_handle_maps_to_the_host_heap() {
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline {
+            host: host(),
+            vs: None,
+            ms: None,
+            root: 0,
+            dsv_format: 0,
+            rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            src_blend: 0,
+            dest_blend: 0,
+            blend_op: 0,
+            src_blend_alpha: 0,
+            dest_blend_alpha: 0,
+            blend_op_alpha: 0,
+            alpha_to_coverage: false,
+            depth_enable: false,
+            depth_write_mask: 0,
+            depth_func: 0,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
+            input_layout: Vec::new(),
+            first_container: [0; 32],
+        }));
+        state.set_heap_start(0x1_0000_0000);
+        state.record_table(0, 0x1_0000_0000 + 0x60).unwrap();
+        assert_eq!(state.roots()[0], Some(TitleRoot::Table { offset: 0x60 }));
+    }
 }
