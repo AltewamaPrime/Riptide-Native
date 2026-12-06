@@ -246,11 +246,11 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 The vocabulary of the console descriptor heap's placement and its two handle kinds. Three invariants hold across these entries:
 
-**Branch note.** `xmem::reserve_placement` and `mirror_table_range` exist only on `research/483-pso-gap` (Runs 522-523). On `master` the placement is committed through `commit_range` (`crates/riptide-loader/src/hle/xmem.rs:1138`) and there is no separate mirror helper, so read those two names as the fix's names, not as master symbols.
+**Branch note.** At `ba933b8`, `reserve_placement`, `mirror_table_range` and the GPU-start binding are not yet on `master`: they are on `research/483-pso-gap` (`297b12f` for the reserve and mirror bounds, `659e663` for the GPU start). The master-side mechanisms and the Run 64 CPU-start bug are cited in the entries below.
 
 1. A placed resource is created at its **console VA**; `xmem::reserve_placement` must reserve the whole declared range, and a later allocation inside it is a collision the loader must refuse or relocate (`crates/riptide-loader/src/hle/xmem.rs`).
 2. `commit_range` backs only the pages the range actually owns; a mirror that reads past `shadow.backed` reads another allocation (`mirror_table_range`; the stop is `crates/riptide-loader/src/hle/xmem.rs:1178-1189,1268-1277`, and `view_handle` enforces the same bound at `crates/riptide-loader/src/hle/d3d12_xs.rs:3191-3211`).
-3. The CPU handle is where the title writes and reads descriptors; the GPU handle is the host heap's, and the table offset is computed from the GPU start (`BindingState::record_table`, `crates/riptide-loader/src/hle/native_bind.rs:392-404`). Run 524 crashed with a null vtable when the CPU handle was moved to a private shadow, so the two cannot be swapped (issue #1087).
+3. The CPU handle is where the title writes and reads descriptors; the GPU handle is the host heap's, and the table offset must be computed from the GPU start (`BindingState::record_table`, `crates/riptide-loader/src/hle/native_bind.rs:392-404`). Run 524 crashed with a null vtable when the CPU handle was moved to a private shadow, so the two cannot be swapped (issue #1087).
 
 ### Console VA
 
@@ -262,17 +262,17 @@ The vocabulary of the console descriptor heap's placement and its two handle kin
 
 ### Host VA
 
-**Definition.** The host VA is the PC virtual address of the loader's host allocation for a console object, printed as `host=`, `host_cpu` or `host_start`; host D3D12 and the loader dereference it, and it is distinct from the console VA whenever the heap is placed.
+**Definition.** The host VA is the host-side virtual address of a console object, as opposed to its console VA: for a resource it is the host GPU virtual address printed as `gpu=` or `host_gpu` that a descriptor stores and a shader reads, while the console VA remains the placement key; for a descriptor heap it is the host allocation's address printed as `host_start` or `host_cpu` that the loader writes through.
 
-**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:9814-9821` (the console shadow start and the host start are separate fields); `:10083-10113` (the GPU handle comes from the host heap and the CPU handle may differ); `:10343-10354` (`host_start` is the host CPU handle).
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:11180-11192` (the title VA is the placement key; shaders use the host GPU address); `:9814-9821` (the console shadow start and the host start are separate fields); `:10343-10354` (`host_start` is the host CPU handle).
 
-**Example.** Run 75 logs `host_cpu=0x18c06ff0000` for the table cell whose console shadow is at `0x1f35dea0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:308-311`).
+**Example.** Run 78 logs the 128-byte buffer at `va=0x1fabde20` with `gpu=0x1fc76000`, and the bound descriptor resolves `gpu=0x1fc76000 title_va=0x1fabde20` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:394-398`).
 
 ### Placement
 
-**Definition.** A placement is the address and size the title supplies after the console descriptor-heap description to say where the heap lives in its address space; a placed resource is one created at that console address, and the loader commits host backing over the placement and returns the placement address as the CPU handle.
+**Definition.** A placement is the console address and size at which the title places an object: a resource passed to `CreatePlacedResourceX`, or a descriptor heap at the address that follows the console heap description; the loader keeps the address as the console VA (and, for a heap, as its CPU handle), and commits host backing or creates the placed host resource there.
 
-**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:10220-10240` (the placement follows the description and `placed` requires its size to match); `:10300-10356` (commit, then `start = placement.address`); `crates/riptide-loader/src/hle/xmem.rs:1120-1136` (commit the placement range).
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:11658-11681` (a `CreatePlacedResourceX` request carries the title address); `:10220-10240` (the heap placement follows the description and `placed` requires its size to match); `:10300-10356` (commit, then `start = placement.address`); `crates/riptide-loader/src/hle/xmem.rs:1120-1136` (commit the placement range).
 
 **Example.** The `DESC-TABLE-CELL` line records the heap at `start=0x39fc0000`, the placement, with the host at `host_start=0x19e86cd0000` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:295-296`).
 
@@ -318,9 +318,9 @@ The vocabulary of the console descriptor heap's placement and its two handle kin
 
 ### CPU vs GPU descriptor handle
 
-**Definition.** The CPU descriptor handle is the address the title writes and reads descriptors through, which for a placed heap is the console placement address; the GPU descriptor handle is the host heap's shader-visible address from `GetGPUDescriptorHandleForHeapStart`; `BindingState::record_table` subtracts the GPU start from a bound table handle, so the table offset never uses the CPU handle.
+**Definition.** The CPU descriptor handle is the address the title writes and reads descriptors through, which for a placed heap is the console placement address; the GPU descriptor handle is the host heap's shader-visible address from `GetGPUDescriptorHandleForHeapStart`; `BindingState::record_table` computes a table offset by subtracting the heap start that `set_heap_start` recorded, so the handle passed there decides whether the offset is CPU- or GPU-based, and master passes the host CPU start.
 
-**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:10061-10080` (the CPU handle is the placement VA); `:10083-10113` (the GPU handle comes from the host heap and may differ); `crates/riptide-loader/src/hle/native_bind.rs:392-404` (`record_table` subtracts the heap start); `crates/riptide-loader/src/hle/d3d12_xs.rs:8358-8360` (`set_heap_start` receives the GPU start).
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:10061-10080` (the CPU handle is the placement VA); `:10083-10113` (the GPU handle comes from the host heap and may differ); `crates/riptide-loader/src/hle/native_bind.rs:392-404` (`record_table` subtracts the heap start); `crates/riptide-loader/src/hle/d3d12_xs.rs:8290,8342,8358-8360` (master passes the host CPU start, which is the Run 64 failure).
 
 **Example.** Run 64 used the host CPU start as the heap start and produced `offset=0x5658ffb82dea0`, which does not fit 32 bits; Run 66 used the GPU start `0x5678a01000000` and the table offset became `0xb5dea0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:108-137`).
 
