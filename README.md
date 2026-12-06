@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 374** · **Closed issues: 659**
+**Merged PRs: 375** · **Closed issues: 660**
 
 **Merged PRs**
+- [#1114 docs(live-runs): document the pack-coverage gate (#1107)](https://github.com/Nixitov/Riptide-Native/pull/1114)
 - [#1113 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/pull/1113)
 - [#1109 refactor(pack): move native_stage into riptide-pack](https://github.com/Nixitov/Riptide-Native/pull/1109)
 - [#1106 fix(tools): gate empty audits and legacy CS/MS coverage (#1103)](https://github.com/Nixitov/Riptide-Native/pull/1106)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
 - [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
 - [#1092 feat(shader): implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/pull/1092)
-- [#1088 docs(plans): repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/pull/1088)
-- _... and 364 more._
+- _... and 365 more._
 
 **Closed issues**
+- [#1107 docs(live-runs): document the pack-coverage gate in the Shader pack section](https://github.com/Nixitov/Riptide-Native/issues/1107)
 - [#1110 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/issues/1110)
 - [#1111 \[claim\] cover native_stage where it now lives (#1110)](https://github.com/Nixitov/Riptide-Native/issues/1111)
 - [#1101 refactor(pack): move native_stage into riptide-pack so the coverage gate cannot drift](https://github.com/Nixitov/Riptide-Native/issues/1101)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1102 \[claim\] add the compute and indirect vocabulary (#1094)](https://github.com/Nixitov/Riptide-Native/issues/1102)
 - [#1094 docs(glossary): add the compute and indirect vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1094)
 - [#1095 \[claim\] read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/issues/1095)
-- [#1093 tools: read the current shader dump in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/issues/1093)
-- _... and 649 more._
+- _... and 650 more._
 <!-- dashboard:end -->
 
 ## The pipeline
