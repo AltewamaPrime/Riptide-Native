@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 408** · **Closed issues: 718**
+**Merged PRs: 409** · **Closed issues: 718**
 
 **Merged PRs**
+- [#1209 docs(evidence): Run 550 - the frame-488 transition is title-driven; only the benign IA fallback fails](https://github.com/Nixitov/Riptide-Native/pull/1209)
 - [#1208 fix(render): restore the pack fingerprint sidecar writer (#1201)](https://github.com/Nixitov/Riptide-Native/pull/1208)
 - [#1206 docs(contributing): explain first-time contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/pull/1206)
 - [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1191 fix(tools): refuse an in-repo shader dump path (#1189)](https://github.com/Nixitov/Riptide-Native/pull/1191)
 - [#1188 docs(glossary): define model shadow and host mapping](https://github.com/Nixitov/Riptide-Native/pull/1188)
 - [#1186 fix(tools): parse emphasized headings and parenthesized anchors](https://github.com/Nixitov/Riptide-Native/pull/1186)
-- [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
-- _... and 398 more._
+- _... and 399 more._
 
 **Closed issues**
 - [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
