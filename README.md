@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 425** · **Closed issues: 721**
+**Merged PRs: 426** · **Closed issues: 721**
 
 **Merged PRs**
+- [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
 - [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
 - [#1272 feat(census): frame-range and value-sampling census; Run 563 finds no pending/0 success poll, the loop is title-side](https://github.com/Nixitov/Riptide-Native/pull/1272)
 - [#1271 feat(dstorage): CONTENT-PENDING maps E_PENDING indices to requests; Run 562 all 17 arrays complete by ~frame 670](https://github.com/Nixitov/Riptide-Native/pull/1271)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1219 fix(xnetwork): online preferred UDP port (3074); Run 558 has no failing runtime provider call](https://github.com/Nixitov/Riptide-Native/pull/1219)
 - [#1218 docs(evidence): Run 557 - Internet hint (level 3), but the preferred-UDP-port async still returns E_NETWORK_UNREACHABLE](https://github.com/Nixitov/Riptide-Native/pull/1218)
 - [#1217 fix(uma): page-aligned 4 KB Map shadow; the frame-966 INSERT-FAULT is gone (Run 556)](https://github.com/Nixitov/Riptide-Native/pull/1217)
-- [#1216 docs(evidence): Run 555 - 0x241d8dc7000 is the process heap; the shadow (1,024 B) ends 0x3B0 before the title container](https://github.com/Nixitov/Riptide-Native/pull/1216)
-- _... and 415 more._
+- _... and 416 more._
 
 **Closed issues**
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
