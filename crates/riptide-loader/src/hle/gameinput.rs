@@ -9,7 +9,7 @@
 //!
 //! Behavioural reference: `victory-hle/src/modules/gameinput.rs:765-777, 1099-1122`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
@@ -316,28 +316,28 @@ fn device_object() -> *const Object {
         vtable: DEVICE_VTABLE
             .get_or_init(|| {
                 [
-                    reading_query_interface as *const () as usize, // 0
-                    add_ref as *const () as usize,                 // 1
-                    release as *const () as usize,                 // 2
-                    device_get_info as *const () as usize,         // 3 GetDeviceInfo
-                    device_get_status as *const () as usize,       // 4 GetDeviceStatus
-                    device_battery as *const () as usize,          // 5 GetBatteryState
-                    device_noop_hresult as *const () as usize,     // 6 CreateForceFeedbackEffect
-                    device_false as *const () as usize, // 7 IsForceFeedbackMotorPoweredOn
-                    device_noop as *const () as usize,  // 8 SetForceFeedbackMotorGain
-                    device_noop_hresult as *const () as usize, // 9 SetHapticMotorState
-                    device_noop as *const () as usize,  // 10 SetRumbleState
-                    device_noop as *const () as usize,  // 11 SetInputSynchronizationState
-                    device_noop as *const () as usize,  // 12 SendInputSynchronizationHint
-                    device_noop as *const () as usize,  // 13 PowerOff
-                    device_noop_hresult as *const () as usize, // 14 CreateRawDeviceReport
-                    device_noop_hresult as *const () as usize, // 15 GetRawDeviceFeature
-                    device_noop_hresult as *const () as usize, // 16 SetRawDeviceFeature
-                    device_noop_hresult as *const () as usize, // 17 SendRawDeviceOutput
-                    device_noop_hresult as *const () as usize, // 18 SendRawDeviceOutputWithResponse
-                    device_noop_hresult as *const () as usize, // 19 ExecuteRawDeviceIoControl
-                    device_false as *const () as usize, // 20 AcquireExclusiveRawDeviceAccess
-                    device_noop as *const () as usize,  // 21 ReleaseExclusiveRawDeviceAccess
+                    reading_query_interface as *const () as usize,      // 0
+                    add_ref as *const () as usize,                      // 1
+                    release as *const () as usize,                      // 2
+                    device_get_info as *const () as usize,              // 3 GetDeviceInfo
+                    device_get_status as *const () as usize,            // 4 GetDeviceStatus
+                    device_battery as *const () as usize,               // 5 GetBatteryState
+                    device_create_force_feedback as *const () as usize, // 6 CreateForceFeedbackEffect
+                    device_motor_powered as *const () as usize, // 7 IsForceFeedbackMotorPoweredOn
+                    device_set_motor_gain as *const () as usize, // 8 SetForceFeedbackMotorGain
+                    device_set_haptic as *const () as usize,    // 9 SetHapticMotorState
+                    device_set_rumble as *const () as usize,    // 10 SetRumbleState
+                    device_set_sync_state as *const () as usize, // 11 SetInputSynchronizationState
+                    device_send_sync_hint as *const () as usize, // 12 SendInputSynchronizationHint
+                    device_power_off as *const () as usize,     // 13 PowerOff
+                    device_create_raw_report as *const () as usize, // 14 CreateRawDeviceReport
+                    device_get_raw_feature as *const () as usize, // 15 GetRawDeviceFeature
+                    device_set_raw_feature as *const () as usize, // 16 SetRawDeviceFeature
+                    device_send_raw_output as *const () as usize, // 17 SendRawDeviceOutput
+                    device_send_raw_output_response as *const () as usize, // 18 SendRawDeviceOutputWithResponse
+                    device_raw_io_control as *const () as usize, // 19 ExecuteRawDeviceIoControl
+                    device_acquire_exclusive as *const () as usize, // 20 AcquireExclusiveRawDeviceAccess
+                    device_release_exclusive as *const () as usize, // 21 ReleaseExclusiveRawDeviceAccess
                 ]
             })
             .as_ptr(),
@@ -662,20 +662,104 @@ extern "system" fn reading_ui_nav(_: *const Object, out: *mut u32) -> u8 {
     }
     1
 }
+/// Names each virtual-device method the title calls, with a bounded count, so
+/// the run shows whether the callback used the device at all.
+fn note_device_method(method: &'static str) {
+    static COUNTS: OnceLock<Mutex<HashMap<&'static str, u64>>> = OnceLock::new();
+    let mut counts = COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let count = counts.entry(method).or_insert(0);
+    *count += 1;
+    let count = *count;
+    if count <= 4 || count.is_multiple_of(1000) {
+        eprintln!("VINPUT device-method {method} n={count}");
+    }
+}
+
+macro_rules! device_ignored {
+    ($name:ident, $label:literal) => {
+        extern "system" fn $name(
+            _: *const Object,
+            _a: usize,
+            _b: usize,
+            _c: usize,
+            _d: usize,
+            _e: usize,
+            _f: usize,
+        ) {
+            note_device_method($label);
+        }
+    };
+}
+
+macro_rules! device_false_named {
+    ($name:ident, $label:literal) => {
+        extern "system" fn $name(
+            _: *const Object,
+            _a: usize,
+            _b: usize,
+            _c: usize,
+            _d: usize,
+            _e: usize,
+            _f: usize,
+        ) -> u8 {
+            note_device_method($label);
+            0
+        }
+    };
+}
+
+macro_rules! device_not_impl {
+    ($name:ident, $label:literal) => {
+        extern "system" fn $name(
+            _: *const Object,
+            _a: usize,
+            _b: usize,
+            _c: usize,
+            _d: usize,
+            _e: usize,
+            _f: usize,
+        ) -> i32 {
+            note_device_method($label);
+            E_NOTIMPL
+        }
+    };
+}
+
+device_not_impl!(device_create_force_feedback, "CreateForceFeedbackEffect");
+device_not_impl!(device_set_haptic, "SetHapticMotorState");
+device_not_impl!(device_create_raw_report, "CreateRawDeviceReport");
+device_not_impl!(device_get_raw_feature, "GetRawDeviceFeature");
+device_not_impl!(device_set_raw_feature, "SetRawDeviceFeature");
+device_not_impl!(device_send_raw_output, "SendRawDeviceOutput");
+device_not_impl!(
+    device_send_raw_output_response,
+    "SendRawDeviceOutputWithResponse"
+);
+device_not_impl!(device_raw_io_control, "ExecuteRawDeviceIoControl");
+
+device_ignored!(device_set_motor_gain, "SetForceFeedbackMotorGain");
+device_ignored!(device_set_rumble, "SetRumbleState");
+device_ignored!(device_set_sync_state, "SetInputSynchronizationState");
+device_ignored!(device_send_sync_hint, "SendInputSynchronizationHint");
+device_ignored!(device_power_off, "PowerOff");
+device_ignored!(device_release_exclusive, "ReleaseExclusiveRawDeviceAccess");
+
+device_false_named!(device_motor_powered, "IsForceFeedbackMotorPoweredOn");
+device_false_named!(device_acquire_exclusive, "AcquireExclusiveRawDeviceAccess");
+
 extern "system" fn device_get_info(_: *const Object) -> *const u8 {
+    note_device_method("GetDeviceInfo");
     vinput_info().info.as_ptr()
 }
-extern "system" fn device_noop(_: *const Object) {}
-extern "system" fn device_noop_hresult(_: *const Object) -> i32 {
-    E_NOTIMPL
-}
-extern "system" fn device_false(_: *const Object, _a: usize, _b: usize, _c: usize) -> u8 {
-    0
-}
 extern "system" fn device_get_status(_: *const Object) -> u32 {
+    note_device_method("GetDeviceStatus");
     DEVICE_CONNECTED
 }
 extern "system" fn device_battery(_: *const Object, out: *mut BatteryState) {
+    note_device_method("GetBatteryState");
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
         unsafe {
@@ -789,6 +873,93 @@ extern "system" fn virt_previous_reading(
         None => GAMEINPUT_E_READING_NOT_FOUND,
     }
 }
+/// Device kinds the virtual pad says it supports.
+const SUPPORTED_KINDS: u32 = GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND;
+
+/// One device-callback registration: the token the title gets back and the
+/// callback/context pair to invoke when the device arrives.
+#[derive(Clone, Copy)]
+struct DeviceRegistration {
+    token: u64,
+    kind: u32,
+    status: u32,
+    context: *mut c_void,
+    callback: DeviceCallback,
+    delivered: bool,
+}
+
+// SAFETY: the context pointer is only handed back to the title's own callback,
+// on the thread that registered it; the mutex serialises access to the list.
+unsafe impl Send for DeviceRegistration {}
+
+#[derive(Default)]
+struct Registrations {
+    entries: Vec<DeviceRegistration>,
+    next_token: u64,
+}
+
+fn registrations() -> &'static Mutex<Registrations> {
+    static REGISTRATIONS: OnceLock<Mutex<Registrations>> = OnceLock::new();
+    REGISTRATIONS.get_or_init(|| Mutex::new(Registrations::default()))
+}
+
+/// A blocking enumeration reports the devices already connected, so a
+/// registration matches only when it asks for the connected status and for a
+/// kind the virtual device produces.
+fn arrival_matches(kind: u32, status: u32) -> bool {
+    status & DEVICE_CONNECTED != 0 && kind & SUPPORTED_KINDS != 0
+}
+
+/// Stores the callback and hands back a nonzero token, unique per
+/// registration. It does not invoke: delivery happens once the token is known.
+fn record_device_registration(
+    kind: u32,
+    status: u32,
+    context: *mut c_void,
+    callback: DeviceCallback,
+) -> u64 {
+    let mut state = registrations()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    state.next_token += 1;
+    let token = state.next_token;
+    state.entries.push(DeviceRegistration {
+        token,
+        kind,
+        status,
+        context,
+        callback,
+        delivered: false,
+    });
+    token
+}
+
+/// Invokes the registration's callback with the connected virtual device. The
+/// registry lock is released before the call because the title's callback calls
+/// back into GameInput (`GetCurrentReading`, device methods). Returns false for
+/// an unknown token, an already delivered one, or a filtered-out registration.
+fn deliver_device_arrival(token: u64) -> bool {
+    let pending = {
+        let mut state = registrations()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(entry) = state.entries.iter_mut().find(|entry| entry.token == token) else {
+            return false;
+        };
+        if entry.delivered || !arrival_matches(entry.kind, entry.status) {
+            return false;
+        }
+        entry.delivered = true;
+        (entry.callback, entry.context)
+    };
+    eprintln!(
+        "VINPUT device-arrival token={token} device={:p} status={DEVICE_CONNECTED:#x} previous=0",
+        device_object()
+    );
+    deliver_device(pending.0, pending.1, token);
+    true
+}
+
 fn deliver_device(callback: DeviceCallback, context: *mut c_void, token: u64) {
     callback(
         token,
@@ -803,9 +974,9 @@ fn deliver_device(callback: DeviceCallback, context: *mut c_void, token: u64) {
 extern "system" fn virt_register_device(
     _: *const Object,
     _device: *mut c_void,
-    _kind: u32,
-    _status: u32,
-    _enumeration: u32,
+    kind: u32,
+    status: u32,
+    enumeration: u32,
     context: *mut c_void,
     callback: Option<DeviceCallback>,
     token: *mut u64,
@@ -814,16 +985,25 @@ extern "system" fn virt_register_device(
         note_missing("RegisterDeviceCallback");
         return E_NOTIMPL;
     }
-    let value = 1u64;
+    let Some(callback) = callback else {
+        eprintln!("VINPUT register-device input_kind={kind:#x} callback=None -> E_INVALIDARG");
+        return E_INVALIDARG;
+    };
+    let value = record_device_registration(kind, status, context, callback);
     if !token.is_null() {
         // SAFETY: caller passes room for the token.
         unsafe { *token = value };
     }
     eprintln!(
-        "VINPUT register-device -> connected pad (Start+A from 2 s) input_kind={_kind:#x} status={_status:#x} enumeration={_enumeration}"
+        "VINPUT register-device token={value} input_kind={kind:#x} status={status:#x} enumeration={enumeration} callback={callback:p} context={context:p} caller={:#x}",
+        crate::thunks::caller()
     );
-    if let Some(callback) = callback {
-        deliver_device(callback, context, value);
+    // Blocking enumeration (the title passes 2) reports connected devices on
+    // this thread before RegisterDeviceCallback returns. We hold no registry
+    // lock and no stream lock here, so a callback that calls back into
+    // GetCurrentReading is safe.
+    if deliver_device_arrival(value) {
+        eprintln!("VINPUT device-arrival delivered token={value}");
     }
     S_OK
 }
@@ -893,6 +1073,7 @@ pub fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn a_null_out_pointer_is_invalid() {
@@ -972,6 +1153,126 @@ mod tests {
 
     static CB_DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static CB_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static ARRIVALS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static ARRIVAL_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static ARRIVAL_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static ARRIVAL_DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static ARRIVAL_STATUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static ARRIVAL_PREVIOUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// The arrival tests share the probe counters, so they run one at a time.
+    static ARRIVAL_PROBE: Mutex<()> = Mutex::new(());
+
+    fn arrival_probe_guard() -> std::sync::MutexGuard<'static, ()> {
+        let guard = ARRIVAL_PROBE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        ARRIVALS.store(0, Ordering::SeqCst);
+        ARRIVAL_TOKEN.store(0, Ordering::SeqCst);
+        ARRIVAL_CONTEXT.store(0, Ordering::SeqCst);
+        ARRIVAL_DEVICE.store(0, Ordering::SeqCst);
+        ARRIVAL_STATUS.store(0, Ordering::SeqCst);
+        ARRIVAL_PREVIOUS.store(u32::MAX, Ordering::SeqCst);
+        guard
+    }
+
+    extern "system" fn arrival_probe(
+        token: u64,
+        context: *mut c_void,
+        device: *mut c_void,
+        _timestamp: u64,
+        status: u32,
+        previous: u32,
+    ) {
+        ARRIVALS.fetch_add(1, Ordering::SeqCst);
+        ARRIVAL_TOKEN.store(token, Ordering::SeqCst);
+        ARRIVAL_CONTEXT.store(context as usize, Ordering::SeqCst);
+        ARRIVAL_DEVICE.store(device as usize, Ordering::SeqCst);
+        ARRIVAL_STATUS.store(status, Ordering::SeqCst);
+        ARRIVAL_PREVIOUS.store(previous, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn registering_a_device_records_then_delivers_the_arrival_exactly_once() {
+        let _guard = arrival_probe_guard();
+        let context = 0x1234usize as *mut c_void;
+        let token = record_device_registration(
+            GAMEINPUT_KIND_GAMEPAD,
+            DEVICE_CONNECTED,
+            context,
+            arrival_probe,
+        );
+        assert_ne!(token, 0, "a zero token is GameInput's invalid value");
+        assert_eq!(
+            ARRIVALS.load(Ordering::SeqCst),
+            0,
+            "recording alone must not invoke"
+        );
+        assert!(deliver_device_arrival(token));
+        assert!(
+            !deliver_device_arrival(token),
+            "the arrival fires exactly once"
+        );
+        assert_eq!(ARRIVALS.load(Ordering::SeqCst), 1);
+        assert_eq!(ARRIVAL_TOKEN.load(Ordering::SeqCst), token);
+        assert_eq!(ARRIVAL_CONTEXT.load(Ordering::SeqCst), context as usize);
+        assert_eq!(ARRIVAL_STATUS.load(Ordering::SeqCst), DEVICE_CONNECTED);
+        assert_eq!(ARRIVAL_PREVIOUS.load(Ordering::SeqCst), 0);
+        let device = ARRIVAL_DEVICE.load(Ordering::SeqCst) as *const Object;
+        assert!(!device.is_null());
+        // SAFETY: the delivered device is our static device object.
+        let table = unsafe { (*device).vtable };
+        // SAFETY: slot 4 holds the address of the device status method.
+        assert_eq!(
+            unsafe { *table.add(4) },
+            device_get_status as *const () as usize
+        );
+        assert_eq!(device_get_status(device), DEVICE_CONNECTED);
+    }
+
+    #[test]
+    fn each_registration_gets_its_own_token() {
+        let _guard = arrival_probe_guard();
+        let first = record_device_registration(
+            GAMEINPUT_KIND_GAMEPAD,
+            DEVICE_CONNECTED,
+            std::ptr::null_mut(),
+            arrival_probe,
+        );
+        let second = record_device_registration(
+            KEYBOARD_KIND,
+            DEVICE_CONNECTED,
+            std::ptr::null_mut(),
+            arrival_probe,
+        );
+        assert_ne!(first, second);
+        assert!(deliver_device_arrival(first));
+        assert!(deliver_device_arrival(second));
+    }
+
+    #[test]
+    fn an_arrival_needs_the_connected_filter_and_a_supported_kind() {
+        assert!(arrival_matches(GAMEINPUT_KIND_GAMEPAD, DEVICE_CONNECTED));
+        assert!(arrival_matches(KEYBOARD_KIND, DEVICE_CONNECTED));
+        assert!(arrival_matches(
+            GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND,
+            DEVICE_CONNECTED
+        ));
+        assert!(!arrival_matches(GAMEINPUT_KIND_GAMEPAD, 0));
+        assert!(!arrival_matches(0x8000_0000, DEVICE_CONNECTED));
+    }
+
+    #[test]
+    fn a_filtered_out_registration_is_recorded_but_never_delivered() {
+        let _guard = arrival_probe_guard();
+        let token = record_device_registration(
+            GAMEINPUT_KIND_GAMEPAD,
+            0,
+            std::ptr::null_mut(),
+            arrival_probe,
+        );
+        assert!(!deliver_device_arrival(token));
+    }
 
     extern "system" fn test_callback(
         token: u64,
@@ -1021,7 +1322,7 @@ mod tests {
         let device = DEVICE_VTABLE.get().expect("device vtable");
         assert_eq!(device.len(), 22);
         assert_eq!(device[3], device_get_info as *const () as usize);
-        assert_eq!(device[21], device_noop as *const () as usize);
+        assert_eq!(device[21], device_release_exclusive as *const () as usize);
 
         let _ = reading_vtable();
         let reading = READING_VTABLE.get().expect("reading vtable");

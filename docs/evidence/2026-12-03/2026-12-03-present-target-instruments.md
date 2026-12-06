@@ -14707,6 +14707,100 @@ for the gamepad kind `0x40000`, so the gamepad Start+A state is the untested
 candidate, or a different reading kind. Stop; no different source was tried in
 this build.
 
+## Run 548: the device-arrival callback is delivered synchronously to both registrations and the title's callbacks consume the virtual device (GetDeviceInfo twice), but nothing binds and GetNextReading stays None
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: `RegisterDeviceCallback`
+now records the callback, context, kind and status with its own token
+(`record_device_registration`, a nonzero token per registration) and
+`deliver_device_arrival` invokes it exactly once, taking the registry lock only
+to mark the entry delivered and never around the call. A registration matches
+only when it asks for `GameInputDeviceConnected` and a kind the pad supports
+(`arrival_matches`). The virtual device has a named method for every slot: the
+three implemented ones log (`GetDeviceInfo`, `GetDeviceStatus`,
+`GetBatteryState`), the rest return `E_NOTIMPL` / false / nothing with the method
+name logged. Tests: recording does not invoke, the first delivery fires once and
+the second is refused, the callback gets the token, context, connected status,
+previous 0 and the device whose slot 4 returns `DEVICE_CONNECTED`; tokens are
+unique per registration; the status/kind filter gates delivery. Loader 350
+tests, clippy clean. VINPUT off still takes the `E_NOTIMPL` path before any
+registration is touched.
+
+Delivery is synchronous inside `RegisterDeviceCallback` because the title
+passes `enumeration=2` (`GameInputBlockingEnumeration`), whose contract is to
+report already-connected devices on the caller's thread before returning; and it
+can be: no loader lock, stream lock or registry lock is held while the callback
+runs, so the title's callback may call back into `GetDeviceInfo` or
+`GetCurrentReading`.
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`,
+`RIPTIDE_FAILURE_CENSUS=1` and the Run 547 environment, same pack/build, runner
+`44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`. 1,101
+present images, 1,102 frames, 8,192 draws, 1,017 dispatches, 625 lists; no
+Breakpad/AV/`INSERT-FAULT`.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`:
+  - token 1, kind `0x40000` (gamepad), status `0x1`, enumeration 2, callback
+    `0x7ffea4f41cc0`, context `0x7ffeac7e3020` (a title stack pointer),
+    caller `0x7ffea865586e`;
+  - token 2, kind `0x10` (keyboard), status `0x1`, enumeration 2, callback
+    `0x7ffea70d11d0`, context `0x0`, caller `0x7ffea70d10a3`.
+- `device-arrival`: delivered once for **each** token with the virtual device
+  `0x7ff7d209aab8`, `status=0x1` (`GameInputDeviceConnected`), `previous=0`; a
+  second delivery for the same token is refused by the delivered flag.
+- Device methods: `GetDeviceInfo` n=1 and n=2 (one per callback); no
+  `GetDeviceStatus` call and no other device method. The title's callbacks do
+  consume the device, through its info only.
+- `GetCurrentReading`/`GetNextReading` are still keyboard only: current reading
+  `kind=0x10` at `seq=1`, `seq=11`, `seq=12`, `n=1000 seq=110`; next reading
+  `kind=0x10`, **all 16 sampled `None`** (17 calls).
+- `GetKeyCount` 106 sampled lines: count edges `seq=11 0`, `seq=12 2` (Enter
+  index 0 `scan=0x28 code=0x0d vk=0x0d`, Space index 1 `scan=0x2c code=0x20
+  vk=0x20`), `seq=13 0`, `seq=14 2`, then alternating 2/0 through `seq=112`
+  (`n=1019`).
+- `GetGamepadState`: **0 calls**; the title never asks for the gamepad kind
+  `0x40000` reading either.
+
+### Frame state
+
+- The six late graphics pipelines are still created at frame ~479
+  (`vs/ps 4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`; `rtv=61/29/28`, up to 6 targets) and are **never bound or
+  drawn**: no `NATIVE-BIND pipeline` and no `FRAME-DRAW` line mentions any of
+  their vertex hashes. The last 2,000 `FRAME-DRAW` lines are still the old
+  pairs `4481/3237`, `5441/3032`, `3035/1983`, `2619/2873`.
+- Present alternates exactly as in Run 546b: black `0x7f2c361deb0f2325` at line
+  6072, `16588800`/`0x325caac23e4fd25` at 242885, background
+  `0x808d939b55123e38` at 243369, black at 259478, background at 268804, black
+  at 291344, background at 298690, black at 319471, background at 326805 (last).
+  It is the same background/black phase pattern, not a new pass.
+- B at frame 500: nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples
+  `[32,32,44,255]`. Present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+  `Game State`: absent; no camera or menu line.
+- Failure census at t=280 s: 25,450 `Device.CreateGraphicsPipelineStateX` (last
+  frame 51), 13,975 `QueryApiImpl`, 4,070 `IASetVertexBuffers first-stage`
+  (first frame 488), 2,996 `List.Probe`, 2,689 `Device.ConsolePipeline` (last
+  frame 22), 1,021 `IASetIndexBuffer first-stage` (first frame 488), 999/999
+  `List.Probe`; **no input failure**.
+- No re-entrancy problem, deadlock or crash: both callbacks ran on the title's
+  registration thread, re-entered `GetDeviceInfo`, returned, and the capture
+  finished normally.
+
+### Answer
+
+The callback is delivered and consumed. Both registrations get one synchronous
+arrival with a connected virtual device, and the title's two callbacks read the
+device info and return; the keyboard callback even passes a NULL context and
+still runs. Nothing binds: the six late PSOs stay unbound, there is no new pass,
+`Game State` is absent, `GetNextReading` is `None`, and the present keeps the
+same background/black alternation. What the title does next is unchanged: it
+polls only the keyboard kind (`0x10`), reads the alternating Enter/Space edges,
+and never asks for the gamepad kind or `GetGamepadState`. With the arrival
+delivered, the remaining candidates are a non-input gate. Stop; no other input
+source was tried in this build.
+
 ## Counters
 
 - pso=60676
