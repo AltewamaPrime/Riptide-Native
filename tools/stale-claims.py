@@ -6,6 +6,8 @@ any issue or PR number it names in the title or body: `#123`, `Closes #123`,
 `Refs #123` or a bare `#123` in prose. A closed or merged parent makes the
 claim STALE: the slice landed but the claim was left open. An open parent is
 OK. A claim that names no parent, or a parent that cannot be read, is UNKNOWN.
+A number quoted in a fenced code block or an inline code span is an example,
+not a parent.
 
     python tools/stale-claims.py --check
     python tools/stale-claims.py --check --json
@@ -19,6 +21,7 @@ network.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -28,10 +31,28 @@ from dataclasses import dataclass
 
 DEFAULT_REPO = "Nixitov/Riptide-Native"
 
+
+def _load_claim_conflicts():
+    """Load the sibling tool that owns the fenced/inline stripper (#965)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "claim-conflicts.py")
+    spec = importlib.util.spec_from_file_location("claim_conflicts", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_claim_conflicts = _load_claim_conflicts()
+
 # A claim names its parent as `#N` anywhere in the title or body, including
-# `Closes #N`, `Refs #N`, `Related:` and prose. Every reference is resolved; a
-# claim that names none is UNKNOWN rather than a silent OK. A qualified
-# `other/repo#N` is not a local parent, so it is dropped before parsing.
+# `Closes #N`, `Refs #N`, `Related:` and prose. Fenced and inline code are
+# removed first, so a quoted example is not a parent. Every reference is
+# resolved; a claim that names none is UNKNOWN rather than a silent OK. A
+# qualified `other/repo#N` is not a local parent, so it is dropped before
+# parsing.
 REFERENCE_RE = re.compile(r"#([0-9]+)")
 CROSS_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+")
 
@@ -93,9 +114,22 @@ def is_claim(claim: Claim) -> bool:
     return "claim" in labels or claim.title.strip().casefold().startswith("[claim]")
 
 
+def _strip_code(text: str) -> str:
+    """Remove fenced and inline code using the shared claim-conflicts parser."""
+    return _claim_conflicts._strip_inline_code(_claim_conflicts._strip_fenced_code(text))
+
+
 def parse_references(title: str, body: str) -> tuple[int, ...]:
-    """Return every local issue or PR number the claim names, title first."""
-    text = CROSS_REPO_RE.sub("", f"{title or ''}\n{body or ''}")
+    """Return every local issue or PR number the claim names, title first.
+
+    A number quoted in fenced or inline code is an example, not a parent. The
+    stripper is the one from `tools/claim-conflicts.py` (#965), so an
+    unterminated fence is removed to the end of its container and cannot leak
+    its content into the scan.
+    """
+    title = _strip_code(title or "")
+    body = _strip_code(body or "")
+    text = CROSS_REPO_RE.sub("", f"{title}\n{body}")
     numbers = []
     seen = set()
     for match in REFERENCE_RE.finditer(text):

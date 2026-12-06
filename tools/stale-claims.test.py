@@ -174,6 +174,54 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(_mod.parse_references("[claim] tidy", "Owner: @x"), ())
 
 
+class CodeFenceTests(unittest.TestCase):
+    """A reference inside quoted code is an example, not a parent."""
+
+    def test_backtick_fence_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\nExample:\n```text\n#950\n```\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_tilde_fence_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\n~~~text\n#950\n~~~\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_inline_code_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\nThe example `#950` is not a parent.\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_title_inline_code_reference_is_not_a_parent(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] quote `#950` (#1001)", ""),
+            (1001,),
+        )
+
+    def test_real_reference_after_a_fenced_example_still_counts(self):
+        body = "Example:\n```\n#950\n```\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_unterminated_fence_does_not_leak_into_the_scan(self):
+        body = "Parent: #1001\n\n```text\n#950\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_blockquote_fence_reference_is_not_a_parent(self):
+        body = "> ~~~\n> #950\n> ~~~\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_blockquote_fence_ends_with_its_container(self):
+        body = "> ```\n> #950\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_fenced_only_body_has_no_parent(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] example", "```\n#950\n```\n"),
+            (),
+        )
+
+    def test_reference_outside_inline_code_still_counts(self):
+        body = "The example `#950` is not a parent; the real parent is #1001.\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+
 class ClaimTests(unittest.TestCase):
     def test_label_or_title_prefix_marks_a_claim(self):
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_STALE)))
