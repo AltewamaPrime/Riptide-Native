@@ -70,6 +70,14 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Example.** Issue #585 traces the title's `XMemVirtualAlloc` and `RegisterPagePool` use for the `0x283` pool.
 
+### Model shadow and host mapping
+
+**Definition.** A committed console range has two representations behind one [console VA](#console-va): the **host mapping**, the process memory at the title VA that the [XMem](#xmem) `XMemVirtualAlloc` call commits (and `commit_range` backs for a [placement](#placement)), which the title's own CPU writes hit, and the **model shadow**, the page-table backing `model_commit` records for the same range, which starts zeroed, is not kept in sync with the host mapping, and is what `xmem::read` returns. When the range is directly readable, a loader read that feeds the GPU (an upload, a copy source, an IA view) must read the host mapping and use the shadow only as a fallback: **do not feed the GPU from the shadow when the VA is directly readable.** Otherwise the GPU receives zeros or stale bytes while the title's bytes sit at the same VA, and no API error reports the split.
+
+**Source.** `crates/riptide-loader/src/hle/xmem.rs:328-343,438-552,1138-1277` (`model_commit`; `XMemVirtualAlloc` maps the host range at the title VA and calls `model_reserve`/`model_commit`; `commit_range` commits a placement and calls `model_commit`); `crates/riptide-mem/src/space.rs:161-181,390-413` (a commit allocates zeroed backing, and `read` returns that backing); `crates/riptide-loader/src/hle/d3d12_xs.rs:3260-3283,12507-12548` (`refresh_constant_upload`, an upload read that takes the title VA directly, and `desc_readable`/`title_pointer`, the direct-readability test). The IA-side `read_ia_bytes` that chooses the host mapping over the shadow, and the `xmem::read` it falls back to, are on `research/483-pso-gap`, not on `e69daa4`.
+
+**Example (branch-only).** On `research/483-pso-gap`, Run 540 in `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md` records ten IA ranges with `model_nonzero=0` from the shadow and `hash == upload_hash`, while the host mapping at the same VAs held the vertex and index bytes (`20202cff…` in the first 64 bytes of `0xd07684a80`); `xmem::read`, the upload source, returned the zero shadow, so the upload and the IA views fed the GPU zeros until the read was switched to the host mapping. The `master` copy of the file does not contain Run 540.
+
 ### PSV0
 
 **Definition.** PSV0 is the DXBC part that records pipeline-state validation metadata, including the stage, resource bindings and runtime-info version, so a shader can be checked against a pipeline state.
