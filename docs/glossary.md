@@ -364,6 +364,14 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Example.** The pack-coverage report's `POSITION index=0 format=6 slot=0 offset=0 class=0 step=0` describes a per-vertex position at byte offset 0 in vertex-buffer slot 0 (`docs/evidence/2026-12-03/2026-12-03-native-pack-coverage.md:37-39`).
 
+### IA view (D3D12-IA)
+
+**Definition.** An IA (input assembler) view is the binding that `IASetVertexBuffers` or `IASetIndexBuffer` names: a console address, a byte size and a stride for a [vertex stream](#vertex-stream-input-slot) or a format for the [index buffer](#index-buffer), which the loader resolves to a host buffer, copies once into a staging UPLOAD buffer at the first bind when the range is eligible, and decodes at draw time to report the vertex positions.
+
+**Source.** The console binding is read as `ConsoleVertexBufferView { address, size, stride }` or `ConsoleIndexBufferView { address, size, format }` (`crates/riptide-loader/src/hle/d3d12_xs.rs:12735-12750`), and the `D3D12-IA` log prints the resolved `address`, `location`, `size`, `stride`, `title_va`, `dimension`, `width`, `format` and the first bytes (`:12905-12908`). `upload_ia_buffer` copies a range only when `ia_upload_eligible` accepts it (`0 < size <= 64 KiB`, `:4714-4716`), transitions `COMMON -> COPY_DEST -> COMMON` around `CopyBufferRegion` (`:5816-5822`), skips a range already recorded for the same `(host resource, offset, size)` (`:5728-5730,5738`), and counts the copy in the `IA-UPLOAD` log's `total` (`:5823-5826`). `dump_ia_reality` decodes the bound vertex range at `first * stride` and prints the vertices plus the extents at offsets 0 and 12 (`:14584-14626`).
+
+**Example.** The `D3D12-IA` probe reads the first `IASetVertexBuffers` view as a 4080-byte, `stride=24` range at `address=0x1530ef30`, `IA-UPLOAD ... size=4080 hash=0xa9994e0771d49cc total=1` records its one copy, and `IA-REALITY ... stride=24 ... points=[(0,0,0),(0,2160,0),(3840,2160,0)] area=4147200` decodes a full-target triangle (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:492,522,585-591`).
+
 ### Index buffer
 
 **Definition.** An index buffer holds the 16-bit or 32-bit unsigned indices that an indexed draw (`DrawIndexedInstanced` in D3D12) reads to select vertices from the separate vertex streams.
