@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 363** · **Closed issues: 638**
+**Merged PRs: 364** · **Closed issues: 640**
 
 **Merged PRs**
+- [#1085 docs(glossary): define the run counters (#1072)](https://github.com/Nixitov/Riptide-Native/pull/1085)
 - [#1084 fix(tools): harden the citation-check allowlist (#1081)](https://github.com/Nixitov/Riptide-Native/pull/1084)
 - [#1077 docs(glossary): correct four native-pack sentences](https://github.com/Nixitov/Riptide-Native/pull/1077)
 - [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1065 test(shader): pin literal s_bfe_i64, width-0 fold and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/pull/1065)
 - [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
 - [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
-- [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
-- _... and 353 more._
+- _... and 354 more._
 
 **Closed issues**
+- [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
+- [#1082 \[claim\] take the citation-check post-merge hardening (#1081)](https://github.com/Nixitov/Riptide-Native/issues/1082)
 - [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
 - [#1073 tools: complete the next ten evidence headers from the report](https://github.com/Nixitov/Riptide-Native/issues/1073)
 - [#1076 \[claim\] correct the four native-pack glossary sentences (#1075)](https://github.com/Nixitov/Riptide-Native/issues/1076)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1067 \[claim\] implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/issues/1067)
 - [#1057 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair](https://github.com/Nixitov/Riptide-Native/issues/1057)
 - [#1069 \[claim\] add the native-pack key glossary (#1058)](https://github.com/Nixitov/Riptide-Native/issues/1069)
-- [#1064 \[claim\] add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/issues/1064)
-- [#1058 docs(glossary): add the native-pack key vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1058)
-- _... and 628 more._
+- _... and 630 more._
 <!-- dashboard:end -->
 
 ## The pipeline
