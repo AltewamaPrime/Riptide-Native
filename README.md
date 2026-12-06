@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 362** · **Closed issues: 635**
+**Merged PRs: 363** · **Closed issues: 638**
 
 **Merged PRs**
+- [#1084 fix(tools): harden the citation-check allowlist (#1081)](https://github.com/Nixitov/Riptide-Native/pull/1084)
 - [#1077 docs(glossary): correct four native-pack sentences](https://github.com/Nixitov/Riptide-Native/pull/1077)
 - [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
 - [#1070 docs(glossary): add the native-pack key vocabulary (#1058)](https://github.com/Nixitov/Riptide-Native/pull/1070)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
 - [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
 - [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
-- [#1049 docs(contributing): add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/pull/1049)
-- _... and 352 more._
+- _... and 353 more._
 
 **Closed issues**
+- [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
+- [#1073 tools: complete the next ten evidence headers from the report](https://github.com/Nixitov/Riptide-Native/issues/1073)
+- [#1076 \[claim\] correct the four native-pack glossary sentences (#1075)](https://github.com/Nixitov/Riptide-Native/issues/1076)
 - [#1075 docs(glossary): correct four native-pack sentences after #1070](https://github.com/Nixitov/Riptide-Native/issues/1075)
 - [#1074 \[claim\] complete the next ten evidence headers (#1073)](https://github.com/Nixitov/Riptide-Native/issues/1074)
 - [#1067 \[claim\] implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/issues/1067)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1069 \[claim\] add the native-pack key glossary (#1058)](https://github.com/Nixitov/Riptide-Native/issues/1069)
 - [#1064 \[claim\] add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/issues/1064)
 - [#1058 docs(glossary): add the native-pack key vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1058)
-- [#1062 tools: check that every file:line reference in the docs points at a real line](https://github.com/Nixitov/Riptide-Native/issues/1062)
-- [#1063 \[claim\] store compute entries under the queried node mask (#1060)](https://github.com/Nixitov/Riptide-Native/issues/1063)
-- [#1060 fix(pack): store compute entries under the node mask the runtime queries](https://github.com/Nixitov/Riptide-Native/issues/1060)
-- _... and 625 more._
+- _... and 628 more._
 <!-- dashboard:end -->
 
 ## The pipeline
