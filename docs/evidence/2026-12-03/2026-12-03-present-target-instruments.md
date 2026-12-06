@@ -14572,6 +14572,71 @@ expects); the observed polls are listed above. The present hash changed but no
 new pipeline/`Game State` appeared, so nothing structural advanced. Stop here;
 do not try a different input source in this build. No code change, no fix.
 
+## Run 546: the VINPUT keyboard press is held from 2 s and reaches the title (Enter+Space, count 2, read every frame), but the title does not advance and GetNextReading is always None
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: the old 50 ms
+press+release timeline was replaced with a held press
+(`SCRIPT_EVENTS = [(KEY_DOWN_MS, 2)]`), `KEY_UP_MS` removed, and the pure
+`script_events_for(keys)` added. Tests updated/added: before the delay the
+current reading has no key; after it the reading has 2 keys (Enter index 0,
+Space index 1) and stays current at 2.05 s and 3 s; the gamepad Start+A timing is
+unchanged; `script_events_for(false)` is empty (the `RIPTIDE_VINPUT_NOKEYS`
+path); the no-events stream stays at key count 0. Loader 349 tests, clippy
+clean.
+
+One surviving 300 s capture with `RIPTIDE_VINPUT=1`,
+`RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1` and the Run 543
+environment, same pack/build; runner
+`B77B5BD59CDD6D9AA624C34B42276C05CEA57D04BEF9AF0E0531141303FA77F0`. 1,103
+present images, 1,104 frames, 8,222 draws, 1,018 dispatches, no
+Breakpad/AV/`INSERT-FAULT`. A first attempt hit the pre-existing boot
+`INSERT-FAULT` at frame 84; the repeat survived.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`/connected (`input_kind=0x40000`
+  gamepad and `0x10` keyboard); no `MISSING-GAMEINPUT`.
+- The title polls the **keyboard** reading about once per frame (the sampled
+  counters reach `n=1000` over 1,104 frames):
+  - `GetCurrentReading` kind `0x10` -> `S_OK`, `seq=2`, current is the held
+    press;
+  - `GetKeyCount` `seq=2` -> **count=2**;
+  - `GetKeyState` `seq=2` `count=2` -> **2 keys**: index 0 `scan=0x28`
+    `code=0x0d` `vk=0x0d` (Enter), index 1 `scan=0x2c` `code=0x20` `vk=0x20`
+    (Space), 12-byte stride;
+  - `GetNextReading` kind `0x10` -> `next=None` at every sampled call;
+  - `GetGamepadState`: 0 calls.
+- The held key value reaches the title's `GetKeyCount`/`GetKeyState`; it reads
+  both entries with `count=2`.
+
+### Frame state
+
+- Pipeline set unchanged: the same five offscreen pairs `4305/3032`,
+  `5441/3032`, `4481/3237`, `3035/1983`, `2619/2873`; no menu/UI pass.
+- `Game State`: still absent (0 occurrences); no camera lines.
+- B at frame 500: format 28 3840x2160, nonzero `33,162,435`, hash
+  `0x6aa61c3a309e2da9`, samples all `[32,32,44,255]`.
+- Present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`;
+  the last present image is the same hash/nonzero. No visible change.
+- Failure census: 25,450 `Device.CreateGraphicsPipelineStateX` (last frame 51),
+  14,113 `QueryApiImpl`, 4,099 `IASetVertexBuffers first-stage`, 3,003
+  `List.Probe`, 2,689 `Device.ConsolePipeline`, 1,027 `IASetIndexBuffer
+  first-stage`; **no input failure**.
+
+### Answer
+
+The registration and the held keyboard press work: the title polls
+`GetCurrentReading`/`GetKeyCount`/`GetKeyState` every frame, gets `count=2`, and
+reads Enter (index 0, `vk=0x0d`) and Space (index 1, `vk=0x20`) on kind `0x10`.
+It does not advance: no new draws/pipelines, no `Game State`, the present is
+unchanged, and `GetNextReading` returns `None` every time - the held press is
+the current reading, so it produces no new-reading edge after the first poll.
+The key/state the title reads is listed above; our value reaches it. The next
+piece is a new-reading/edge (or the gamepad state the title never asks for), a
+separate experiment; no different source was tried in this build. No other
+change.
+
 ## Counters
 
 - pso=60676
