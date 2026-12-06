@@ -5079,6 +5079,8 @@ fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
 struct CommittedIa {
     address: u64,
     size: u32,
+    /// FNV-1a of the title bytes at the last upload/refresh.
+    hash: u64,
     /// Kept alive for the draws that reference it.
     _staging: usize,
     cpu: usize,
@@ -6166,6 +6168,144 @@ fn ia_bytes_summary(bytes: &[u8]) -> (usize, String) {
     (nonzero, first)
 }
 
+/// `RIPTIDE_IA_TRACE=1`: read-only write-history diagnostics for the committed
+/// IA ranges (sampled at frame boundaries, plus first-touch logs from every
+/// candidate write path). Off by default.
+fn ia_trace_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_IA_TRACE").is_some())
+}
+
+fn parse_ia_sample_frames(value: Option<&str>) -> Vec<u64> {
+    match value {
+        None => vec![100, 500, 900],
+        Some(text) => text
+            .split(',')
+            .filter_map(|part| part.trim().parse::<u64>().ok())
+            .collect(),
+    }
+}
+
+fn ia_sample_frames() -> &'static [u64] {
+    static FRAMES: OnceLock<Vec<u64>> = OnceLock::new();
+    FRAMES
+        .get_or_init(|| {
+            parse_ia_sample_frames(std::env::var("RIPTIDE_IA_SAMPLE_FRAMES").ok().as_deref())
+        })
+        .as_slice()
+}
+
+static IA_TRACE_COUNTS: OnceLock<Mutex<HashMap<&'static str, u64>>> = OnceLock::new();
+static IA_TRACE_TOUCHED: OnceLock<Mutex<HashSet<(&'static str, u64)>>> = OnceLock::new();
+static IA_PREV_SAMPLE: OnceLock<Mutex<HashMap<u64, (u64, usize)>>> = OnceLock::new();
+
+fn ia_trace_count(key: &'static str) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    *IA_TRACE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(key)
+        .or_insert(0) += 1;
+}
+
+fn ia_ranges() -> Vec<(u64, u32, u64)> {
+    committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|state| (state.address, state.size, state.hash))
+        .collect()
+}
+
+/// `true` when `[address, address+size)` touches any committed IA range. A zero
+/// size is treated as one byte so a bare pointer still matches its range.
+fn ia_range_overlap(address: u64, size: u64, ranges: &[(u64, u32, u64)]) -> Option<(u64, u32)> {
+    if address == 0 {
+        return None;
+    }
+    let end = address.saturating_add(size.max(1));
+    ranges
+        .iter()
+        .find(|(start, len, _)| {
+            let start = *start;
+            let range_end = start.saturating_add(u64::from(*len));
+            address < range_end && start < end
+        })
+        .map(|(start, len, _)| (*start, *len))
+}
+
+/// Log the first call of `path` whose address overlaps a committed IA range.
+fn ia_trace_touch(path: &'static str, address: u64, size: u64, performed: bool, detail: &str) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    let ranges = ia_ranges();
+    let Some((start, len)) = ia_range_overlap(address, size, &ranges) else {
+        return;
+    };
+    ia_trace_count(path);
+    let first = IA_TRACE_TOUCHED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert((path, start));
+    if first {
+        eprintln!(
+            "IA-TOUCH path={path} address={address:#x} size={size} range={start:#x} range_size={len} performed={performed} detail={detail}"
+        );
+    }
+}
+
+/// Sample every committed IA range at the configured frame boundaries: nonzero,
+/// first 64 bytes, the hash at the last upload/refresh, whether the title bytes
+/// now differ from that upload, and whether they changed since the previous
+/// sample.
+fn ia_sample_ranges(frame: u64) {
+    if !ia_trace_enabled() || !ia_sample_frames().contains(&frame) {
+        return;
+    }
+    let ranges = ia_ranges();
+    let mut previous = IA_PREV_SAMPLE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for (address, size, bind_hash) in ranges {
+        let mut bytes = vec![0u8; size as usize];
+        if !crate::hle::xmem::read(address, &mut bytes) {
+            eprintln!("IA-SAMPLE frame={frame} address={address:#x} size={size} read=failed");
+            continue;
+        }
+        let (nonzero, first64) = ia_bytes_summary(&bytes);
+        let hash = fnv1a(&bytes);
+        let changed_since_bind = hash != bind_hash;
+        let changed_since_prev = previous
+            .get(&address)
+            .map(|(previous, _)| *previous != hash);
+        previous.insert(address, (hash, nonzero));
+        eprintln!(
+            "IA-SAMPLE frame={frame} address={address:#x} size={size} nonzero={nonzero} first64={first64} hash={hash:#x} upload_hash={bind_hash:#x} changed_since_upload={changed_since_bind} changed_since_prev={}",
+            changed_since_prev
+                .map(|changed| changed.to_string())
+                .unwrap_or_else(|| "na".to_owned())
+        );
+    }
+    drop(previous);
+    let counts = IA_TRACE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let mut parts: Vec<String> = counts
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    parts.sort();
+    eprintln!("IA-TRACE-COUNTERS frame={frame} {}", parts.join(" "));
+}
+
 fn upload_committed_ia(
     this: *mut ListObject,
     label: &'static str,
@@ -6200,16 +6340,18 @@ fn upload_committed_ia(
         return None;
     }
     {
-        let states = committed_ia()
+        let hash = fnv1a(&bytes);
+        let mut states = committed_ia()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if let Some(state) = states
-            .iter()
+            .iter_mut()
             .find(|state| state.address == address && state.size == size)
         {
             // SAFETY: the persistent mapping holds `len` bytes; the GPU may
             // read while we refresh, which is the console's own UMA behaviour.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, len) };
+            state.hash = hash;
             return Some(state.gpu);
         }
         if states.len() >= 4096 {
@@ -6307,6 +6449,7 @@ fn upload_committed_ia(
         states.push(CommittedIa {
             address,
             size,
+            hash: fnv1a(&bytes),
             _staging: staging as usize,
             cpu: cpu as usize,
             gpu,
@@ -15343,6 +15486,36 @@ extern "system" fn list_dispatch(
     unsafe { call(host, x as u32, y as u32, z as u32) };
     PLANE_TWIN_WRITTEN.store(true, Ordering::Relaxed);
     compute_note_dispatch(this, native);
+    ia_trace_count("dispatch");
+    if ia_trace_enabled() {
+        // A compute pass writes its bound UAVs. Resolve the resource registry
+        // and name any registered resource whose title range overlaps an IA
+        // range (the IA ranges themselves have no host resource).
+        let ranges = ia_ranges();
+        let wrappers = resource_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        for wrapper in wrappers {
+            let pointer = wrapper as *const ResourceObject;
+            // SAFETY: the registry holds live resource objects.
+            let (title, width) = unsafe { ((*pointer).title_address, (*pointer).desc.width) };
+            let Some((start, len)) = ia_range_overlap(title, width, &ranges) else {
+                continue;
+            };
+            ia_trace_count("dispatch_resource.hit");
+            let first = IA_TRACE_TOUCHED
+                .get_or_init(|| Mutex::new(HashSet::new()))
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(("dispatch_resource.hit", start));
+            if first {
+                eprintln!(
+                    "IA-TOUCH path=dispatch_resource.hit address={title:#x} size={width} range={start:#x} range_size={len} performed=true detail=compute dispatch"
+                );
+            }
+        }
+    }
     let srv = unsafe {
         (*this)
             .root_views
@@ -15356,16 +15529,39 @@ extern "system" fn list_dispatch(
 
 extern "system" fn list_copy(
     this: *mut ListObject,
-    _a: usize,
-    _b: usize,
-    _c: usize,
-    _d: usize,
-    _e: usize,
-    _f: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
 ) -> u64 {
     list_call(this, "Copy");
     COPY_CALLS.fetch_add(1, Ordering::Relaxed);
     note_missing("List.Copy");
+    let slot = caller_slot().unwrap_or(0);
+    let path: &'static str = match slot {
+        15 => "copy_buffer_region",
+        16 => "copy_texture_region",
+        17 => "copy_resource",
+        _ => "copy_other",
+    };
+    ia_trace_count(path);
+    static FIRST: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    let first = FIRST
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(slot);
+    if first {
+        eprintln!(
+            "IA-TRACE {path} slot={slot} performed=false reason=List.Copy E_NOTIMPL args=[{a:#x},{b:#x},{c:#x},{d:#x},{e:#x},{f:#x}] from={}",
+            describe_caller()
+        );
+    }
+    for (index, arg) in [a, b, c, d, e, f].into_iter().enumerate() {
+        ia_trace_touch(path, arg as u64, 0, false, &format!("arg{index}"));
+    }
     E_NOTIMPL as u32 as u64
 }
 
@@ -15436,6 +15632,7 @@ extern "system" fn list_copy_texture_region_x(
 ) -> u64 {
     list_call(this, "CopyTextureRegionX");
     let n = COPY_TEXTURE_REGION_X_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    ia_trace_count("copy_texture_x");
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -15446,6 +15643,7 @@ extern "system" fn list_copy_texture_region_x(
     }
     let size = std::mem::size_of::<TextureCopyLocation>();
     if !desc_readable(dst as usize, size) || !desc_readable(src as usize, size) {
+        ia_trace_count("copy_texture_x.refused");
         eprintln!("COPY-TEXTURE-X #{n} location unreadable -> E_INVALIDARG");
         return E_INVALIDARG as u32 as u64;
     }
@@ -15456,6 +15654,7 @@ extern "system" fn list_copy_texture_region_x(
     if dst_location.kind != D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX
         || !(src_location.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX || src_placed)
     {
+        ia_trace_count("copy_texture_x.refused");
         eprintln!(
             "COPY-TEXTURE-X #{n} unsupported dst_kind={} src_kind={} -> E_NOTIMPL",
             dst_location.kind, src_location.kind
@@ -15482,6 +15681,20 @@ extern "system" fn list_copy_texture_region_x(
         resource_by_host(dst_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
     let (src_title, _, src_desc) =
         resource_by_host(src_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
+    ia_trace_touch(
+        "copy_texture_x.dst",
+        dst_title,
+        1,
+        true,
+        "CopyTextureRegionX dst",
+    );
+    ia_trace_touch(
+        "copy_texture_x.src",
+        src_title,
+        1,
+        true,
+        "CopyTextureRegionX src",
+    );
     // Restore both endpoints to the state they held before the copy. The old
     // hardcoded RENDER_TARGET is wrong for a buffer source: D3D12Core rejects
     // that barrier with E_INVALIDARG (run 379, a 182 MB source buffer).
@@ -16826,6 +17039,8 @@ extern "system" fn list_clear_rtv(
     let title = resource_by_host(resource)
         .map(|(title, _, _)| title)
         .unwrap_or(0);
+    ia_trace_count("clear_rtv");
+    ia_trace_touch("clear_rtv", title, 1, true, "ClearRenderTargetView");
     frame_graph_note_clear(resource, color, title);
     order_note_clear(resource, title, color);
     if frame_probe_active() {
@@ -16974,6 +17189,11 @@ fn record_write(
     label: &'static str,
 ) -> u64 {
     list_call(this, label);
+    ia_trace_count(if wide {
+        "write_value64"
+    } else {
+        "write_value32"
+    });
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -17171,6 +17391,17 @@ fn apply_writes(this: *mut ListObject) {
             );
             continue;
         }
+        ia_trace_touch(
+            "write_value.applied",
+            write.address,
+            bytes as u64,
+            true,
+            if write.wide {
+                "WriteValue64"
+            } else {
+                "WriteValue32"
+            },
+        );
         // SAFETY: readable() checked the committed range.
         unsafe {
             if write.wide {
@@ -20663,6 +20894,9 @@ extern "system" fn resource_map(
     unsafe { out.write(std::ptr::null_mut()) };
     // SAFETY: checked non-null.
     let host = unsafe { (*this).host };
+    let title = unsafe { (*this).title_address };
+    ia_trace_count("map");
+    ia_trace_touch("map", title, 1, !host.is_null(), "Resource.Map");
     if host.is_null() {
         note_missing("Resource.Map");
         return E_NOTIMPL;
@@ -20733,6 +20967,14 @@ extern "system" fn resource_unmap(
         .get(&(this as usize))
     {
         if shadow.title != 0 {
+            ia_trace_count("unmap_shadow");
+            ia_trace_touch(
+                "unmap_shadow",
+                shadow.title,
+                shadow.bytes.len() as u64,
+                true,
+                "UMA shadow write-back",
+            );
             crate::hle::xmem::write(shadow.title, &shadow.bytes);
         }
         eprintln!(
@@ -20742,6 +20984,9 @@ extern "system" fn resource_unmap(
         );
         return;
     }
+    let title = unsafe { (*this).title_address };
+    ia_trace_count("unmap");
+    ia_trace_touch("unmap", title, 1, true, "Resource.Unmap");
     let unmap = unsafe { host_method::<HostResourceUnmap>(host, pc::resource::UNMAP) };
     // SAFETY: a host resource and the title's range.
     unsafe { unmap(host, subresource, range) };
@@ -23099,6 +23344,7 @@ extern "system" fn wait_frame_event(
         coverage_summary(frame);
         order_frame_marker(frame);
         compute_bind_summary(frame);
+        ia_sample_ranges(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -24567,6 +24813,33 @@ mod tests {
         let (nonzero, first) = ia_bytes_summary(&[0, 1, 2, 0]);
         assert_eq!(nonzero, 2);
         assert_eq!(first, "00010200");
+    }
+
+    #[test]
+    fn an_ia_range_hit_covers_its_whole_extent_and_not_its_neighbours() {
+        let ranges = [(0xd04a02400u64, 0x10u32, 0u64)];
+        assert_eq!(
+            ia_range_overlap(0xd04a02400, 0, &ranges),
+            Some((0xd04a02400, 0x10))
+        );
+        assert_eq!(
+            ia_range_overlap(0xd04a0240f, 1, &ranges),
+            Some((0xd04a02400, 0x10))
+        );
+        assert_eq!(ia_range_overlap(0xd04a023ff, 1, &ranges), None);
+        assert_eq!(ia_range_overlap(0xd04a02410, 1, &ranges), None);
+        assert_eq!(ia_range_overlap(0, 1, &ranges), None);
+    }
+
+    #[test]
+    fn the_ia_sample_frames_default_and_override_parse() {
+        assert_eq!(parse_ia_sample_frames(None), vec![100, 500, 900]);
+        assert_eq!(
+            parse_ia_sample_frames(Some(" 100 , 500,900 ")),
+            vec![100, 500, 900]
+        );
+        assert_eq!(parse_ia_sample_frames(Some("x,7")), vec![7]);
+        assert_eq!(parse_ia_sample_frames(Some("")), Vec::<u64>::new());
     }
 
     #[test]

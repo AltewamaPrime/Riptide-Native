@@ -14023,6 +14023,77 @@ the bind), not the shader or the input layout.
 No fix, shader or ordering change. The readback is B/present only; A was not
 read (its frame-1000 copy preceded a Breakpad in Run 537).
 
+## Run 539: the 10 committed IA ranges are zero at frames 500 and 900, unchanged since upload, and no write path touches them - the title submits empty geometry in this phase
+
+One 300 s read-only capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`), same pack (`rebuild-528/native-merged.hsh`,
+1,039,841,807 B), runner `E33019CB00EF21762C67D9DB7C6DC97A04DC0F79F772199EB33DDBCDA534E559`.
+1,158 present images (1,157 accepted), 1,158 frames, 8,768 draws, 1,072
+dispatches, `copies=0`; no Breakpad, no access violation, no `INSERT-FAULT`;
+the harness ended the run at the 300 s cap (3.86 presents/s).
+
+Qualification: two earlier attempts with a lighter environment crashed inside the
+title's own `INSERT-FAULT` container path at ~77 present images, before any
+committed IA range existed (0 `IA-COMMITTED`, no samples). The run was repeated
+with the Run 538 environment (the configuration that reached 1,197 present
+images); the trace code was unchanged. The crash is the pre-existing title/loader
+container fault seen at frame 1000 in Run 537, not a range write.
+
+### Ranges (live committed IA registry)
+
+The title allocates its IA ranges per run, so these addresses differ from Run
+538; the sizes are the same ten buffers (index 393,216; vertex 1,179,648 down to
+1,104,352).
+
+- index `0xd04c55500` 393,216
+- vertex `0xd07684a80` 1,179,648; `0xd07684b00` 1,179,520; `0xd07684c00`
+  1,179,264; `0xd07687910` 1,167,728; `0xd0768b030` 1,153,616; `0xd0768f020`
+  1,137,248; `0xd076924a0` 1,123,808; `0xd07694c60` 1,113,632; `0xd076970a0`
+  1,104,352.
+
+The first `IA-COMMITTED` creation is after 492 present images (~frame 493).
+
+`IA-SAMPLE frame=500` and `frame=900`: every range reports `nonzero=0`,
+`first64` all `00`, `hash == upload_hash`, `changed_since_upload=false`; at frame
+900 `changed_since_prev=false` for all ten. At frame 100 the registry was empty
+(the ranges did not exist yet), so there was nothing to sample.
+
+### Write paths (aggregated; none touches a range)
+
+- Copy methods: `COPY_BUFFER_REGION` / `COPY_TEXTURE_REGION` / `COPY_RESOURCE`
+  (slots 15/16/17) were never called (`copies=0`), and `CopyTextureRegionX`
+  (slot 85) was never called. There are no refusals because there are no calls.
+  `IA-TOUCH=0`.
+- Compute writes (`dispatch=815` by frame 900) and clears (`clear_rtv=901`): no
+  registered resource's title range overlaps an IA range
+  (`dispatch_resource.hit` absent), and no cleared RTV title overlaps.
+- Map/Unmap: `map=898`, `unmap=895`, `unmap_shadow=3`; none overlaps.
+- WriteBufferImmediate-style: the tree maps console slots 71/72 to
+  `WriteValue32`/`WriteValue64`, applied at submit; `write_value32=2,220`,
+  `write_value64=3,592` by frame 900; none overlaps.
+
+Counters at frame 900: `clear_rtv=901 dispatch=815 map=898 unmap=895
+unmap_shadow=3 write_value32=2220 write_value64=3592`; no copy or `.hit` keys.
+
+### Same-run readback at frame 900
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 format=28 width=3840
+height=2160 bytes=33177600 nonzero=4147200 hash=0xa374632a16076d25
+samples=[p00=[0,0,0,0], centre=[0,0,0,0], last=[0,0,0,255], known=[0,0,0,0]]`
+
+present: `nonzero=0 hash=0x7f2c361deb0f2325`, all samples `[0,0,0,0]`. B is
+still alpha-only and the present is black, identical to Run 538.
+
+### Answer (branch 3)
+
+The ranges are zero at frames 500 and 900, unchanged since the upload and between
+samples, and no copy, compute/clear, Map/Unmap or WriteValue path touches them:
+the title submits empty geometry in this phase. `Game State` is never printed
+(absent, as in Run 480), and the steady loop runs at 3.86 presents/s (1,157
+accepted presents over the 300 s cap). That is a title-content/loading fact, not
+a loader write-path defect. Stop here.
+
+
 ## Counters
 
 - pso=60676
