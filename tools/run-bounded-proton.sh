@@ -24,6 +24,7 @@ Usage: run-bounded-proton.sh --exe PATH --cache DIR --prefix DIR [options]
   --gpu-filter NAME Set VKD3D_FILTER_DEVICE_NAME
   --headless        Use xvfb-run
   --no-sandbox      Disable Bubblewrap; hide UDisks from Wine instead
+  --selftest        Run the offline pack-location self-test
   --help            Show this help
 
 Set CARGO_TARGET_DIR to change the build directory.
@@ -34,7 +35,7 @@ EOF
 exe='' cache='' prefix='' gpu_filter=''
 proton="$HOME/.local/share/Steam/steamapps/common/Proton - Experimental"
 lock="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/riptide/game.lock"
-seconds=120 real_device=0 headless=0 sandbox=1
+seconds=120 real_device=0 headless=0 sandbox=1 selftest=0
 while (($#)); do
     case $1 in
         --exe|--cache|--prefix|--proton|--lock|--timeout|--gpu-filter)
@@ -52,11 +53,141 @@ while (($#)); do
         --real-device) real_device=1 ;;
         --headless) headless=1 ;;
         --no-sandbox) sandbox=0 ;;
+        --selftest) selftest=1 ;;
         -h|--help) usage; exit 0 ;;
         *) fail 2 "unknown argument: $1 (see --help)" ;;
     esac
     shift
 done
+
+need realpath
+repo=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
+
+# The native pack holds game-derived shaders. Refuse a path inside the checkout
+# before the lock. Accept the Linux path a caller sees, a repo-relative path,
+# and the Z: form the Wine runner sees for the same file.
+guard_pack_path() {
+    local pack=${RIPTIDE_NATIVE_PACK-}
+    [[ -n $pack ]] || return 0
+    # A non-Z: Windows drive maps into the dedicated prefix, and a UNC path
+    # names a network share; both are outside the checkout. Preserve them.
+    if [[ $pack == [A-Za-z]:* && $pack != [Zz]:* ]] || [[ ${pack:0:2} == '\\' ]]; then
+        export RIPTIDE_NATIVE_PACK
+        return 0
+    fi
+    pack=${pack//\\//}
+    if [[ $pack == [Zz]:* ]]; then
+        pack=${pack:2}
+        pack=${pack#/}
+        pack=/$pack
+    fi
+    [[ $pack == /* ]] || pack=$repo/$pack
+    pack=$(realpath -m -- "$pack")
+    [[ $pack != "$repo" && $pack != "$repo/"* ]] ||
+        fail 8 'RIPTIDE_NATIVE_PACK inside repo: choose a path outside the checkout; packs are game-derived'
+    # The runner starts from $cache, so pass the resolved Z: path instead of
+    # letting the loader resolve the caller's relative path against that cwd.
+    RIPTIDE_NATIVE_PACK=$(win_path "$pack")
+    export RIPTIDE_NATIVE_PACK
+}
+
+# shellcheck disable=SC2329
+pack_selftest() {
+    local tmp out lock rc outside prefix_sibling zwindows
+    tmp=$(mktemp -d)
+    selftest_tmp=$tmp
+    trap 'rm -rf -- "$selftest_tmp"' EXIT
+    out=$tmp/output
+    lock=$tmp/game.lock
+    outside=$tmp/pack.hsh
+    prefix_sibling=$repo-outside/pack.hsh
+    zwindows="Z:\\${repo#/}"
+    zwindows=${zwindows//\//\\}
+
+    selftest_fail() {
+        printf 'selftest: %s\n' "$*" >&2
+        exit 1
+    }
+
+    run_guard() {
+        (
+            if [[ -n ${1+x} ]]; then
+                RIPTIDE_NATIVE_PACK=$1
+            else
+                unset RIPTIDE_NATIVE_PACK
+            fi
+            : >"$tmp/pack-after"
+            guard_pack_path || exit $?
+            printf '%s\n' "${RIPTIDE_NATIVE_PACK-}" >"$tmp/pack-after"
+            : >"$lock"
+        ) >"$out" 2>&1
+    }
+
+    expect_refused() {
+        local path=$1 label=$2
+        if run_guard "$path"; then
+            selftest_fail "$label: expected exit 8, got 0: $(<"$out")"
+        else
+            rc=$?
+        fi
+        [[ $rc == 8 ]] || selftest_fail "$label: expected exit 8, got $rc: $(<"$out")"
+        grep -q 'RIPTIDE_NATIVE_PACK inside repo' "$out" ||
+            selftest_fail "$label: refusal did not name RIPTIDE_NATIVE_PACK: $(<"$out")"
+        [[ ! -e $lock ]] || selftest_fail "$label: refusal took the lock"
+        rm -f -- "$lock"
+    }
+
+    expect_accepted() {
+        local path=$1 label=$2 expected
+        rc=0
+        run_guard "$path" || rc=$?
+        [[ $rc == 0 ]] || selftest_fail "$label: expected acceptance, got exit $rc: $(<"$out")"
+        [[ -e $lock ]] || selftest_fail "$label: accepted path did not reach the lock"
+        expected=$(win_path "$(realpath -m -- "$path")")
+        [[ $(<"$tmp/pack-after") == "$expected" ]] ||
+            selftest_fail "$label: launch pack is not the resolved absolute path: $(<"$tmp/pack-after") != $expected"
+        rm -f -- "$lock"
+    }
+
+    expect_accepted_preserved() {
+        local path=$1 label=$2
+        rc=0
+        run_guard "$path" || rc=$?
+        [[ $rc == 0 ]] || selftest_fail "$label: expected acceptance, got exit $rc: $(<"$out")"
+        [[ -e $lock ]] || selftest_fail "$label: accepted path did not reach the lock"
+        [[ $(<"$tmp/pack-after") == "$path" ]] ||
+            selftest_fail "$label: Windows path was rewritten: $(<"$tmp/pack-after") != $path"
+        rm -f -- "$lock"
+    }
+
+    expect_accepted_missing() {
+        local label=$1
+        rc=0
+        run_guard || rc=$?
+        [[ $rc == 0 ]] || selftest_fail "$label: expected acceptance, got exit $rc: $(<"$out")"
+        [[ -e $lock ]] || selftest_fail "$label: missing pack did not reach the lock"
+        [[ -z $(<"$tmp/pack-after") ]] || selftest_fail "$label: missing pack became $(<"$tmp/pack-after")"
+        rm -f -- "$lock"
+    }
+
+    expect_refused "$repo/target/selftest-pack.hsh" 'absolute in-repo pack'
+    expect_refused 'target/selftest-pack.hsh' 'relative in-repo pack'
+    expect_refused "$repo" 'repository root as pack'
+    expect_refused "$zwindows" 'Z: in-repo pack'
+    expect_accepted "$outside" 'outside pack'
+    expect_accepted "$prefix_sibling" 'sibling with the repository prefix'
+    expect_accepted_preserved 'C:\packs\outside.hsh' 'non-Z drive pack'
+    expect_accepted_preserved '\\server\share\pack.hsh' 'UNC pack'
+    expect_accepted_missing 'missing pack'
+    printf 'PASS run-bounded-proton self-test\n'
+}
+
+if ((selftest)); then
+    for cmd in mktemp grep rm; do need "$cmd"; done
+    pack_selftest
+    exit 0
+fi
+
 [[ -n $exe ]] || fail 2 'missing --exe (see --help)'
 [[ -f $exe && -r $exe ]] || fail 2 "title executable not found or unreadable: $exe"
 [[ -n $cache ]] || fail 2 'missing --cache (see --help)'
@@ -72,7 +203,6 @@ if ((sandbox)); then
     command -v bwrap >/dev/null || fail 2 'missing dependency: bwrap (or use --no-sandbox)'
 fi
 
-repo=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
 exe=$(realpath -- "$exe")
 title_dir=$(dirname -- "$exe")
 cache=$(realpath -m -- "$cache")
@@ -81,6 +211,7 @@ proton=$(realpath -m -- "$proton")
 lock="$(realpath -m -- "$(dirname -- "$lock")")/$(basename -- "$lock")"
 [[ $cache != "$repo" && $cache != "$repo/"* ]] || fail 8 'cache inside repo: refusing to write derived data there'
 [[ $prefix != "$repo" && $prefix != "$repo/"* ]] || fail 2 'prefix must be outside the checkout'
+guard_pack_path
 [[ $lock != "$repo/"* && $lock != "$cache/"* ]] || fail 2 'lock must be outside the checkout and cache'
 [[ $cache != "$prefix" && $cache != "$prefix/"* && $prefix != "$cache/"* ]] ||
     fail 2 'cache and prefix must be separate directories'
