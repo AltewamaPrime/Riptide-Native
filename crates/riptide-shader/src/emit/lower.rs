@@ -7041,6 +7041,32 @@ impl<'a> Lower<'a> {
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
+                "s_bfm_b64" => {
+                    // D.u64 = ((1 << (S0 & 63)) - 1) << (S1 & 63), zero
+                    // when the width is 0: 6-bit source masks, unlike
+                    // s_bfm_b32's 5-bit ones.
+                    let (w, at) = (src32(self, 0)?, src32(self, 1)?);
+                    let i64t = self.s.m.int(64);
+                    self.s.flags |= flags::INT64;
+                    let k63 = self.s.m.i32(63);
+                    let one = self.s.m.int_const(i64t, 1);
+                    let w = self.s.m.bin(c, Bin::And, w, k63);
+                    let at = self.s.m.bin(c, Bin::And, at, k63);
+                    let w = self.s.m.cast(c, Cast::ZExt, w, i64t);
+                    let at = self.s.m.cast(c, Cast::ZExt, at, i64t);
+                    let m = self.s.m.bin(c, Bin::Shl, one, w);
+                    let m = self.s.m.bin(c, Bin::Sub, m, one);
+                    let r = self.s.m.bin(c, Bin::Shl, m, at);
+                    let k32 = self.s.m.int_const(i64t, 32);
+                    let rl = self.s.m.cast(c, Cast::Trunc, r, self.s.t.i32);
+                    let rh = self.s.m.bin(c, Bin::LShr, r, k32);
+                    let rh = self.s.m.cast(c, Cast::Trunc, rh, self.s.t.i32);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
+                    let s = nonzero(self, rl, rh);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
                 "s_mov_b64" => {
                     // Each half by itself: two numbers that travel as a pair (two scalars
                     // parked in neighbouring VGPR lanes, say) need not both have a value.
@@ -14479,6 +14505,60 @@ mod tests {
             let words = [0xD400_0000 | op << 16, 0x101 | 0x102 << 9 | 0x103 << 18];
             lowers_valu(&words).unwrap_or_else(|e| panic!("VOP3 {op:#x}: {e}"));
         }
+    }
+
+    /// `s_bfm_b64` with constant operands: the 6-bit source masks, not the
+    /// 5-bit ones of `s_bfm_b32`. Eight bits from bit 40 are the high dword
+    /// `0x0000ff00`; a 32-bit mask would put `0x0000ff00` in the low dword.
+    #[test]
+    fn bfm_b64_constant_operands_fold_to_the_sixty_four_bit_mask() {
+        let words = [
+            0x9282_A888u32, // s_bfm_b64 s[2:3], 8, 40
+            S_ENDPGM,
+        ];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 0,
+                threads: [1, 1, 1],
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, false, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+        let io = io::raise(&p, &native).unwrap();
+        let parts = Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: vec![],
+            outputs: vec![],
+            prims: vec![],
+            mesh_stride: 0,
+        };
+        let bad = std::collections::HashMap::new();
+        let mut l = super::Lower::new(&parts, &bad);
+        let bfm = &p.blocks[0].insts[0];
+        l.sop(bfm).unwrap();
+        let value = |l: &super::Lower, reg: u8| match l.vals[&bfm.write(ir::Reg::S(reg)).unwrap()] {
+            super::Val::I32(v) => v,
+            _ => panic!("s_bfm_b64 s{reg} is not an integer value"),
+        };
+        assert_eq!(l.s.m.eval_int(value(&l, 2)), Some((32, 0)));
+        assert_eq!(l.s.m.eval_int(value(&l, 3)), Some((32, 0x0000_FF00)));
+        assert_ne!(l.s.flags & super::flags::INT64, 0);
+        assert!(matches!(
+            l.vals[&bfm.write(ir::Reg::Scc).unwrap()],
+            super::Val::Bit(_)
+        ));
     }
 
     #[test]

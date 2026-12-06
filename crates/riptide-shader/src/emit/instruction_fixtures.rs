@@ -18,6 +18,8 @@
 //! * `value` is the constant its destination must trace to at the IR, or `-`
 //!   when the operands are registers. This is a semantic assertion: a wrong
 //!   expectation fails before the lowering's constant fold could hide it.
+//! * `value_hi` is the same assertion for the high dword of a 64-bit
+//!   destination pair; it requires a constant `value`.
 //! * `scc` is `zero`, `nonzero`, or `untouched` for the instruction's SCC.
 //!
 //! The tracer below knows the integer operations of the seed instructions.
@@ -48,6 +50,7 @@ struct Case {
     words: Vec<u32>,
     text: String,
     value: Option<u32>,
+    value_hi: Option<u32>,
     scc: Scc,
 }
 
@@ -133,6 +136,7 @@ struct CaseBuilder {
     words: Vec<u32>,
     text: Option<String>,
     value: Option<Option<u32>>,
+    value_hi: Option<u32>,
     scc: Option<Scc>,
 }
 
@@ -143,6 +147,7 @@ impl CaseBuilder {
             words: Vec::new(),
             text: None,
             value: None,
+            value_hi: None,
             scc: None,
         }
     }
@@ -177,6 +182,15 @@ impl CaseBuilder {
                     }))
                 });
             }
+            "value_hi" => {
+                if self.value_hi.is_some() {
+                    panic!("{}:{line}: duplicate `value_hi:`", path.display());
+                }
+                let digits = value.trim_start_matches("0x");
+                self.value_hi = Some(u32::from_str_radix(digits, 16).unwrap_or_else(|_| {
+                    panic!("{}:{line}: `{value}` is not a hex value", path.display())
+                }));
+            }
             "scc" => {
                 if self.scc.is_some() {
                     panic!("{}:{line}: duplicate `scc:`", path.display());
@@ -204,12 +218,16 @@ impl CaseBuilder {
         let value = self
             .value
             .unwrap_or_else(|| panic!("{at}: case has no value (`-` for registers)"));
+        if value.is_none() && self.value_hi.is_some() {
+            panic!("{at}: `value_hi:` needs a constant `value:`");
+        }
         let scc = self.scc.unwrap_or_else(|| panic!("{at}: case has no scc"));
         Case {
             line: self.line,
             words: self.words,
             text,
             value,
+            value_hi: self.value_hi,
             scc,
         }
     }
@@ -275,6 +293,21 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
             traced, None,
             "{at}: `value: -` needs register operands, but the destination is constant"
         ),
+    }
+    if let Some(expected) = case.value_hi {
+        let Reg::S(code) = destination else {
+            panic!("{at}: `value_hi:` needs a scalar destination pair");
+        };
+        let high = instruction
+            .write(Reg::S(code + 1))
+            .unwrap_or_else(|| panic!("{at}: the IR does not write the high dword"));
+        let actual = traced_constant(&program, high).unwrap_or_else(|| {
+            panic!("{at}: high dword did not trace to a constant (expected {expected:#010x})")
+        });
+        assert_eq!(
+            actual, expected,
+            "{at}: high dword traced to a different constant"
+        );
     }
 
     match case.scc {
@@ -377,6 +410,16 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let b = operand_constant(program, instruction, src.get(1)?, depth)?;
                 Some(pack(instruction.name(), a, b))
             }
+            "s_bfm_b64" => {
+                let width = operand_constant(program, instruction, src.first()?, depth)?;
+                let at = operand_constant(program, instruction, src.get(1)?, depth)?;
+                let mask = ((1u64 << (width & 63)).wrapping_sub(1)) << (at & 63);
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (mask >> (32 * half)) as u32)
+            }
             _ => None,
         },
         Fields::Valu(fields) if instruction.name() == "v_mov_b32" => {
@@ -452,6 +495,20 @@ fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
             let destination = destination(instruction)?;
             let value = instruction.write(destination)?;
             traced_constant(program, value).map(|constant| constant != 0)
+        }
+        "s_bfm_b64" => {
+            let Fields::Sop {
+                dst: Some(Operand::Scalar { code, .. }),
+                ..
+            } = &instruction.fields
+            else {
+                return None;
+            };
+            let low = instruction.write(Reg::S(*code))?;
+            let high = instruction.write(Reg::S(code + 1))?;
+            let low = traced_constant(program, low)?;
+            let high = traced_constant(program, high)?;
+            Some((low | high) != 0)
         }
         _ => None,
     }

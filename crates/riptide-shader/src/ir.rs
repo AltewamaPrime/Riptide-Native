@@ -1912,6 +1912,7 @@ fn writes_scc(encoding: gfx10::Encoding, name: &str) -> bool {
             let stem = name.split('_').nth(1).unwrap_or("");
             name.contains("saveexec")
                 || name.contains("wrexec")
+                || name == "s_bfm_b64"
                 || matches!(
                     stem,
                     "add"
