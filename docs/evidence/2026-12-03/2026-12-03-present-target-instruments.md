@@ -11902,6 +11902,63 @@ the validator's OSG1 form, not the RTV format.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 508: the output signature already goes through the host container builder; the validator disagreement is the element fields, and no working host PS OSG1 exists offline to diff
+
+**Run 507 first (restated).** An OSG1 built from the recorded PSO state was
+rejected by the validator ("Container part 'Program Output Signature' does not
+match expected for module"); the interp Ps regressed to `s_pack_ll_b32_b16`;
+reverted, corpus unchanged.
+
+### 1. Where the host path writes the signatures (file:line)
+
+- `crates/riptide-shader/src/emit/shader.rs:970-998` (`Shader::container`):
+  `sfi0`, `isg1 = container::signature(&self.inputs, true)`,
+  `osg1 = container::signature(&self.outputs, false)`,
+  `psv0 = container::psv(&Psv { inputs, outputs, prims, ... })`, `psg1`
+  (mesh), then `container::build([SFI0, ISG1, OSG1, (PSG1), PSV0, HASH,
+  DXIL])`.
+- `crates/riptide-shader/src/emit/container.rs:67-108`
+  (`container::signature`): 32-byte rows of `stream`, name offset, semantic
+  `index`, `system_value` (kind), `sig_comp`, register (`row`), `mask`,
+  `rw`, then the names. `rw = used` for inputs and `!used & 0xf` for outputs.
+
+### 2. The slot-57 output already uses that function
+
+`translate` returns `HostShader::dxil`, the full DXBC built by
+`Shader::container` from `self.s.inputs`/`self.s.outputs` (the same elements
+`signature_md` writes into the module). Run 507 validated exactly that output
+container and it was still rejected for `0009cb617bc76511` (the `storeOutput`
+is emitted; DXIL 1268 -> 1515). So the container and the module are already
+built from one set of elements; the disagreement is in the **fields** that the
+hand-built input OSG1 primed (the `SigElement`s), not in the writer.
+
+### 3. The diff could not be made offline
+
+No working host PS `OSG1` was available to compare: every translated dump in
+`%TEMP%` scanned (`review-h0`, `pso390`, `pso526b`, `review-translate`,
+`pso67-rebuilt`, `pr*`) has an empty `OSG1`/`ISG1` (`count=0`) or is compute;
+the slot-57 corpus has no output signature at all. The exact differing field
+therefore could not be named from a reference. A runtime capture of one host
+PS container that validates (or the validator's expected signature) is needed
+for the byte diff.
+
+### 4. Verification
+
+- `0009cb617bc76511`: OSG1 built and a store emitted, but `dxil-validate`
+  fails (`Program Output Signature does not match expected for module`).
+- Interp Ps (`0140fcfe769a8159`, `014fe1a50868cf4a`): with the output + input
+  signature they stop at `0x13c s_pack_ll_b32_b16` (100 shaders, not touched
+  this build); without it they translate with the export dropped.
+- Reverted again; full corpus unchanged: 1,006/11,331 = 8.88 % (Ps
+  468/9,991 = 4.68 %, Vs 538/1,340 = 40.15 %), pipelines 261/10,276 = 2.54 %.
+
+### 5. State
+
+`s_pack_ll_b32_b16` untouched. The interp Ps need it before any output
+signature can be live for them; the non-interp Ps reach a store but their
+container OSG1 is not yet the validator's form. No runtime translation/path;
+no pack change; dumps in temp; #500 draft.
+
 ## Counters
 
 - pso=60676
