@@ -28,6 +28,9 @@ instruction has been taken.
 | `s_bitset0_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset0_b64.txt) | yes, [`lower.rs:7180`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_bitset1_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset1_b64.txt) | yes, [`lower.rs:7180`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_brev_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_brev_b64.txt) | yes, [`lower.rs:7020`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_absdiff_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_absdiff_i32.txt) | yes, [`lower.rs:7427`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11508`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11508`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 
 The `s_mov_b32` and `s_bfe_u32` rows are the seed cases for the harness itself.
 `native-verified` stays `no` until a title run records the console and host

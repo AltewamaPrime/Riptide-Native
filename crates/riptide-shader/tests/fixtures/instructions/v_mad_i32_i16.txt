@@ -1,0 +1,8 @@
+# -2 * 3 + 1 is -5: the low 16 bits sign-extend before the multiply.
+# Zero-extending them would give 0xfffe * 3 + 1 = 0x2fffb.
+case
+words: d7750000 020506c2
+words: bf810000
+text:  v_mad_i32_i16 v0, -2, 3, 1
+value: 0xfffffffb
+scc:   untouched
