@@ -6678,6 +6678,79 @@ fn ia_sample_ranges(frame: u64) {
     log_ia_views(frame);
 }
 
+/// The largest IA view the committed fallback will copy in one bind.
+const COMMITTED_IA_LIMIT: u64 = 16 << 20;
+
+fn ia_view_invalid_message(address: u64, size: u32, committed: u64) -> String {
+    format!("IA-VIEW-INVALID address={address:#x} size={size} committed={committed}")
+}
+
+/// A view must be non-empty, within the frame cap, and fully inside the
+/// committed readable run at its address.
+fn ia_view_allowed(size: u32, committed: u64) -> bool {
+    let requested = u64::from(size);
+    requested != 0 && requested <= COMMITTED_IA_LIMIT && requested <= committed
+}
+
+/// The readable bytes in the contiguous run of `page`-sized pages from
+/// `address`, capped at `requested`; `backed` decides one page.
+fn committed_run(
+    address: u64,
+    requested: u64,
+    page: u64,
+    mut backed: impl FnMut(u64) -> bool,
+) -> u64 {
+    if requested == 0 || page == 0 {
+        return 0;
+    }
+    let start = address & !(page - 1);
+    let within = address.saturating_sub(start);
+    let end = address.saturating_add(requested);
+    let mut at = start;
+    let mut run = 0u64;
+    while at < end {
+        if !backed(at) {
+            break;
+        }
+        run = run.saturating_add(page);
+        at = match at.checked_add(page) {
+            Some(next) => next,
+            None => break,
+        };
+    }
+    run.saturating_sub(within).min(requested)
+}
+
+/// Committed readable bytes for a view: the host mapping when it covers the
+/// whole span, else the contiguous committed model pages.
+fn committed_readable_bytes(address: u64, requested: u64) -> u64 {
+    let cap = requested.min(COMMITTED_IA_LIMIT);
+    if cap == 0 {
+        return 0;
+    }
+    if title_pointer(address as usize, cap as usize).is_ok() {
+        return cap;
+    }
+    committed_run(address, cap, riptide_mem::PAGE_SIZE, |at| {
+        crate::hle::xmem::query_backing(at).is_some()
+    })
+}
+
+/// Refuse a view before `read_ia_bytes` allocates or copies when its size is
+/// not backed by a committed readable run. Returns the committed bytes.
+fn ia_view_guard(address: u64, size: u32) -> Option<u64> {
+    let committed = if address == 0 || size == 0 {
+        0
+    } else {
+        committed_readable_bytes(address, u64::from(size))
+    };
+    if address == 0 || !ia_view_allowed(size, committed) {
+        eprintln!("{}", ia_view_invalid_message(address, size, committed));
+        return None;
+    }
+    Some(committed)
+}
+
 fn upload_committed_ia(
     this: *mut ListObject,
     label: &'static str,
@@ -6687,18 +6760,8 @@ fn upload_committed_ia(
     // IA buffers bound from title memory are whole ranges (the console's index
     // and vertex buffers are hundreds of KB to a few MB), not the small
     // one-time copy `ia_upload_eligible` gates. Cap at 16 MiB.
-    const COMMITTED_IA_LIMIT: u64 = 16 << 20;
-    let len = size as usize;
-    if address == 0 || size == 0 || u64::from(size) > COMMITTED_IA_LIMIT {
-        static FAILS: AtomicU64 = AtomicU64::new(0);
-        if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
-            eprintln!(
-                "IA-COMMITTED {label} address={address:#x} size={size} ineligible (size or address)"
-            );
-        }
-        return None;
-    }
-    // The title writes the host mapping at the bind VA; the model shadow can be
+    let _committed = ia_view_guard(address, size)?;
+    let len = size as usize; // The title writes the host mapping at the bind VA; the model shadow can be
     // stale or zero. Prefer the host bytes, and only fall back to the page
     // table when the range is not directly readable.
     let Some((bytes, source)) = read_ia_bytes(address, len) else {
@@ -25882,6 +25945,49 @@ mod tests {
         assert!(views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(!views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(views.insert((0x1000usize, 0x1400u64, 4080u32)));
+    }
+
+    #[test]
+    fn an_absurd_ia_view_is_refused_by_name() {
+        assert!(!ia_view_allowed(u32::MAX, 4096));
+        assert!(!ia_view_allowed(4096, 4095));
+        assert!(ia_view_allowed(4096, 4096));
+        assert_eq!(
+            ia_view_invalid_message(0x1_0789_4c60, u32::MAX, 4096),
+            "IA-VIEW-INVALID address=0x107894c60 size=4294967295 committed=4096"
+        );
+    }
+
+    #[test]
+    fn the_ten_known_ia_buffer_sizes_pass_the_guard() {
+        // The index buffer and nine vertex buffers that uploaded in Run 548.
+        let sizes = [
+            393_216u32, 1_104_352, 1_113_632, 1_123_808, 1_137_248, 1_153_616, 1_167_728,
+            1_179_264, 1_179_520, 1_179_648,
+        ];
+        for size in sizes {
+            assert!(
+                ia_view_allowed(size, u64::from(size)),
+                "known size {size} must pass"
+            );
+        }
+        assert!(!ia_view_allowed(1_123_808, 1_000_000));
+    }
+
+    #[test]
+    fn the_committed_run_stops_at_the_first_unbacked_page() {
+        let page = 0x1000u64;
+        let base = 0x20_0000u64;
+        let address = base + 0x200;
+        let requested = 0x2e00u64;
+        assert_eq!(
+            committed_run(address, requested, page, |at| at < base + 3 * page),
+            0x2e00
+        );
+        assert_eq!(
+            committed_run(address, requested, page, |at| at < base + 2 * page),
+            2 * page - 0x200
+        );
     }
 
     #[test]
