@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 389** · **Closed issues: 683**
+**Merged PRs: 390** · **Closed issues: 686**
 
 **Merged PRs**
+- [#1163 test(tools): cover native_pack_coverage single-file inputs (#1158)](https://github.com/Nixitov/Riptide-Native/pull/1163)
 - [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
 - [#1157 test(tools): pin a corrupt pack blob as an error (#1150)](https://github.com/Nixitov/Riptide-Native/pull/1157)
 - [#1156 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/pull/1156)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1144 fix(tools): accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/pull/1144)
 - [#1134 feat(tools): read the pack fingerprint sidecar in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1134)
 - [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
-- [#1130 docs(live-runs): document the pack-coverage fingerprint flag (#1123)](https://github.com/Nixitov/Riptide-Native/pull/1130)
-- _... and 379 more._
+- _... and 380 more._
 
 **Closed issues**
+- [#1158 test(tools): cover the single-file inputs of native_pack_coverage](https://github.com/Nixitov/Riptide-Native/issues/1158)
+- [#1154 \[claim\] pin a corrupt pack entry as an error (#1150)](https://github.com/Nixitov/Riptide-Native/issues/1154)
+- [#1155 \[claim\] distinguish console vtable slots from host slots (#1146)](https://github.com/Nixitov/Riptide-Native/issues/1155)
 - [#1150 test(tools): pin a corrupt pack entry as an error, not a missing key](https://github.com/Nixitov/Riptide-Native/issues/1150)
 - [#1146 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/issues/1146)
 - [#1152 \[claim\] apply the container-parts review fixes (#1151)](https://github.com/Nixitov/Riptide-Native/issues/1152)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1148 \[claim\] define psnr_db for the present readback (#1143)](https://github.com/Nixitov/Riptide-Native/issues/1148)
 - [#1143 docs(glossary): define psnr_db for the present readback](https://github.com/Nixitov/Riptide-Native/issues/1143)
 - [#1145 \[claim\] define the native container parts in the glossary (#1140)](https://github.com/Nixitov/Riptide-Native/issues/1145)
-- [#1140 docs(glossary): define the native container parts (ACCC, FSPX, ISG1, OSG1)](https://github.com/Nixitov/Riptide-Native/issues/1140)
-- [#1138 \[claim\] accept different-length sidecar fingerprints in the coverage gate (#1137)](https://github.com/Nixitov/Riptide-Native/issues/1138)
-- [#1137 tools: accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1137)
-- _... and 673 more._
+- _... and 676 more._
 <!-- dashboard:end -->
 
 ## The pipeline
