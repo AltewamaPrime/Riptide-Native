@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 365** · **Closed issues: 642**
+**Merged PRs: 366** · **Closed issues: 645**
 
 **Merged PRs**
+- [#1092 feat(shader): implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/pull/1092)
 - [#1088 docs(plans): repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/pull/1088)
 - [#1085 docs(glossary): define the run counters (#1072)](https://github.com/Nixitov/Riptide-Native/pull/1085)
 - [#1084 fix(tools): harden the citation-check allowlist (#1081)](https://github.com/Nixitov/Riptide-Native/pull/1084)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1068 feat(tools): add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/pull/1068)
 - [#1066 fix(pack): store compute entries under the console node mask](https://github.com/Nixitov/Riptide-Native/pull/1066)
 - [#1065 test(shader): pin literal s_bfe_i64, width-0 fold and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/pull/1065)
-- [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
-- _... and 355 more._
+- _... and 356 more._
 
 **Closed issues**
+- [#1089 \[claim\] establish and implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/issues/1089)
+- [#1083 feat(shader): establish and implement s_bitreplicate_b64_b32](https://github.com/Nixitov/Riptide-Native/issues/1083)
+- [#1086 \[claim\] repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/issues/1086)
 - [#1079 docs: repair the seven allowlisted citations and empty the citation allowlist](https://github.com/Nixitov/Riptide-Native/issues/1079)
 - [#1080 \[claim\] define the run counters in the glossary (#1072)](https://github.com/Nixitov/Riptide-Native/issues/1080)
 - [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
 - [#1073 tools: complete the next ten evidence headers from the report](https://github.com/Nixitov/Riptide-Native/issues/1073)
 - [#1076 \[claim\] correct the four native-pack glossary sentences (#1075)](https://github.com/Nixitov/Riptide-Native/issues/1076)
-- [#1075 docs(glossary): correct four native-pack sentences after #1070](https://github.com/Nixitov/Riptide-Native/issues/1075)
-- [#1074 \[claim\] complete the next ten evidence headers (#1073)](https://github.com/Nixitov/Riptide-Native/issues/1074)
-- [#1067 \[claim\] implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/issues/1067)
-- _... and 632 more._
+- _... and 635 more._
 <!-- dashboard:end -->
 
 ## The pipeline
