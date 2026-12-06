@@ -12959,6 +12959,72 @@ change; `cargo fmt` applied.
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 522: the composite table is 1,306,368 bytes past the backed shadow; the mirror reads a different allocation, not a late title write
+
+One 120 s capture with `RIPTIDE_WATCH_DESC=0xb3ef00` (and
+`RIPTIDE_WATCH_TABLE=1`), same pack. Runner
+`ACB3ED4029A3BC81860E3E1E53FE2D0656246091C08DE7F09975DB3F9B5C447A`.
+Unchanged run: draws 676, misses 3,903 (3,893 distinct Cs), present
+`nonzero=0` hash `0x7f2c361deb0f2325`.
+
+### The three numbers
+
+- table byte offset: **`0xb3ef00` = 11,792,128** (from the heap start).
+- `shadow.backed`: **10,485,760** (`0xA00000`) -
+  `D3D12-DESC placement commit address=0x20700000 logical=39845888 backed=10485760`.
+- copy source inside the backing? **No.**
+  `DESC-TABLE-CELL start=0x20700000 host_start=0x15a06f60000 stride=32
+  offset=0xb3ef00 cell=0x2123ef00 host_cell=0x15a07a9ef00
+  shadow_backed_end=0x21100000 cell_mbi=Some((555999232, 555745280, 28057600, 4096, 260))`.
+
+`0x2123ef00 > 0x21100000` by `0x13EF00` = **1,306,368 bytes (40,824 cells)**. The
+`cell_mbi` AllocationBase is `555745280 = 0x21100000` (= `shadow_backed_end`),
+**not** the placement start `0x20700000`, so the cell is in a different
+allocation; `DESC-HEAP-SHADOW stop va=0x21100000 allocation=0x21100000
+(not the placement allocation)` is the same boundary (`xmem.rs:1210-1216`).
+
+### What the mirror copied
+
+- `DESC-TABLE-MIRROR frame=2 offset=0xb3ef00 cells=4 mirrored=4 total=4
+  skipped=[] words=[1fc73000,00000000,00000100,1bcb6b7d,1fc73000,00000000,007f1cc0,00800000]`
+- `DESC-TABLE-TARGET frame=2 label=graphics table slot=0 offset=0xb3ef00
+  cached=false mirrored=4 skipped=[] shadow_at=0x2123ef00 host_at=0x15a07a9ef00`
+  - the table is bound **once** (frame 2); there is no later re-bind/re-mirror.
+- `DESC-TABLE-CELLS cell=1 title=0x2123ef20
+  title_words=[00000000,00000000,00000000,00000000,bf800000,3f800000,00000000,ffffffff]
+  host=0x15a07a9ef20 host_words=[same]` - the copied "cell 1" is **floats**
+  (0,0,0,0, -1, 1, 0, NaN), not a descriptor, and `title == host` because the
+  mirror copied verbatim from the foreign allocation.
+
+### Late writes / re-mirror
+
+`DESC-WATCH` = 0 (no `CopyDescriptors*`/view write to the watched range) and no
+true `DESC-SHADOW-AV`; the title's backed-range descriptor writes stop at
+`DESC-INDEX-MAX ... backed_end=0x21100000 ... max_address=0x210ff000`, i.e. just
+below the backing end. The slot watch armed at the table cell logs
+`SLOT-AV at=0x2123ef30 rip=0x7ffea2e54a4f target=0x2123ef00 value=0x0`, an
+access inside that foreign page, not in our shadow. The table binds once, so it
+is not re-mirrored on later frames and the per-frame cache is irrelevant.
+
+### Conclusion
+
+The addendum's decisive branch applies: the source `0x2123ef00` is **outside**
+`[0x20700000, 0x21100000)`, in the next allocation. `mirror_table_range` checks
+only `desc_readable` and the console logical span (39,845,888 B), never
+`shadow.backed`, so it copies that allocation's float bytes into the host heap.
+The null cell 1 is therefore **our mirror reading past the backing**, not a late
+title write and not a stale mirror. The variable is the shadow backing itself:
+`commit_range` backs only the first 10,485,760 B of the 39,845,888 B logical
+heap and stops at the next allocation (`xmem.rs:1210-1216`). No fix in this
+build (the instruction keeps the shadow backing fixed); the next variable is how
+that overlapping-allocation stop is resolved or worked around.
+
+Diagnostics added: `frame=` on `DESC-TABLE-MIRROR` and a `DESC-TABLE-TARGET`
+line (frame, cached, mirrored, shadow/host offsets) for the watched offset.
+Diagnostics only; no producer, offscreen, pack, or shadow-backing change.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676

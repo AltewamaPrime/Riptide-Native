@@ -4985,7 +4985,8 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
             [0u32; 8]
         };
         eprintln!(
-            "DESC-TABLE-MIRROR offset={offset:#x} cells={count} mirrored={mirrored} total={total} skipped={skipped:?} words={words:08x?}"
+            "DESC-TABLE-MIRROR frame={} offset={offset:#x} cells={count} mirrored={mirrored} total={total} skipped={skipped:?} words={words:08x?}",
+            frame_count()
         );
     }
     (mirrored, skipped)
@@ -5289,6 +5290,14 @@ fn mirror_bound_table(
     eprintln!(
         "DESC-TABLE-RANGE {label} slot={slot} declared={declared} cells={range} mirrored={mirrored} cached={cached} skipped={skipped:?}"
     );
+    if watched_descriptor_offset() == Some(offset) {
+        eprintln!(
+            "DESC-TABLE-TARGET frame={} label={label} slot={slot} offset={offset:#x} cached={cached} mirrored={mirrored} skipped={skipped:?} shadow_at={:#x} host_at={:#x}",
+            frame_count(),
+            record.start.saturating_add(offset),
+            record.host_start.saturating_add(offset)
+        );
+    }
     if mirrored == 0 {
         eprintln!(
             "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
