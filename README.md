@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 388** · **Closed issues: 683**
+**Merged PRs: 389** · **Closed issues: 683**
 
 **Merged PRs**
+- [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
 - [#1157 test(tools): pin a corrupt pack blob as an error (#1150)](https://github.com/Nixitov/Riptide-Native/pull/1157)
 - [#1156 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/pull/1156)
 - [#1153 docs(glossary): apply container-parts review fixes](https://github.com/Nixitov/Riptide-Native/pull/1153)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1134 feat(tools): read the pack fingerprint sidecar in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1134)
 - [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
 - [#1130 docs(live-runs): document the pack-coverage fingerprint flag (#1123)](https://github.com/Nixitov/Riptide-Native/pull/1130)
-- [#1128 docs(glossary): apply review fixes to clear and present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1128)
-- _... and 378 more._
+- _... and 379 more._
 
 **Closed issues**
 - [#1150 test(tools): pin a corrupt pack entry as an error, not a missing key](https://github.com/Nixitov/Riptide-Native/issues/1150)
