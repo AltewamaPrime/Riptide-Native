@@ -14899,6 +14899,129 @@ rates; no `Game State`. The remaining candidate class is an **external
 state/event** that the title waits for and we never supply - not elapsed wall
 time, input, or load completion.
 
+## Run 550: the frame-488 transition is title-driven - a pipeline batch and a content-allocation burst, every call succeeds, and the only new "failure" is the benign IA first-stage miss whose fallback uploads; the loop still polls XUser/XNetworking
+
+Read-only analysis of the surviving Run 549 log
+(`slot57-run-549/cache/stderr.log`, 83,606,056 B, 4,314 frames, 900 s,
+runner `44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`).
+No capture was needed and no code changed.
+
+### The window, present frames 470-510
+
+Line numbers place the window at `D3D12-PRESENT frame=470` (line 231,575)
+through `frame=510` (line 245,481); the frame-500 failure snapshot is at line
+243,895.
+
+- **Pipeline creations**: 69 graphics PSOs (65 `Vs`, 4 `Ms`) over 44 distinct
+  `(vs,ps)` pairs, all at frames 475-489: frame 475 8, frame 479 6, frame 484
+  14, frame 485 7, frame 487 14, frame 488 16. The six late pipelines are the
+  **tail of that batch** (between present 488 and 489):
+  `4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`. No graphics PSO is created after frame 489 in the window. No
+  `D3D12-PSO graphics failed` line appears.
+- **Content burst, frames 490-491**: 6,458 log lines, 691
+  `D3D12-RESOURCE request`, 723 `D3D12-ALLOC`, 514 `D3D12-ALLOC2`, one
+  `D3D12-QUEUE page mappings` batch, no PSO. Largest allocations:
+  `67,108,864` and `52,428,800` (caller `+0x1a0dcef`), `60,293,120` twice and
+  `42,270,720` (caller `+0x344188`). Frames 492-501 return to the ~130-line
+  steady frame.
+- **Binds**: the six are never bound (`NATIVE-BIND` mentions none of them, and
+  no `FRAME-DRAW` either). The window binds the old pair `4305/3032` only at
+  frames 502-503, and `5441/3032` first at frame 504 (10 binds in the window).
+  `2619/2873`, `3035/1983`, `4481/3237` bind throughout (42/42/41).
+- **Present**: black through frame 501; the three-frame transition
+  `0x325caac23e4fd25` (`nonzero=16,588,800`) at 502-504; tint
+  `0x808d939b55123e38` (`nonzero=16,575,140`) from frame 505, then the known
+  216-frame cycle.
+- **Failing calls, grouped by export + HRESULT + caller** (census snapshots at
+  frames 100/500/900 and t=280s; the tightest post-transition window is the
+  delta from frame 500 to the t=280s snapshot at frame 1,024):
+
+| export | HRESULT | caller | first frame | count by 900 / 1,024 | verdict |
+|---|---|---|---:|---:|---|
+| `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 501 | 3,179 / 4,164 | benign: fallback uploads |
+| `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 501 | 797 / 1,044 | benign: fallback uploads |
+| `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0 | 12,501 / 14,183 | six QAPI pairs, see below |
+| `List.Probe` | `0x80004001` | `+0x33396` | 2 | 2,700 / 3,071 | benign slot probe |
+| `List.Probe` | `0x80004001` | `+0x3263e` | 2 | 900 / 1,024 | benign slot probe |
+| `List.Probe` | `0x80004001` | `+0x32820` | 2 | 900 / 1,024 | benign slot probe |
+| `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0 | 25,450 / 25,450 | boot only, last 52 |
+| `Device.ConsolePipeline` | `0x80004001` | `+0x24800db` | 0 | 2,689 / 2,689 | boot only, last 23 |
+
+The first call that differs from the steady loop is the pipeline batch's first
+creation (frame 475, `3391/3443`), and the six are its last entries (frame
+488/489); **all of them succeed**. The first new failing call is
+`IASetIndexBuffer` at frame 501 (line 243,983), immediately followed by
+`IASetVertexBuffers` (line 243,986), both `E_INVALIDARG` from the first-stage
+lookup. That lookup is benign: the fallback runs on the same call and succeeds -
+`IA-COMMITTED IASetIndexBuffer address=0xd04c56600 gpu=0x48bc40000 size=393216
+total=1` (line 243,985) and `IA-COMMITTED IASetVertexBuffers
+address=0xd07684a80 gpu=0x48bca0000 size=1179648 total=2` (line 243,988) - and
+ten such retained uploads cover the new buffers. `IA-COMMITTED ... unreadable`
+and `ineligible` are zero. The binds complete; the first-stage counter is the
+pre-fallback diagnostic, exactly as Run 540 recorded.
+
+### QueryApiImpl (`0x80070032`) by provider
+
+The six `(provider, iid)` pairs, each logged once on first sight (caller
+`+0x55de08c`); the log has no `RIPTIDE_QAPI_TRACE`/`RIPTIDE_CENSUS`, so it does
+not split the aggregate per pair:
+
+| provider | iid | API | first seen (present frame) |
+|---|---|---|---:|
+| `37e56907-2f10-41e8-b72f-36edb185331a` | `bf2346b2-39af-4658-b5ea-44713c7e83b3` | XNetworking | 0 |
+| `01acd177-91f9-4763-a38e-ccbb55ce32e0` | same | XUser | 0 |
+| `af406016-e850-4aa8-a88d-2f3dcb9dac7e` | `0b9d556e-ab70-43f4-baa0-9999ac4cb040` | XPackage | 0 |
+| `f4faf4d4-2d04-4fce-b3e0-474a713a3e84` | `41a4e10c-5a7e-41d9-8c37-37bde62a07d6` | XPersistentStorage | 0 |
+| `03f0fe74-fdd9-4e5c-b630-f9339c47acc5` | `35f07670-706e-4bfb-9476-090798c5ebf3` | XDisplay | 0 |
+| `3e241977-6237-41e9-8559-102c2d9983f1` | `d722b373-8c4d-4692-9e51-d6ad9b37aa7d` | XAccessibility | 1 |
+
+All six continue: the aggregate is 7,006 at frame 500, 12,501 at frame 900 and
+14,183 at the t=280s snapshot (frame 1,024), about 13.8 queries per frame from
+boot, with no reset before the run ends. Per-pair counts and per-pair last
+frames are not in this log; a run with `RIPTIDE_QAPI_TRACE=1` (or
+`RIPTIDE_CENSUS=1`) is needed for that split.
+
+- **XUser** (user) and **XNetworking** (network) are the user/network APIs a
+  load sequence would wait on; both are `NOT_SUPPORTED` in this run because
+  `RIPTIDE_XUSER`/`RIPTIDE_XNETWORKING` were off. Run 462's offline analysis
+  identified XUser as the player-select gate (the prompt needs a signed-in user
+  and gamertag), and Run 467 measured XNetworking as the dominant post-init
+  connectivity poll after XUser was served.
+- **XPersistentStorage** (storage I/O) is the translator's storage provider; it
+  is boot-only in the earlier runs and the title uses `CreateFileW` instead, so
+  it is tolerated.
+- **XPackage**, **XDisplay**, **XAccessibility** are the known boot-only
+  online/telemetry/display/accessibility classes; they are not async, streaming
+  or load-blocking here.
+- No async, fence, file, page-mapping or streaming call repeats in the failure
+  census; the only repeated non-benign QAPI waits are the user/network pair.
+
+### Device.ConsolePipeline
+
+One group only: slot 67 (`0x218`), reason "console machine code (native
+translator required)", `E_NOTIMPL` (`0x80004001`), caller `+0x24800db`, 2,689
+calls, `first_frame=0`, `last_frame=23` in Run 549. **Boot-only, never steady.**
+The six late PSOs are created through slot 57/86 with native-pack shaders, not
+through this console-machine-code refusal.
+
+### Answer (branch 2)
+
+The frame-488 transition is not a loader gate. The six pipelines are the tail of
+the title's own pipeline-creation batch (frames 475-489), all of which succeed;
+the content-allocation burst follows at frames 490-491 (`67,108,864`,
+`60,293,120` x2, `52,428,800`, `42,270,720`, caller `+0x344188`/`+0x1a0dcef`),
+then the title draws its own loop (`4305/3032` at 502-503, `5441/3032` from
+504) and the tint cycle starts at 505. The last distinct call before that loop
+is that content allocation burst at frame 490, after the six precompiles at
+489. Every call around the transition succeeds; the only new failure is the
+benign IA first-stage miss whose fallback uploads the buffers.
+
+The one external wait that remains is the QAPI user/network state: XUser and
+XNetworking are `NOT_SUPPORTED` and polled every frame. That is the known
+player-select/connectivity gate from Runs 462/467, not a loader call at frame
+488.
+
 ## Counters
 
 - pso=60676
