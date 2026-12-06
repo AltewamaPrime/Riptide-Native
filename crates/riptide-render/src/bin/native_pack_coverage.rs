@@ -1109,6 +1109,231 @@ call=2 size=72 stream=0x5000
     }
 
     #[test]
+    fn a_single_hash_bin_audits_like_a_one_container_directory() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let container = fspx_container();
+        let single = dir.join("0123456789abcdef.bin");
+        fs::write(&single, &container).unwrap();
+        let (pack_bytes, present_key) = pack_with_cs(&container);
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, &pack_bytes).unwrap();
+
+        let mut single_output = Vec::new();
+        let single_coverage = audit(
+            &single,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut single_output,
+        )
+        .unwrap();
+        let single_output = String::from_utf8(single_output).unwrap();
+        let mut directory_output = Vec::new();
+        let directory_coverage = audit(
+            dir,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut directory_output,
+        )
+        .unwrap();
+        let directory_output = String::from_utf8(directory_output).unwrap();
+
+        assert!(single_coverage.passes(), "{single_output}");
+        assert_eq!(single_coverage, directory_coverage);
+        assert_eq!(single_output, directory_output);
+        assert!(
+            single_output.contains(&format!(
+                "present file=0123456789abcdef.bin stage=CS key={} mask=1",
+                hex(&present_key)
+            )),
+            "{single_output}"
+        );
+        assert_eq!(
+            run_with_fingerprint(
+                [
+                    single.clone().into_os_string(),
+                    pack.clone().into_os_string(),
+                ]
+                .into_iter(),
+                &mut Vec::new(),
+                &current_fingerprint(),
+            ),
+            ExitCode::SUCCESS
+        );
+
+        // A pack without this container makes the same shape a miss. The single
+        // file and the one-container directory must still agree.
+        let (other_pack, _) = pack_with_cs(b"not the dumped container");
+        fs::write(&pack, other_pack).unwrap();
+        let missing_key = hex(&native_pack_key(HwStage::Cs, &container, 1, 0).unwrap());
+        let mut single_output = Vec::new();
+        let single_coverage = audit(
+            &single,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut single_output,
+        )
+        .unwrap();
+        let single_output = String::from_utf8(single_output).unwrap();
+        let mut directory_output = Vec::new();
+        let directory_coverage = audit(
+            dir,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut directory_output,
+        )
+        .unwrap();
+        let directory_output = String::from_utf8(directory_output).unwrap();
+
+        assert!(!single_coverage.passes(), "{single_output}");
+        assert_eq!(single_coverage, directory_coverage);
+        assert_eq!(single_output, directory_output);
+        assert!(
+            single_output.contains(&format!(
+                "missing file=0123456789abcdef.bin stage=CS key={missing_key} mask=1"
+            )),
+            "{single_output}"
+        );
+        assert_eq!(
+            run_with_fingerprint(
+                [single.into_os_string(), pack.into_os_string()].into_iter(),
+                &mut Vec::new(),
+                &current_fingerprint(),
+            ),
+            ExitCode::from(1)
+        );
+    }
+
+    #[test]
+    fn a_single_stream_path_finds_its_siblings_beside_the_file() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dumps = scratch.0.join("dumps");
+        fs::create_dir(&dumps).unwrap();
+        let stream = dumps.join("07-stream.txt");
+        fs::write(
+            &stream,
+            "\
+call=7 size=48 stream=0x11000
+  at=0x0 kind=1 size=24 stage=vertex code=0x12000 bytes=2
+  at=0x18 kind=2 size=24 stage=pixel code=0x13000 bytes=2
+",
+        )
+        .unwrap();
+        fs::write(dumps.join("07-vertex.bin"), b"vs").unwrap();
+        fs::write(dumps.join("07-pixel.bin"), b"ps").unwrap();
+        let flags = native_pack_flags(0, 0);
+        let mut builder = PackBuilder::default();
+        let vs = builder.add(Stage::Vs, b"vs", &flags, vec![1]).unwrap();
+        let ps = builder.add(Stage::Ps, b"ps", &flags, vec![2]).unwrap();
+        let pack = scratch.0.join("fixture.hsh");
+        fs::write(&pack, builder.build().unwrap().0).unwrap();
+
+        let mut output = Vec::new();
+        let coverage = audit(
+            &stream,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut output,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(coverage.passes(), "{output}");
+        assert!(
+            output.contains(&format!(
+                "present stream=07-stream.txt layout=\"not recorded\" stage=VS file=07-vertex.bin key={}",
+                hex(&vs)
+            )),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!(
+                "present stream=07-stream.txt layout=\"not recorded\" stage=PS file=07-pixel.bin key={}",
+                hex(&ps)
+            )),
+            "{output}"
+        );
+        assert_eq!(
+            run_with_fingerprint(
+                [stream.into_os_string(), pack.into_os_string()].into_iter(),
+                &mut Vec::new(),
+                &current_fingerprint(),
+            ),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn an_unrecognized_single_path_is_refused_by_name_with_exit_one() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
+        let cases = [
+            ("notes.txt", "not a stream or container"),
+            ("not-a-number-stream.txt", "call=0\n"),
+            ("0123456789abcde.bin", "15 hex digits"),
+            ("g123456789abcdef.bin", "non-hex stem"),
+            ("-stream.txt", "empty stream id"),
+        ];
+        for (name, contents) in cases {
+            let path = dir.join(name);
+            fs::write(&path, contents).unwrap();
+            let mut output = Vec::new();
+            let error = audit(
+                &path,
+                &pack,
+                0,
+                0,
+                &current_fingerprint(),
+                None,
+                &mut output,
+            )
+            .expect_err(name)
+            .to_string();
+            assert_eq!(
+                error,
+                format!(
+                    "expected a dump directory, <id>-stream.txt, or <hash>.bin: {}",
+                    path.display()
+                ),
+                "{name}"
+            );
+            assert!(
+                output.is_empty(),
+                "{name}: {}",
+                String::from_utf8_lossy(&output)
+            );
+            assert_eq!(
+                run_with_fingerprint(
+                    [path.into_os_string(), pack.clone().into_os_string()].into_iter(),
+                    &mut Vec::new(),
+                    &current_fingerprint(),
+                ),
+                ExitCode::from(1),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn legacy_compute_uses_the_console_node_mask() {
         let _host = HostGuard::new();
         let scratch = Scratch::new();
