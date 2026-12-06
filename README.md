@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 415** · **Closed issues: 719**
+**Merged PRs: 416** · **Closed issues: 719**
 
 **Merged PRs**
+- [#1217 fix(uma): page-aligned 4 KB Map shadow; the frame-966 INSERT-FAULT is gone (Run 556)](https://github.com/Nixitov/Riptide-Native/pull/1217)
 - [#1216 docs(evidence): Run 555 - 0x241d8dc7000 is the process heap; the shadow (1,024 B) ends 0x3B0 before the title container](https://github.com/Nixitov/Riptide-Native/pull/1216)
 - [#1214 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/pull/1214)
 - [#1215 docs(evidence): Run 554 - the frame-966 container header is LUT data from the 256x1 texture at 0xdcb788000](https://github.com/Nixitov/Riptide-Native/pull/1215)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1209 docs(evidence): Run 550 - the frame-488 transition is title-driven; only the benign IA fallback fails](https://github.com/Nixitov/Riptide-Native/pull/1209)
 - [#1208 fix(render): restore the pack fingerprint sidecar writer (#1201)](https://github.com/Nixitov/Riptide-Native/pull/1208)
 - [#1206 docs(contributing): explain first-time contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/pull/1206)
-- [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
-- _... and 405 more._
+- _... and 406 more._
 
 **Closed issues**
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
