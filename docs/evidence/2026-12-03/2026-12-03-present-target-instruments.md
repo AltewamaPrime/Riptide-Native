@@ -15478,6 +15478,58 @@ reaches the 300 s cap at frame 1,021. What appears is the new `5441/3032` pass
 and the same 216-frame tint/black cycle; the six late PSOs still do not bind
 and `Game State` stays absent.
 
+## Run 557: `RIPTIDE_XNETWORK_LEVEL=internet` makes the hint level 3 (Internet), but the title's preferred-UDP-port async still completes E_NETWORK_UNREACHABLE (0x800704d0, frame 2) and the 216-frame loop continues
+
+### 1) The XNetworking levels
+
+`crates/riptide-loader/src/hle/xnetwork.rs`:
+
+- `ConnectivityHint` is `{ connectivity_level: u32, connectivity_cost: u32,
+  iana_interface_type: u32, network_initialized: u8, approaching_data_limit:
+  u8, over_data_limit: u8, roaming: u8 }` (16 bytes).
+- `level_for`: `GameInputConnectivityLevel` `None = 1`, `Local = 2`,
+  `Internet = 3`; `RIPTIDE_XNETWORK_LEVEL=internet` selects **3**, `local` 2,
+  absent or any other value 1.
+- The hint returns level 3, cost 0, interface type 0, `network_initialized=1`,
+  and the three limit/roaming flags 0.
+
+### 2) Run 557
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XNETWORK_LEVEL=internet`, same pack/runner `C5DD43E5...`. The run
+reached the full wall (`timeout=True`), 989 present frames/990 frames, no
+`INSERT-FAULT`, no `0xc0000374`, no Breakpad/AV.
+
+- **Hint:** `XNETWORK connectivity-hint n=1,1000,...,17000 -> level 3,
+  initialized`; about 17 hints per frame, all level 3.
+- **New network call:** `XNETWORK port-async hr=0x00000000` (the title asked
+  for the preferred local UDP multiplayer port), then `XAsyncComplete
+  hr=0x800704d0 caller=0x0 first_frame=2 last_frame=2` - the async work
+  completes with `ERROR_NETWORK_UNREACHABLE`. No `XNET.Fail`, no
+  `XNET.Port`, no `XNETWORK port-result` call; the title does not read the
+  port result. This is the only new failure in the run.
+- **Loop:** present black 1-508, transition `0x325caac23e4fd25` 509-511, tint
+  `0x808d939b55123e38` 512-588, then the 60-black/156-tint cycle through 989.
+  `5441/3032` binds/draws from frame 511 (472 draws); the old `4481/3237`,
+  `3035/1983`, `2619/2873` throughout. The six late PSOs still have **0 binds
+  and 0 draws**; `Game State` absent.
+- IA: the ten known buffers upload, `IA-VIEW-INVALID` 0. QAPI: five
+  `NOT_SUPPORTED` pairs and 10 boot-only calls (XGameSave off); XUser and
+  XNetworking serve.
+
+### 3) Answer (branch 3: a provider shape is rejected)
+
+The hint says `Internet` (level 3), but the title's network **port** query is
+still rejected: `XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync`
+(`XNETWORK port-async`) completes through `XAsyncComplete` with
+`E_NETWORK_UNREACHABLE (0x800704d0)` at frame 2, and the title never calls the
+port-result path. So the connectivity level alone is not the gate in this
+build: the provider is internally inconsistent - an online hint with an
+unreachable preferred UDP port. The next candidate is that port value/shape
+(return a port when the configured level is Internet), not title-side; the
+title continues its 216-frame loop and never binds the six late PSOs or prints
+`Game State`.
+
 ## Counters
 
 - pso=60676
