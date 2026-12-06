@@ -204,14 +204,38 @@ const KEYBOARD_KIND: u32 = 0x0000_0010;
 const HID_KEY_A: u32 = 0x04;
 #[allow(dead_code)] // kept available for the keyboard pad's movement
 const HID_KEY_W: u32 = 0x1A;
+const HID_KEY_S: u32 = 0x16;
+const HID_KEY_D: u32 = 0x07;
 const HID_KEY_ENTER: u32 = 0x28;
 const HID_KEY_SPACE: u32 = 0x2C;
+const HID_KEY_ESCAPE: u32 = 0x29;
+const HID_KEY_TAB: u32 = 0x2B;
+const HID_KEY_F1: u32 = 0x3A;
+const HID_KEY_UP: u32 = 0x52;
+const HID_KEY_DOWN: u32 = 0x51;
+const HID_KEY_LEFT: u32 = 0x50;
+const HID_KEY_RIGHT: u32 = 0x4F;
 
 /// Windows virtual-key codes for the same keys.
 const VK_RETURN: u8 = 0x0D;
 const VK_SPACE: u8 = 0x20;
+const VK_ESCAPE: u8 = 0x1B;
+const VK_TAB: u8 = 0x09;
+const VK_F1: u8 = 0x70;
+const VK_LEFT: u8 = 0x25;
+const VK_UP: u8 = 0x26;
+const VK_RIGHT: u8 = 0x27;
+const VK_DOWN: u8 = 0x28;
+const VK_W: u8 = b'W';
+const VK_A: u8 = b'A';
+const VK_S: u8 = b'S';
+const VK_D: u8 = b'D';
 
 const KEY_FIRST_MS: u64 = 2000;
+/// The title's active input poll loop starts about 20 s in and its tint/menu
+/// loop starts about 94 s in (frame 493 in Run 561), so the sweep starts at
+/// 130 s; the 13 keys still finish at 182 s, well inside the 300 s wall.
+const SWEEP_FIRST_MS: u64 = 130_000;
 /// Down at 2 s, up at 4 s, down at 6 s, ... A new reading on every edge so a
 /// slow poller can observe both a down and an up transition.
 const KEY_HALF_PERIOD_MS: u64 = 2000;
@@ -221,6 +245,26 @@ fn scripted_event(index: usize) -> (u64, u32) {
         KEY_FIRST_MS.saturating_add((index as u64).saturating_mul(KEY_HALF_PERIOD_MS)),
         if index.is_multiple_of(2) { 2 } else { 0 },
     )
+}
+
+/// `RIPTIDE_VINPUT_KEYS=sweep` selects the keyboard sweep; any other value
+/// keeps the default Enter+Space sequence.
+fn sweep_enabled_for(setting: Option<&str>) -> bool {
+    setting.is_some_and(|value| value.eq_ignore_ascii_case("sweep"))
+}
+
+fn sweep_enabled() -> bool {
+    let setting = std::env::var("RIPTIDE_VINPUT_KEYS").ok();
+    sweep_enabled_for(setting.as_deref())
+}
+
+/// Sweep event `index`: even indices are a key down, odd indices the matching
+/// up, one key every `KEY_HALF_PERIOD_MS` starting at `KEY_FIRST_MS`. The
+/// sequence ends after the last up.
+fn sweep_event(index: usize) -> Option<(u64, Option<KeyState>)> {
+    let key = *SWEEP_PRESSES.get(index / 2)?;
+    let at = SWEEP_FIRST_MS.saturating_add((index as u64).saturating_mul(KEY_HALF_PERIOD_MS));
+    Some((at, index.is_multiple_of(2).then_some(key)))
 }
 
 /// `GameInputKeyState` (v0 and v1, 12 bytes): `scanCode`, `codePoint`, a
@@ -259,6 +303,94 @@ const SCRIPTED_PRESS: [KeyState; 2] = [
         virtual_key: VK_SPACE,
         is_dead_key: 0,
     },
+];
+
+/// `RIPTIDE_VINPUT_KEYS=sweep`: one key at a time, down then up, so a menu
+/// binding that is not Enter/Space still gets a clean edge. The default
+/// `SCRIPTED_PRESS` is untouched.
+const SWEEP_PRESSES: [KeyState; 13] = [
+    KeyState {
+        scan_code: HID_KEY_ESCAPE,
+        code_point: 0x1B,
+        virtual_key: VK_ESCAPE,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_ENTER,
+        code_point: 0x0D,
+        virtual_key: VK_RETURN,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_SPACE,
+        code_point: 0x20,
+        virtual_key: VK_SPACE,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_TAB,
+        code_point: 0x09,
+        virtual_key: VK_TAB,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_F1,
+        code_point: 0,
+        virtual_key: VK_F1,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_UP,
+        code_point: 0,
+        virtual_key: VK_UP,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_DOWN,
+        code_point: 0,
+        virtual_key: VK_DOWN,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_LEFT,
+        code_point: 0,
+        virtual_key: VK_LEFT,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_RIGHT,
+        code_point: 0,
+        virtual_key: VK_RIGHT,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_W,
+        code_point: b'W' as u32,
+        virtual_key: VK_W,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_A,
+        code_point: b'A' as u32,
+        virtual_key: VK_A,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_S,
+        code_point: b'S' as u32,
+        virtual_key: VK_S,
+        is_dead_key: 0,
+    },
+    KeyState {
+        scan_code: HID_KEY_D,
+        code_point: b'D' as u32,
+        virtual_key: VK_D,
+        is_dead_key: 0,
+    },
+];
+
+const SWEEP_NAMES: [&str; 13] = [
+    "Escape", "Enter", "Space", "Tab", "F1", "Up", "Down", "Left", "Right", "W", "A", "S", "D",
 ];
 
 #[repr(C)]
@@ -442,7 +574,12 @@ impl Stream {
     /// reading, so `GetNextReading` always has a newer entry after a pulse even
     /// when the title polls slowly.
     fn pump(&mut self, now_ms: u64) {
-        self.pump_keyboard(now_ms, keys_enabled());
+        let keys = keys_enabled();
+        if sweep_enabled() {
+            self.pump_sweep(now_ms, keys);
+        } else {
+            self.pump_keyboard(now_ms, keys);
+        }
     }
 
     fn pump_keyboard(&mut self, now_ms: u64, keys: bool) {
@@ -456,6 +593,33 @@ impl Stream {
         while scripted_event(self.next_event).0 <= now_ms {
             let (at_ms, key_count) = scripted_event(self.next_event);
             self.push(at_ms, key_count);
+            self.next_event += 1;
+        }
+    }
+
+    /// The sweep: one key down for `KEY_HALF_PERIOD_MS`, then the matching up,
+    /// then the next key. The finite sequence ends after the last up.
+    fn pump_sweep(&mut self, now_ms: u64, keys: bool) {
+        if !self.started {
+            self.started = true;
+            self.push(0, 0);
+        }
+        if !keys {
+            return;
+        }
+        while let Some((at_ms, key)) = sweep_event(self.next_event) {
+            if at_ms > now_ms {
+                break;
+            }
+            let index = self.next_event / 2;
+            match key {
+                Some(key) => eprintln!(
+                    "VINPUT sweep key={} scan={:#x} vk={:#x} down at_ms={at_ms}",
+                    SWEEP_NAMES[index], key.scan_code, key.virtual_key
+                ),
+                None => eprintln!("VINPUT sweep key={} up at_ms={at_ms}", SWEEP_NAMES[index]),
+            }
+            self.push_sweep(at_ms, key);
             self.next_event += 1;
         }
     }
@@ -478,17 +642,33 @@ impl Stream {
     }
 
     fn push_kind(&mut self, at_ms: u64, key_count: u32, kind: u32) {
+        let keys = if key_count >= SCRIPTED_PRESS.len() as u32 {
+            SCRIPTED_PRESS
+        } else {
+            [KeyState::ZERO; 2]
+        };
+        self.push_record(at_ms, kind, key_count, keys);
+    }
+
+    fn push_sweep(&mut self, at_ms: u64, key: Option<KeyState>) {
+        let mut keys = [KeyState::ZERO; 2];
+        let key_count = match key {
+            Some(key) => {
+                keys[0] = key;
+                1
+            }
+            None => 0,
+        };
+        self.push_record(at_ms, device_kind(), key_count, keys);
+    }
+
+    fn push_record(&mut self, at_ms: u64, kind: u32, key_count: u32, keys: [KeyState; 2]) {
         self.next_seq += 1;
         // A gamepad-only device carries buttons and no keyboard keys; the
         // combined default keeps the keyboard payload.
         let (kind, key_count, keys) = if kind & KEYBOARD_KIND == 0 {
             (GAMEINPUT_KIND_GAMEPAD, 0, [KeyState::ZERO; 2])
         } else {
-            let keys = if key_count >= SCRIPTED_PRESS.len() as u32 {
-                SCRIPTED_PRESS
-            } else {
-                [KeyState::ZERO; 2]
-            };
             (KEYBOARD_KIND, key_count, keys)
         };
         let object = Box::new(ReadingObject {
@@ -1480,6 +1660,79 @@ mod tests {
             (KEY_FIRST_MS + 2 * KEY_HALF_PERIOD_MS, 2),
             "down at 6 s"
         );
+    }
+
+    #[test]
+    fn the_keyboard_sweep_offers_each_key_with_a_clean_edge() {
+        // Escape, Enter, Space, Tab, F1, Up, Down, Left, Right, W, A, S, D.
+        let scans = [
+            0x29u32, 0x28, 0x2C, 0x2B, 0x3A, 0x52, 0x51, 0x50, 0x4F, 0x1A, 0x04, 0x16, 0x07,
+        ];
+        assert_eq!(SWEEP_PRESSES.len(), scans.len());
+        for (key, scan) in SWEEP_PRESSES.iter().zip(scans) {
+            assert_eq!(key.scan_code, scan);
+        }
+        // The title's active poll loop starts about 20 s in and the tint/menu
+        // loop starts about 94 s in (frame 493), so the sweep starts at 130 s;
+        // every key still finishes before the 300 s wall.
+        let first = sweep_event(0).expect("first sweep event").0;
+        assert!(first > KEY_FIRST_MS);
+        assert!(first >= 130_000);
+        let last = sweep_event(2 * SWEEP_PRESSES.len() - 1)
+            .expect("last sweep event")
+            .0;
+        assert!(last < 300_000);
+        assert_eq!(sweep_event(0), Some((first, Some(SWEEP_PRESSES[0]))));
+        assert_eq!(
+            sweep_event(1),
+            Some((SWEEP_FIRST_MS + KEY_HALF_PERIOD_MS, None))
+        );
+        assert_eq!(
+            sweep_event(2),
+            Some((
+                SWEEP_FIRST_MS + 2 * KEY_HALF_PERIOD_MS,
+                Some(SWEEP_PRESSES[1])
+            ))
+        );
+        assert_eq!(
+            sweep_event(2 * SWEEP_PRESSES.len() - 1),
+            Some((
+                SWEEP_FIRST_MS + (2 * SWEEP_PRESSES.len() as u64 - 1) * KEY_HALF_PERIOD_MS,
+                None
+            ))
+        );
+        assert_eq!(sweep_event(2 * SWEEP_PRESSES.len()), None);
+    }
+
+    #[test]
+    fn a_sweep_reading_carries_one_key_and_then_an_up_edge() {
+        let mut stream = Stream::new();
+        stream.pump_sweep(SWEEP_FIRST_MS, true);
+        let down = stream.history.back().expect("down");
+        assert_eq!(down.kind, KEYBOARD_KIND);
+        assert_eq!(down.key_count, 1);
+        assert_eq!(down.keys[0], SWEEP_PRESSES[0]);
+        assert_eq!(down.keys[1], KeyState::ZERO);
+
+        stream.pump_sweep(SWEEP_FIRST_MS + KEY_HALF_PERIOD_MS, true);
+        let up = stream.history.back().expect("up");
+        assert_eq!(up.key_count, 0);
+        assert_eq!(up.keys, [KeyState::ZERO; 2]);
+
+        stream.pump_sweep(SWEEP_FIRST_MS + 2 * KEY_HALF_PERIOD_MS, true);
+        let second = stream.history.back().expect("second down");
+        assert_eq!(second.key_count, 1);
+        assert_eq!(second.keys[0], SWEEP_PRESSES[1]);
+    }
+
+    #[test]
+    fn the_sweep_gate_is_opt_in_and_the_default_script_is_unchanged() {
+        assert!(!sweep_enabled_for(None));
+        assert!(!sweep_enabled_for(Some("enter")));
+        assert!(sweep_enabled_for(Some("sweep")));
+        assert!(sweep_enabled_for(Some("SWEEP")));
+        assert_eq!(SCRIPTED_PRESS[0].scan_code, HID_KEY_ENTER);
+        assert_eq!(SCRIPTED_PRESS[1].scan_code, HID_KEY_SPACE);
     }
 
     #[test]
