@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 349** · **Closed issues: 608**
+**Merged PRs: 350** · **Closed issues: 611**
 
 **Merged PRs**
+- [#1041 feat(shader): implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/pull/1041)
 - [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
 - [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
 - [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
 - [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
 - [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
-- [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
-- _... and 339 more._
+- _... and 340 more._
 
 **Closed issues**
+- [#1040 \[claim\] implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/issues/1040)
+- [#1029 feat(shader): implement the SOP1 bit-scan and bit-set family](https://github.com/Nixitov/Riptide-Native/issues/1029)
+- [#1036 \[claim\] implement s_bfm_b64 for register operands (#1028)](https://github.com/Nixitov/Riptide-Native/issues/1036)
 - [#1028 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/issues/1028)
 - [#1033 \[claim\] implement the s_pack b16 trio (#1027)](https://github.com/Nixitov/Riptide-Native/issues/1033)
 - [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
 - [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
 - [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
-- [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
-- [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
-- [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
-- _... and 598 more._
+- _... and 601 more._
 <!-- dashboard:end -->
 
 ## The pipeline
