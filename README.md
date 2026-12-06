@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 395** · **Closed issues: 695**
+**Merged PRs: 396** · **Closed issues: 698**
 
 **Merged PRs**
+- [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
 - [#1173 feat(tools): validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/pull/1173)
 - [#1171 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/pull/1171)
 - [#1142 docs(glossary): define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/pull/1142)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
 - [#1157 test(tools): pin a corrupt pack blob as an error (#1150)](https://github.com/Nixitov/Riptide-Native/pull/1157)
 - [#1156 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/pull/1156)
-- [#1153 docs(glossary): apply container-parts review fixes](https://github.com/Nixitov/Riptide-Native/pull/1153)
-- _... and 385 more._
+- _... and 386 more._
 
 **Closed issues**
+- [#1176 \[claim\] document pack-fingerprint in the coverage gate (#1174)](https://github.com/Nixitov/Riptide-Native/issues/1176)
+- [#1174 docs(live-runs): document pack-fingerprint in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1174)
+- [#1172 \[claim\] validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/issues/1172)
 - [#1169 tools: validate cross-file anchors inside docs](https://github.com/Nixitov/Riptide-Native/issues/1169)
 - [#1170 \[claim\] index the log prefixes a run report quotes (#1164)](https://github.com/Nixitov/Riptide-Native/issues/1170)
 - [#1164 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/issues/1164)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1162 \[claim\] validate intra-document anchors in the docs (#1159)](https://github.com/Nixitov/Riptide-Native/issues/1162)
 - [#1159 tools: validate intra-document anchors in the docs](https://github.com/Nixitov/Riptide-Native/issues/1159)
 - [#1166 \[claim\] harden the native_pack_coverage input tests (#1165)](https://github.com/Nixitov/Riptide-Native/issues/1166)
-- [#1165 test(tools): harden the native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/issues/1165)
-- [#1161 \[claim\] cover the single-file inputs of native_pack_coverage (#1158)](https://github.com/Nixitov/Riptide-Native/issues/1161)
-- [#1158 test(tools): cover the single-file inputs of native_pack_coverage](https://github.com/Nixitov/Riptide-Native/issues/1158)
-- _... and 685 more._
+- _... and 688 more._
 <!-- dashboard:end -->
 
 ## The pipeline
