@@ -13470,6 +13470,93 @@ composite's texture descriptor resolves to the present plane it is writing,
 not to the world-colour target. No `Ms` pipeline is bound (0 of 4,951) and no
 `DrawMeshTasks` is issued. The present stays black and the hash is unchanged.
 
+## Run 530: the composite table is filled directly in the title shadow; the host mirror skips it as past the backed shadow, so the shader samples null
+
+One 120 s capture (same pack `1,039,841,807 B`, runner `EDBD4468.`), read-only
+per-frame instrumentation only. 82 frames, 81 presents, every present
+`nonzero=0 hash=0x7f2c361deb0f2325`; misses 1,232 lines / 1,229 distinct all
+Cs; `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0, device removal 0. The
+world pass (`ps=3032`) never ran in 120 s (0 of 82 frames; the 300 s runs start
+it after the precompile), so the world-colour SRV question is not answered by
+this run.
+
+### Static status of `CopyDescriptors` / `CopyDescriptorsSimple`
+
+Both are implemented and forward to the host, not no-ops or refusals:
+
+- slots 23 and 24 (`d3d12_xs.rs:632-633`);
+- `copy_descriptors` at `d3d12_xs.rs:7550`, host call at `7627`
+  (`pc::device::COPY_DESCRIPTORS`);
+- `copy_descriptors_simple` at `d3d12_xs.rs:7673`, host call at `7706`
+  (`pc::device::COPY_DESCRIPTORS_SIMPLE`), with the title shadow copied too at
+  `7738-7741`.
+
+In this run ranged `CopyDescriptors` was called 0 times. `CopyDescriptorsSimple`
+was called 71 times, every call `count=1`, and every destination is on the
+**SAMPLER** heap (`dst=0x11b6143ff00.`, the sampler heap start from
+`D3D12-DESC heap created . kind=1 (SAMPLER) . start=0x11b6143ff00`), never on
+the composite's CBV/SRV/UAV heap. It is not what fills the composite table.
+
+### Cell provenance (80 change-gated reports)
+
+- Table slot 0, base offset from `b0[8]` = **0xb5dea0** first, rotating about
+  **+0x20000** per frame to **0x153dd80**; **stride 32**, **slots 3** (title
+  cells 0 and 1 populated, cell 2 null).
+- Index 0 title shadow (`title_at=0x149fdea0`):
+  `title_words=[1fdd8000,00000000,0000001f,504f6c02,80000000,00000080,1fdd8000,00000000]`
+  ? `title_gpu=0x1fdd8000`, a 128-byte buffer
+  (`host=0x11d7e92bf90 title_va=0x149fde20 dim=1 128x1x1 format=0`).
+  Host heap (`host_at=0x11b8702dea0`): `host_words=[0,0,0,0,0,0,0,0]`.
+- Index 1 title shadow (`title_at=0x149fdec0`):
+  `title_words=[f5200000,00000002,00070020,30080b1a,15420eff,0000086f,03000000,00000000]`
+  ? `title_gpu=0x2f5200000`, no registered resource (the resolver registers
+  buffers by GPU VA; a texture SRV at this VA is not named). Host heap
+  (`host_at=0x11b8702dec0`): all zero.
+- Last writer of either cell: **none of the device calls**. No
+  `Create*View` or `CopyDescriptors*` wrote these cells; the title writes the
+  host-form words directly into its heap shadow, which no handler sees.
+
+### Why the host cell is zero
+
+The heap is `count=1,245,184`, `host_count=1,000,000`, shader-visible,
+`start=0x13ea0000`, `host_start=0x11b864d0000`; the placement commit reports
+`logical=39,845,888 backed=10,485,760` (327,680 cells backed).
+
+Every bind reports:
+
+`DESC-TABLE-RANGE graphics table slot=0 declared=1 cells=4 mirrored=0 cached=false skipped=[0, 1, 2, 3]`
+
+`DESC-TABLE-MIRROR graphics table slot=0 offset=0xb3ef00 skipped start=0x13ea0000 host_start=0x11b864d0000 stride=32 logical=1245184`
+
+The first composite table cell is `0xb5dea0` = **11,919,008 B** = cell
+**372,469**, past the **327,680** backed cells but inside the logical
+**1,245,184** cells and the host cap **1,000,000** cells. `mirror_table_range`
+(`d3d12_xs.rs:4940`) skips on `cell_offset + stride > backed` at
+`4969-4972`; the caller is `5294`. The title cell is committed and readable,
+and the host heap covers the offset, but the mirror never copies it, so the
+shader reads zeros.
+
+### Correction to Run 529
+
+Run 529's `bound_table_resource` matched the null VA `0` to a resource whose
+`gpu_address` is also `0`, so "all 32 cells resolve to the present plane" was a
+resolver artifact. Run 530 reads the title shadow and the host heap separately:
+the title shadow holds the descriptors and the host heap is zero. The binding
+mismatch is real, but its content is different - the composite samples **null
+descriptors** because the host mirror skipped the table, not because the title
+bound the present plane.
+
+### Acceptance
+
+Branch 3: **the title wrote the descriptor cells and our host cell differs.**
+The difference is loader-side: `mirror_table_range`'s backed-shadow bound
+rejects a table that lies past the initially committed 10,485,760 B although it
+is inside the logical heap and the host cap. The differing cells are named
+above (index 0 a 128-byte buffer, index 1 `gpu=0x2f5200000` unresolved). Whether
+index 1 names the world-colour target is not confirmed in this 120 s run
+because `ps=3032` never ran; the next check needs a 300 s run after the mirror
+bound is addressed. No fix in this build.
+
 ## Counters
 
 - pso=60676

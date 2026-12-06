@@ -366,6 +366,7 @@ fn note_placed(
     resource_words: [u32; 14],
     view_words: [u32; 16],
 ) {
+    frame_graph_note_cell_writer(handle, host_handle, label, 0);
     *LAST_PLACED
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(LastPlaced {
@@ -432,6 +433,7 @@ fn watch_descriptor_write(
 }
 
 fn note_view(label: &'static str, handle: u64, host_handle: u64, record: HeapRecord) {
+    frame_graph_note_cell_writer(handle, host_handle, label, 0);
     watch_descriptor_write(label, handle, 1, host_handle, record);
     *LAST_VIEW.lock().unwrap_or_else(|error| error.into_inner()) = Some(LastView {
         label,
@@ -7562,6 +7564,7 @@ extern "system" fn copy_descriptors(
     }
     // SAFETY: checked non-null; the device lives for the call.
     let host = unsafe { (*this).host };
+    FRAME_COPY_DESCRIPTORS.fetch_add(1, Ordering::Relaxed);
     if host.is_null() {
         note_missing("Device.CopyDescriptors");
         return E_NOTIMPL as u32 as u64;
@@ -7662,6 +7665,15 @@ extern "system" fn copy_descriptors(
             u64::from(size)
         };
         watch_descriptor_write("CopyDescriptors", dst, count, host, *record);
+        let src = src_starts.first().copied().unwrap_or(0);
+        for cell in 0..count.min(64) {
+            frame_graph_note_cell_writer(
+                dst.saturating_add(cell.saturating_mul(stride)),
+                host.saturating_add(cell.saturating_mul(stride)),
+                "CopyDescriptors",
+                src,
+            );
+        }
     }
     0
 }
@@ -7684,6 +7696,7 @@ extern "system" fn copy_descriptors_simple(
     }
     // SAFETY: checked non-null; the device lives for the call.
     let host = unsafe { (*this).host };
+    FRAME_COPY_DESCRIPTORS_SIMPLE.fetch_add(1, Ordering::Relaxed);
     if host.is_null() {
         note_missing("Device.CopyDescriptorsSimple");
         return E_NOTIMPL as u32 as u64;
@@ -7738,6 +7751,14 @@ extern "system" fn copy_descriptors_simple(
     if bytes != 0 && desc_readable(src, bytes as usize) && desc_readable(dst, bytes as usize) {
         // SAFETY: both ranges were checked readable/committed.
         unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, bytes as usize) };
+    }
+    for cell in 0..u64::from(count).min(64) {
+        frame_graph_note_cell_writer(
+            (dst as u64).saturating_add(cell.saturating_mul(stride)),
+            dst_host.saturating_add(cell.saturating_mul(stride)),
+            "CopyDescriptorsSimple",
+            src as u64,
+        );
     }
     // A copied RTV must resolve through the target registries too.
     if kind == 2 {
@@ -14576,9 +14597,7 @@ extern "system" fn list_draw(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
-        if n == 10 {
-            frame_graph_report_composite(this, native, target_resources[0]);
-        }
+        frame_graph_report_composite(this, native, target_resources[0]);
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -14924,9 +14943,7 @@ extern "system" fn list_draw_indexed(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
-        if n == 10 {
-            frame_graph_report_composite(this, native, target_resources[0]);
-        }
+        frame_graph_report_composite(this, native, target_resources[0]);
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -21596,6 +21613,107 @@ static FRAME_GRAPH: OnceLock<Mutex<FrameGraph>> = OnceLock::new();
 static FRAME_PIPE_HANDLES: OnceLock<Mutex<HashMap<usize, (usize, usize)>>> = OnceLock::new();
 static FRAME_WRITERS: OnceLock<Mutex<HashMap<usize, FrameWriter>>> = OnceLock::new();
 
+#[derive(Clone, Copy)]
+struct FrameCellWriter {
+    label: &'static str,
+    src: u64,
+    gpu: u64,
+}
+
+type FrameWorldTarget = (usize, usize, usize);
+static FRAME_CELL_WRITERS: OnceLock<Mutex<HashMap<u64, FrameCellWriter>>> = OnceLock::new();
+static FRAME_WORLD_TARGETS: OnceLock<Mutex<HashMap<usize, FrameWorldTarget>>> = OnceLock::new();
+static FRAME_TABLE_SIGNATURES: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+static FRAME_COPY_DESCRIPTORS: AtomicU64 = AtomicU64::new(0);
+static FRAME_COPY_DESCRIPTORS_SIMPLE: AtomicU64 = AtomicU64::new(0);
+
+fn frame_cell_writers() -> &'static Mutex<HashMap<u64, FrameCellWriter>> {
+    FRAME_CELL_WRITERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_world_targets() -> &'static Mutex<HashMap<usize, FrameWorldTarget>> {
+    FRAME_WORLD_TARGETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_table_signatures() -> &'static Mutex<HashSet<u64>> {
+    FRAME_TABLE_SIGNATURES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn frame_graph_cell_gpu(words: [u32; 8]) -> u64 {
+    u64::from(words[0]) | (u64::from(words[1]) << 32)
+}
+
+/// Record the last call that wrote a descriptor cell, with the cell's GPU VA at
+/// that moment. Keyed by both the title GPU handle and the host CPU handle.
+fn frame_graph_note_cell_writer(
+    title_handle: u64,
+    host_handle: u64,
+    label: &'static str,
+    src: u64,
+) {
+    if !frame_graph_enabled() || host_handle == 0 {
+        return;
+    }
+    let mut gpu = 0u64;
+    if desc_readable(host_handle as usize, 16) {
+        // SAFETY: desc_readable checked the first 16 bytes of the cell.
+        let words = unsafe { std::ptr::read_unaligned(host_handle as *const [u32; 4]) };
+        gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    }
+    let entry = FrameCellWriter { label, src, gpu };
+    let mut writers = frame_cell_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    writers.insert(host_handle, entry);
+    if title_handle != 0 {
+        writers.insert(title_handle, entry);
+    }
+}
+
+/// Record the first RTV of a non-constant colour pass, so the composite report
+/// can say whether any created SRV names it.
+fn frame_graph_note_world_target(rtv: usize, pso: usize, vs: usize, ps: usize) {
+    if !frame_graph_enabled() || rtv == 0 || ps == 1983 {
+        return;
+    }
+    frame_world_targets()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(rtv)
+        .or_insert((pso, vs, ps));
+}
+
+/// Resolve a host-form descriptor VA, refusing the null VA (a zero cell must
+/// stay null, not match a resource whose `gpu_address` is also zero).
+fn frame_graph_resource_for_gpu(gpu: u64) -> Option<(usize, u64, u64, ResourceDesc)> {
+    if gpu == 0 {
+        return None;
+    }
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.iter().find_map(|&pointer| {
+        // SAFETY: the registry holds live resource wrappers.
+        let resource = unsafe { &*(pointer as *const ResourceObject) };
+        let size = if resource.desc.dimension == 1 {
+            resource.desc.width
+        } else {
+            0
+        };
+        let inside = resource.gpu_address != 0
+            && (resource.gpu_address == gpu
+                || (size != 0
+                    && gpu >= resource.gpu_address
+                    && gpu < resource.gpu_address.saturating_add(size)));
+        inside.then_some((
+            resource.host as usize,
+            resource.title_address,
+            gpu.saturating_sub(resource.gpu_address),
+            resource.desc,
+        ))
+    })
+}
+
 fn frame_graph() -> &'static Mutex<FrameGraph> {
     FRAME_GRAPH.get_or_init(|| Mutex::new(FrameGraph::default()))
 }
@@ -21687,6 +21805,9 @@ fn frame_graph_note_draw(
                 srv,
             })
             .or_insert(0) += 1;
+    }
+    if dsv != 0 {
+        frame_graph_note_world_target(rtv, pso, vs, ps);
     }
     if rtv != 0 {
         frame_writers()
@@ -21787,10 +21908,23 @@ fn frame_graph_writer_text(resource: usize) -> String {
     }
 }
 
-/// The composite draw (`UI-DRAW #10`): every sampled descriptor, with the
-/// resource it names and the pass that last wrote it. `bound_table_resource`
-/// resolves the host cell to the registered resource; the title cell is the
-/// fallback when the host heap cell has not been mirrored.
+fn frame_graph_read_cell(at: u64) -> Option<[u32; 8]> {
+    if at == 0 || !desc_readable(at as usize, 32) {
+        return None;
+    }
+    // SAFETY: desc_readable checked the 32-byte cell.
+    Some(unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) })
+}
+
+/// The composite table scan: root slot, byte offset, and each cell's
+/// (title bytes, host bytes).
+type FrameCellWords = ([u32; 8], [u32; 8]);
+type FrameTableScan = (usize, u64, Vec<FrameCellWords>);
+
+/// The composite draw (`UI-DRAW #10`): the table's base offset, stride and slot
+/// count, the title and host bytes of indices 0 and 1, the call that last wrote
+/// each, and whether any created SRV names a non-constant colour target. Logged
+/// once per distinct table signature, never per draw.
 fn frame_graph_report_composite(
     this: *mut ListObject,
     native: &crate::hle::native_bind::ListNative,
@@ -21810,12 +21944,67 @@ fn frame_graph_report_composite(
         )
     };
     let stride = u64::from(record.stride.max(1));
+    if stride == 0 {
+        return;
+    }
+    let mut tables: Vec<FrameTableScan> = Vec::new();
+    for (slot, root) in roots.iter().enumerate() {
+        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
+            continue;
+        };
+        let mut cells = Vec::new();
+        for index in 0..32u64 {
+            let title_at = record
+                .start
+                .saturating_add(*offset)
+                .saturating_add(index.saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(*offset)
+                .saturating_add(index.saturating_mul(stride));
+            let title_words = frame_graph_read_cell(title_at).unwrap_or([0; 8]);
+            let host_words = frame_graph_read_cell(host_at).unwrap_or([0; 8]);
+            let title_gpu = frame_graph_cell_gpu(title_words);
+            let host_gpu = frame_graph_cell_gpu(host_words);
+            if index > 0 && title_gpu == 0 && host_gpu == 0 {
+                break;
+            }
+            cells.push((title_words, host_words));
+        }
+        tables.push((slot, *offset, cells));
+    }
+    let mut signature = 0xcbf2_9ce4_8422_2325u64;
+    signature ^= target as u64;
+    for (slot, offset, cells) in &tables {
+        signature ^= (*slot as u64) ^ offset.rotate_left(17);
+        for (title_words, host_words) in cells {
+            for &word in title_words.iter().chain(host_words.iter()) {
+                signature ^= u64::from(word);
+                signature = signature.wrapping_mul(0x100_0000_01b3);
+            }
+        }
+    }
+    for &address in &root_views {
+        signature ^= address;
+        signature = signature.wrapping_mul(0x100_0000_01b3);
+    }
+    if !frame_table_signatures()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(signature)
+    {
+        return;
+    }
+    let b0 = native.binding.dwords().unwrap_or_default();
     eprintln!(
-        "FRAME-COMPOSITE target={target:#x} vs={vs} ps={ps} dsv={} rtv_fmt={} heap_start={:#x} host_start={:#x} stride={stride} {}",
+        "FRAME-COMPOSITE target={target:#x} vs={vs} ps={ps} dsv={} rtv_fmt={} heap_start={:#x} host_start={:#x} stride={stride} tables={} copy_ranged={} copy_simple={} b0={b0:08x?} {}",
         pipeline.dsv_format,
         pipeline.rtv_format,
         record.start,
         record.host_start,
+        tables.len(),
+        FRAME_COPY_DESCRIPTORS.load(Ordering::Relaxed),
+        FRAME_COPY_DESCRIPTORS_SIMPLE.load(Ordering::Relaxed),
         frame_graph_writer_text(target)
     );
     for (slot, &address) in root_views.iter().enumerate() {
@@ -21838,31 +22027,112 @@ fn frame_graph_report_composite(
             ),
         }
     }
-    for (slot, root) in roots.iter().enumerate() {
-        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
-            continue;
-        };
-        for cell in 0..32u64 {
-            let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
-            match bound_table_resource(record, cell_offset) {
-                Some((title_va, host, desc, inner)) => eprintln!(
-                    "FRAME-COMPOSITE srv slot={slot} via=table cell={cell} host={host:p} title_va={title_va:#x} inner={inner:#x} dim={} {}x{}x{} format={} {}",
-                    desc.dimension,
-                    desc.width,
-                    desc.height,
-                    desc.depth_or_array_size,
-                    desc.format,
-                    frame_graph_writer_text(host as usize)
-                ),
-                None => {
-                    if cell == 0 {
-                        eprintln!(
-                            "FRAME-COMPOSITE srv slot={slot} via=table offset={offset:#x} no-resource"
-                        );
+    let writers = frame_cell_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    for (slot, offset, cells) in &tables {
+        eprintln!(
+            "FRAME-COMPOSITE table slot={slot} offset={offset:#x} stride={stride} slots={}",
+            cells.len()
+        );
+        for (index, (title_words, host_words)) in cells.iter().take(2).copied().enumerate() {
+            let title_at = record
+                .start
+                .saturating_add(*offset)
+                .saturating_add((index as u64).saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(*offset)
+                .saturating_add((index as u64).saturating_mul(stride));
+            let title_gpu = frame_graph_cell_gpu(title_words);
+            let host_gpu = frame_graph_cell_gpu(host_words);
+            eprintln!(
+                "FRAME-COMPOSITE cell slot={slot} index={index} title_at={title_at:#x} title_words={title_words:08x?} title_gpu={title_gpu:#x} host_at={host_at:#x} host_words={host_words:08x?} host_gpu={host_gpu:#x}"
+            );
+            for (side, gpu) in [("title", title_gpu), ("host", host_gpu)] {
+                match frame_graph_resource_for_gpu(gpu) {
+                    Some((host, title, inner, desc)) => eprintln!(
+                        "FRAME-COMPOSITE cell={index} resource={side} host={host:#x} title_va={:#x} inner={inner:#x} dim={} {}x{}x{} format={}",
+                        title.saturating_add(inner),
+                        desc.dimension,
+                        desc.width,
+                        desc.height,
+                        desc.depth_or_array_size,
+                        desc.format
+                    ),
+                    None if gpu == 0 => {
+                        eprintln!("FRAME-COMPOSITE cell={index} resource={side} null")
                     }
+                    None => eprintln!(
+                        "FRAME-COMPOSITE cell={index} resource={side} gpu={gpu:#x} no-resource"
+                    ),
+                }
+            }
+            for (side, key) in [("title", title_at), ("host", host_at)] {
+                match writers.get(&key) {
+                    Some(writer) => eprintln!(
+                        "FRAME-COMPOSITE cell={index} writer={side} label={} src={:#x} gpu={:#x}",
+                        writer.label, writer.src, writer.gpu
+                    ),
+                    None => {
+                        eprintln!("FRAME-COMPOSITE cell={index} writer={side} none")
+                    }
+                }
+            }
+        }
+        let table_start = offset / stride;
+        let table_end = table_start + cells.len() as u64;
+        let targets = frame_world_targets()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let mut printed = 0;
+        if !targets.is_empty() {
+            let by_gpu: HashMap<u64, usize> = {
+                let registry = resource_registry()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                registry
+                    .iter()
+                    .filter_map(|&pointer| {
+                        // SAFETY: the registry holds live resource wrappers.
+                        let resource = unsafe { &*(pointer as *const ResourceObject) };
+                        (resource.gpu_address != 0)
+                            .then_some((resource.gpu_address, resource.host as usize))
+                    })
+                    .collect()
+            };
+            for (handle, writer) in &writers {
+                if !writer.label.contains("ShaderResourceView")
+                    && !writer.label.contains("PlacedSRVX")
+                {
+                    continue;
+                }
+                let Some(&host) = by_gpu.get(&writer.gpu) else {
+                    continue;
+                };
+                let Some(&(pso, world_vs, world_ps)) = targets.get(&host) else {
+                    continue;
+                };
+                let index = if *handle >= record.host_start {
+                    (*handle - record.host_start) / stride
+                } else {
+                    u64::MAX
+                };
+                let inside = index != u64::MAX && index >= table_start && index < table_end;
+                eprintln!(
+                    "FRAME-COMPOSITE world-srv label={} handle={handle:#x} index={index} inside_table={inside} resource={host:#x} pso={pso:#x} vs={world_vs} ps={world_ps}",
+                    writer.label
+                );
+                printed += 1;
+                if printed >= 16 {
                     break;
                 }
             }
+        }
+        if printed == 0 {
+            eprintln!("FRAME-COMPOSITE world-srv none");
         }
     }
 }
@@ -22497,6 +22767,15 @@ mod tests {
         assert_eq!(
             frame_graph_draw_text(9, "draw_indexed", 0x44, 100, 200, 0xabc, 28, 10, 20, 4, 2),
             "FRAME-DRAW frame=9 kind=draw_indexed pso=0x44 vs=100 ps=200 rtv=0xabc rtv_fmt=28 res_fmt=10 dsv=20 srv=4 count=2"
+        );
+    }
+
+    #[test]
+    fn the_frame_cell_gpu_reads_the_first_qword_and_nulls_as_zero() {
+        assert_eq!(frame_graph_cell_gpu([0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            frame_graph_cell_gpu([0x1234, 0x5678, 1, 2, 3, 4, 5, 6]),
+            0x5678_0000_1234
         );
     }
 
