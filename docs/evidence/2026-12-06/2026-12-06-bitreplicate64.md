@@ -1,7 +1,7 @@
 command: cargo test --locked -p riptide-shader instruction_fixtures
 date: 2026-12-06
 host: Windows 11 x64 (DESKTOP-6E325B7), AMD Ryzen 7 7800X3D, NVIDIA RTX 5080, Rust 1.98.1, cargo 1.98.1; no GPU or title used
-result: the s_bitreplicate_b64_b32 fixture passes with value 0x00000003 and value_hi 0xc0000000; a 32-bit-result mutation of the lowering fails it
+result: the s_bitreplicate_b64_b32 fixture passes with value 0x333c3fc0 and value_hi 0x030c0f30; a 32-bit-result mutation of the lowering fails it
 title: s_bitreplicate_b64_b32 (#1083, claim #1089)
 
 # s_bitreplicate_b64_b32 (#1083, claim #1089)
@@ -60,10 +60,29 @@ same loop in `bitreplicate` (`instruction_fixtures.rs:622`) and returns dword
 `half` of the 64-bit result for `value` and `value_hi`.
 
 The mask sequence was checked over every 16-bit half-word against the direct
-per-bit loop:
+per-bit loop with this scratch script (not part of the tree):
+
+```python
+def spread(x):
+    x &= 0xFFFF
+    for shift, keep in [(8, 0x00FF00FF), (4, 0x0F0F0F0F),
+                        (2, 0x33333333), (1, 0x55555555)]:
+        x = (x | (x << shift)) & keep
+    return (x | (x << 1)) & 0xFFFFFFFF
+
+def direct(x):
+    out = 0
+    for i in range(16):
+        bit = (x >> i) & 1
+        out |= bit << (2 * i) | bit << (2 * i + 1)
+    return out
+
+bad = [x for x in range(1 << 16) if spread(x) != direct(x)]
+print("checked 65536 half-words, mismatches:", len(bad))
+print("0x8000 -> %08x, 0x0001 -> %08x" % (spread(0x8000), spread(0x0001)))
+```
 
 ```text
-> python -c "... spread vs direct over range(1 << 16) ..."
 checked 65536 half-words, mismatches: 0
 0x8000 -> c0000000, 0x0001 -> 00000003
 ```
@@ -71,20 +90,23 @@ checked 65536 half-words, mismatches: 0
 ## Fixture
 
 `crates/riptide-shader/tests/fixtures/instructions/s_bitreplicate_b64_b32.txt`
-sets `s0 = 0x80000001` with `s_mov_b32`, then executes
+sets `s0 = 0x12345678` with `s_mov_b32`, then executes
 `s_bitreplicate_b64_b32 s[2:3], s0`:
 
 | `value` | `value_hi` | SCC |
 | --- | --- | --- |
-| `0x00000003` | `0xc0000000` | untouched |
+| `0x333c3fc0` | `0x030c0f30` | untouched |
 
-The expected pair rejects the plausible wrong readings:
+The source fills both 16-bit halves and is not a bit-reversal palindrome, so
+the expected pair rejects the plausible wrong readings:
 
-- a 32-bit result would leave `value` as `0x80000001` and `value_hi` as `0`;
+- a 32-bit result would leave `value` as `0x12345678` and `value_hi` as `0`;
 - copying the source into both halves would give
-  `0x80000001_80000001`;
-- a rotate or bit reverse moves source bit 31 and bit 0 somewhere other than
-  destination bits 63:62 and 1:0.
+  `0x12345678_12345678`;
+- a bit reverse of the source or of the result gives
+  `0x03fc3ccc_0cf030c0`;
+- a rotate gives a different pair (for example rotate by 16 gives
+  `0x030c0f30_333c3fc0`).
 
 Passing run:
 
@@ -104,13 +126,14 @@ of the replicated pair. The fixture failed at the lowered constant:
 ```text
 > cargo test --locked -p riptide-shader instruction_fixtures
 assertion `left == right` failed: .../s_bitreplicate_b64_b32.txt:1: lowering evaluated a different constant
-  left: 2147483649
- right: 3
+  left: 305419896
+ right: 859586496
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 194 filtered out
 ```
 
-`2147483649` is `0x80000001`, the source, where the fixture expects `0x3`.
-The arm was restored and the passing run above was repeated.
+`305419896` is `0x12345678`, the source, where the fixture expects
+`0x333c3fc0` (859586496). The arm was restored and the passing run above was
+repeated.
 
 ## Gates
 
@@ -119,11 +142,11 @@ The arm was restored and the passing run above was repeated.
 (no output; exit 0)
 
 > cargo clippy --locked -p riptide-shader --all-targets -- -D warnings
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.15s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.58s
 (clippy exit 0)
 
 > cargo test --locked -p riptide-shader
-test result: ok. 193 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.15s
+test result: ok. 193 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.13s
 
 > powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
 docs/evidence/INDEX.md is up to date
