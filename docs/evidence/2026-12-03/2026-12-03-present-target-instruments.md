@@ -13746,6 +13746,71 @@ clear is not a coverage hole. The clear path is named; the remaining question
 is what those two passes write into A (and why the composite samples A rather
 than the world target B).
 
+## Run 534: one frame's order is composite, clear, 1983, 2873, world 3032 - 1983 runs before 2873 and both write B; 1983/2873 sample no texture, the composite samples A
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `326E73FD.`,
+`RIPTIDE_FRAME_GRAPH=1`, `RIPTIDE_FRAME_ORDER=1000`, the existing
+`RIPTIDE_OFFSCREEN_PSO_DUMP` / `RIPTIDE_UI_PSO_DUMP` dumps). 1,179 presents, all
+`nonzero=0 hash=0x7f2c361deb0f2325`; 8,978 draws; no Breakpad, no access
+violation. The ordered log is 18 lines for frame 1000.
+
+### Ordered pass list (frame 1000, verbatim)
+
+```
+ORDER frame=1000 start
+ORDER draw kind=draw pso=0x0 vs=4481 ps=3237 target=0x2cf3ae5df20 title=0x0 ... cleared_before=false
+ORDER bind pso=0x2d27b8ba230 stage=Cs vs=0 ps=0
+ORDER clear target=0x2cf35f4e2d0 title=0x0 color=[0.000,0.000,0.000,0.000]
+ORDER bind pso=0x2cf5c9bd9a0 stage=Vs vs=3035 ps=1983
+ORDER draw kind=draw pso=0x2cf5c9bd9a0 vs=3035 ps=1983 target=0x2d3bbe40e60 title=0x1062120000 ... blend=false mask=15 dsv=20 depth_write=0 cleared_before=false
+ORDER bind pso=0x2d20d031a20 stage=Vs vs=2619 ps=2873
+ORDER draw kind=draw pso=0x2d20d031a20 vs=2619 ps=2873 target=0x2d3bbe40e60 title=0x1062120000 ... blend=false mask=15 dsv=20 depth_write=0 cleared_before=false
+ORDER bind pso=0x2d1f2199a10 stage=Vs vs=5441 ps=3032
+ORDER draw kind=draw_indexed pso=0x2d1f2199a10 vs=5441 ps=3032 target=0x2d3bbe40e60 title=0x1062120000 ... blend=true src=5 dst=6 mask=15 dsv=20
+   (8 draw_indexed lines, same pipeline and target B)
+ORDER bind pso=0x2d20d041c50 stage=Vs vs=4481 ps=3237
+ORDER frame=1000 end lines=18
+```
+
+The first line is the composite draw at the frame boundary (its bind was in the
+previous interval); the bind at the end is the next composite. In the frame
+itself **ps=1983 is bound and drawn before ps=2873**, and both write **B**
+(`0x1062120000` / `0x2d3bbe40e60`); the world ps=3032 writes the same B. The
+present clear (one of the two present planes) is between them and the passes.
+1983 therefore does not black out work 2873 writes after it.
+
+### PS content (translated DXBC, disassembled offline with `dxc -dumpbin`)
+
+- **ps=1983** (`ps-1983.dxil`): 112 lines, no resource bindings, no
+  `dx.op.sample`/`textureLoad`. It is
+  `loadInput(TEXCOORD, 4 floats)` ? `storeOutput(SV_Target)`: a pure
+  TEXCOORD passthrough (the earlier "constant TEXCOORD0" value comes from the
+  vertex data).
+- **ps=2873** (`ps-2873.dxil`): one CBV (`CB0`, 48 bytes) read via
+  `createHandleFromBinding` + `createHandleFromHeap(index = word2 >> 5)`;
+  `loadInput(COLOR)` multiplied by the four CBV floats with a zero-select, then
+  `storeOutput`. **No texture sample** - a CBV tint of COLOR.
+- **ps=3237** (`ps-3237.dxil`, the composite): CBV word2 + 32, `>> 5`, then
+  `createHandleFromHeap` for the SRV and a sampler from the sampler heap;
+  `dx.op.sample.f32` of a `Texture2D<4xF32>`, result multiplied by
+  `loadInput(COLOR)` with a zero-select, `storeOutput`. **Sample-and-store**;
+  the descriptor is heap-indexed, and the resource it resolved to in the run is
+  A (title `0xd5cd70000`, `DESC-SRV-TEXTURE cell=1`).
+
+### Answer
+
+Branch 2 in substance, with the ordering fact explicit:
+
+- 1983 runs **before** 2873 in the frame, so 1983 does not black out 2873's
+  work. 1983 and 2873 both write B in this frame, and neither samples a
+  texture; A's colour can only come from the TEXCOORD passthrough and the CBV
+  tint, never from a texture.
+- The composite (ps=3237) samples A (title `0xd5cd70000`) and the world pass
+  writes B. **B is never composited** in the observed frame - the only
+  command-list calls that name B are the four RTV draw pipelines; there is no
+  clear, copy, resolve or sample of B. What B is used for beyond being written
+  is not visible in the command list; the loader cannot tell.
+
 ## Counters
 
 - pso=60676

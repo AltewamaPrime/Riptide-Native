@@ -14524,6 +14524,15 @@ extern "system" fn list_draw(
             .filter(|address| **address != 0)
             .count()
     };
+    order_note_draw(
+        native,
+        "draw",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+    );
     frame_graph_note_draw(
         native,
         "draw",
@@ -14870,6 +14879,15 @@ extern "system" fn list_draw_indexed(
             .filter(|address| **address != 0)
             .count()
     };
+    order_note_draw(
+        native,
+        "draw_indexed",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+    );
     frame_graph_note_draw(
         native,
         "draw_indexed",
@@ -15625,6 +15643,7 @@ extern "system" fn list_pipeline(
         "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p} stage={pipeline_stage} vs={vs_len} ps={ps_len}"
     );
     note_bound_pso(pso, pipeline_stage, vs_len, ps_len);
+    order_note_bind(pso, host_pso, pipeline_stage, vs_len, ps_len);
     crate::hle::census::note(match pipeline_stage {
         "Ms" => "Bind.Ms",
         "Vs" => "Bind.Vs",
@@ -16661,6 +16680,7 @@ extern "system" fn list_clear_rtv(
         .map(|(title, _, _)| title)
         .unwrap_or(0);
     frame_graph_note_clear(resource, color, title);
+    order_note_clear(resource, title, color);
     if frame_probe_active() {
         eprintln!(
             "FRAME-PROBE clear frame={} rtv={handle:#x} resource={resource:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}] draws_in_frame={} rects={}",
@@ -22083,6 +22103,118 @@ fn coverage_summary(frame: u64) {
     }
 }
 
+#[cfg(test)]
+fn order_capture_active(target: Option<u64>, frame: u64, done: bool) -> bool {
+    !done && target == Some(frame)
+}
+
+static ORDER_TARGET: OnceLock<Option<u64>> = OnceLock::new();
+static ORDER_DONE: AtomicBool = AtomicBool::new(false);
+static ORDER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ORDER_LINES: AtomicU64 = AtomicU64::new(0);
+static ORDER_LAST_PSO: AtomicU64 = AtomicU64::new(0);
+static ORDER_CLEARED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn order_target() -> Option<u64> {
+    *ORDER_TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_FRAME_ORDER")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    })
+}
+
+fn order_cleared() -> &'static Mutex<HashSet<usize>> {
+    ORDER_CLEARED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn order_active() -> bool {
+    ORDER_ACTIVE.load(Ordering::Relaxed) && !ORDER_DONE.load(Ordering::Relaxed)
+}
+
+fn order_print(text: String) {
+    if !order_active() || ORDER_LINES.fetch_add(1, Ordering::Relaxed) >= 50 {
+        return;
+    }
+    eprintln!("{text}");
+}
+
+fn order_frame_marker(frame: u64) {
+    let Some(target) = order_target() else {
+        return;
+    };
+    if frame == target {
+        order_cleared()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+        ORDER_LINES.store(0, Ordering::Relaxed);
+        ORDER_ACTIVE.store(true, Ordering::Relaxed);
+        order_print(format!("ORDER frame={frame} start"));
+    } else if frame > target && ORDER_ACTIVE.load(Ordering::Relaxed) {
+        order_print(format!(
+            "ORDER frame={target} end lines={}",
+            ORDER_LINES.load(Ordering::Relaxed)
+        ));
+        ORDER_ACTIVE.store(false, Ordering::Relaxed);
+        ORDER_DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+fn order_note_bind(pso: usize, host: usize, stage: &str, vs: usize, ps: usize) {
+    if !order_active() {
+        return;
+    }
+    ORDER_LAST_PSO.store(pso as u64, Ordering::Relaxed);
+    order_print(format!(
+        "ORDER bind pso={pso:#x} host={host:#x} stage={stage} vs={vs} ps={ps}"
+    ));
+}
+
+fn order_note_draw(native: &crate::hle::native_bind::ListNative, kind: &str, target: usize) {
+    if !order_active() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let title = resource_by_host(target)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    let cleared = order_cleared()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&target);
+    order_print(format!(
+        "ORDER draw kind={kind} pso={:#x} vs={vs} ps={ps} target={target:#x} title={title:#x} rtv_fmt={} dsv={} blend={} src={} dst={} mask={} depth_write={} cleared_before={cleared}",
+        ORDER_LAST_PSO.load(Ordering::Relaxed),
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.write_mask,
+        pipeline.depth_write_mask
+    ));
+}
+
+fn order_note_clear(target: usize, title: u64, color: [f32; 4]) {
+    if !order_active() {
+        return;
+    }
+    order_cleared()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(target);
+    order_print(format!(
+        "ORDER clear target={target:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}]",
+        color[0], color[1], color[2], color[3]
+    ));
+}
+
 fn frame_graph_note_dispatch(
     native: &crate::hle::native_bind::ListNative,
     srv: usize,
@@ -22618,6 +22750,7 @@ extern "system" fn wait_frame_event(
         log_frame_stream(frame);
         frame_graph_frame(frame);
         coverage_summary(frame);
+        order_frame_marker(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -24079,6 +24212,14 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_order_capture_is_one_frame_and_only_once() {
+        assert!(order_capture_active(Some(1000), 1000, false));
+        assert!(!order_capture_active(Some(1000), 999, false));
+        assert!(!order_capture_active(Some(1000), 1000, true));
+        assert!(!order_capture_active(None, 1000, false));
     }
 
     #[test]
