@@ -97,6 +97,12 @@ class CitationCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("checked 1 citation(s) in 1 file(s); 0 problem(s)", result.stdout)
 
+    def test_a_range_may_start_on_a_blank_line(self):
+        result = self.check_doc("See `docs/target.md:1-2`.\n", "\n\ntwo\n")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("checked 1 citation(s) in 1 file(s); 0 problem(s)", result.stdout)
+
     def test_a_link_label_is_resolved_through_its_target(self):
         self.write("docs/target.rs", "one\ntwo\nthree\n")
         self.write(
@@ -118,6 +124,29 @@ class CitationCheckTest(unittest.TestCase):
             "docs/target.md:1,9",
             "line 9 exceeds the 2-line file",
         )
+
+    def test_a_comma_range_is_checked(self):
+        result = self.check_doc("See `docs/target.md:1,3-9`.\n", "one\ntwo\n")
+
+        self.assert_problem(
+            result,
+            "CITATION_CHECK_RANGE",
+            "docs/target.md:1,3-9",
+            "range 3-9 exceeds the 2-line file",
+        )
+
+    def test_a_relative_citation_outside_the_root_fails(self):
+        self.write("docs/check.md", "See `../../outside.md:1`.\n")
+
+        result = self.run_check("--path", "docs/check.md")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:1: ../../outside.md:1: "
+            "CITATION_CHECK_OUTSIDE: path resolves outside the repository",
+            result.stderr,
+        )
+        self.assertIn("checked 1 citation(s) in 1 file(s); 1 problem(s)", result.stdout)
 
     def test_a_listed_problem_passes(self):
         self.write("docs/target.md", "one\ntwo\n")
@@ -160,6 +189,96 @@ class CitationCheckTest(unittest.TestCase):
             "checked 2 citation(s) in 1 file(s); 1 problem(s); "
             "allowlist 1 entries, 0 stale",
             result.stdout,
+        )
+
+    def test_allowlist_entries_outside_the_path_scope_are_ignored(self):
+        self.write("docs/target.md", "one\ntwo\n")
+        self.write("docs/check.md", "See `docs/target.md:2`.\n")
+        self.write(
+            "docs/citation-allowlist.txt",
+            "docs/other.md:1: docs/target.md:9\n",
+        )
+
+        result = self.run_check("--path", "docs/check.md")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "checked 1 citation(s) in 1 file(s); 0 problem(s); "
+            "allowlist 0 entries, 0 stale",
+            result.stdout,
+        )
+
+    def test_a_listed_reference_suppresses_all_its_problems(self):
+        self.write("docs/target.md", "\ntwo\n")
+        self.write("docs/check.md", "See `docs/target.md:1,9`.\n")
+        self.write(
+            "docs/citation-allowlist.txt",
+            "docs/check.md:1: docs/target.md:1,9\n",
+        )
+
+        result = self.run_check("--path", "docs/check.md")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "checked 1 citation(s) in 1 file(s); 0 problem(s); "
+            "allowlist 1 entries, 0 stale",
+            result.stdout,
+        )
+
+    def test_a_duplicate_allowlist_entry_is_an_input_error(self):
+        self.write("docs/target.md", "one\ntwo\n")
+        self.write("docs/check.md", "See `docs/target.md:9`.\n")
+        self.write(
+            "docs/citation-allowlist.txt",
+            (
+                "docs/check.md:1: docs/target.md:9\n"
+                "docs/check.md:1: docs/target.md:9\n"
+            ),
+        )
+
+        result = self.run_check("--path", "docs/check.md")
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(
+            "CITATION_CHECK_ALLOWLIST: docs/citation-allowlist.txt:2: "
+            "duplicate entry: docs/check.md:1: docs/target.md:9",
+            result.stderr,
+        )
+
+    def test_an_unreadable_allowlist_is_an_input_error(self):
+        self.write("docs/target.md", "one\ntwo\n")
+        self.write("docs/check.md", "See `docs/target.md:2`.\n")
+        (self.root / "docs/citation-allowlist.txt").write_bytes(b"\xff\n")
+
+        result = self.run_check("--path", "docs/check.md")
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(
+            "CITATION_CHECK_ALLOWLIST: cannot read docs/citation-allowlist.txt",
+            result.stderr,
+        )
+
+    def test_write_allowlist_with_no_problems_writes_an_empty_file(self):
+        self.write("docs/specs/instructions/INDEX.md", "No citation here.\n")
+        self.write("docs/glossary.md", "No citation here.\n")
+        self.write("docs/plans/one.md", "No citation here.\n")
+
+        result = self.run_check("--write-allowlist")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("wrote docs/citation-allowlist.txt (0 entries)", result.stdout)
+        self.assertEqual(
+            (self.root / "docs/citation-allowlist.txt").read_bytes(),
+            b"",
+        )
+
+        check = self.run_check("--check")
+
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn(
+            "checked 0 citation(s) in 3 file(s); 0 problem(s); "
+            "allowlist 0 entries, 0 stale",
+            check.stdout,
         )
 
     def test_a_stale_allowlist_entry_fails(self):
@@ -230,6 +349,15 @@ class CitationCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("docs/missing.md:1: CITATION_CHECK_MISSING", result.stderr)
         self.assertIn("checked 1 citation(s) in 3 file(s); 1 problem(s)", result.stdout)
+
+    def test_a_path_outside_the_root_is_an_input_error(self):
+        result = self.run_check("--path", "../outside.md")
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(
+            "CITATION_CHECK_INPUT: no such Markdown file: ../outside.md",
+            result.stderr,
+        )
 
 
 if __name__ == "__main__":
