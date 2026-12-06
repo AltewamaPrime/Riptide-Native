@@ -193,7 +193,17 @@ const HID_KEY_SPACE: u32 = 0x2C;
 const VK_RETURN: u8 = 0x0D;
 const VK_SPACE: u8 = 0x20;
 
-const KEY_DOWN_MS: u64 = 2000;
+const KEY_FIRST_MS: u64 = 2000;
+/// Down at 2 s, up at 4 s, down at 6 s, ... A new reading on every edge so a
+/// slow poller can observe both a down and an up transition.
+const KEY_HALF_PERIOD_MS: u64 = 2000;
+
+fn scripted_event(index: usize) -> (u64, u32) {
+    (
+        KEY_FIRST_MS.saturating_add((index as u64).saturating_mul(KEY_HALF_PERIOD_MS)),
+        if index.is_multiple_of(2) { 2 } else { 0 },
+    )
+}
 
 /// `GameInputKeyState` (v0 and v1, 12 bytes): `scanCode`, `codePoint`, a
 /// one-byte `virtualKey`, a one-byte `isDeadKey`, then two bytes of tail
@@ -386,28 +396,12 @@ unsafe impl Sync for ReadingObject {}
 
 /// Bounded history, one per device (the reference keeps 64).
 const HISTORY_CAP: usize = 64;
-/// The scripted transitions in order: down at 2.00 s (two keys), release at
-/// 2.05 s. `pump` appends each one once the clock passes it, so a reader that
-/// polls late still finds the whole press in the history.
-/// The scripted keyboard transitions: Enter+Space down at 2.00 s and held from
-/// then on, like the gamepad Start+A. `pump` appends the press once the clock
-/// passes it; the slow title polls after 2 s and must see the held reading, not
-/// a 50 ms pulse it could miss.
-const SCRIPT_EVENTS: [(u64, u32); 1] = [(KEY_DOWN_MS, 2)];
 
 /// `RIPTIDE_VINPUT_NOKEYS` keeps the device, the readings and the stream but
 /// never presses the scripted keys: it measures whether the press has any
 /// observable effect at all.
 fn keys_enabled() -> bool {
     std::env::var_os("RIPTIDE_VINPUT_NOKEYS").is_none()
-}
-
-fn script_events_for(keys: bool) -> &'static [(u64, u32)] {
-    if keys { &SCRIPT_EVENTS } else { &[] }
-}
-
-fn script_events() -> &'static [(u64, u32)] {
-    script_events_for(keys_enabled())
 }
 
 #[derive(Default)]
@@ -423,12 +417,30 @@ impl Stream {
         Self::default()
     }
 
-    /// Append the initial reading and every scripted transition the clock has
-    /// passed. Idempotent: a call between transitions adds nothing.
+    /// Append the initial reading and every pulse transition the clock has
+    /// passed: down at 2 s, up at 4 s, down at 6 s, ... Each edge is a new
+    /// reading, so `GetNextReading` always has a newer entry after a pulse even
+    /// when the title polls slowly.
     fn pump(&mut self, now_ms: u64) {
-        self.pump_with(now_ms, script_events());
+        self.pump_keyboard(now_ms, keys_enabled());
     }
 
+    fn pump_keyboard(&mut self, now_ms: u64, keys: bool) {
+        if !self.started {
+            self.started = true;
+            self.push(0, 0);
+        }
+        if !keys {
+            return;
+        }
+        while scripted_event(self.next_event).0 <= now_ms {
+            let (at_ms, key_count) = scripted_event(self.next_event);
+            self.push(at_ms, key_count);
+            self.next_event += 1;
+        }
+    }
+
+    #[cfg(test)]
     fn pump_with(&mut self, now_ms: u64, events: &[(u64, u32)]) {
         if !self.started {
             self.started = true;
@@ -1022,76 +1034,67 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_holds_the_press_after_the_delay() {
+    fn the_periodic_keyboard_sequence_alternates_edges() {
         let mut stream = Stream::new();
-        stream.pump(0);
-        assert_eq!((stream.current_seq(), stream.current_key_count()), (1, 0));
-        stream.pump(1200);
-        assert_eq!((stream.current_seq(), stream.current_key_count()), (1, 0));
-        stream.pump(2000);
-        assert_eq!((stream.current_seq(), stream.current_key_count()), (2, 2));
-        // Held like the gamepad: the current reading is still the press.
-        stream.pump(2050);
-        assert_eq!((stream.current_seq(), stream.current_key_count()), (2, 2));
-        stream.pump(3000);
-        assert_eq!((stream.current_seq(), stream.current_key_count()), (2, 2));
+        stream.pump_keyboard(KEY_FIRST_MS - 1, true);
+        assert_eq!(stream.current_key_count(), 0);
+        stream.pump_keyboard(KEY_FIRST_MS, true);
+        assert_eq!(stream.current_key_count(), 2);
+        stream.pump_keyboard(KEY_FIRST_MS + KEY_HALF_PERIOD_MS - 1, true);
+        assert_eq!(stream.current_key_count(), 2);
+        stream.pump_keyboard(KEY_FIRST_MS + KEY_HALF_PERIOD_MS, true);
+        assert_eq!(stream.current_key_count(), 0);
+        stream.pump_keyboard(KEY_FIRST_MS + 2 * KEY_HALF_PERIOD_MS - 1, true);
+        assert_eq!(stream.current_key_count(), 0);
+        stream.pump_keyboard(KEY_FIRST_MS + 2 * KEY_HALF_PERIOD_MS, true);
+        assert_eq!(stream.current_key_count(), 2);
+        let counts: Vec<u32> = stream.history.iter().map(|r| r.key_count).collect();
+        assert_eq!(counts, vec![0, 2, 0, 2]);
         let seqs: Vec<u64> = stream.history.iter().map(|r| r.seq).collect();
-        assert_eq!(seqs, vec![1, 2]);
+        assert_eq!(seqs, vec![1, 2, 3, 4]);
+        let reading = stream.history.back().expect("press");
+        assert_eq!(reading.kind, KEYBOARD_KIND);
+        assert_eq!(reading.keys[0], SCRIPTED_PRESS[0]);
+        assert_eq!(reading.keys[1], SCRIPTED_PRESS[1]);
         // USB HID usages, not PS/2: Enter 0x28, Space 0x2C; W/A available.
         assert_eq!((HID_KEY_ENTER, HID_KEY_SPACE), (0x28, 0x2C));
         assert_eq!((HID_KEY_W, HID_KEY_A), (0x1A, 0x04));
     }
 
     #[test]
-    fn the_scripted_keyboard_press_is_absent_before_the_delay() {
+    fn get_next_reading_returns_the_newer_reading_then_none_at_the_current() {
         let mut stream = Stream::new();
-        stream.pump(KEY_DOWN_MS - 1);
-        assert_eq!(stream.current_key_count(), 0);
-    }
-
-    #[test]
-    fn the_scripted_keyboard_press_is_held_after_the_delay() {
-        let mut stream = Stream::new();
-        stream.pump(KEY_DOWN_MS);
-        assert_eq!(stream.current_key_count(), 2);
-        let reading = stream.history.back().expect("press");
-        assert_eq!(reading.kind, KEYBOARD_KIND);
-        assert_eq!(reading.keys[0], SCRIPTED_PRESS[0]);
-        assert_eq!(reading.keys[1], SCRIPTED_PRESS[1]);
-        stream.pump(KEY_DOWN_MS + 10_000);
-        assert_eq!(stream.current_key_count(), 2);
-    }
-
-    #[test]
-    fn the_keyboard_script_is_empty_when_keys_are_disabled() {
-        assert!(script_events_for(false).is_empty());
-        assert_eq!(script_events_for(true), &[(KEY_DOWN_MS, 2)]);
-    }
-
-    #[test]
-    fn a_late_reader_finds_the_held_press_in_history() {
-        let mut stream = Stream::new();
-        // First read after the transition: the pump adds the initial reading and
-        // the held press, and the press stays current.
-        stream.pump(3000);
-        let counts: Vec<u32> = stream.history.iter().map(|r| r.key_count).collect();
-        assert_eq!(counts, vec![0, 2]);
-        assert_eq!(stream.history.len(), 2);
-        let seqs: Vec<u64> = stream.history.iter().map(|r| r.seq).collect();
-        assert_eq!(seqs, vec![1, 2]);
-    }
-
-    #[test]
-    fn walking_forward_reaches_the_newest_then_stops() {
-        let mut stream = Stream::new();
-        stream.pump(2050);
+        stream.pump_keyboard(KEY_FIRST_MS, true);
         let first = &**stream.history.front().expect("first") as *const ReadingObject;
-        let second = stream.next_ptr(first).expect("press");
+        let down = stream.next_ptr(first).expect("down edge");
         // SAFETY: both pointers are live readings in the stream.
-        assert_eq!(unsafe { (*second).key_count }, 2);
-        assert!(stream.next_ptr(second).is_none());
-        assert!(std::ptr::eq(second, stream.current_ptr().expect("current")));
-        assert!(stream.previous_ptr(first).is_none());
+        assert_eq!(unsafe { (*down).key_count }, 2);
+        assert!(stream.next_ptr(down).is_none());
+        stream.pump_keyboard(KEY_FIRST_MS + KEY_HALF_PERIOD_MS, true);
+        let up = stream.next_ptr(down).expect("up edge");
+        // SAFETY: both pointers are live readings in the stream.
+        assert_eq!(unsafe { (*up).key_count }, 0);
+        assert!(stream.next_ptr(up).is_none());
+        assert!(std::ptr::eq(up, stream.current_ptr().expect("current")));
+    }
+
+    #[test]
+    fn the_keyboard_sequence_is_empty_when_keys_are_disabled() {
+        let mut stream = Stream::new();
+        stream.pump_keyboard(KEY_FIRST_MS + 2 * KEY_HALF_PERIOD_MS, false);
+        assert_eq!(stream.history.len(), 1);
+        assert_eq!(stream.current_key_count(), 0);
+        assert_eq!(scripted_event(0), (KEY_FIRST_MS, 2), "down at 2 s");
+        assert_eq!(
+            scripted_event(1),
+            (KEY_FIRST_MS + KEY_HALF_PERIOD_MS, 0),
+            "up at 4 s"
+        );
+        assert_eq!(
+            scripted_event(2),
+            (KEY_FIRST_MS + 2 * KEY_HALF_PERIOD_MS, 2),
+            "down at 6 s"
+        );
     }
 
     #[test]

@@ -14637,6 +14637,76 @@ piece is a new-reading/edge (or the gamepad state the title never asks for), a
 separate experiment; no different source was tried in this build. No other
 change.
 
+## Run 547: the pulsing VINPUT keyboard produces readable down/up edges, and the title consumes them, but it does not advance - GetNextReading stays None and it never asks for the gamepad
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: the held press was
+replaced with a deterministic pulse, down at 2 s, up at 4 s, down at 6 s, ...
+(`KEY_FIRST_MS = 2000`, `KEY_HALF_PERIOD_MS = 2000`, `scripted_event(index)`),
+each edge a new reading with a new `seq`; `Stream::pump_keyboard` appends every
+passed edge. Tests: the periodic sequence gives counts 0,2,0,2 at the expected
+times; `Stream::next_ptr` returns the newer reading and `None` at the current
+(the new-reading edge); the gamepad Start+A timing is unchanged; `pump_keyboard`
+with keys disabled stays at the initial 0-key reading. Loader 346 tests, clippy
+clean.
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`,
+`RIPTIDE_FAILURE_CENSUS=1` and the Run 543 environment, same pack/build, runner
+`7A25494A87E1B478485A525414AF820D531536DEB1CFEFD01A98D1156C2686E0`. 614
+present images, 615 frames, 2,811 draws, 529 dispatches; no
+Breakpad/AV/`INSERT-FAULT`.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`/connected (gamepad `0x40000`,
+  keyboard `0x10`); no `MISSING-GAMEINPUT`.
+- `GetCurrentReading` kind `0x10` sampled 4 times; `GetKeyCount` 57 edge/sample
+  lines; `GetKeyState` 8; `GetNextReading` 16 sampled, **all `None`**.
+- The current key count alternates as the pulse advances: `seq=11 count=0`,
+  `seq=12 count=2` (Enter index 0 `scan=0x28 code=0x0d vk=0x0d`, Space index 1
+  `scan=0x2c code=0x20 vk=0x20`), `seq=13 count=0`, `seq=14 count=2`, then
+  `seq=53..64` alternate 0/2 through the run. The title reads these current
+  edges at about one poll per frame.
+- `GetNextReading` is `None` every sampled time because the title passes the
+  current reading; the stream has the newer reading, but the current is already
+  the newest.
+- `GetGamepadState`: **0 calls**; the title never asks for the gamepad kind
+  `0x40000` state.
+
+### Frame state
+
+- The six late graphics pipelines still appear at frame 479 (`vs/ps 4941/8925`,
+  `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`, `6721/7493`;
+  `rtv=61/29/28`, up to 6 targets). They are **also present in Run 546b**, so
+  they are the title's late precompile, not a pulse-specific advance. The last
+  `FRAME-DRAW` frames 610-615 are still the old five (`4305/3032`, `5441/3032`,
+  `4481/3237`, `3035/1983`, `2619/2873`).
+- The present alternates between the `[32,32,44]` background and black in both
+  546b and 547 (546b: black at 259561, background at 268879, black at 291370,
+  background at 298711; 547: present at 500 `hash=0x808d939b55123e38`, last
+  present black `hash=0x7f2c361deb0f2325`), so the final black is the phase at
+  the 300 s cap, not a pulse-specific scene.
+- B at frame 500: nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples
+  `[32,32,44,255]`; present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+  `Game State`: absent; no camera lines.
+- Failure census: 25,450 `Device.CreateGraphicsPipelineStateX` (last frame 51),
+  6,995 `QueryApiImpl`, 2,689 `Device.ConsolePipeline`, 1,496/499/499
+  `List.Probe`, 46 `IASetVertexBuffers first-stage` and 15 `IASetIndexBuffer
+  first-stage` (first 491); **no input failure**.
+
+### Answer
+
+The pulse works and the title consumes it: the current keyboard reading reports
+alternating count 2/0 with Enter/Space at the down edges, and the title reads
+those edges every frame. But it does not advance: `GetNextReading` is always
+`None` (the title passes the current reading), the six late PSOs and the
+background/black present alternation are shared with the held-key Run 546b, and
+the last draws are the old five with no `Game State`. What else the title reads:
+only `GameInputKindKeyboard` (`0x10`); it never calls `GetGamepadState` or asks
+for the gamepad kind `0x40000`, so the gamepad Start+A state is the untested
+candidate, or a different reading kind. Stop; no different source was tried in
+this build.
+
 ## Counters
 
 - pso=60676
