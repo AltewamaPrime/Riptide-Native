@@ -86,6 +86,72 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md:9-34` builds a pack offline and looks it up live.
 
+**Key.** Entries are addressed by a `PipelineKey` over the stage, the console container and the pack flags, and the flags include the translator fingerprint, so any translator change invalidates every entry; `node_mask` is part of the flags, so a pack stored for one mask cannot satisfy a lookup at another. A pack without a `<pack>.fingerprint` sidecar loads as `unverified`; a mismatched sidecar refuses.
+
+### PipelineKey
+
+**Definition.** `PipelineKey` is the 32-byte BLAKE3 hash and stage that address one pack entry; `PipelineKey::derive` hashes the ASCII domain `riptide-pack-key`, the format version, the stage byte, the source bytes and the caller-canonical flags bytes, each length-prefixed, and keeps the stage so a miss can name it. In the native pack the source is the console container and the flags are the pack flags below.
+
+**Source.** `crates/riptide-pack/src/lib.rs:106-128`; the wire entry at `:17-27`.
+
+**Example.** `crates/riptide-render/src/roots.rs:328-339` derives the same console container at `(Cs, 1, 0)` twice, then at `(Cs, 2, 0)` and `(Cs, 1, 1)`, and asserts that both changes alter the key and that the stage is kept.
+
+### native_pack_key
+
+**Definition.** `native_pack_key` maps a translated `HwStage` to a pack `Stage` and derives its `PipelineKey` from the stage, the console container and `native_pack_flags(node_mask, flags)`; the offline builder and the runtime both call it, so a translator, pipeline-state or node-mask change produces a different key and a miss instead of serving an old translation.
+
+**Source.** `crates/riptide-render/src/roots.rs:25-50`.
+
+**Example.** `crates/riptide-render/src/bin/native_pack.rs:970-981` derives the runtime key with `native_pack_key` at `(Cs, 1, 0)`, resolves the stored entry, and shows that the same container at `(Cs, 0, 0)` misses.
+
+### node_mask
+
+**Definition.** A node mask is the console D3D12 adapter-node bitmask that selects which GPU node runs a pipeline; on this single-GPU title node 0 is bit `1` and `0` names no node, and the loader passes the compute PSO's descriptor mask into `native_pack::translated` unchanged.
+
+**Source.** `crates/riptide-render/src/roots.rs:17-23` (the mask joins the pack flags); `crates/riptide-loader/src/hle/native_pack.rs:187-192` (the mask joins the key); `crates/riptide-loader/src/hle/shader.rs:208-221` (the value reaches `translated` unchanged); `crates/riptide-loader/src/hle/d3d12_xs.rs:1901-1912,2957-2962,3007` (the compute descriptor and its call); `crates/riptide-render/src/bin/native_pack.rs:65-83` (the builder default).
+
+**Example.** Run 519 missed 3,893 distinct compute keys while all 3,818 graphics keys resolved: the pack builder of the time stored compute entries at `node_mask = 0` and the runtime queried `1`, so the same container produced different keys (`docs/evidence/2026-12-06/2026-12-06-compute-node-mask.md:9-16`).
+
+### Pack flags
+
+**Definition.** Pack flags are the canonical byte string `native_pack_flags` puts in a native pack key: the ASCII tag `riptide-native-v1`, the `node_mask`, the caller's pipeline-state `flags` and `translation_fingerprint()`, in that order; every byte is hashed into the key, so a change to any part, including the translator fingerprint, invalidates every entry.
+
+**Source.** `crates/riptide-render/src/roots.rs:13-23`; the key encoding at `crates/riptide-pack/src/lib.rs:30-34`.
+
+**Example.** `crates/riptide-render/src/roots.rs:328-339` asserts that changing either the node mask or the caller's flags changes the key.
+
+### Translator fingerprint (translation_fingerprint)
+
+**Definition.** The translator fingerprint is the byte string `translation_fingerprint()` returns: the translator source hash, the diagnostics and debug-assertion bits, every `VICTORY_*` switch it reads, the host's widest wave and RDNA facts, the view-heap and raw-view limits, the loop limit, group sync and the shader-optimisation setting. It is part of every native pack key through the pack flags, so any translator change invalidates every entry, and the builder also writes it to the pack sidecar.
+
+**Source.** `crates/riptide-shader/src/emit/mod.rs:398-428`; `crates/riptide-render/src/roots.rs:21` (the fingerprint joins the pack flags).
+
+**Example.** `crates/riptide-render/tests/native_pack.rs:85-104` changes `VICTORY_GROUP_SYNC`, re-runs `native_pack --fingerprint` against the same pack and asserts `match=false` because the fingerprint, and therefore the key, changed.
+
+### Pack sidecar (`<pack>.fingerprint`)
+
+**Definition.** The pack sidecar is the `<pack>.fingerprint` file the builder writes beside a pack: one lowercase-hex line holding the translator fingerprint the entries were keyed with. The loader reads it before the pack; a pack without a sidecar loads as `unverified`, while a mismatched, empty, malformed or unreadable sidecar refuses the pack, and `--merge` refuses an existing pack without a matching sidecar so copied entries cannot be stamped as verified.
+
+**Source.** `crates/riptide-render/src/bin/native_pack.rs:168-191`; `crates/riptide-loader/src/hle/native_pack.rs:46-126`; the merge check at `crates/riptide-render/src/bin/native_pack.rs:221-259`.
+
+**Example.** `crates/riptide-loader/src/hle/native_pack.rs:375-452` tests a matching sidecar (`verified`), a mismatched one (refused with both fingerprints named) and a missing one (`unverified`).
+
+### Pack miss
+
+**Definition.** A pack miss is a lookup whose `PipelineKey` is absent from the pack; `Pack::lookup` returns a `PackLookupError::Miss` carrying a `PackMiss` and counts one miss for the stage, and the loader reports `native container <key> is not in the translation pack`, with no translation or fallback at runtime.
+
+**Source.** `crates/riptide-pack/src/lib.rs:159-165,382-390,419-422`; `crates/riptide-loader/src/hle/native_pack.rs:219-229`.
+
+**Example.** `crates/riptide-pack/tests/pack_runtime.rs:72-87` looks up a key in an empty pack, gets the named `Miss` and counts one compute miss.
+
+### Lazy pack / partial pack (`--allow-partial`)
+
+**Definition.** A lazy pack is a pack opened through `PackReader`, which validates the header, directory and root at open but verifies each blob's BLAKE3 hash only on first lookup and caches the result; `Pack::parse` is the eager form that verifies every blob up front. A partial pack is a pack built from only the inputs that succeeded, leaving the rest as pack misses; the format accepts an empty pack or a subset, and `--allow-partial` is the `--merge-manifest` opt-out that writes the historical partial pack.
+
+**Source.** `crates/riptide-pack/src/lib.rs:25,226-249,342-358,425-490`; `--allow-partial` is documented in PR #775, which is stacked on the research branch and not on `master`.
+
+**Example.** `crates/riptide-pack/tests/pack.rs:118-147` opens a three-entry lazy pack, sees zero blob hashes, looks every entry up ten times and sees exactly three hashes; PR #775 records the partial-merge case with `merged=2679 failed=3`.
+
 ## D3D12
 
 ### PSO
