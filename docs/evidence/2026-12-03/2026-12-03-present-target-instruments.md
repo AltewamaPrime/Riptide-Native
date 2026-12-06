@@ -15345,6 +15345,66 @@ The loader's UMA-shadow mapping of the LUT and the title's container share the
 host page `0x241d8dc7000`, so the LUT bytes at the container's header are what
 the fault handler read; `foreign=true` and `node=0` follow from that.
 
+## Run 555: the page `0x241d8dc7000` is the process heap, not a title arena - the UMA shadow is a loader-owned 1,024-byte Rust `Vec` at `0x241d8dc7550` ending at `0x241d8dc7950`, and the title's container at `0x241d8dc7d00` is a separate heap block 0x3B0 past that end; the shadow did not write it
+
+Read-only analysis of the surviving Run 553 log; no code change, no capture.
+
+### 1) The allocation that owns the page
+
+`d3d12_xs.rs:21320 map_shadow` is the UMA-shadow allocator, and it
+allocates a Rust `Vec<u8>`, not `VirtualAlloc` and not a title arena:
+
+```text
+let len = resource_host_size(this).or_else(|| desc_shadow_len(&desc))?;
+if entry.bytes.len() != len { entry.bytes = vec![0u8; len]; }
+Some(entry.bytes.as_mut_ptr() as *mut c_void)
+```
+
+For title VA `0xdcb788000` (256x1 format-2 R32), `resource_host_size` returned
+none and `desc_shadow_len` is `256 * 1 * 4 = 1024`; the log confirms
+`D3D12-RESOURCE map UMA shadow title=0xdcb788000 ptr=0x241d8dc7550
+(host hr=0x80070057)` and `unmap ... bytes=1024 (retained)`. The shadow's
+recorded range is `[0x241d8dc7550, 0x241d8dc7950)` (1,024 bytes), tag
+`D3D12-RESOURCE map UMA shadow` / `UMA-Shadow`. The returned map pointer is the
+start of that `Vec`; the page `0x241d8dc7000` is the process-heap page the Rust
+allocator used. It is a **loader-owned heap allocation** on the shared process
+heap, not a `VirtualAlloc` reservation and not a title VA arena.
+
+### 2) The title's reserved regions
+
+The title's reservations are title VAs (`DESC-HEAP-RESERVE va=0x8660000 ...`,
+`0xd49400000` pools, and the graphics reservation); no reservation contains
+`0x241d8dc7000`. That address is host heap memory. The title's container at
+`0x241d8dc7d00` is another process-heap allocation (`0x7B0` after the shadow
+pointer, `0x3B0` after the shadow's 1,024-byte end). The two allocations share
+the 4 KB heap page because the heap packs blocks; they do not overlap. The
+loader's shadow writes only its 1,024 bytes (`0x241d8dc7550` through
+`0x241d8dc7950`) and never reaches `0x241d8dc7d00`.
+
+### 3) Answer (branch 3, with the page owner identified)
+
+The records cannot tell which title-side allocation or write owns
+`0x241d8dc7d00`; the missing record is the **title's host heap allocation
+(block base/size/heap and writer) for the container at `0x241d8dc7d00`**.
+What the loader records does show:
+
+- the page is **not** a title-reserved VA arena, so the "shadow inside the
+  title's arena" hypothesis is not supported;
+- the page is **not** a loader-only allocation either: it is the process heap,
+  shared by the loader's 1,024-byte shadow block and a separate title heap
+  block;
+- the shadow's 1,024 bytes end at `0x241d8dc7950`, `0x3B0` before the
+  container, so the loader's shadow did not write the container's header;
+- the container's `1.0f` / `0.1515151f` words are title-side data (the title's
+  hash-table/root-constant object at `0x241d8dc7d00`), not the shadow bytes.
+
+So the shadow placement is not the proven bug, and moving it to a dedicated
+loader page would not be evidence-based. The title surface is the container
+object at `0x241d8dc7d00`; the missing record is the title's host heap
+allocation/block for it. The last loader call before the fault is the
+`vs=5441/3032` graphics root/table/constants bind; the title's own write to
+the container is not in the loader records. Stop; no fix in this build.
+
 ## Counters
 
 - pso=60676
