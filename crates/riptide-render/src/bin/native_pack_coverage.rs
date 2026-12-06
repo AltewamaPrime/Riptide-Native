@@ -1116,6 +1116,15 @@ call=2 size=72 stream=0x5000
         let container = fspx_container();
         let single = dir.join("0123456789abcdef.bin");
         fs::write(&single, &container).unwrap();
+        // A second, distinct container beside the named file. If the
+        // single-file path scanned its parent directory, this decoy would
+        // join the audit and the comparison below would fail.
+        let mut decoy = container.clone();
+        decoy.push(0xff);
+        fs::write(dir.join("fedcba9876543210.bin"), &decoy).unwrap();
+        let only = dir.join("only");
+        fs::create_dir(&only).unwrap();
+        fs::write(only.join("0123456789abcdef.bin"), &container).unwrap();
         let (pack_bytes, present_key) = pack_with_cs(&container);
         let pack = dir.join("fixture.hsh");
         fs::write(&pack, &pack_bytes).unwrap();
@@ -1134,7 +1143,7 @@ call=2 size=72 stream=0x5000
         let single_output = String::from_utf8(single_output).unwrap();
         let mut directory_output = Vec::new();
         let directory_coverage = audit(
-            dir,
+            &only,
             &pack,
             0,
             0,
@@ -1155,6 +1164,10 @@ call=2 size=72 stream=0x5000
             )),
             "{single_output}"
         );
+        assert!(
+            !single_output.contains("fedcba9876543210.bin"),
+            "the named file must not pull in its sibling: {single_output}"
+        );
         assert_eq!(
             run_with_fingerprint(
                 [
@@ -1167,6 +1180,30 @@ call=2 size=72 stream=0x5000
             ),
             ExitCode::SUCCESS
         );
+
+        // The parent directory holds the decoy, so scanning it is observable
+        // in both the output and the coverage.
+        let mut parent_output = Vec::new();
+        let parent_coverage = audit(
+            dir,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut parent_output,
+        )
+        .unwrap();
+        let parent_output = String::from_utf8(parent_output).unwrap();
+        assert!(
+            parent_output.contains(&format!(
+                "missing file=fedcba9876543210.bin stage=CS key={} mask=1",
+                hex(&native_pack_key(HwStage::Cs, &decoy, 1, 0).unwrap())
+            )),
+            "{parent_output}"
+        );
+        assert!(!parent_coverage.passes());
+        assert_ne!(single_output, parent_output);
 
         // A pack without this container makes the same shape a miss. The single
         // file and the one-container directory must still agree.
@@ -1187,7 +1224,7 @@ call=2 size=72 stream=0x5000
         let single_output = String::from_utf8(single_output).unwrap();
         let mut directory_output = Vec::new();
         let directory_coverage = audit(
-            dir,
+            &only,
             &pack,
             0,
             0,
@@ -1205,6 +1242,10 @@ call=2 size=72 stream=0x5000
             single_output.contains(&format!(
                 "missing file=0123456789abcdef.bin stage=CS key={missing_key} mask=1"
             )),
+            "{single_output}"
+        );
+        assert!(
+            !single_output.contains("fedcba9876543210.bin"),
             "{single_output}"
         );
         assert_eq!(
@@ -1290,6 +1331,14 @@ call=7 size=48 stream=0x11000
             ("notes.txt", "not a stream or container"),
             ("not-a-number-stream.txt", "call=0\n"),
             ("0123456789abcde.bin", "15 hex digits"),
+            (
+                "0123456789abcdef.txt",
+                "16 hex digits but the wrong extension",
+            ),
+            (
+                "0123456789abcdef0.bin",
+                "17 hex digits but the right extension",
+            ),
             ("g123456789abcdef.bin", "non-hex stem"),
             ("-stream.txt", "empty stream id"),
         ];
