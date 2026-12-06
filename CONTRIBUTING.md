@@ -63,10 +63,13 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
    [`docs/glossary.md`](docs/glossary.md).
 2. **Check the claims before you pick anything:**
    `powershell -File tools/claims.ps1` (or
-   `gh issue list --state open --json number,title,labels` and inspect every issue
-   labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
-   owner; do not start it. Comment on their claim instead. The tool adds the `claim`
-   label when a title has the `[claim]` prefix but the label is missing.
+   `gh issue list --state open --json number,title,labels,assignees` and inspect
+   every issue labelled `claim`, titled `[claim] ...`, or carrying an assignee).
+   A claim is labelled `claim`, titled `[claim] ...`, or has at least one assignee,
+   and `tools/claims.ps1` and `tools/claim-conflicts.py` share that rule.
+   A claimed slice or file belongs to its owner; do not start it. Comment on
+   their claim instead. The tool adds the `claim` label when a title has the
+   `[claim]` prefix but the label is missing.
    A pull request must close the issue it claims. Run
    `python tools/claim-conflicts.py --pr <n>` to print each issue the PR closes
    with its claim owner, the PR author and `OK` or `CONFLICT`; a PR with no
