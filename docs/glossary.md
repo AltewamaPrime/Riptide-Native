@@ -584,7 +584,7 @@ The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` 
 
 ### ISG1
 
-**Definition.** ISG1 is the input-signature part: a `u32` element count, a `u32` row base of 8, the 32-byte rows sorted by register with unallocated last, then the NUL-terminated name block. Each row carries the semantic name offset at `+0x04` and the semantic index at `+0x08` as separate fields, so a render target is named `SV_Target` with its number in the index field, never `SV_Target0`. The native program names each input by its row (register) in the stage data, and the emitter matches that row and channel to the `ISG1` element.
+**Definition.** ISG1 is the input-signature part: a `u32` element count, a `u32` row base of 8, the 32-byte rows sorted by register with unallocated last, then the NUL-terminated name block. Each row carries the semantic name offset at `+0x04` and the semantic index at `+0x08` as separate fields, so a numbered semantic keeps its base name and puts its number in the index field, never in the name. The native program names each input by its row (register) in the stage data, and the emitter matches that row and channel to the `ISG1` element.
 
 **Source.** `crates/riptide-shader/src/emit/container.rs:67-116` (the writer and the 32-byte row); `crates/riptide-shader/src/emit/mod.rs:1504-1512,1683-1773` (the console `ISG1` read and the parser: name at `+0x04`, index at `+0x08`, register at `+0x14`); `crates/riptide-shader/src/native.rs:63` (rows are the signature's registers); `crates/riptide-shader/src/io.rs:19-20`; `crates/riptide-shader/src/emit/lower.rs:3261-3268` (the row and channel match); `crates/riptide-shader/src/dxbc.rs:25` (the FourCC).
 
@@ -596,7 +596,7 @@ The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` 
 
 **Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/emit/mod.rs:1511-1512,1683-1773`; `crates/riptide-shader/src/native.rs:63`; `crates/riptide-shader/src/io.rs:19-20`; `crates/riptide-shader/src/emit/lower.rs:13880-13884` (the target and row match); `crates/riptide-shader/src/dxbc.rs:26` (the FourCC).
 
-**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:598-606` writes an `SV_Target` output with index 4 and register 0 and asserts its name offset `40`, index `4` and system value `64`; `crates/riptide-shader/src/emit/shader.rs:970,991` writes the output rows as `OSG1`.
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:598-606` writes an `SV_Target` output with index 4 and register 0, constructed at `crates/riptide-shader/src/emit/container.rs:570-581`, and asserts its name offset `40`, index `4` and system value `64`; `crates/riptide-shader/src/emit/shader.rs:970,991` writes the output rows as `OSG1`.
 
 ### HASH
 
@@ -658,9 +658,9 @@ The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` 
 
 ### semantic index
 
-**Definition.** A semantic index is the row's `u32` field at offset 8 that numbers a semantic among elements that share its name; the writer copies `SigElement.index` into it. It is a field separate from the name: a render target is `SV_Target` with index n, never the name `SV_Targetn`, and the DXIL metadata carries the name and the index separately.
+**Definition.** A semantic index is the row's `u32` field at offset 8 that numbers a semantic among elements that share its name; the writer copies `SigElement.index` into it. It is a field separate from the name: a render target is `SV_Target` with index n, never the name `SV_Target<n>`, and the DXIL metadata carries the name and the index separately.
 
-**Source.** `crates/riptide-shader/src/emit/container.rs:6-10,100,590,600`; `crates/riptide-shader/src/emit/shader.rs:1022-1032` (the metadata name and index); `crates/riptide-shader/src/emit/mod.rs:1691-1695,1761` (the parser reads name and index separately).
+**Source.** `crates/riptide-shader/src/emit/container.rs:6-10,101,590,600`; `crates/riptide-shader/src/emit/shader.rs:1022-1032` (the metadata name and index); `crates/riptide-shader/src/emit/mod.rs:1691-1695,1761` (the parser reads name and index separately).
 
 **Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts index 2 for the input row and 4 for the output row.
 
