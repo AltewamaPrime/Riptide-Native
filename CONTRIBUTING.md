@@ -184,6 +184,16 @@ docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 
 ## Before you mark a PR ready
 
+### First pull request: no checks until a maintainer approves
+
+A first-time contributor's pull request shows no checks until a maintainer approves
+the workflow run; GitHub marks that run `action_required`. That is pending approval,
+not a failure in your branch. Approval is per workflow and needed only once per
+contributor: later pull requests run automatically. Do not amend or force-push while
+you wait, because the approved run tests the head that was approved. Maintainers:
+when a first-time contributor's checks list is empty, approve the waiting run instead
+of asking for a rerun. #929 (run 47550580639) is an example.
+
 If your change produces a new measurement worth showing, publish a `## Counters` block in `docs/evidence/` (see [where the headline comes from](docs/evidence/README.md#where-the-readme-headline-comes-from)); do not edit the `[progress]` table in `docs/STATUS.md`.
 
 If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
@@ -212,12 +222,6 @@ python tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme 
 without it falls back to today and writes a different snapshot. The `linux` job runs
 `progress.py --check` and fails with `progress: docs/status.svg is stale` or
 `progress: README.md progress block is stale` when the generated files are behind.
-
-The first CI run on a pull request from a fork waits for a maintainer to approve it.
-Until then the run shows `action_required` and the pull request reports no checks.
-That is an approval wait, not a failure in your branch: say in the pull request that
-the first run is waiting for maintainer approval instead of guessing at the cause.
-#929 (run 47550580639) is an example.
 
 ## Reporting a security or legal issue
 
