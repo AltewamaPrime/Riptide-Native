@@ -564,7 +564,7 @@ The vocabulary of the console descriptor heap's placement and its two handle kin
 
 ## DXBC container vocabulary
 
-The DXBC part table, its parts, and the signature-row fields this tree writes or reads. `PSV0` is defined above under [PSV0](#psv0).
+The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` header), and the signature-row fields this tree writes or reads. `PSV0` is defined above under [PSV0](#psv0).
 
 ### DXBC part table
 
@@ -584,19 +584,19 @@ The DXBC part table, its parts, and the signature-row fields this tree writes or
 
 ### ISG1
 
-**Definition.** ISG1 is the input-signature part: a `u32` element count, a `u32` row base of 8, the 32-byte rows sorted by register with unallocated last, then the NUL-terminated name block.
+**Definition.** ISG1 is the input-signature part: a `u32` element count, a `u32` row base of 8, the 32-byte rows sorted by register with unallocated last, then the NUL-terminated name block. Each row carries the semantic name offset at `+0x04` and the semantic index at `+0x08` as separate fields, so a render target is named `SV_Target` with its number in the index field, never `SV_Target0`. The native program names each input by its row (register) in the stage data, and the emitter matches that row and channel to the `ISG1` element.
 
-**Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/dxbc.rs:25`.
+**Source.** `crates/riptide-shader/src/emit/container.rs:67-116` (the writer and the 32-byte row); `crates/riptide-shader/src/emit/mod.rs:1504-1512,1683-1773` (the console `ISG1` read and the parser: name at `+0x04`, index at `+0x08`, register at `+0x14`); `crates/riptide-shader/src/native.rs:63` (rows are the signature's registers); `crates/riptide-shader/src/io.rs:19-20`; `crates/riptide-shader/src/emit/lower.rs:3261-3268` (the row and channel match); `crates/riptide-shader/src/dxbc.rs:25` (the FourCC).
 
-**Example.** `crates/riptide-shader/src/emit/shader.rs:969,991` writes `signature(&self.inputs, true)` as `ISG1`; `crates/riptide-shader/src/emit/container.rs:582-596` reads its `SV_Position` row back.
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` writes an `SV_Position` input with index 2 and register 1, and `crates/riptide-shader/src/emit/shader.rs:969,991` writes the input rows as `ISG1`.
 
 ### OSG1
 
-**Definition.** OSG1 is the output-signature part, written by the same 32-byte-row writer as ISG1 but with the output `rw` convention.
+**Definition.** OSG1 is the output-signature part, written by the same 32-byte-row writer as ISG1 but with the output `rw` convention. It keeps the semantic name and index separate in the same way: an `SV_Target` output is `SV_Target` with the render-target number in the index field, not `SV_Target<n>` in the name. The native program names each output by its row (register), and the emitter matches a colour export `n` to the `OSG1` element whose kind is target and whose row is `n`.
 
-**Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/dxbc.rs:26`.
+**Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/emit/mod.rs:1511-1512,1683-1773`; `crates/riptide-shader/src/native.rs:63`; `crates/riptide-shader/src/io.rs:19-20`; `crates/riptide-shader/src/emit/lower.rs:13880-13884` (the target and row match); `crates/riptide-shader/src/dxbc.rs:26` (the FourCC).
 
-**Example.** `crates/riptide-shader/src/emit/shader.rs:970,991` writes `signature(&self.outputs, false)` as `OSG1`; `crates/riptide-shader/src/emit/container.rs:598-606` reads its `SV_Target` row back.
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:598-606` writes an `SV_Target` output with index 4 and register 0 and asserts its name offset `40`, index `4` and system value `64`; `crates/riptide-shader/src/emit/shader.rs:970,991` writes the output rows as `OSG1`.
 
 ### HASH
 
@@ -615,6 +615,22 @@ The DXBC part table, its parts, and the signature-row fields this tree writes or
 **Source.** `crates/riptide-shader/src/dxil.rs:1-10,87-121`; `crates/riptide-shader/src/dxbc.rs:19`; `crates/riptide-shader/src/native.rs:1-3,424-449`.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-shader-vertical-slice.md:31-32,43` emits a PC DXIL container and verifies its 2,412-byte `DXIL` part.
+
+### ACCC
+
+**Definition.** ACCC is the native console-container part that carries a shader program as an `FSPX` header and its records, in place of the `DXIL` part a PC container uses. The two are alternatives: a container's program is `DXIL` or `ACCC`, and both `native_stage` and `translate_plain` read `DXIL` first and fall back to `ACCC`, so a container that carries both is read from `DXIL`.
+
+**Source.** `crates/riptide-shader/src/dxbc.rs:21` (the FourCC); `crates/riptide-shader/src/emit/mod.rs:620-623,890-891` (the DXIL-then-ACCC selection); `crates/riptide-pack/src/lib.rs:110-125` (`native_stage` reads either part); `crates/riptide-shader/src/native.rs:424-449` (an `ACCC` payload is parsed as an `FSPX` program).
+
+**Example.** The synthetic fixture at `crates/riptide-pack/src/lib.rs:639-672` builds the `FSPX` payload, and `native_stage_names_a_compute_program` at `crates/riptide-pack/src/lib.rs:696-701` wraps it in an `ACCC` part and asserts that `native_stage` returns `HwStage::Cs`; it uses no game bytes.
+
+### FSPX
+
+**Definition.** FSPX is the program header an `ACCC` part holds: the `FSPX` magic, `u32` version 1, `u32` entry count and `u32` size, a `0x10`-byte header, then 16-byte entries `{kind, offset, size, 0}` from `+0x10`. Kind 0 is the packet record (thread-group size, flags and compute registers), kind 6 the GFX10 code and kind 7 the metadata records; `native_programs` sends a part whose first four bytes are `FSPX` to `fspx_program`, which parses that header and the entries.
+
+**Source.** `crates/riptide-shader/src/native.rs:123-134` (the version, header size and entry constants); `crates/riptide-shader/src/native.rs:424-428` (`native_programs` dispatches on the magic); `crates/riptide-shader/src/native.rs:451-495` (the observed layout and `fspx_program`).
+
+**Example.** The coverage tool's hand-built `fspx_container` at `crates/riptide-render/src/bin/native_pack_coverage.rs:797-828` writes `FSPX` version 1 with three entries (packet kind 0, zero-length code kind 6, metadata kind 7) and a metadata record ending in the `0x43` shader hash; the synthetic fixture at `crates/riptide-pack/src/lib.rs:654-670` writes the same header with no code.
 
 ### XDAT
 
@@ -642,9 +658,9 @@ The DXBC part table, its parts, and the signature-row fields this tree writes or
 
 ### semantic index
 
-**Definition.** A semantic index is the row's `u32` field at offset 8 that numbers a semantic among elements that share its name; the writer copies `SigElement.index` into it.
+**Definition.** A semantic index is the row's `u32` field at offset 8 that numbers a semantic among elements that share its name; the writer copies `SigElement.index` into it. It is a field separate from the name: a render target is `SV_Target` with index n, never the name `SV_Targetn`, and the DXIL metadata carries the name and the index separately.
 
-**Source.** `crates/riptide-shader/src/emit/container.rs:6-10,100`; the assertions at `:590,600`.
+**Source.** `crates/riptide-shader/src/emit/container.rs:6-10,100,590,600`; `crates/riptide-shader/src/emit/shader.rs:1022-1032` (the metadata name and index); `crates/riptide-shader/src/emit/mod.rs:1691-1695,1761` (the parser reads name and index separately).
 
 **Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts index 2 for the input row and 4 for the output row.
 
@@ -666,9 +682,9 @@ The DXBC part table, its parts, and the signature-row fields this tree writes or
 
 ### register/row
 
-**Definition.** The register, or row, is the signature row's `u32` field at offset 20 that holds the start register the element occupies, or `u32::MAX` when the element has none; the writer sorts rows by register with unallocated last, then by name offset.
+**Definition.** The register, or row, is the signature row's `u32` field at offset 20 that holds the start register the element occupies, or `u32::MAX` when the element has none; the writer sorts rows by register with unallocated last, then by name offset. The native program's stage data names each input and output by this row (register), and the emitter matches a native row and channel to the signature element at the same row and channel.
 
-**Source.** `crates/riptide-shader/src/emit/container.rs:17-18,93,104`; the `names_block_follows_the_rows` test at `:631-666`.
+**Source.** `crates/riptide-shader/src/emit/container.rs:17-18,93,104`; `crates/riptide-shader/src/native.rs:63,219-220,234-235,244-245` (the native row fields); `crates/riptide-shader/src/io.rs:19-20`; `crates/riptide-shader/src/emit/lower.rs:3261-3268,13880-13884` (the input and output matches); the `names_block_follows_the_rows` test at `crates/riptide-shader/src/emit/container.rs:631-666`.
 
 **Example.** `names_block_follows_the_rows` at `crates/riptide-shader/src/emit/container.rs:631-666` gives two elements registers 3 and 1 and asserts that the register 1 row comes first.
 
@@ -789,6 +805,14 @@ These are the fields `docs/live-runs.md` asks a contributor to record. `MESH-BIN
 **Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5948` (plane readback), `:5962-5967` (both hashes logged).
 
 **Example.** Run 139 records `plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1413-1415`).
+
+### psnr_db
+
+**Definition.** `psnr_db` is the peak signal-to-noise ratio, in decibels, between the presented readback (the image in the swapchain) and the plane readback (the title's present plane), computed as `10 * log10(255^2 / MSE)` from their mean squared error over 33,177,600 bytes (3840x2160 RGBA8). It is `inf` when the MSE is at or below `f64::EPSILON`, which means the two images are identical: `psnr_db=inf` is the good case, not a missing value. A finite value means they differ, and a lower value is more different. The [hash](#present-hash), [plane_hash](#plane_hash), [equal](#equal) and [nonzero](#nonzero--plane_nonzero) entries define the other fields on the same `D3D12-PRESENT image` line.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5947-5967` (both readbacks, `equal`, the squared-error loop and the `psnr` selection, and the `D3D12-PRESENT image` line at `:5963`).
+
+**Example.** Run 157 records `nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md:56`); the offline frame comparison's differing pair records `psnr_db=12.041200 differing_pixels=1` (`docs/evidence/2026-12-02/2026-12-02-frame-compare.md:36`).
 
 ### Device removal (0x887A0005)
 
