@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 355** · **Closed issues: 620**
+**Merged PRs: 356** · **Closed issues: 621**
 
 **Merged PRs**
+- [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
 - [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
 - [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
 - [#1049 docs(contributing): add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/pull/1049)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
 - [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
 - [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
-- [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
-- _... and 345 more._
+- _... and 346 more._
 
 **Closed issues**
+- [#1051 \[claim\] refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/issues/1051)
 - [#1044 fix(loader): refuse a pack whose translator fingerprint is stale](https://github.com/Nixitov/Riptide-Native/issues/1044)
 - [#1050 \[claim\] implement s_bfe_u64 and s_bfe_i64 (#1042)](https://github.com/Nixitov/Riptide-Native/issues/1050)
 - [#1042 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/issues/1042)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1045 \[claim\] refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/issues/1045)
 - [#1038 fix(tools): refuse a real-device run when the shader pack is unset](https://github.com/Nixitov/Riptide-Native/issues/1038)
 - [#1034 tools: harden payload-guard fixture path resolution and parsing (#1026 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1034)
-- [#1040 \[claim\] implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/issues/1040)
-- _... and 610 more._
+- _... and 611 more._
 <!-- dashboard:end -->
 
 ## The pipeline
