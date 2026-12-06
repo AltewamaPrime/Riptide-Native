@@ -104,6 +104,7 @@ record offset and the record hash; no default is filled.
 | the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining refusals are the missing stage tables: the vertex output parameters (`exp param*`, 157/250 Vs) and the pixel input interpolation (`9/100 Ps`), not the address |
 | addresses with two computed terms | **supported (Run 500)**: `Address` carries a second register-derived term (`dynamic2`); the tracer accepts a base plus two tracked terms (`base + scaled index`), and the lowering adds both to the byte offset. The sample's 12 Vs and 61 Ps two-term refusals are gone | the next named class: the address base itself is a root-constants dword (`s_mov_b32 s10, s11; s_mov_b32 s11, 0`, then `s_load_dwordx4 ..., s[10:11], s9` with `s9 = index << 4`); the tracer only takes a base from a parameter's first dword, so these stop at `an address in an SGPR that is no root parameter` (Vs 28, Ps 80 of the sample) |
 | address bases outside the FSSM resource table | **partly supported (Run 503)**: an input SGPR the resource table does not list is a root-constants dword when the code uses it as a scalar-load base (`emit::extend_root_constants`), and an `s_bfm_b64` mask of constants is folded so a bit-mask sampler word is `Source::Constant`. Full corpus: #2 2,157 -> **1,137**, #3 2,068 -> **12**; translated share unchanged (1,006/11,331) because the moved records stop at the interpolated attribute (3,808), the opaque lane mask (3,264) or the compressed export (718) | the remaining #2 1,137 (bases not in `Smem`/`Flat`, or also used as offsets), #3 12 (XOR-built buffer descriptors), and the three later classes. The accepted root-constants base is a title value not verified offline |
+| lane masks read as values (opaque) | **diagnosed, not implemented (Run 505)**: the full-corpus opaque class is execution masks - `s_wqm_b64` 3,755, `s_mov_b64` 1,146, `s_and_b64` 330, `s_andn2` 244, `s_and_saveexec` 194, loaded 22 - used 83 % as branch/exec conditions (`s_cbranch_execz` 3,954, `s_cbranch_vccz` 741, `s_endpgm` 867) and ~1 % as data. Not a lane-id value (no `v_mbcnt`/`s_mbcnt`/`s_ff1`) | a correct lowering must model the console's 64-lane EXEC/WQM/ballot per 32-lane host wave (the `console_lanes` path does it only when the host wave equals the console wave); faking it is unsound, so the named class stays |
 | VS outputs, PS inputs | **guessed (synthesised, Run 499)**: vertex outputs from `exp param<n>`, pixel inputs from `v_interp attr<n>` including the fp16 `v_interp_p1ll_f16`/`v_interp_p2_f16` VALU forms (Run 504), index-linked, names `TEXCOORD<n>`; VM inputs (IA layout) still unused | the console links by index; a title keying on semantics would get the right register flow and the wrong name; the DXIL validator cannot detect it |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
@@ -135,7 +136,7 @@ them translates yet, so no two-term shader is validated. The three records
 that translated before Run 500 (`0009cb617bc76511`, `0140fcfe769a8159`,
 `014fe1a50868cf4a`) still translate and validate.
 
-### Full corpus (Runs 502-504)
+### Full corpus (Runs 502-505)
 
 The bounded sample above was superseded by the whole corpus: 25,208 records,
 11,331 unique shaders (Ps 9,991, Vs 1,340), 10,277 `(vs,ps)` keys (10,276 with
@@ -166,6 +167,16 @@ rates are unchanged and the records stop at `an opaque lane mask`
 (718 -> 760) and `a descriptor outside the heaps` (37 -> 163). No interp
 record translates fully because those later classes are out of scope this
 build.
+
+Run 505 diagnosed the opaque class across the corpus: 5,821 shaders (5,696
+with a parsed last def), defs `s_wqm_b64` 3,755, `s_mov_b64` 1,146,
+`s_and_b64` 330, `s_andn2` 244, `s_and_saveexec` 194, loaded 22; used 83 %
+as branch/exec conditions (`s_cbranch_execz` 3,954, `s_cbranch_vccz` 741,
+`s_endpgm` 867) and ~1 % as data. They are execution masks, not lane-id
+values, and 64-lane masks are host-width dependent (the `console_lanes` path
+models them only when the host wave equals the console wave). Faking a
+32-lane host reading of them is unsound, so nothing was implemented and the
+rates/classes are unchanged from Run 504.
 
 ### Synthesised stage signatures — **GUESSED** (Run 499)
 

@@ -11680,6 +11680,103 @@ cannot tell that the invented name/row is the title's.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 505: the opaque-lane-mask class is execution masks used as branch conditions, not lane-id values - diagnosed, not implemented (do not fake it)
+
+**Run 504 first (restated).** Interp 3,808 -> 0 (all fp16
+`v_interp_p1ll_f16`); rates unchanged at 1,006/11,331 = 8.88 %. The moved
+records rest on opaque lane mask 5,821, lane mask read as data 929, input the
+signature lacks 386, compressed export 760, descriptor outside the heaps 163.
+
+### Diagnosis from the whole corpus
+
+Replayed the corpus with a diagnostic at the refused `Atom::Opaque`, recording
+each shader's mask def and the use block's terminator. 5,821 shaders fail;
+5,696 had a parsed last def.
+
+| mask def | shaders |
+|---|---|
+| `s_wqm_b64` | **3,755** |
+| `s_mov_b64` | **1,146** |
+| `s_and_b64` | 330 |
+| `s_andn2_b64` | 244 |
+| `s_and_saveexec_b64` | 194 |
+| `s_buffer_load_dwordx2` | 12 |
+| `s_load_dwordx4` | 10 |
+| `s_mov_b32` | 5 |
+
+| use (block terminator) | shaders |
+|---|---|
+| `s_cbranch_execz` | **3,954** |
+| `s_endpgm` | 867 |
+| `s_cbranch_vccz` | 741 |
+| `v_mul_f32` | 47 |
+| `s_cbranch_vccnz` | 29 |
+| `?` | 27 |
+| `s_cbranch_scc0` | 23 |
+| `image_store` | 8 |
+
+Top exact shapes (def | read pair | use): `s_wqm_b64 | S(12),S(13) |
+s_cbranch_execz` 2,065; `s_wqm_b64 | EXEC | s_cbranch_execz` 594;
+`s_wqm_b64 | EXEC | s_cbranch_vccz` 418; `s_wqm_b64 | EXEC | s_endpgm` 381;
+`s_mov_b64 | S(10),S(11) | s_cbranch_execz` 315; `s_mov_b64 | S(10),S(11) |
+s_endpgm` 279; `s_wqm_b64 | S(10),S(11) | s_cbranch_execz` 258;
+`s_andn2_b64 | S(10),S(11),VCC | s_endpgm` 193; `s_mov_b64 | S(14),S(15) |
+s_cbranch_vccz` 124.
+
+So it is several forms, all **execution masks** (saved EXEC / WQM / ballot
+pairs): branch/exec use 4,747 = 83 %, data use 55 ~ 1 %, `s_endpgm` blocks
+867 = 15 % (in-block use not resolved; tail branch or export). There is no
+`v_mbcnt`/`s_mbcnt`/`s_ff1` lane-id form in the def census.
+
+### Decision: no implementation
+
+A 64-bit console EXEC/WQM/ballot is tied to the console's 64-lane wave. On a
+32-lane host wave the upper 32 bits are absent, and the console's single
+64-lane branch becomes two host-wave branches. The `s_wqm` of EXEC pattern
+can be sound under the same side-effect caveat as `Atom::Quad` (a quad with
+any lane is non-empty), but the `s_mov_b64`/`s_and*`/loaded-mask forms carry
+arbitrary saved masks whose upper lanes the host wave does not have, so a
+branch on them can differ. A correct lowering would have to model the
+console's 64-lane mask per host wave (the existing `console_lanes` path does
+this only when the host wave equals the console wave; Ps/Vs are 32-lane).
+The task's exec-mask branch says do not fake it, so **no code changed** and
+the named class stays.
+
+### Corpus (unchanged; no code change)
+
+| stage | Run 504 | Run 505 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+| class | Run 504 | Run 505 |
+|---|---|---|
+| `an opaque lane mask` | 5,821 | 5,821 |
+| `an address in an SGPR that is no root parameter` | 1,137 | 1,137 |
+| `a lane mask read as data` | 929 | 929 |
+| `a compressed export` | 760 | 760 |
+| `an input the signature lacks` | 386 | 386 |
+| `a typed root view` | 383 | 383 |
+| `assemble: version-2 graphics metadata` | 271 | 271 |
+| `a descriptor outside the heaps` | 163 | 163 |
+| `s_pack_hh_b32_b16` | 162 | 162 |
+| `s_pack_ll_b32_b16` | 100 | 100 |
+
+### Soundness caveat
+
+If a saved mask is ever lowered as a per-lane bit on the host, a wrong result
+first shows as a wrong branch: a section runs or is skipped for one half of a
+console wave. On the title that would show as a wrong export or a wrong
+draw/present count for the affected PSO (the present's nonzero pixels, or the
+draw/dispatch tally for a frame), not as a validator error; the DXIL
+validator only proves the module is well formed, and the lane mask's width is
+not in it.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676
