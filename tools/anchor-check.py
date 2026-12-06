@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""Check that a Markdown intra-document ``#anchor`` link names a heading.
+
+Usage:
+    python tools/anchor-check.py
+    python tools/anchor-check.py --report
+    python tools/anchor-check.py --path docs/glossary.md
+    python tools/anchor-check.py --allowlist docs/anchor-allowlist.txt
+
+The default targets are every ``*.md`` file under ``docs/``. For each file the
+checker collects the heading anchors GitHub would generate (lowercase, spaces
+to ``-``, punctuation dropped except ``-`` and ``_``, duplicate headings get
+``-1``, ``-2`` ...) and requires every ``[text](#anchor)`` link in that file to
+name one of them. A link that names another file (``other.md#anchor``), or an
+external URL with a fragment, is out of scope and counted as skipped, not
+failed.
+
+A problem is reported as ``file:line anchor=#x -> no heading``. The allowlist
+holds one problem per line, written exactly as the row's ``file:line
+anchor=#x`` prefix. A listed problem is suppressed; a listed entry that no
+longer matches a problem is stale and fails. With ``--path``, only entries whose
+source is one of the checked files are applied and stale-checked.
+
+ATX headings and single-line setext headings are collected. Headings and links
+inside fenced code blocks, and links inside same-line inline code spans, are
+ignored. Reference-style links, HTML anchors and HTML comments are out of
+scope.
+
+``--report`` prints per-file counts and exits 0 even when anchors are broken.
+The normal mode exits 0 when every same-file anchor resolves, 1 when at least
+one fails or a listed entry is stale, and 2 when the targets or the allowlist
+are invalid.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import html
+from pathlib import Path
+import re
+import sys
+from urllib.parse import unquote
+
+DOCS_RELATIVE = "docs"
+
+ATX_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+SETEXT_UNDERLINE_RE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+CLOSING_HASHES_RE = re.compile(r"[ \t]+#+[ \t]*$")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+LINK_RE = re.compile(
+    r"\[([^\]\n]*)\]\("
+    r"\s*(<[^>\n]*>|[^()\s]+)"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?"
+    r"\s*\)"
+)
+INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
+IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+REFERENCE_LINK_RE = re.compile(r"\[([^\]]*)\]\[[^\]]*\]")
+HTML_TAG_RE = re.compile(r"<[^>]*>")
+ALLOWLIST_ANCHOR_RE = re.compile(r"#[^\s]+")
+
+STALE_ERROR = "ANCHOR_CHECK_STALE_ALLOWLIST"
+ALLOWLIST_ERROR = "ANCHOR_CHECK_ALLOWLIST"
+INPUT_ERROR = "ANCHOR_CHECK_INPUT"
+ROOT_ERROR = "ANCHOR_CHECK_ROOT"
+
+
+class AllowlistError(Exception):
+    """The allowlist file is missing, malformed, or unreadable."""
+
+
+@dataclass(frozen=True)
+class Problem:
+    source: str
+    line: int
+    anchor: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}:{self.line} anchor={self.anchor}"
+
+    def __str__(self) -> str:
+        return f"{self.key} -> no heading"
+
+
+@dataclass(frozen=True)
+class FileResult:
+    source: str
+    checked: int
+    skipped: int
+    problems: tuple[Problem, ...]
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _display(path: Path, root: Path) -> str:
+    if _within(path, root):
+        return path.relative_to(root).as_posix()
+    return path.as_posix()
+
+
+def _heading_text(raw: str) -> str:
+    """Return the visible text of a heading before it is slugged."""
+    text = CLOSING_HASHES_RE.sub("", raw)
+    text = IMAGE_RE.sub(r"\1", text)
+    text = LINK_TEXT_RE.sub(r"\1", text)
+    text = REFERENCE_LINK_RE.sub(r"\1", text)
+    text = HTML_TAG_RE.sub("", text)
+    text = text.replace("`", "").replace("*", "").replace("~~", "")
+    return html.unescape(text)
+
+
+def _slug(text: str) -> str:
+    """Build one GitHub-style anchor from heading text."""
+    text = text.lower()
+    text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
+    return text.strip().replace(" ", "-")
+
+
+def _fence_mask(lines: list[str]) -> list[bool]:
+    """Mark the lines that belong to a fenced code block, fences included."""
+    mask = [False] * len(lines)
+    fence: str | None = None
+    for number, line in enumerate(lines):
+        if fence is not None:
+            mask[number] = True
+            closing = FENCE_CLOSE_RE.match(line)
+            if (
+                closing is not None
+                and closing.group(1)[0] == fence[0]
+                and len(closing.group(1)) >= len(fence)
+            ):
+                fence = None
+            continue
+        opening = FENCE_OPEN_RE.match(line)
+        if opening is None:
+            continue
+        marker = opening.group(1)
+        if marker[0] == "`" and "`" in opening.group(2):
+            continue
+        mask[number] = True
+        fence = marker
+    return mask
+
+
+def heading_anchors(lines: list[str]) -> set[str]:
+    """Return the anchors GitHub would generate for the headings in a file."""
+    anchors: set[str] = set()
+    occurrences: dict[str, int] = {}
+    fenced = _fence_mask(lines)
+
+    def add(raw: str) -> None:
+        base = _slug(_heading_text(raw))
+        if not base:
+            return
+        result = base
+        while result in occurrences:
+            occurrences[base] += 1
+            result = f"{base}-{occurrences[base]}"
+        occurrences[result] = 0
+        anchors.add(result)
+
+    number = 0
+    while number < len(lines):
+        line = lines[number]
+        if fenced[number]:
+            number += 1
+            continue
+
+        heading = ATX_HEADING_RE.match(line)
+        if heading is not None:
+            add(heading.group(2) or "")
+            number += 1
+            continue
+
+        if (
+            line.strip()
+            and number + 1 < len(lines)
+            and not fenced[number + 1]
+            and SETEXT_UNDERLINE_RE.match(lines[number + 1])
+        ):
+            add(line.strip())
+            number += 2
+            continue
+
+        number += 1
+    return anchors
+
+
+def _escaped(line: str, offset: int) -> bool:
+    backslashes = 0
+    number = offset - 1
+    while number >= 0 and line[number] == "\\":
+        backslashes += 1
+        number -= 1
+    return backslashes % 2 == 1
+
+
+def _inline_code_ranges(line: str) -> list[tuple[int, int]]:
+    return [(match.start(), match.end()) for match in INLINE_CODE_RE.finditer(line)]
+
+
+def _inside(offset: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(start <= offset < end for start, end in ranges)
+
+
+def _link_target(raw: str) -> str:
+    if raw.startswith("<") and raw.endswith(">"):
+        return raw[1:-1]
+    return raw
+
+
+def _has_fragment(target: str) -> bool:
+    return "#" in target
+
+
+def scan_text(text: str, source: str) -> tuple[int, int, list[Problem]]:
+    lines = text.splitlines()
+    anchors = heading_anchors(lines)
+    fenced = _fence_mask(lines)
+    checked = 0
+    skipped = 0
+    problems: list[Problem] = []
+
+    for number, line in enumerate(lines, 1):
+        if fenced[number - 1]:
+            continue
+        code_ranges = _inline_code_ranges(line)
+        for match in LINK_RE.finditer(line):
+            if match.start() > 0 and line[match.start() - 1] == "!":
+                continue
+            if _escaped(line, match.start()) or _inside(match.start(), code_ranges):
+                continue
+            target = _link_target(match.group(2))
+            if target.startswith("#"):
+                raw_anchor = target[1:]
+                if not raw_anchor:
+                    continue
+                checked += 1
+                if unquote(raw_anchor) not in anchors:
+                    problems.append(Problem(source, number, f"#{raw_anchor}"))
+            elif _has_fragment(target):
+                skipped += 1
+    return checked, skipped, problems
+
+
+def _default_targets(root: Path) -> list[Path] | None:
+    docs = root / DOCS_RELATIVE
+    if not docs.is_dir():
+        return None
+    targets = [
+        path.resolve()
+        for path in docs.rglob("*")
+        if path.is_file() and path.suffix.lower() == ".md"
+    ]
+    return sorted(targets, key=lambda path: _display(path, root))
+
+
+def _deduplicate(paths: list[Path]) -> list[Path]:
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return unique
+
+
+def scan_file(path: Path, root: Path) -> FileResult:
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    source = _display(path, root)
+    checked, skipped, problems = scan_text(text, source)
+    return FileResult(source, checked, skipped, tuple(problems))
+
+
+def _normalize_entry(raw: str) -> str:
+    entry = raw.strip().replace("\\", "/")
+    while entry.startswith("./"):
+        entry = entry[2:]
+    return entry
+
+
+def _allowlist_source(entry: str) -> str | None:
+    head, separator, anchor = entry.partition(" anchor=")
+    if not separator or ALLOWLIST_ANCHOR_RE.fullmatch(anchor) is None:
+        return None
+    source, separator, line = head.rpartition(":")
+    if not separator or not source or not line.isdigit() or int(line) < 1:
+        return None
+    return source
+
+
+def _read_allowlist(
+    path: Path, root: Path, checked_sources: set[str], full_scope: bool
+) -> set[str]:
+    display = _display(path, root)
+    if not path.is_file():
+        raise AllowlistError(f"cannot read {display}: no such file")
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AllowlistError(f"cannot read {display}: {exc}") from exc
+
+    entries: set[str] = set()
+    for number, raw in enumerate(lines, 1):
+        entry = _normalize_entry(raw)
+        if not entry:
+            continue
+        source = _allowlist_source(entry)
+        if source is None:
+            raise AllowlistError(f"{display}:{number}: malformed entry: {raw.strip()}")
+        if entry in entries:
+            raise AllowlistError(f"{display}:{number}: duplicate entry: {entry}")
+        if full_scope or source in checked_sources:
+            entries.add(entry)
+    return entries
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Check that Markdown intra-document #anchor links name a heading.",
+    )
+    parser.add_argument(
+        "--path",
+        action="append",
+        metavar="FILE",
+        help=(
+            "Markdown file to check, relative to --root; repeat as needed. "
+            "Default: every *.md file under docs/."
+        ),
+    )
+    parser.add_argument(
+        "--root",
+        metavar="DIR",
+        help="repository root for relative paths (default: current directory)",
+    )
+    parser.add_argument(
+        "--allowlist",
+        metavar="FILE",
+        help=(
+            "file of known problems, one 'file:line anchor=#x' per line; "
+            "relative to --root"
+        ),
+    )
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="print per-file counts and exit 0 even when an anchor is broken",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    root = Path(args.root).resolve() if args.root else Path.cwd().resolve()
+    if not root.is_dir():
+        print(f"{ROOT_ERROR}: {root} is not a directory", file=sys.stderr)
+        return 2
+
+    if args.path:
+        targets = []
+        for raw in args.path:
+            path = Path(raw)
+            target = path if path.is_absolute() else root / path
+            target = target.resolve()
+            if not _within(target, root) or not target.is_file():
+                print(f"{INPUT_ERROR}: no such Markdown file: {raw}", file=sys.stderr)
+                return 2
+            targets.append(target)
+    else:
+        discovered = _default_targets(root)
+        if discovered is None:
+            print(f"{INPUT_ERROR}: no such directory: {DOCS_RELATIVE}", file=sys.stderr)
+            return 2
+        targets = discovered
+
+    targets = _deduplicate(targets)
+    results = []
+    for target in targets:
+        try:
+            results.append(scan_file(target, root))
+        except OSError as exc:
+            print(
+                f"{INPUT_ERROR}: cannot read {_display(target, root)}: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+    checked = sum(result.checked for result in results)
+    skipped = sum(result.skipped for result in results)
+    problems = [problem for result in results for problem in result.problems]
+
+    allowlist_active = args.allowlist is not None
+    allowlist: set[str] = set()
+    if args.allowlist is not None:
+        allowlist_path = Path(args.allowlist)
+        if not allowlist_path.is_absolute():
+            allowlist_path = root / allowlist_path
+        checked_sources = {result.source for result in results}
+        try:
+            allowlist = _read_allowlist(
+                allowlist_path.resolve(),
+                root,
+                checked_sources,
+                full_scope=not args.path,
+            )
+        except AllowlistError as exc:
+            print(f"{ALLOWLIST_ERROR}: {exc}", file=sys.stderr)
+            return 2
+
+    unlisted: list[Problem] = []
+    matched: set[str] = set()
+    for problem in problems:
+        if problem.key in allowlist:
+            matched.add(problem.key)
+        else:
+            unlisted.append(problem)
+    stale = sorted(allowlist - matched)
+
+    for problem in unlisted:
+        print(problem, file=sys.stderr)
+    for entry in stale:
+        print(f"{entry}: {STALE_ERROR}: no such problem", file=sys.stderr)
+
+    if args.report:
+        unlisted_keys = {problem.key for problem in unlisted}
+        for result in results:
+            count = sum(
+                1 for problem in result.problems if problem.key in unlisted_keys
+            )
+            if result.checked or result.skipped:
+                print(
+                    f"{result.source}: {result.checked} anchor link(s), "
+                    f"{count} problem(s), {result.skipped} skipped"
+                )
+
+    summary = (
+        f"anchor-check: checked {checked} anchor link(s) in "
+        f"{len(targets)} file(s); {len(unlisted)} problem(s); "
+        f"skipped {skipped} out-of-scope link(s)"
+    )
+    if allowlist_active:
+        summary += f"; allowlist {len(allowlist)} entries, {len(stale)} stale"
+    print(summary)
+    if args.report:
+        return 0
+    return 1 if unlisted or stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -63,6 +63,14 @@ jobs:
       - name: Check the documentation citations
         run: python tools/citation-check.py
 
+      - name: Self-test anchor-check
+        run: python tools/anchor-check.test.py
+
+      # Every same-file #anchor link must name a heading in its own file; a
+      # cross-file link is out of scope (#1159).
+      - name: Check the documentation anchors
+        run: python tools/anchor-check.py
+
       # New and modified entries meet the strict contract; unchanged legacy notes
       # are not rewritten (#566).
       - name: Check changed evidence entries
@@ -76,10 +84,10 @@ jobs:
         shell: pwsh
         run: ./tools/evidence-check.ps1 -Check -Strict
 
-      # The Python tool self-tests run on Linux only (#976), with one exception:
-      # the citation checker's self-test also runs here because #1062 asks for
-      # its step beside the PowerShell tool self-tests. The payload guard's PR
-      # check stays here: it is a gate, not a self-test.
+      # The Python tool self-tests run on Linux only (#976), with two exceptions:
+      # the citation checker's self-test (#1062) and the anchor checker's
+      # self-test (#1159) also run here, beside the PowerShell tool self-tests.
+      # The payload guard's PR check stays here: it is a gate, not a self-test.
 
       # The guard rejects game/derived extensions, files over 5 MB and
       # renamed PE/archive blobs in the changed paths (#942).
