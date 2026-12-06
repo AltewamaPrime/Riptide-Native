@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 344** · **Closed issues: 598**
+**Merged PRs: 344** · **Closed issues: 599**
 
 **Merged PRs**
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
@@ -52,6 +52,7 @@ starts from zero at N0.
 - _... and 334 more._
 
 **Closed issues**
+- [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
 - [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
 - [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
 - [#1016 \[claim\] pin the 32-byte container signature row layout (#1013)](https://github.com/Nixitov/Riptide-Native/issues/1016)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#995 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/issues/995)
 - [#1008 \[claim\] ignore code fences and inline code in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/issues/1008)
 - [#1002 fix(tools): ignore fenced and inline code in stale-claims references](https://github.com/Nixitov/Riptide-Native/issues/1002)
-- [#1003 \[claim\] make claims.ps1 and claim-conflicts agree on a claim (#996)](https://github.com/Nixitov/Riptide-Native/issues/1003)
-- _... and 588 more._
+- _... and 589 more._
 <!-- dashboard:end -->
 
 ## The pipeline
