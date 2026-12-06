@@ -1,0 +1,8 @@
+# 0xffff * 2 + 1 is 0x1ffff: the 16-bit sources multiply into the full
+# 32-bit result. Truncating the product to 16 bits would give 0xfffd.
+case
+words: d7730000 020504ff
+words: 0000ffff bf810000
+text:  v_mad_u32_u16 v0, lit(0x0000ffff), 2, 1
+value: 0x0001ffff
+scc:   untouched

@@ -1,10 +1,18 @@
 # N2 RegisterPagePool contract
 
-Status: contract for #295. The current master already contains the implementation
-(`crates/riptide-loader/src/hle/page_pool.rs`, device table slots 74/75, and the
-40-bit placed-resource check). This document records what the title actually calls,
-what the reference translator does, and the minimum honest HLE. **No `src/` change**
-is part of this note.
+Status: implemented. The contract below is the shipped native behaviour:
+`register` lives at
+[`crates/riptide-loader/src/hle/page_pool.rs:67`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/page_pool.rs#L67),
+and the device table wires slots 74/75 at
+[`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328).
+[Issue #905](https://github.com/Nixitov/Riptide-Native/issues/905) cites a
+device-table range from a longer snapshot of the file (lines 20802-20803). That
+range is not in the `upstream/master` tree at `d42dd79`; the same two
+assignments are at
+[`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328).
+The sections below record what
+the title calls, what the reference translator does, and why the port is stricter.
+This documentation update touches no source file.
 
 ## Call site
 
@@ -41,8 +49,8 @@ modeled width = 40 bits
 ```
 
 Source: `docs/evidence/2026-12-02/2026-12-02-typed-load-host-probe.md:1149-1200`;
-`docs/evidence/2026-12-02/2026-12-02-distance-map.md:84`; live line in
-`docs/STATUS.md:122`.
+`docs/evidence/2026-12-02/2026-12-02-distance-map.md:84`; implementation at
+`crates/riptide-loader/src/hle/page_pool.rs:67`; issue #905.
 
 ## Translator implementation
 
@@ -82,9 +90,10 @@ Facts from that implementation:
 The reference is a lineage source, not a specification: the missing range check is
 why the native port adds one.
 
-## Native contract
+## Native implementation
 
-`crates/riptide-loader/src/hle/page_pool.rs` defines:
+[`crates/riptide-loader/src/hle/page_pool.rs:67`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/page_pool.rs#L67)
+implements `register`; the record it stores is:
 
 ```rust
 pub const PAGE_BYTES: u64 = 64 * 1024;
@@ -98,7 +107,9 @@ pub struct PagePool {
 ```
 
 The device slots are `table[74] = register_page_pool` and
-`table[75] = unregister_page_pool` in `d3d12_xs.rs` (around the vtable build).
+`table[75] = unregister_page_pool` in
+[`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328)
+(around the vtable build).
 
 `register(base, pages)`:
 
@@ -149,7 +160,7 @@ runtime cannot honor.
 | duplicate/overlap registration | named `Overlap`; table unchanged | no second handle; the first registration remains authoritative |
 | unregister while placements still use the pool | handle disappears; existing resources keep their created range | later 40-bit placements fail the native containing check |
 
-The honest minimum is the current port: validate `out`, pages, alignment and the
+The honest minimum is the shipped port: validate `out`, pages, alignment and the
 modeled range; record base/pages/bytes/alignment/bits; write the 1-based handle; make
 the 40-bit placement path consult the table; return `E_NOTIMPL`/`E_INVALIDARG` by name
 for anything not representable. Do not return a blanket `S_OK`, and do not fabricate
@@ -157,11 +168,15 @@ a pool or backing.
 
 ## References
 
-- `crates/riptide-loader/src/hle/page_pool.rs` (implementation and tests)
-- `crates/riptide-loader/src/hle/d3d12_xs.rs` (slots 74/75, placed-resource check)
+- [`crates/riptide-loader/src/hle/page_pool.rs:67`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/page_pool.rs#L67)
+  (implementation and tests)
+- [`crates/riptide-loader/src/hle/d3d12_xs.rs:4584-4645`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L4584-L4645)
+  (slot 74/75 entry points)
+- [`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328)
+  (table wiring; #905 cites `20802-20803` from a longer snapshot)
 - `crates/riptide-loader/src/hle/xmem.rs` (`modeled_range`)
 - `docs/evidence/2026-12-02/2026-12-02-typed-load-host-probe.md:1149-1200`
 - `docs/evidence/2026-12-02/2026-12-02-distance-map.md:84`
-- `docs/STATUS.md:122`
+- #295 (contract), #343 (overlap semantics), #905 (status update)
 - `public-v082` @ `70fb13b`, `victory-gpu/src/resource.rs` and `device.rs:540-541`,
   GPL-3.0-or-later

@@ -1,3 +1,8 @@
+command: cargo test --locked -p riptide-render --test gpu_indirect --target x86_64-pc-windows-gnu --no-run
+date: 2026-12-03
+host: Linux 7.3.6-3-cachyos x86_64
+result: fence 1 passed; copied 16384 bytes per image (64x64, pitch 256)
+
 # Standalone D3D12 ExecuteIndirect indexed draw (2026-12-03, #422)
 
 The ignored Windows test builds a graphics PSO from the pinned triangle

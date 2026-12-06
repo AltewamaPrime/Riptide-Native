@@ -199,3 +199,26 @@ and hashes above match Slice 0.
 - Claim #713 and issue #453 are referenced. The plan file is unchanged.
 - The change is one mechanical commit on `refactor/453-slice1-common`; the PR
   targets `Nixitov:master` and is not merged by the author.
+
+## Merge with upstream/master (2026-12-06)
+
+`git merge upstream/master` (upstream `2ff4828`, containing #500 `1bcf759`
+and the slot-67 dump fix `4affac1`) conflicted only in
+`crates/riptide-loader/src/hle/d3d12_xs.rs`. The resolution keeps this slice's
+deletion of the moved ABI block and carries upstream's two new IIDs
+(`IID_ID3D12_ROOT_SIGNATURE`, `IID_ID3D12_PIPELINE_STATE`) plus six new
+`pc::list` slots into `common.rs`. No offset, table slot, host-call order or
+test assertion changed.
+
+```text
+$ cargo test --locked -p riptide-loader
+test result: ok. 354 passed; 0 failed (lib)
+test result: ok. 3 passed; 0 failed (static_tls)
+test result: ok. 1 passed; 0 failed (run example)
+```
+
+`cargo fmt --all -- --check`, `cargo clippy --locked -p riptide-loader
+--all-targets -- -D warnings`, `tools/evidence-index.ps1 -Check -Strict`,
+`tools/evidence-check.ps1 -Changed upstream/master -Strict`,
+`tools/citation-check.py`, `tools/anchor-check.py` and
+`tools/payload-guard.py --diff-from upstream/master` pass with exit 0.

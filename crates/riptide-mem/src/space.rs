@@ -387,6 +387,39 @@ impl AddressSpace {
         self.backing.get(backing)?.as_deref()
     }
 
+    /// The backing and byte offset of a physical page number, when one exists.
+    pub fn physical_backing(&self, page: PageNumber) -> Option<(Backing, u64)> {
+        self.physical
+            .get(&page)
+            .map(|page| (page.backing, page.offset))
+    }
+
+    /// Every virtual page base whose backing is `(backing, offset)`, sorted.
+    /// Committed pages have a backing of their own; mapped physical pages can
+    /// share one, so this names every alias without any host call.
+    pub fn aliases_of_backing(&self, backing: Backing, offset: u64) -> Vec<u64> {
+        let mut aliases: Vec<u64> = self
+            .pages
+            .iter()
+            .filter_map(|(&page, state)| {
+                let matches = match state {
+                    PageState::Committed {
+                        backing: b,
+                        offset: o,
+                    } => *b == backing && *o == offset,
+                    PageState::Mapped { physical } => self
+                        .physical
+                        .get(physical)
+                        .is_some_and(|entry| entry.backing == backing && entry.offset == offset),
+                    PageState::Free | PageState::Reserved => false,
+                };
+                matches.then_some(page)
+            })
+            .collect();
+        aliases.sort_unstable();
+        aliases
+    }
+
     /// Reads bytes, crossing pages. Mapped and committed pages are readable.
     pub fn read(&self, address: u64, out: &mut [u8]) -> Result<(), MemError> {
         let mut done = 0usize;
@@ -609,6 +642,18 @@ mod physical_limit_tests {
     }
 
     #[test]
+    fn a_physical_page_reports_its_backing_and_offset() {
+        let mut space = AddressSpace::new();
+        let [physical] = space.allocate_physical(1).unwrap().try_into().unwrap();
+        let backing = space.physical_backing(physical).expect("physical backing");
+        assert_eq!(backing.1, 0);
+        space.reserve(0x1_0000..0x2_0000).unwrap();
+        space.map(0x1_0000, &[physical]).unwrap();
+        assert_eq!(space.query(0x1_0000), PageState::Mapped { physical });
+        assert_eq!(space.physical_backing(physical), Some(backing));
+    }
+
+    #[test]
     fn physical_allocation_checks_capacity_and_reuses_freed_frames() {
         let mut space = AddressSpace::new();
         space.next_frame = (MAX_PAGE_INDEX - 1) * FRAMES_PER_PAGE;
@@ -634,5 +679,31 @@ mod physical_limit_tests {
         space.free_physical(&[last]).unwrap();
         let [reused] = space.allocate_physical(1).unwrap().try_into().unwrap();
         assert_eq!(reused, last);
+    }
+
+    #[test]
+    fn a_committed_page_has_no_aliases_of_its_backing() {
+        let mut space = AddressSpace::new();
+        space.reserve(0x1_0000..0x3_0000).unwrap();
+        space.commit(0x1_0000..0x3_0000).unwrap();
+        let (backing, offset) = match space.query(0x1_0000) {
+            PageState::Committed { backing, offset } => (backing, offset),
+            other => panic!("expected committed, got {other:?}"),
+        };
+        assert_eq!(space.aliases_of_backing(backing, offset), vec![0x1_0000]);
+    }
+
+    #[test]
+    fn a_mapped_physical_page_reports_every_virtual_alias() {
+        let mut space = AddressSpace::new();
+        let [physical] = space.allocate_physical(1).unwrap().try_into().unwrap();
+        space.reserve(0x1_0000..0x3_0000).unwrap();
+        space.map(0x1_0000, &[physical]).unwrap();
+        space.map(0x2_0000, &[physical]).unwrap();
+        let (backing, offset) = space.physical_backing(physical).unwrap();
+        assert_eq!(
+            space.aliases_of_backing(backing, offset),
+            vec![0x1_0000, 0x2_0000]
+        );
     }
 }

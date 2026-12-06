@@ -1,7 +1,7 @@
 # N3 resource policy
 
 - Status: written before the first GPU-memory resource, 2026-12-02; the write-heavy
-  backing is ADR 0016 (proposed)
+  backing is ADR 0016 (accepted, `docs/decisions/0016-write-heavy-backing.md:3`)
 - Trigger: live run 18, `CreatePlacedResourceX` (device slot 133)
 - Related: ADR 0003 (ring heap), ADR 0004 (no copy fallback), ADR 0013 (real device),
   ADR 0015 (this policy's decision), ADR 0016 (write-heavy backing)

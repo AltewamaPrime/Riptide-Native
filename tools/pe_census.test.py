@@ -1,17 +1,60 @@
 """Offline CLI test for pe_census.py."""
 
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from pe_test_fixture import run_tool, write_pe_fixture
+from pe_test_fixture import (
+    run_tool,
+    write_delay_pe_fixture,
+    write_ordinal_pe_fixture,
+    write_pe_fixture,
+)
+
+TOOL = Path(__file__).resolve().with_name("pe_census.py")
+
+
+def run_cli(*args: str | Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, TOOL, *args],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
 
 
 class PeCensusTest(unittest.TestCase):
+    def test_missing_path_is_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.exe"
+            completed = run_cli(missing)
+
+        output = completed.stdout + completed.stderr
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, "")
+        self.assertIn(f"pe_census: cannot read {missing}", completed.stderr)
+        self.assertNotIn("Traceback", output)
+
+    def test_empty_file_is_named_not_a_pe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / "empty.bin"
+            empty.write_bytes(b"")
+            completed = run_cli(empty)
+
+        output = completed.stdout + completed.stderr
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, "")
+        self.assertIn(f"pe_census: not a PE (PEFormatError): {empty}", completed.stderr)
+        self.assertNotIn("Traceback", output)
+
     def test_full_census_reports_static_import_and_named_exports(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = write_pe_fixture(Path(directory))
             report = run_tool("pe_census.py", fixture, "--full")
+            image = fixture.read_bytes()
 
         header, _, details = report.partition("\n== exports ==\n")
         exports, _, imports = details.partition("\n== full import census ==\n")
@@ -23,6 +66,72 @@ class PeCensusTest(unittest.TestCase):
         )
         self.assertEqual(
             imports.strip().splitlines(), ["[KERNEL32.dll]", "  GetCurrentProcessId"]
+        )
+        self.assertNotIn("(delay)", report)
+        self.assertIn(b"\0\0GetCurrentProcessId\0", image)
+
+    def test_delay_import_is_reported_in_detail_sections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_delay_pe_fixture(Path(directory))
+            default_report = run_tool("pe_census.py", fixture)
+            report = run_tool("pe_census.py", fixture, "--full")
+
+        header = default_report.split("\n== memory-relevant imports ==\n", 1)[0]
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 1", header.splitlines())
+        self.assertIn("imported_symbols: 1", header.splitlines())
+
+        memory = default_report.split("\n== memory-relevant imports ==\n", 1)[1]
+        memory = memory.split("\n== xmem.dll imports ==\n", 1)[0]
+        self.assertIn("  XMemAlloc", memory.splitlines())
+
+        xmem = default_report.split("\n== xmem.dll imports ==\n", 1)[1]
+        xmem = xmem.split("\n== d3d12 / xg / bvh imports ==\n", 1)[0]
+        self.assertEqual(
+            xmem.strip().splitlines(), ["[xmem.dll] (delay)", "  XMemAlloc"]
+        )
+
+        _exports, _, imports = report.partition("\n== full import census ==\n")
+        self.assertEqual(
+            imports.strip().splitlines(),
+            [
+                "[KERNEL32.dll]",
+                "  GetCurrentProcessId",
+                "",
+                "[xmem.dll] (delay)",
+                "  XMemAlloc",
+            ],
+        )
+
+    def test_delay_graphics_import_is_reported_in_graphics_section(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_delay_pe_fixture(
+                Path(directory), "d3d12.dll", "CreateDevice"
+            )
+            report = run_tool("pe_census.py", fixture)
+
+        graphics = report.split("\n== d3d12 / xg / bvh imports ==\n", 1)[1]
+        graphics = graphics.split("\n== exports ==\n", 1)[0]
+        self.assertEqual(
+            graphics.strip().splitlines(), ["[d3d12.dll] (delay)", "  CreateDevice"]
+        )
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 1", report.splitlines())
+        self.assertIn("imported_symbols: 1", report.splitlines())
+
+    def test_ordinal_only_import_is_reported_and_counted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = write_ordinal_pe_fixture(Path(directory))
+            default_report = run_tool("pe_census.py", fixture)
+            report = run_tool("pe_census.py", fixture, "--full")
+            image = fixture.read_bytes()
+
+        default_header = default_report.split("\n== memory-relevant imports ==\n", 1)[0]
+        header, _, details = report.partition("\n== exports ==\n")
+        _exports, _, imports = details.partition("\n== full import census ==\n")
+        self.assertIn("imported_dlls: 1; delay_imported_dlls: 0", default_header.splitlines())
+        self.assertIn("imported_symbols: 1", default_header.splitlines())
+        self.assertNotIn(b"GetCurrentProcessId", image)
+        self.assertEqual(
+            imports.strip().splitlines(), ["[KERNEL32.dll]", "  ordinal:123"]
         )
 
 

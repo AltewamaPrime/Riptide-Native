@@ -1,6 +1,6 @@
 # 0026: Port the native Xbox shader front end; translate offline, bind by contract
 
-- Status: proposed 2026-12-03 (accepted by the maintainer's "next slice" direction)
+- Status: accepted 2026-12-03 by the maintainer's "next slice" direction; implemented in `crates/riptide-shader` (see `docs/STATUS.md:163`)
 - Related: ADR 0001 item 5, #77, runs 102/104/105, #53 `40f2f9ed6d702c11`
 - Reference: `public-v082` commit `70fb13bf0bedf783bb201e7460654ef67748e5af`
   (`crates/victory-shader`, GPL-3.0-or-later)

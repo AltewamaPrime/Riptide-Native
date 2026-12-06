@@ -73,6 +73,18 @@ pub(super) const IID_ID3D12_RESOURCE: Guid = Guid {
     data3: 0x4059,
     data4: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad],
 };
+pub(super) const IID_ID3D12_ROOT_SIGNATURE: Guid = Guid {
+    data1: 0xc54a_6b66,
+    data2: 0x72df,
+    data3: 0x4ee8,
+    data4: [0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14],
+};
+pub(super) const IID_ID3D12_PIPELINE_STATE: Guid = Guid {
+    data1: 0x765a_30f3,
+    data2: 0xf624,
+    data3: 0x4c6f,
+    data4: [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45],
+};
 pub(super) const IID_ID3D12_QUERY_HEAP: Guid = Guid {
     data1: 0x0d96_58ae,
     data2: 0xed45,
@@ -259,6 +271,15 @@ pub mod pc {
         pub const SET_GRAPHICS_ROOT_32BIT_CONSTANT: usize = 34;
         pub const SET_COMPUTE_ROOT_32BIT_CONSTANTS: usize = 35;
         pub const SET_GRAPHICS_ROOT_32BIT_CONSTANTS: usize = 36;
+        pub const SET_GRAPHICS_ROOT_CBV: usize = 38;
+        pub const SET_GRAPHICS_ROOT_SRV: usize = 40;
+        pub const SET_GRAPHICS_ROOT_UAV: usize = 42;
+        /// `ID3D12GraphicsCommandList` slots 43/44/46; the console list keeps
+        /// them at 47/48/50 (the reference's `list.rs` table), so the handler
+        /// names the host slot explicitly.
+        pub const IA_SET_INDEX_BUFFER: usize = 43;
+        pub const IA_SET_VERTEX_BUFFERS: usize = 44;
+        pub const OM_SET_RENDER_TARGETS: usize = 46;
         pub const RS_SET_VIEWPORTS: usize = 21;
         pub const RS_SET_SCISSOR_RECTS: usize = 22;
         pub const OM_SET_BLEND_FACTOR: usize = 23;

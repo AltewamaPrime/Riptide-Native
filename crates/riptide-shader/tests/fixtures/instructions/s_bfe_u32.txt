@@ -1,0 +1,7 @@
+case
+words: be8603ff 00040001
+words: 938506ff 12345678
+words: bf810000
+text:  s_bfe_u32 s5, lit(0x12345678), s6
+value: 0x0000000C
+scc:   nonzero

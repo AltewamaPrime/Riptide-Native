@@ -1,0 +1,15 @@
+case
+words: be800388 be8103a8
+words: 92820100 bf810000
+text:  s_bfm_b64 s[2:3], s0, s1
+value: 0x00000000
+value_hi: 0x0000ff00
+scc:   nonzero
+
+case
+words: be800380 be8103a8
+words: 92820100 bf810000
+text:  s_bfm_b64 s[2:3], s0, s1
+value: 0x00000000
+value_hi: 0x00000000
+scc:   zero

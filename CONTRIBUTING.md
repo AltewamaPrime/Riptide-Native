@@ -6,7 +6,10 @@
    from the title is supplied by the user at runtime or produced locally into a path
    outside this repository. A pull request that adds a `.bin`, `.xvd`, extracted
    texture, shader dump, frame capture or screenshot containing title content is
-   rejected. Logs with addresses and counts are fine; dumps of title memory are not.
+   rejected. `python tools/payload-guard.py --diff-from <base-rev>` checks a branch
+   for the named payload extensions, files over 5 MB and renamed PE or archive
+   blobs; CI runs its self-test and scans each PR's changed files. Logs with
+   addresses and counts are fine; dumps of title memory are not.
 2. **No DRM circumvention.** Do not add code whose purpose is to break copy
    protection. Loading a user-supplied executable for interoperability is the scope;
    anything beyond that is out.
@@ -56,13 +59,27 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
 
 ## Picking a task
 
-1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`.
+1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`; the vocabulary is in
+   [`docs/glossary.md`](docs/glossary.md).
 2. **Check the claims before you pick anything:**
    `powershell -File tools/claims.ps1` (or
-   `gh issue list --state open --json number,title,labels` and inspect every issue
-   labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
-   owner; do not start it. Comment on their claim instead. The tool adds the `claim`
-   label when a title has the `[claim]` prefix but the label is missing.
+   `gh issue list --state open --json number,title,labels,assignees` and inspect
+   every issue labelled `claim`, titled `[claim] ...`, or carrying an assignee).
+   A claim is labelled `claim`, titled `[claim] ...`, or has at least one assignee,
+   and `tools/claims.ps1` and `tools/claim-conflicts.py` share that rule.
+   A claimed slice or file belongs to its owner; do not start it. Comment on
+   their claim instead. The tool adds the `claim` label when a title has the
+   `[claim]` prefix but the label is missing.
+   A pull request must close the issue it claims. Run
+   `python tools/claim-conflicts.py --pr <n>` to print each issue the PR closes
+   with its claim owner, the PR author and `OK` or `CONFLICT`; a PR with no
+   `Closes #N` (also `Fixes` or `Resolves`) prints `NO-CLOSE`. `--check` audits
+   the open PR set and exits 1 on either row; `--allow <pr>` keeps a row visible
+   as `allowed` for a maintainer hand-off. Close the claim when its parent lands:
+   `python tools/stale-claims.py --check` prints every open claim with its
+   parent, the parent's state and `OK`, `STALE` or `UNKNOWN`, exits 1 on a
+   `STALE` parent, and never closes anything. CI runs both `--check` commands as
+   advisory steps.
 3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
    testable without the game) or the current milestone's next unchecked task in
    `docs/PLAN.md`.
@@ -92,6 +109,29 @@ Changes to the live renderer (`crates/riptide-loader/src/hle/d3d12_xs.rs` and
 coordinated in the issue first: the evidence for a live path only exists after a
 bounded run.
 
+## If you have your own copy of the title
+
+Issues labelled `needs-live` and `evidence` are open to you. They were written around
+this machine's single instance, but nothing about them is maintainer-only: the build in
+[Build](#build) runs the title you supply, and `tools/run-bounded.ps1` bounds the run.
+What stays central is the review: your run proves the mechanism, and the maintainer
+re-runs the acceptance before merge. The launcher, lock, gate and counter details are
+in [the live-run guide](docs/live-runs.md).
+
+The rules that do not change:
+
+- **Never commit game files, dumps or frame captures.** Evidence is logs, counters,
+  hashes and text; `tools/payload-guard.py` enforces the extensions and the size cap in CI.
+- **Do not paste title memory.** Keep the address and the count, never the bytes.
+- **One instance per machine.** Do not run two copies at once, and honour a lock file if
+  the harness writes one.
+- **Say which build you ran.** The evidence header needs `host:` and `command:`; a run on
+  a different game version is a different measurement, so record the version.
+- **Claim before you run.** Two people running the same bounded capture is the one waste
+  this board cannot recover; `tools/claims.ps1` is the check.
+
+Without the title, the section above is your path, and it covers most of the work.
+
 ## Evidence discipline
 
 Every claim in a document, commit or PR needs one of:
@@ -100,6 +140,22 @@ Every claim in a document, commit or PR needs one of:
 - a commit hash,
 - a log path plus the exact command and date that produced it,
 - a primary external source (URL and date) for an API fact.
+
+The `path:line` references are mechanical where they can be:
+`python tools/citation-check.py` checks `path:line` and `path:line-line` citations in
+`docs/specs/instructions/INDEX.md`, `docs/glossary.md`, `docs/live-runs.md` and
+`docs/plans/*.md`. A path
+that does not exist, a line past the end of the file, a blank single-line target, and
+a relative path that escapes the repository are named errors; `--path <file>` checks
+one file. It exits 1 on an unlisted problem and on a stale allowlist entry.
+`docs/citation-allowlist.txt` holds known-broken references (currently empty);
+`--write-allowlist` regenerates it, and a repaired reference must have its line
+removed or the stale check fails. It does not judge whether the cited line says the
+right thing.
+
+A claim that something never happens also needs the
+[capped-log rule](docs/agent-process.md): an uncapped aggregate over the whole window,
+not the absence of lines in a capped trace.
 
 If you cannot verify something, write **UNVERIFIED** next to it. Do not round a
 measurement into a claim. When a later measurement contradicts an earlier one, append
@@ -125,6 +181,43 @@ feat(n1): decode pages.txt into a page directory
 Evidence: cargo test -p riptide-mem --test pages
 docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 ```
+
+## Before you mark a PR ready
+
+If your change produces a new measurement worth showing, publish a `## Counters` block in `docs/evidence/` (see [where the headline comes from](docs/evidence/README.md#where-the-readme-headline-comes-from)); do not edit the `[progress]` table in `docs/STATUS.md`.
+
+If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
+push. The dashboard job runs `bash tools/dashboard-commit.sh`, which runs these three
+generators; run them from the repository root and commit the regenerated `README.md`
+and `docs/status.svg` with the status change:
+
+```bash
+python3 tools/dashboard.py --readme README.md
+SNAPSHOT_DATE=$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)
+python3 tools/status-refresh.py --snapshot-date "$SNAPSHOT_DATE"
+python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
+```
+
+On Windows, use the PowerShell form. It works in both Windows PowerShell 5.1 and
+PowerShell 7; `Get-Date -AsUTC` exists only in PowerShell 7:
+
+```powershell
+$SNAPSHOT_DATE = [datetimeoffset]::Parse((git log -1 --format=%cI -- docs/STATUS.md)).UtcDateTime.ToString('yyyy-MM-dd')
+python tools/dashboard.py --readme README.md
+python tools/status-refresh.py --snapshot-date $SNAPSHOT_DATE
+python tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date $SNAPSHOT_DATE
+```
+
+`SNAPSHOT_DATE` is the commit date of `docs/STATUS.md`, not today's date. A local run
+without it falls back to today and writes a different snapshot. The `linux` job runs
+`progress.py --check` and fails with `progress: docs/status.svg is stale` or
+`progress: README.md progress block is stale` when the generated files are behind.
+
+The first CI run on a pull request from a fork waits for a maintainer to approve it.
+Until then the run shows `action_required` and the pull request reports no checks.
+That is an approval wait, not a failure in your branch: say in the pull request that
+the first run is waiting for maintainer approval instead of guessing at the cause.
+#929 (run 47550580639) is an example.
 
 ## Reporting a security or legal issue
 
