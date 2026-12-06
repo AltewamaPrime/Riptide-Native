@@ -436,9 +436,10 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 Some(bfe(field, control, instruction.name() == "s_bfe_i32"))
             }
             "s_bfe_u64" | "s_bfe_i64" => {
-                let field = constant64(program, instruction, src.first()?, depth)?;
+                let signed = instruction.name() == "s_bfe_i64";
+                let field = constant64(program, instruction, src.first()?, depth, signed)?;
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
-                let extracted = bfe64(field, control, instruction.name() == "s_bfe_i64");
+                let extracted = bfe64(field, control, signed);
                 let half = instruction
                     .writes
                     .iter()
@@ -465,7 +466,7 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 Some(32 - a.count_ones())
             }
             "s_bcnt0_i32_b64" => {
-                let a = constant64(program, instruction, src.first()?, depth)?;
+                let a = constant64(program, instruction, src.first()?, depth, false)?;
                 Some(64 - a.count_ones())
             }
             "s_ff0_i32_b32" => {
@@ -477,7 +478,7 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 })
             }
             "s_ff0_i32_b64" => {
-                let a = constant64(program, instruction, src.first()?, depth)?;
+                let a = constant64(program, instruction, src.first()?, depth, false)?;
                 Some(if a == u64::MAX {
                     u32::MAX
                 } else {
@@ -485,7 +486,7 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 })
             }
             "s_brev_b64" => {
-                let a = constant64(program, instruction, src.first()?, depth)?;
+                let a = constant64(program, instruction, src.first()?, depth, false)?;
                 let half = instruction
                     .writes
                     .iter()
@@ -544,8 +545,17 @@ fn operand_constant(
 }
 
 /// The 64-bit constant a scalar pair operand holds. Inline integers
-/// sign-extend, literals zero-extend.
-fn constant64(program: &Program, instruction: &Inst, operand: &Operand, depth: u32) -> Option<u64> {
+/// sign-extend. A literal zero-extends, except as the source of the signed
+/// `s_bfe_i64`, where it sign-extends as the lowering does: LLVM's AMDGPU
+/// operand syntax gives a signed 64-bit operand's 32-bit literal the sign of
+/// its top bit and zero-extends the unsigned forms.
+fn constant64(
+    program: &Program,
+    instruction: &Inst,
+    operand: &Operand,
+    depth: u32,
+    signed: bool,
+) -> Option<u64> {
     match *operand {
         Operand::Scalar {
             code: gfx10::NULL, ..
@@ -566,7 +576,11 @@ fn constant64(program: &Program, instruction: &Inst, operand: &Operand, depth: u
                 u64::from(value)
             })
         }
-        Operand::Literal(value) => Some(u64::from(value)),
+        Operand::Literal(value) => Some(if signed {
+            ((value as i32) as i64) as u64
+        } else {
+            u64::from(value)
+        }),
         _ => None,
     }
 }

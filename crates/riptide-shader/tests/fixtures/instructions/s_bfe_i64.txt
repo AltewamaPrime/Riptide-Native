@@ -26,3 +26,15 @@ text:  s_bfe_i64 s[2:3], s[0:1], s4
 value: 0x00000000
 value_hi: 0x0000ab00
 scc:   nonzero
+
+# A literal source sign-extends for the signed 64-bit form: width 64,
+# offset 32 returns the literal's high dword, which is all ones. A
+# zero-extended literal would leave both dwords zero.
+case
+words: be8403ff 00400020
+words: 950204ff fffffff0
+words: bf810000
+text:  s_bfe_i64 s[2:3], lit(0xfffffff0), s4
+value: 0xffffffff
+value_hi: 0xffffffff
+scc:   nonzero
