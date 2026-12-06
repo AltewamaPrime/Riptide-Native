@@ -28,7 +28,9 @@ function Invoke-Checker {
     param(
         [string]$ScanPath,
         [switch]$Strict,
-        [string]$Changed = ''
+        [string]$Changed = '',
+        [switch]$Check,
+        [switch]$WriteAllowlist
     )
 
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $checker, '-Path', $ScanPath)
@@ -37,6 +39,12 @@ function Invoke-Checker {
     }
     if ($Changed) {
         $arguments += @('-Changed', $Changed)
+    }
+    if ($Check) {
+        $arguments += '-Check'
+    }
+    if ($WriteAllowlist) {
+        $arguments += '-WriteAllowlist'
     }
     $output = & $hostExe @arguments 2>&1 | Out-String
     [pscustomobject]@{
@@ -163,6 +171,31 @@ ok
 ```
 '@
 
+$missingHostDated = @'
+# Evidence 2026-12-02
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-02
+
+result: pass
+
+```text
+ok
+```
+'@
+
+$missingResultDated = @'
+# Evidence 2026-12-02
+
+command: powershell -File tools/evidence-check.ps1
+date: 2026-12-02
+host: self-test
+
+```text
+output with no verdict
+```
+'@
+
 $readme = @'
 # Evidence directory
 
@@ -243,6 +276,76 @@ try {
     Assert-Code -Result $compatStrict -Expected 1 -Label 'strict/compat-inline'
     Assert-Contains -Text $compatStrict.Output -Needle 'inline.md: missing command' -Label 'strict/compat-inline'
 
+    # -WriteAllowlist grandfathers entries that were already incomplete. A new
+    # incomplete file still fails, and a listed file that gains all four fields
+    # is a stale entry that regeneration removes.
+    $allowRepo = Join-Path $temp 'allowlist'
+    $allowEvidence = Join-Path $allowRepo 'docs/evidence'
+    $allowDate = Join-Path $allowEvidence '2026-12-02'
+    New-Item -ItemType Directory -Path $allowDate -Force | Out-Null
+    & git -C $allowRepo init -q
+    & git -C $allowRepo config user.email 'selftest@example.invalid'
+    & git -C $allowRepo config user.name 'self-test'
+    & git -C $allowRepo config core.autocrlf false
+
+    $allowlistPath = Join-Path $allowEvidence 'header-allowlist.txt'
+    $legacyIncomplete = Join-Path $allowDate 'legacy-missing-host.md'
+    $newIncomplete = Join-Path $allowDate 'new-missing-result.md'
+
+    Set-Content -LiteralPath (Join-Path $allowDate 'complete.md') -Value $valid -Encoding UTF8
+    Set-Content -LiteralPath $legacyIncomplete -Value $missingHostDated -Encoding UTF8
+
+    $written = Invoke-Checker -ScanPath $allowEvidence -WriteAllowlist
+    Assert-Code -Result $written -Expected 0 -Label 'allowlist/write'
+    Assert-Contains -Text $written.Output -Needle 'wrote docs/evidence/header-allowlist.txt (1 entries)' -Label 'allowlist/write'
+
+    $expectedAllowlist = "docs/evidence/2026-12-02/legacy-missing-host.md`n"
+    $actualAllowlist = [System.IO.File]::ReadAllText($allowlistPath)
+    if ($actualAllowlist -cne $expectedAllowlist) {
+        throw ("allowlist/write: unexpected content:`n{0}" -f $actualAllowlist)
+    }
+
+    $allowlisted = Invoke-Checker -ScanPath $allowEvidence -Check -Strict
+    Assert-Code -Result $allowlisted -Expected 0 -Label 'allowlist/listed-incomplete'
+    Assert-Contains -Text $allowlisted.Output -Needle '0 missing' -Label 'allowlist/listed-incomplete'
+    if ($allowlisted.Output.Contains('legacy-missing-host.md: missing host')) {
+        throw ("allowlist/listed-incomplete: reported a grandfathered field. Output:`n{0}" -f $allowlisted.Output)
+    }
+
+    Set-Content -LiteralPath $newIncomplete -Value $missingResultDated -Encoding UTF8
+    $newFailure = Invoke-Checker -ScanPath $allowEvidence -Check -Strict
+    Assert-Code -Result $newFailure -Expected 1 -Label 'allowlist/new-incomplete'
+    Assert-Contains -Text $newFailure.Output -Needle '2026-12-02/new-missing-result.md: missing result' -Label 'allowlist/new-incomplete'
+    if ($newFailure.Output.Contains('legacy-missing-host.md: missing host')) {
+        throw ("allowlist/new-incomplete: reported a grandfathered field. Output:`n{0}" -f $newFailure.Output)
+    }
+
+    $rewritten = Invoke-Checker -ScanPath $allowEvidence -WriteAllowlist
+    Assert-Code -Result $rewritten -Expected 0 -Label 'allowlist/rewrite'
+    Assert-Contains -Text $rewritten.Output -Needle 'wrote docs/evidence/header-allowlist.txt (2 entries)' -Label 'allowlist/rewrite'
+    $expectedAllowlist = "docs/evidence/2026-12-02/legacy-missing-host.md`ndocs/evidence/2026-12-02/new-missing-result.md`n"
+    $actualAllowlist = [System.IO.File]::ReadAllText($allowlistPath)
+    if ($actualAllowlist -cne $expectedAllowlist) {
+        throw ("allowlist/rewrite: unexpected content:`n{0}" -f $actualAllowlist)
+    }
+
+    Set-Content -LiteralPath $legacyIncomplete -Value $valid -Encoding UTF8
+    $stale = Invoke-Checker -ScanPath $allowEvidence -Check -Strict
+    Assert-Code -Result $stale -Expected 1 -Label 'allowlist/stale'
+    Assert-Contains -Text $stale.Output -Needle '2026-12-02/legacy-missing-host.md: stale allowlist entry' -Label 'allowlist/stale'
+
+    $shrunk = Invoke-Checker -ScanPath $allowEvidence -WriteAllowlist
+    Assert-Code -Result $shrunk -Expected 0 -Label 'allowlist/shrink'
+    Assert-Contains -Text $shrunk.Output -Needle 'wrote docs/evidence/header-allowlist.txt (1 entries)' -Label 'allowlist/shrink'
+    $expectedAllowlist = "docs/evidence/2026-12-02/new-missing-result.md`n"
+    $actualAllowlist = [System.IO.File]::ReadAllText($allowlistPath)
+    if ($actualAllowlist -cne $expectedAllowlist) {
+        throw ("allowlist/shrink: unexpected content:`n{0}" -f $actualAllowlist)
+    }
+
+    $afterShrink = Invoke-Checker -ScanPath $allowEvidence -Check -Strict
+    Assert-Code -Result $afterShrink -Expected 0 -Label 'allowlist/after-shrink'
+
     $missingPath = Invoke-Checker -ScanPath (Join-Path $temp 'does-not-exist')
     Assert-Code -Result $missingPath -Expected 2 -Label 'missing path'
 
@@ -253,6 +356,7 @@ try {
     & git -C $changedRepo init -q
     & git -C $changedRepo config user.email 'selftest@example.invalid'
     & git -C $changedRepo config user.name 'self-test'
+    & git -C $changedRepo config core.autocrlf false
     $legacyInvalid = @'
 # Legacy evidence 2026-12-01
 
@@ -329,6 +433,9 @@ This note predates the metadata contract.
     Write-Output 'PASS strict requires host and compatibility mode does not'
     Write-Output 'PASS strict rejects a path and heading date mismatch by name'
     Write-Output 'PASS strict accepts matching path and heading dates'
+    Write-Output 'PASS strict passes an allowlisted incomplete entry and fails an unlisted one'
+    Write-Output 'PASS strict fails a stale allowlist entry'
+    Write-Output 'PASS -WriteAllowlist writes a sorted repo-relative set and removes completed files'
     Write-Output 'PASS missing directory exits 2'
     Write-Output 'PASS -Changed skips unchanged legacy notes'
     Write-Output 'PASS -Changed fails added and modified invalid entries'

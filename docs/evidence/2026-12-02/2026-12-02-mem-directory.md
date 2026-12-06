@@ -1,3 +1,8 @@
+command: cargo test -p riptide-mem --test directory synthetic_40_bit_layout -- --nocapture
+date: 2026-12-02
+host: Linux x86_64 with Rust 1.98.1
+result: test synthetic_40_bit_layout_reports_mappings_holes_and_out_of_range_pages ... ok
+
 # N1 shader-visible directory (#87)
 
 `Directory::build(&mut AddressSpace)` takes a snapshot of the mappings. It does

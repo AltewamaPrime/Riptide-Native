@@ -2482,9 +2482,19 @@ fn lane_of(op: Operand) -> Option<u32> {
     }
 }
 
+/// The constant a one-dword scalar operand is, if the instruction encodes one.
+fn scalar_constant(op: Operand) -> Option<u32> {
+    match op {
+        Operand::Scalar { code: NULL, .. } => Some(0),
+        Operand::Const(c) => inline(c),
+        Operand::Literal(x) => Some(x),
+        _ => None,
+    }
+}
+
 /// What dword `k` of a move's result copies.
 fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
-    let Fields::Sop { src, imm, .. } = &inst.fields else {
+    let Fields::Sop { dst, src, imm } = &inst.fields else {
         return None;
     };
     if inst.name() == "s_movk_i32" {
@@ -2513,6 +2523,27 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
             let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
             return Some(Moved::Const((mask >> (32 * k)) as u32));
         }
+    }
+    let scalar_destination = matches!(
+        dst,
+        Some(Operand::Scalar { code, .. }) if *code != NULL
+    );
+    if scalar_destination
+        && let ("s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16", 0, [a, b]) =
+            (inst.name(), k, &src[..])
+    {
+        let (a, b) = (scalar_constant(*a)?, scalar_constant(*b)?);
+        let low = if inst.name() == "s_pack_hh_b32_b16" {
+            a >> 16
+        } else {
+            a & 0xFFFF
+        };
+        let high = if inst.name() == "s_pack_ll_b32_b16" {
+            (b & 0xFFFF) << 16
+        } else {
+            b & 0xFFFF_0000
+        };
+        return Some(Moved::Const(low | high));
     }
     let src = src.first()?;
     match (inst.name(), *src) {
@@ -3111,6 +3142,33 @@ pub(crate) mod tests {
         assert_eq!(value(1, 0), Term::Const(0x00FF_F000));
         assert_eq!(value(2, 0), Term::Const(0x1850_0000));
         assert_eq!(value(2, 1), Term::Const(0));
+    }
+
+    /// The packed words of the `s_pack_*_b16` trio fold to constants and a
+    /// following move carries that constant.
+    #[test]
+    fn pack_b16_words_fold_to_constants_through_moves() {
+        for (pack, literal, expected) in [
+            (0x9902_80FF, 0x1122_3344, 0x0000_3344), // s_pack_ll s2, lit, 0
+            (0x9982_FF80, 0x1122_3344, 0x1122_0000), // s_pack_lh s2, 0, lit
+            (0x9A02_FFC1, 0x1122_3344, 0x1122_FFFF), // s_pack_hh s2, -1, lit
+            (0x9902_FF7D, 0x1122_3344, 0x3344_0000), // s_pack_ll s2, null, lit
+        ] {
+            let code: Vec<u8> = [
+                pack,
+                literal,
+                0xBE84_0302, // s_mov_b32 s4, s2
+                S_ENDPGM,
+            ]
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+            let p = crate::ir::build(&code, false, 256).unwrap();
+            let layout = [param(Table, 4, 1)];
+            let t = Tracer::new(&p, &layout, HwStage::Cs, None).unwrap();
+            let mov = &p.blocks[0].insts[1];
+            assert_eq!(t.origin(mov.writes[0].1), Term::Const(expected));
+        }
     }
 
     #[test]

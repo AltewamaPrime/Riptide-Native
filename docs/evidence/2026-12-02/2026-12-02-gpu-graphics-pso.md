@@ -1,3 +1,8 @@
+command: cargo test --locked -p riptide-render --test gpu_pso --target x86_64-pc-windows-gnu --no-run
+date: 2026-12-02
+host: Linux, Wine 11.23, Xvfb, and GE-Proton11-15's vkd3d-proton and DXVK DLLs.
+result: test gpu_graphics_pso_from_pack ... ok
+
 # Real-device graphics PSO from pack entries (2026-12-02, #171 / #172)
 
 `gpu_graphics_pso_from_pack` gives `pso::build_and_create` a pack with a synthetic

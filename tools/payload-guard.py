@@ -8,6 +8,13 @@ fails with a named error when:
   PAYLOAD_GUARD_OVERSIZED  it is larger than 5 MB and not size-allowlisted;
   PAYLOAD_GUARD_MAGIC      its first bytes are a PE image or an archive.
 
+Under the instruction-fixture prefix a file also fails with a named error when:
+
+  PAYLOAD_GUARD_FIXTURE_FILE   it is not a .txt or .md file;
+  PAYLOAD_GUARD_FIXTURE_SIZE   it is larger than 4 KiB;
+  PAYLOAD_GUARD_FIXTURE_WORDS  a words: line carries more than two dwords;
+  PAYLOAD_GUARD_FIXTURE_MAGIC  it contains a DXBC, DXIL, ACCC or XEX2 magic.
+
 The extension set is the single constant GAME_PAYLOAD_EXTENSIONS. It mirrors
 the game/derived payload entries in .gitignore and adds the archive formats
 named in #942. Test fixtures are built in a temp directory; no game data or
@@ -24,6 +31,15 @@ import sys
 
 MAX_BYTES = 5_000_000
 MAGIC_READ_BYTES = 512
+
+# Hand-assembled instruction fixtures. They are text only: a container or a
+# dump must never hide under this prefix. The caps are per fixture, not per
+# case, so a whole file stays reviewable in a pull request.
+FIXTURE_PREFIX = "crates/riptide-shader/tests/fixtures/instructions/"
+FIXTURE_EXTENSIONS = frozenset({".txt", ".md"})
+FIXTURE_MAX_BYTES = 4 * 1024
+FIXTURE_MAX_WORDS = 2
+FIXTURE_MAGICS = (b"DXBC", b"DXIL", b"ACCC", b"XEX2")
 
 # One constant for the extension rule. .gitignore is the source of truth for
 # the repository's game/derived payload coverage; the test fails if any
@@ -74,6 +90,10 @@ EXTENSION_ERROR = "PAYLOAD_GUARD_EXTENSION"
 OVERSIZED_ERROR = "PAYLOAD_GUARD_OVERSIZED"
 MAGIC_ERROR = "PAYLOAD_GUARD_MAGIC"
 MISSING_ERROR = "PAYLOAD_GUARD_MISSING"
+FIXTURE_FILE_ERROR = "PAYLOAD_GUARD_FIXTURE_FILE"
+FIXTURE_SIZE_ERROR = "PAYLOAD_GUARD_FIXTURE_SIZE"
+FIXTURE_WORDS_ERROR = "PAYLOAD_GUARD_FIXTURE_WORDS"
+FIXTURE_MAGIC_ERROR = "PAYLOAD_GUARD_FIXTURE_MAGIC"
 
 
 class GuardError(Exception):
@@ -115,6 +135,58 @@ def _display(raw, path, root):
     return _relative(path, root)
 
 
+def _check_fixture(path, display, relative):
+    """Checks that apply only under the instruction-fixture prefix."""
+    problems = []
+    suffix = path.suffix.lower()
+    if suffix not in FIXTURE_EXTENSIONS:
+        problems.append(
+            Problem(
+                FIXTURE_FILE_ERROR,
+                display,
+                f"extension {suffix or '(none)'} is not .txt or .md under "
+                f"{FIXTURE_PREFIX}",
+            )
+        )
+
+    data = path.read_bytes()
+    if len(data) > FIXTURE_MAX_BYTES:
+        problems.append(
+            Problem(
+                FIXTURE_SIZE_ERROR,
+                display,
+                f"{len(data)} bytes exceeds the {FIXTURE_MAX_BYTES}-byte "
+                "instruction-fixture limit",
+            )
+        )
+
+    for number, line in enumerate(data.splitlines(), 1):
+        key, separator, rest = line.partition(b":")
+        if separator and key.strip().lower() == b"words":
+            dwords = rest.split()
+            if len(dwords) > FIXTURE_MAX_WORDS:
+                problems.append(
+                    Problem(
+                        FIXTURE_WORDS_ERROR,
+                        display,
+                        f"line {number} has {len(dwords)} dwords; at most "
+                        f"{FIXTURE_MAX_WORDS} per words: line",
+                    )
+                )
+
+    for magic in FIXTURE_MAGICS:
+        if magic in data:
+            problems.append(
+                Problem(
+                    FIXTURE_MAGIC_ERROR,
+                    display,
+                    f"contains {magic.decode('ascii')} magic "
+                    f"{magic!r} under {FIXTURE_PREFIX}",
+                )
+            )
+    return problems
+
+
 def _check_file(path, display, relative, allowlist):
     problems = []
     suffix = path.suffix.lower()
@@ -144,6 +216,8 @@ def _check_file(path, display, relative, allowlist):
                 Problem(MAGIC_ERROR, display, f"starts with {label} magic {magic!r}")
             )
             break
+    if relative.startswith(FIXTURE_PREFIX):
+        problems.extend(_check_fixture(path, display, relative))
     return problems
 
 

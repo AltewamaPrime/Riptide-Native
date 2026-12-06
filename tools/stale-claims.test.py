@@ -79,7 +79,15 @@ CLAIM_TITLE_ONLY = {
     "body": "Owner: @someone\nStatus: active\n",
     "labels": [{"name": "documentation"}],
 }
-# Not a claim: neither the label nor the title prefix.
+# A claim signalled only by its assignee, with a parent in the body.
+CLAIM_ASSIGNEE_ONLY = {
+    "number": 702,
+    "title": "tidy the tool index",
+    "body": "Owner: @someone\nParent: #699\nStatus: active\n",
+    "labels": [{"name": "documentation"}],
+    "assignees": [{"login": "someone"}],
+}
+# Not a claim: no label, title prefix or assignee.
 ISSUE_NOT_CLAIM = {
     "number": 12,
     "title": "Work board: claim before you start",
@@ -174,11 +182,60 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(_mod.parse_references("[claim] tidy", "Owner: @x"), ())
 
 
+class CodeFenceTests(unittest.TestCase):
+    """A reference inside quoted code is an example, not a parent."""
+
+    def test_backtick_fence_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\nExample:\n```text\n#950\n```\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_tilde_fence_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\n~~~text\n#950\n~~~\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_inline_code_reference_is_not_a_parent(self):
+        body = "Parent: #1001\n\nThe example `#950` is not a parent.\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_title_inline_code_reference_is_not_a_parent(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] quote `#950` (#1001)", ""),
+            (1001,),
+        )
+
+    def test_real_reference_after_a_fenced_example_still_counts(self):
+        body = "Example:\n```\n#950\n```\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_unterminated_fence_does_not_leak_into_the_scan(self):
+        body = "Parent: #1001\n\n```text\n#950\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_blockquote_fence_reference_is_not_a_parent(self):
+        body = "> ~~~\n> #950\n> ~~~\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_blockquote_fence_ends_with_its_container(self):
+        body = "> ```\n> #950\n\nParent: #1001\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+    def test_fenced_only_body_has_no_parent(self):
+        self.assertEqual(
+            _mod.parse_references("[claim] example", "```\n#950\n```\n"),
+            (),
+        )
+
+    def test_reference_outside_inline_code_still_counts(self):
+        body = "The example `#950` is not a parent; the real parent is #1001.\n"
+        self.assertEqual(_mod.parse_references("[claim] example", body), (1001,))
+
+
 class ClaimTests(unittest.TestCase):
-    def test_label_or_title_prefix_marks_a_claim(self):
+    def test_label_title_prefix_or_assignee_marks_a_claim(self):
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_STALE)))
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_BODY_PARENT)))
         self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_TITLE_ONLY)))
+        self.assertTrue(_mod.is_claim(_mod.claim_from_payload(CLAIM_ASSIGNEE_ONLY)))
         self.assertFalse(_mod.is_claim(_mod.claim_from_payload(ISSUE_NOT_CLAIM)))
 
     def test_payload_accepts_string_and_object_labels(self):
@@ -303,6 +360,10 @@ class RowTests(unittest.TestCase):
         rows = _mod.evaluate([CLAIM_BODY_PARENT], STATES)
         self.assertEqual([row.line() for row in rows], ["#700 -> #699 closed STALE"])
 
+    def test_assignee_only_claim_reference_is_evaluated(self):
+        rows = _mod.evaluate([CLAIM_ASSIGNEE_ONLY], STATES)
+        self.assertEqual([row.line() for row in rows], ["#702 -> #699 closed STALE"])
+
     def test_history_references_make_the_claim_stale(self):
         rows = _mod.evaluate(
             [CLAIM_HISTORY],
@@ -379,6 +440,11 @@ class CliTests(unittest.TestCase):
         code, lines = run_main(["--check"], self.client([CLAIM_LABEL_ONLY]))
         self.assertEqual(code, 0)
         self.assertEqual(lines, ["#950 -> - none UNKNOWN"])
+
+    def test_assignee_only_claim_is_checked(self):
+        code, lines = run_main(["--check"], self.client([CLAIM_ASSIGNEE_ONLY]))
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["#702 -> #699 closed STALE"])
 
     def test_non_claim_issues_are_skipped(self):
         code, lines = run_main(

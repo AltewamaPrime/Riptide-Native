@@ -34,35 +34,35 @@ starts from zero at N0.
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-28..2026-12-05)
+### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 328** · **Closed issues: 570**
+**Merged PRs: 348** · **Closed issues: 606**
 
 **Merged PRs**
-- [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
-- [#954 fix(#950): docs(github): add a pull-request template with the one-variable and fr](https://github.com/Nixitov/Riptide-Native/pull/954)
-- [#973 fix(tools): match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/pull/973)
-- [#972 docs(contributing): add the PowerShell dashboard refresh](https://github.com/Nixitov/Riptide-Native/pull/972)
-- [#969 fix(tools): report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/pull/969)
-- [#968 ci(tools): resolve every claim reference, including PRs (#962)](https://github.com/Nixitov/Riptide-Native/pull/968)
-- [#929 docs: mark the completed N3 writer route note historical](https://github.com/Nixitov/Riptide-Native/pull/929)
-- [#966 ci(tools): flag claim issues whose parent is already closed (#962)](https://github.com/Nixitov/Riptide-Native/pull/966)
-- [#825 fix(tools): reject XMem trace records without fn (#814)](https://github.com/Nixitov/Riptide-Native/pull/825)
-- [#773 fix(tools): reject empty N5 and N6 report files](https://github.com/Nixitov/Riptide-Native/pull/773)
-- _... and 318 more._
+- [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
+- [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
+- [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
+- [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
+- [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
+- [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
+- [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
+- [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
+- [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
+- [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
+- _... and 338 more._
 
 **Closed issues**
-- [#950 docs(github): add a pull-request template with the one-variable and frozen-path checks](https://github.com/Nixitov/Riptide-Native/issues/950)
-- [#971 \[claim\] match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/issues/971)
-- [#965 fix(tools): match GitHub's closing-reference grammar in claim-conflicts](https://github.com/Nixitov/Riptide-Native/issues/965)
-- [#970 \[claim\] add the PowerShell dashboard refresh to CONTRIBUTING (#961)](https://github.com/Nixitov/Riptide-Native/issues/970)
-- [#961 docs(contributing): give the PowerShell form of the dashboard refresh](https://github.com/Nixitov/Riptide-Native/issues/961)
-- [#967 \[claim\] report a missing closing issue in claim-conflicts (#964)](https://github.com/Nixitov/Riptide-Native/issues/967)
-- [#964 fix(tools): report a missing closing issue instead of aborting claim-conflicts --check](https://github.com/Nixitov/Riptide-Native/issues/964)
-- [#921 \[claim\] mark N3 typed-load writer plan historical](https://github.com/Nixitov/Riptide-Native/issues/921)
-- [#909 docs(plans): mark N3-typed-load-writer historical and link the ported front end](https://github.com/Nixitov/Riptide-Native/issues/909)
-- [#963 \[claim\] flag claim issues whose parent issue is already closed (#962)](https://github.com/Nixitov/Riptide-Native/issues/963)
-- _... and 560 more._
+- [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
+- [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
+- [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
+- [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
+- [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
+- [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
+- [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
+- [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
+- [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
+- [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
+- _... and 596 more._
 <!-- dashboard:end -->
 
 ## The pipeline
@@ -144,6 +144,7 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 | `docs/ARCHITECTURE.md` | components, ownership, data flow from title call to GPU |
 | `docs/journal.md` | append-only record of what was tried, measured, rejected |
 | `docs/decisions/` | architecture decision records (ADRs) |
+| `docs/glossary.md` | plain-language definitions of the HLE, PSO, shader, run and milestone terms |
 | `docs/evidence/` | logs and screenshots by date, each with the command that made it |
 | `docs/plans/` | slice plans, including the shader writer/converter split |
 | `CONTRIBUTING.md` | how to build, how to pick a task, the evidence rule |

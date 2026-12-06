@@ -59,13 +59,17 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
 
 ## Picking a task
 
-1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`.
+1. Read `NEXT.md`, `PROCESS.md` and `docs/STATUS.md`; the vocabulary is in
+   [`docs/glossary.md`](docs/glossary.md).
 2. **Check the claims before you pick anything:**
    `powershell -File tools/claims.ps1` (or
-   `gh issue list --state open --json number,title,labels` and inspect every issue
-   labelled `claim` or titled `[claim] ...`). A claimed slice or file belongs to its
-   owner; do not start it. Comment on their claim instead. The tool adds the `claim`
-   label when a title has the `[claim]` prefix but the label is missing.
+   `gh issue list --state open --json number,title,labels,assignees` and inspect
+   every issue labelled `claim`, titled `[claim] ...`, or carrying an assignee).
+   A claim is labelled `claim`, titled `[claim] ...`, or has at least one assignee,
+   and `tools/claims.ps1` and `tools/claim-conflicts.py` share that rule.
+   A claimed slice or file belongs to its owner; do not start it. Comment on
+   their claim instead. The tool adds the `claim` label when a title has the
+   `[claim]` prefix but the label is missing.
    A pull request must close the issue it claims. Run
    `python tools/claim-conflicts.py --pr <n>` to print each issue the PR closes
    with its claim owner, the PR author and `OK` or `CONFLICT`; a PR with no
@@ -104,6 +108,28 @@ Changes to the live renderer (`crates/riptide-loader/src/hle/d3d12_xs.rs` and
 `hle/xmem.rs`) should wait for the current session to leave those files, or be
 coordinated in the issue first: the evidence for a live path only exists after a
 bounded run.
+
+## If you have your own copy of the title
+
+Issues labelled `needs-live` and `evidence` are open to you. They were written around
+this machine's single instance, but nothing about them is maintainer-only: the build in
+[Build](#build) runs the title you supply, and `tools/run-bounded.ps1` bounds the run.
+What stays central is the review: your run proves the mechanism, and the maintainer
+re-runs the acceptance before merge.
+
+The rules that do not change:
+
+- **Never commit game files, dumps or frame captures.** Evidence is logs, counters,
+  hashes and text; `tools/payload-guard.py` enforces the extensions and the size cap in CI.
+- **Do not paste title memory.** Keep the address and the count, never the bytes.
+- **One instance per machine.** Do not run two copies at once, and honour a lock file if
+  the harness writes one.
+- **Say which build you ran.** The evidence header needs `host:` and `command:`; a run on
+  a different game version is a different measurement, so record the version.
+- **Claim before you run.** Two people running the same bounded capture is the one waste
+  this board cannot recover; `tools/claims.ps1` is the check.
+
+Without the title, the section above is your path, and it covers most of the work.
 
 ## Evidence discipline
 
@@ -144,6 +170,8 @@ docs/evidence/2026-12-02/2026-12-02-pages-decode.log
 ```
 
 ## Before you mark a PR ready
+
+If your change produces a new measurement worth showing, publish a `## Counters` block in `docs/evidence/` (see [where the headline comes from](docs/evidence/README.md#where-the-readme-headline-comes-from)); do not edit the `[progress]` table in `docs/STATUS.md`.
 
 If your change touches `docs/STATUS.md`, refresh the generated dashboard before you
 push. The dashboard job runs `bash tools/dashboard-commit.sh`, which runs these three

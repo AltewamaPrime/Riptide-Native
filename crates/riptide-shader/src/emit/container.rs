@@ -526,6 +526,145 @@ mod tests {
         );
     }
 
+    fn read_u32(data: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn compiled_size_is_32_bytes() {
+        let element = SigElement {
+            name: "TEXCOORD".into(),
+            index: 3,
+            kind: 0,
+            comp: 9,
+            interp: 2,
+            row: Some(2),
+            col: 1,
+            cols: 2,
+            usage: 1,
+            half: false,
+        };
+        let sig = signature(std::slice::from_ref(&element), true);
+        assert_eq!(read_u32(&sig, 0), 1, "one element");
+        assert_eq!(read_u32(&sig, 4), 8, "rows start after the framing");
+        let row = read_u32(&sig, 4) as usize;
+        let names = read_u32(&sig, row + 4) as usize;
+        assert_eq!(names - row, 32, "the row is 32 bytes");
+        assert_eq!(sig.len(), names + element.name.len() + 1);
+    }
+
+    #[test]
+    fn field_offsets_are_stable() {
+        let input = SigElement {
+            name: "SV_Position".into(),
+            index: 2,
+            kind: 3,
+            comp: 9,
+            interp: 4,
+            row: Some(1),
+            col: 2,
+            cols: 2,
+            usage: 2,
+            half: false,
+        };
+        let output = SigElement {
+            name: "SV_Target".into(),
+            index: 4,
+            kind: 16,
+            comp: 9,
+            interp: 0,
+            row: Some(0),
+            col: 1,
+            cols: 2,
+            usage: 1,
+            half: false,
+        };
+        let ist = signature(std::slice::from_ref(&input), true);
+        let ost = signature(std::slice::from_ref(&output), false);
+        assert_eq!(ist.len(), 8 + 32 + input.name.len() + 1);
+        assert_eq!(ost.len(), 8 + 32 + output.name.len() + 1);
+        // Input row: stream, name offset, semantic index, system value,
+        // component type, register, mask, rw.
+        assert_eq!(read_u32(&ist, 8), 0, "stream");
+        assert_eq!(read_u32(&ist, 12), 40, "name offset");
+        assert_eq!(read_u32(&ist, 16), 2, "semantic index");
+        assert_eq!(read_u32(&ist, 20), 1, "system value");
+        assert_eq!(read_u32(&ist, 24), 3, "component type");
+        assert_eq!(read_u32(&ist, 28), 1, "register");
+        assert_eq!(ist[32], 0x0c, "mask");
+        assert_eq!(ist[33], 8, "rw");
+        assert_eq!(&ist[34..40], &[0; 6], "padding and minimum precision");
+        // Output row.
+        assert_eq!(read_u32(&ost, 8), 0, "stream");
+        assert_eq!(read_u32(&ost, 12), 40, "name offset");
+        assert_eq!(read_u32(&ost, 16), 4, "semantic index");
+        assert_eq!(read_u32(&ost, 20), 64, "system value");
+        assert_eq!(read_u32(&ost, 24), 3, "component type");
+        assert_eq!(read_u32(&ost, 28), 0, "register");
+        assert_eq!(ost[32], 0x06, "mask");
+        assert_eq!(ost[33], 13, "rw");
+        assert_eq!(&ost[34..40], &[0; 6], "padding and minimum precision");
+    }
+
+    #[test]
+    fn rw_differs_by_direction() {
+        let element = SigElement {
+            name: "TEXCOORD".into(),
+            index: 3,
+            kind: 0,
+            comp: 9,
+            interp: 0,
+            row: Some(2),
+            col: 1,
+            cols: 2,
+            usage: 3,
+            half: false,
+        };
+        let input = signature(std::slice::from_ref(&element), true);
+        let output = signature(std::slice::from_ref(&element), false);
+        assert_eq!(input[32], 0x06, "input mask");
+        assert_eq!(output[32], 0x06, "output mask");
+        assert_eq!(input[33], 6, "input rw is used");
+        assert_eq!(output[33], 9, "output rw is !used & 0xf");
+    }
+
+    #[test]
+    fn names_block_follows_the_rows() {
+        let first = SigElement {
+            name: "AAA".into(),
+            index: 5,
+            kind: 0,
+            comp: 9,
+            interp: 0,
+            row: Some(3),
+            col: 0,
+            cols: 1,
+            usage: 1,
+            half: false,
+        };
+        let second = SigElement {
+            name: "BBB".into(),
+            index: 7,
+            row: Some(1),
+            ..first.clone()
+        };
+        let sig = signature(&[first, second], true);
+        let rows = read_u32(&sig, 4) as usize;
+        let names = rows + 2 * 32;
+        assert_eq!(rows, 8);
+        // Rows are sorted by register: BBB (1) before AAA (3).
+        assert_eq!(read_u32(&sig, rows + 4), (names + 4) as u32);
+        assert_eq!(read_u32(&sig, rows + 32 + 4), names as u32);
+        // Names follow the rows in element order.
+        assert_eq!(&sig[names..names + 8], &b"AAA\0BBB\0"[..]);
+        assert_eq!(sig.len(), names + 8);
+        for (row, name) in [(0, "BBB"), (1, "AAA")] {
+            let at = read_u32(&sig, rows + 32 * row + 4) as usize;
+            let len = sig[at..].iter().position(|&b| b == 0).unwrap();
+            assert_eq!(&sig[at..at + len], name.as_bytes());
+        }
+    }
+
     #[test]
     fn md5_core_matches_the_standard() {
         // Standard MD5 of "abc" with standard padding, through md5_block.

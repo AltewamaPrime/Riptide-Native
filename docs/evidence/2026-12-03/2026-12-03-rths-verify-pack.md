@@ -1,4 +1,7 @@
 command: cargo test -q -p riptide-verify
+date: 2026-12-03
+host: Rust 1.98.1 on Linux
+result: Both tests passed in the final run.
 
 # Offline audit of RTHS shader pack entries
 
