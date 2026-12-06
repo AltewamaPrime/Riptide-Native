@@ -12370,6 +12370,90 @@ No corpus, wave64, instruction-handler, renderer or present-path change; no
 runtime translation; game data only in temp; env gates off by default; #500
 draft.
 
+## Run 514: master merged; one 300 s capture with no concurrent builds is still 0 draws, and the divergence from Run 480 is the IA bind
+
+### Merge first
+
+`master` (43 commits) merged into the branch. The only content conflict was
+`crates/riptide-shader/src/resource.rs` `copy_source`: the branch's `s_bfm_b64`
+constant fold and master's `s_pack_ll/lh/hh_b32_b16` fold are independent, so
+**both are kept**. `docs/evidence/INDEX.md` was regenerated with
+`tools/evidence-index.ps1` (325 entries), not resolved by hand. Shader 204 and
+loader 319 tests pass; clippy and fmt clean. `#500` becomes **MERGEABLE**.
+
+### One bounded capture (300 s, no builds in parallel)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 300`, real device
+(`D3D12-DEVICE mode=real`), default title environment plus
+`RIPTIDE_FRAME_PROBE=180`, `RIPTIDE_UI_STATE=1`, `RIPTIDE_MESH_BIND=1`; window
+**on** (default). `runner sha256=7F9EF3ADBC3869F32559339F11F5219C01886E8100AF5143D82B51B11B3DA673`;
+the harness reports `timeout=True` (killed at 300 s).
+
+| t (s) | presents | frames | draws | dispatches |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 |
+| 30 | 1 | 1 | 0 | 0 |
+| 60 | 327 | 327 | 0 | 260 |
+| 90 | 392 | 393 | 0 | 326 |
+| 120 | 1,859 | 1,860 | 0 | 1,793 |
+| 150 | 1,859 | 1,860 | 0 | 1,793 |
+| 180 | 1,859 | 1,860 | 0 | 1,793 |
+| 210 | 1,859 | 1,860 | 0 | 1,793 |
+| 240 | 1,859 | 1,860 | 0 | 1,793 |
+| 270 | 1,859 | 1,860 | 0 | 1,793 |
+| 300 | 1,859 | 1,860 | 0 | 1,793 |
+
+The last timestamped D3D12 activity is at **t ~ 96.5 s**; from 120 s the counters
+are flat because the title stops presenting (the process stays alive to the
+300 s kill, no crash: `BREAKPOINT`/`EXCEPTION`/`0xc0000005`/`0x887a0005` = 0).
+
+Frame 180: `FRAME-PROBE clear ... color=[0,0,0,0], draws_in_frame=0`;
+`FRAME-PROBE present ... nonzero=0 plane_nonzero=0
+hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`.
+
+Other fields: `DESC-TABLE-RANGE` / `DESC-TABLE-MIRROR` / `DESC-TABLE-WINDOW` =
+**0 / 0 / 0**; `DRAW-BIND` / `DrawIndexed` / `DrawInstanced` = **0**;
+`SetPipelineState` 1,793 (all compute; no `stage=` line in this capture);
+`Game State` absent; `MESH-BIND` **0**; device removal **0**.
+
+### The divergence from Run 480, named
+
+Run 480 (300 s, older build) drew from the first bucket:
+
+| t (s) | Run 480 draws | this run draws |
+|---|---|---|
+| 30 | 202 | **0** |
+| 60 | 211 | **0** |
+| 90 | **1,239** | **0** |
+| 120 | 3,901 | 0 |
+| 300 | 19,499 | 0 |
+
+This build never issues a draw. The mechanism is named in the log: **11,539
+`IASetIndexBuffer`/`IASetVertexBuffers` calls return
+`page=Committed ... has no registered resource -> E_INVALIDARG`** (for example
+`address=0xd04c44c80 page=Committed { backing: 1220, offset: 0 } ... ->
+E_INVALIDARG`), while `IA-COMMITTED` then registers 588 IA buffers
+(`gpu=0x483130000 size=393216`, `gpu=0x487600000 size=1179648`, ...). The title
+loops on IA binds/topology without a draw, and this is the first divergence:
+Run 480 had a draw in the 0-30 s bucket, this build has none.
+
+The IA refusal is **not the merge and not the descriptor window**: the pre-merge
+Run 513a log has the same `IASetVertexBuffers ... no registered resource ->
+E_INVALIDARG` (835 occurrences) with 0 draws. It is a wall that predates this
+build. Per scope it is not fixed here (it is resource/renderer, not the window).
+
+### Acceptance
+
+Draws are still **0 at 300 s**, so the acceptance is the explicit stop branch:
+the title does not reach the draw phase in this build at all. Composite draw #10
+never runs, so the composite sample/texel question stays open; the present is
+zero (`0x7f2c361deb0f2325`), not evidence about the window. The window was never
+exercised (`DESC-TABLE-*` = 0), so this run neither proves nor blames it. No
+third run was started.
+
+No corpus, wave64, instruction-handler, renderer, present-path or runtime
+translation change beyond the merge; game data only in temp; #500 draft.
+
 ## Counters
 
 - pso=60676
