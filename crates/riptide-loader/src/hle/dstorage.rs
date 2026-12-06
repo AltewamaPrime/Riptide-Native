@@ -734,6 +734,8 @@ fn pending_dump() {
 extern "system" fn is_complete(this: StatusRef, index: u32) -> bool {
     note_slot("StatusArray.IsComplete", 3, None);
     let hr = status_entry(this, index);
+    crate::hle::census::note("DStorage.IsComplete");
+    crate::hle::census::sample("DStorage.IsComplete", hr as u32 as u64);
     let done = hr != E_PENDING;
     if hr == S_OK {
         COMPLETE_OK.fetch_add(1, Ordering::Relaxed);
@@ -755,7 +757,10 @@ extern "system" fn is_complete(this: StatusRef, index: u32) -> bool {
 
 extern "system" fn get_hresult(this: StatusRef, index: u32) -> i32 {
     note_slot("StatusArray.GetHResult", 4, None);
-    status_entry(this, index)
+    let hr = status_entry(this, index);
+    crate::hle::census::note("DStorage.GetHResult");
+    crate::hle::census::sample("DStorage.GetHResult", hr as u32 as u64);
+    hr
 }
 
 /// The five-slot status interface has no Reset (`dstorage.rs:509-547`).

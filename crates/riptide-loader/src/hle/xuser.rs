@@ -333,6 +333,8 @@ extern "system" fn user_state(
     }
     // SAFETY: caller passes room for the enum. SignedIn = 0.
     unsafe { *out = 0 };
+    crate::hle::census::note("XUserGetState");
+    crate::hle::census::sample("XUserGetState", 0);
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("XUSER get-state first call -> SignedIn");

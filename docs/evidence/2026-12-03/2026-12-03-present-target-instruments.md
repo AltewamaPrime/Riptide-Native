@@ -15930,6 +15930,98 @@ pointer (the log shows `index=0` 17 times); each line's offset/source/dest
 already distinguishes the request.
 
 
+## Run 563: the steady-loop poll census has no pending/0 success poll; the only per-frame constant is the healthy connectivity hint (level 3), and the content pending spin ends at frame 435 before the loop
+
+### 1) The value-sampling census
+
+`crates/riptide-loader/src/hle/census.rs` now records count + first/last frame per
+name and prints `CENSUS-FRAME t=... name=... count=... first=... last=...
+rate=...` beside the old `CENSUS t=... name=count`. It adds
+`CENSUS-SAMPLE name=... target=... frame=... value=...` for a poll-like call at
+the first call at/after frames 100, 300, 600 and 900, once per target. Snapshots
+are at t=30/60/90/118/280.
+
+The sample call sites are `XAsyncGetStatus`, `Fence.GetCompletedValue`,
+`DStorage.IsComplete`/`GetHResult`, `XNET.Hint`, `XUserGetState`,
+`XGameSave.InitResult`/`Quota`, `VINPUT.GetCurrentReading`/`GetKeyCount` and
+`GameInput.GetDeviceStatus`. Read-only: the census is off unless
+`RIPTIDE_CENSUS=1` and no return value changes. TDD: two census tests failed to
+compile on the missing `Stat`/`next_sample`, then passed; loader **372 tests**,
+clippy clean.
+
+### 2) Run 563
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1 RIPTIDE_XNETWORK_LEVEL=internet RIPTIDE_CENSUS=1
+RIPTIDE_FAILURE_CENSUS=1`, same pack, runner
+`F69351951BBB5BFD14E53BC4929531030972E8D822DD9CB60969A5A2E01EC36A`. Full wall
+(`timeout=True`), 959 presents/959 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV. (The first attempt hit the pre-existing boot
+`INSERT-FAULT` at frame 73 and was retried; `slot57-run-563-crash`.)
+
+Per-export table at t=280, poll-like names at >0.5 calls/frame (t=280 snapshot,
+frame 865; the run continued to 959):
+
+| export | count | first..last | calls/frame |
+|---|---|---|---|
+| `XNET.Hint` | 14,039 | 0..865 | 16.211 |
+| `QAPI.XNetworking` | 14,041 | 0..865 | 16.214 |
+| `QAPI.Query` | 14,193 | 0..865 | 16.389 |
+| `DStorage.IsComplete` | 3,464,192 | 0..435 | 7,945.394 |
+| `VINPUT.GetCurrentReading` | 785 | 2..865 | 0.909 |
+| `VINPUT.GetKeyCount` | 785 | 2..865 | 0.909 |
+| `Fence.GetCompletedValue` | 4 | 214..854 | 0.006 |
+| `XAsyncGetStatus` | 2 | 2..2 | boot-only |
+| `XGameSave.InitResult` | 1 | 84..84 | boot-only |
+| `XNET.PortAsync` / `XNET.PortResult` | 1 / 1 | 2..2 | boot-only |
+
+The other >0.5/frame names are render/command-list operations (for example
+`Present` 864 at 1..864, `Bind.Vs` 3,019, `DrawIndexedInstanced` 3,403,
+`SetPipelineState` 3,798, `BarrierGroup` 5,103, `QAPI.Query` 14,193); they do
+not return a polled status/value.
+
+Value samples at frames 100/300/600/900:
+
+- `XNET.Hint`: **3, 3, 3, 3** - `connectivity_level=3` (`Internet`), cost 0,
+  IANA 0, `network_initialized=1`. The title polls it ~16 times per frame from
+  frame 0 through the end of the run (the last `XNETWORK connectivity-hint` is
+  n=15,000 at frame ~937).
+- `VINPUT.GetCurrentReading`: 14, 33, 70, 105; `GetKeyCount`: 2, 0, 2, 0 -
+  both progress.
+- `DStorage.IsComplete`: `0x8000000a` (`E_PENDING`) at frame 125 (target 100)
+  and frame 360 (target 300); there is no target 600/900 sample because the last
+  call is frame 435. The 3.46M pending polls all belong to the content load.
+- `Fence.GetCompletedValue`: 426 at frame 214, 854 at frame 427, 1280 at frame
+  641; 4 calls total, the last at frame 854 (no target 900). The value advances.
+- `XAsyncGetStatus`: only 2 calls, both at frame 2.
+
+Loop and providers: black `0x7f2c361deb0f2325` 1-437, transition
+`0x325caac23e4fd25` 438-440, tint `0x808d939b55123e38` 441-588, then the
+60-black/156-tint cycle through 959. The six world PSOs still have **0 binds and
+0 draws**; `Game State` absent. The failure census has the same eight kinds
+(boot `CreateGraphicsPipelineStateX` last 52, `ConsolePipeline` last 23,
+`QueryApiImpl` 9 last 2; IA first-stage from 437; three `List.Probe`); no new
+failure.
+
+### 3) Answer (no stuck pending poll; the loop is title-side)
+
+No call returns a pending/0 value on every frame after the transition. The only
+per-frame constant is the connectivity provider query and its hint: level 3, the
+configured `Internet` state, with cost 0 and `network_initialized=1`. That is a
+healthy configuration value, not a pending progress signal, and the title polls
+it as a normal per-frame check both before and after the transition. The actual
+`E_PENDING` poll (`DStorage.IsComplete`) is the content load: 3.46M polls from
+frame 0 to frame 435, ending before the loop transition at 438-440, when the
+status completes. The fence is four calls with advancing values, the input
+sequence/key-count advance, and `XAsyncGetStatus` is boot-only. With every
+pending poll complete and no value-gated wait left, the 216-frame loop is
+title-side. The direct caller offset of the hint is not in the census (the QAPI
+query that precedes it is at `game_scarlett_master.exe+0x55de08c` per the boot
+`MISSING-QAPI` lines); if the constant hint is pursued anyway, the exact
+instrumentation needed is `crate::thunks::caller()` in `net_connectivity_hint`
+and in the `CENSUS-SAMPLE` line.
+
+
 ## Counters
 
 - pso=60676
