@@ -36,9 +36,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 375** · **Closed issues: 660**
+**Merged PRs: 377** · **Closed issues: 664**
 
 **Merged PRs**
+- [#1121 feat(tools): require the translator fingerprint in pack coverage](https://github.com/Nixitov/Riptide-Native/pull/1121)
+- [#1120 docs(plans): mark #369/#371 harnesses as landed (#1118)](https://github.com/Nixitov/Riptide-Native/pull/1120)
 - [#1114 docs(live-runs): document the pack-coverage gate (#1107)](https://github.com/Nixitov/Riptide-Native/pull/1114)
 - [#1113 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/pull/1113)
 - [#1109 refactor(pack): move native_stage into riptide-pack](https://github.com/Nixitov/Riptide-Native/pull/1109)
@@ -47,22 +49,20 @@ starts from zero at N0.
 - [#1100 feat(tools): read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/pull/1100)
 - [#1098 docs(glossary): correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/pull/1098)
 - [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
-- [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
-- [#1092 feat(shader): implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/pull/1092)
-- _... and 365 more._
+- _... and 367 more._
 
 **Closed issues**
+- [#1115 tools: report and require the translator fingerprint in the pack-coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1115)
+- [#1119 \[claim\] stop describing the landed #369/#371 harnesses as active (#1118)](https://github.com/Nixitov/Riptide-Native/issues/1119)
+- [#1118 docs(plans): stop describing the landed #369/#371 harnesses as active](https://github.com/Nixitov/Riptide-Native/issues/1118)
+- [#1112 \[claim\] document the pack-coverage gate in live-runs (#1107)](https://github.com/Nixitov/Riptide-Native/issues/1112)
 - [#1107 docs(live-runs): document the pack-coverage gate in the Shader pack section](https://github.com/Nixitov/Riptide-Native/issues/1107)
 - [#1110 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/issues/1110)
 - [#1111 \[claim\] cover native_stage where it now lives (#1110)](https://github.com/Nixitov/Riptide-Native/issues/1111)
 - [#1101 refactor(pack): move native_stage into riptide-pack so the coverage gate cannot drift](https://github.com/Nixitov/Riptide-Native/issues/1101)
 - [#1108 \[claim\] move native_stage into riptide-pack (#1101)](https://github.com/Nixitov/Riptide-Native/issues/1108)
 - [#1104 \[claim\] harden the pack-coverage gate (#1103)](https://github.com/Nixitov/Riptide-Native/issues/1104)
-- [#1103 tools: harden the pack-coverage gate against an empty dump and legacy compute stages](https://github.com/Nixitov/Riptide-Native/issues/1103)
-- [#1102 \[claim\] add the compute and indirect vocabulary (#1094)](https://github.com/Nixitov/Riptide-Native/issues/1102)
-- [#1094 docs(glossary): add the compute and indirect vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1094)
-- [#1095 \[claim\] read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/issues/1095)
-- _... and 650 more._
+- _... and 654 more._
 <!-- dashboard:end -->
 
 ## The pipeline
