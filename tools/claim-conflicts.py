@@ -2,9 +2,10 @@
 """Flag a pull request that closes an issue claimed by someone else.
 
 A closing issue is claimed when it carries the `claim` label, its title starts
-with `[claim]`, or it has an assignee. The claim owner is the first assignee,
-falling back to the `Owner:` field in the issue body. A claimed issue with no
-owner fails closed as `claim=unknown`.
+with `[claim]`, or it has an assignee. That rule is defined once in
+`tools/claim_state.py`, which `tools/claims.ps1` also calls. The claim owner is
+the first assignee, falling back to the `Owner:` field in the issue body. A
+claimed issue with no owner fails closed as `claim=unknown`.
 
     python tools/claim-conflicts.py --pr 936
     python tools/claim-conflicts.py --check
@@ -28,6 +29,8 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+
+from claim_state import is_claimed, normalize_names
 
 DEFAULT_REPO = "Nixitov/Riptide-Native"
 
@@ -86,17 +89,6 @@ class Row:
     failed: bool
 
 
-def _names(values) -> tuple[str, ...]:
-    names = []
-    for value in values or ():
-        if isinstance(value, dict):
-            value = value.get("name") or value.get("login") or ""
-        value = str(value).strip().lstrip("@")
-        if value:
-            names.append(value)
-    return tuple(names)
-
-
 def pull_from_payload(payload: dict) -> Pull:
     user = payload.get("user") or {}
     author = user.get("login", "") if isinstance(user, dict) else str(user)
@@ -112,8 +104,8 @@ def issue_from_payload(payload: dict) -> Issue:
         number=int(payload["number"]),
         title=str(payload.get("title") or ""),
         body=str(payload.get("body") or ""),
-        labels=_names(payload.get("labels")),
-        assignees=_names(payload.get("assignees")),
+        labels=normalize_names(payload.get("labels")),
+        assignees=normalize_names(payload.get("assignees")),
     )
 
 
@@ -265,13 +257,7 @@ def owner_from_body(body: str) -> str | None:
 
 def issue_claim(issue: Issue) -> tuple[str, str | None]:
     """Return ("unclaimed", None) or ("claimed", owner-or-None)."""
-    labels = {label.casefold() for label in issue.labels}
-    claimed = (
-        "claim" in labels
-        or issue.title.strip().casefold().startswith("[claim]")
-        or bool(issue.assignees)
-    )
-    if not claimed:
+    if not is_claimed(issue.labels, issue.title, issue.assignees):
         return ("unclaimed", None)
     if issue.assignees:
         return ("claimed", issue.assignees[0])
