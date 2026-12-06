@@ -47,8 +47,11 @@ $env:RIPTIDE_NATIVE_PACK = 'C:\packs\riptide-native-release.hsh'
 ```
 
 The file must exist. The pack is built from the title's shaders and pipelines
-and is never committed to this repository. Use the pack for the same profile as
-the runner: the launcher builds release, so use a release pack.
+and is never committed to this repository. The pack must live outside the
+repository: a relative path resolves against the repository root, and both
+bounded runners refuse an in-tree path before taking the lock. Use the pack for
+the same profile as the runner: the launcher builds release, so use a release
+pack.
 
 A real-device run without a pack creates zero graphics PSOs and makes zero
 draws, while presents and dispatches still look healthy. The launcher now
