@@ -1,8 +1,8 @@
 //! Report native pack key coverage for shader dump containers.
 //!
 //! Usage:
-//!   `native_pack_coverage --dump <dir> <pack.hsh> [--node-mask N] [--flags N]`
-//!   `native_pack_coverage <dump-dir|<id>-stream.txt|<hash>.bin> <pack.hsh>`
+//!   `native_pack_coverage --dump <dir> <pack.hsh> [--node-mask N] [--flags N] [--expect-fingerprint <hex>]`
+//!   `native_pack_coverage <dump-dir|<id>-stream.txt|<hash>.bin> <pack.hsh> [--expect-fingerprint <hex>]`
 //!
 //! The dump directory may hold the current hook's `<blake3[:16]>.bin`
 //! containers, legacy `<id>-stream.txt` plus `<id>-vertex.bin`/`<id>-pixel.bin`
@@ -23,20 +23,24 @@ use riptide_render::roots::native_pack_key;
 use riptide_shader::HwStage;
 
 const USAGE: &str = "\
-usage: native_pack_coverage --dump <dir> <pack.hsh> [--node-mask N] [--flags N]
-       native_pack_coverage <dump-dir|<id>-stream.txt|<hash>.bin> <pack.hsh>
+usage: native_pack_coverage --dump <dir> <pack.hsh> [--node-mask N] [--flags N] [--expect-fingerprint <hex>]
+       native_pack_coverage <dump-dir|<id>-stream.txt|<hash>.bin> <pack.hsh> [--expect-fingerprint <hex>]
 
 Audit a native translation pack against dumped console containers. The dump
 directory may hold the current hook's <blake3[:16]>.bin containers, legacy
 <id>-stream.txt plus <id>-vertex.bin>/<id>-pixel.bin pairs, or both. The exit
 status is 1 when a key is missing, a container has no known stage, or a legacy
-container file is absent.
+container file is absent. A mismatched --expect-fingerprint exits 2 before any
+container is audited.
 
 Options:
   --dump <dir>             The dump directory to scan.
   --node-mask <N>          Key node mask, decimal or 0x hex (default 0).
                            Compute containers use mask 1 when this is 0.
   --flags <N>              Key flags, decimal or 0x hex (default 0).
+  --expect-fingerprint <hex>
+                           Require the current translator fingerprint: full
+                           hex or its first 16 bytes, case-insensitive.
   -h, --help               Print this help.
 ";
 
@@ -46,6 +50,7 @@ struct Options {
     pack: PathBuf,
     node_mask: u32,
     flags: u32,
+    expect_fingerprint: Option<Vec<u8>>,
 }
 
 fn number(text: &str) -> Option<u32> {
@@ -55,10 +60,51 @@ fn number(text: &str) -> Option<u32> {
     }
 }
 
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// A full fingerprint or its 16-byte truncated form. Shorter, odd-length or
+/// non-hex values are malformed.
+fn fingerprint(text: &str) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if digits.len() < 32 || !digits.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        bytes.push(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?);
+    }
+    Some(bytes)
+}
+
+/// The header value: the first 16 bytes, as `RIPTIDE_KEY_LOG` prints them.
+fn fingerprint_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn fingerprint_matches(expected: &[u8], current: &[u8]) -> bool {
+    if expected.len() == 16 {
+        current.get(..16) == Some(expected)
+    } else {
+        expected == current
+    }
+}
+
 fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
     let mut dump = None;
     let mut node_mask = 0;
     let mut flags = 0;
+    let mut expect_fingerprint = None;
     let mut positional = Vec::new();
     let mut args = args;
     while let Some(arg) = args.next() {
@@ -83,6 +129,17 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
                     .and_then(number)
                     .ok_or("--flags needs a decimal or 0x hex number")?;
             }
+            Some("--expect-fingerprint") => {
+                let value = args
+                    .next()
+                    .ok_or("--expect-fingerprint needs a hex value")?;
+                expect_fingerprint = Some(
+                    value
+                        .to_str()
+                        .and_then(fingerprint)
+                        .ok_or("--expect-fingerprint needs a full or 16-byte hex fingerprint")?,
+                );
+            }
             Some(text) if text.starts_with('-') => {
                 return Err(format!("unknown option {text}"));
             }
@@ -99,6 +156,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
         pack,
         node_mask,
         flags,
+        expect_fingerprint,
     })
 }
 
@@ -323,6 +381,11 @@ fn audit(
         out,
         "Keys use this build and its translation settings (node mask={mask_note}, flags={flags})."
     )?;
+    writeln!(
+        out,
+        "fingerprint={}",
+        fingerprint_hex(&riptide_shader::emit::translation_fingerprint())
+    )?;
     let mut state = State::default();
 
     for stream in &streams {
@@ -431,7 +494,7 @@ fn audit(
     Ok(state.coverage)
 }
 
-fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+fn run_with(args: impl Iterator<Item = OsString>, out: &mut impl Write) -> ExitCode {
     let args: Vec<_> = args.collect();
     if args.iter().any(|arg| {
         arg.to_str()
@@ -447,12 +510,25 @@ fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let current = riptide_shader::emit::translation_fingerprint();
+    if let Some(expected) = options.expect_fingerprint.as_deref()
+        && !fingerprint_matches(expected, &current)
+    {
+        writeln!(
+            out,
+            "fingerprint-mismatch expected={} current={}",
+            fingerprint_hex(expected),
+            fingerprint_hex(&current)
+        )
+        .ok();
+        return ExitCode::from(2);
+    }
     match audit(
         &options.dump,
         &options.pack,
         options.node_mask,
         options.flags,
-        io::stdout().lock(),
+        out,
     ) {
         Ok(coverage) if coverage.passes() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(1),
@@ -461,6 +537,10 @@ fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    run_with(args, &mut io::stdout().lock())
 }
 
 fn main() -> ExitCode {
@@ -498,6 +578,10 @@ mod tests {
 
     fn hex(key: &PipelineKey) -> String {
         blake3::Hash::from_bytes(key.hash).to_hex().to_string()
+    }
+
+    fn hex_bytes(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     fn dxbc(parts: &[(FourCC, &[u8])]) -> Vec<u8> {
@@ -970,6 +1054,156 @@ call=4 size=24 stream=0xb000
         );
     }
 
+    fn full_fixture(dir: &Path) -> PathBuf {
+        let container = fspx_container();
+        fs::write(dir.join("0123456789abcdef.bin"), &container).unwrap();
+        let (pack_bytes, _) = pack_with_cs(&container);
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, pack_bytes).unwrap();
+        pack
+    }
+
+    #[test]
+    fn header_carries_the_translation_fingerprint() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+
+        let mut output = Vec::new();
+        audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        let expected = format!(
+            "fingerprint={}",
+            fingerprint_hex(&riptide_shader::emit::translation_fingerprint())
+        );
+        let header = output
+            .lines()
+            .find(|line| line.starts_with("fingerprint="))
+            .expect("a fingerprint header line");
+        assert_eq!(header, expected);
+        assert!(output.find(&expected).unwrap() < output.find("present file=").unwrap());
+    }
+
+    #[test]
+    fn matching_expected_fingerprint_audits() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let current = riptide_shader::emit::translation_fingerprint();
+        for expected in [
+            fingerprint_hex(&current),
+            hex_bytes(&current),
+            fingerprint_hex(&current).to_uppercase(),
+        ] {
+            let mut output = Vec::new();
+            let code = run_with(
+                [
+                    OsString::from("--dump"),
+                    dir.clone().into_os_string(),
+                    OsString::from("--expect-fingerprint"),
+                    OsString::from(&expected),
+                    pack.clone().into_os_string(),
+                ]
+                .into_iter(),
+                &mut output,
+            );
+            let output = String::from_utf8(output).unwrap();
+            assert_eq!(code, ExitCode::SUCCESS, "{output}");
+            assert!(
+                output.contains("present file=0123456789abcdef.bin"),
+                "{output}"
+            );
+            assert!(output.contains(&format!("fingerprint={}", fingerprint_hex(&current))));
+        }
+    }
+
+    #[test]
+    fn a_different_expected_fingerprint_exits_two_without_auditing() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let expected = "00".repeat(16);
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                OsString::from("--expect-fingerprint"),
+                OsString::from(&expected),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::from(2), "{output}");
+        let expected_line = format!(
+            "fingerprint-mismatch expected={expected} current={}",
+            fingerprint_hex(&riptide_shader::emit::translation_fingerprint())
+        );
+        assert_eq!(output.lines().next(), Some(expected_line.as_str()));
+        assert!(!output.contains("present "), "{output}");
+        assert!(!output.contains("missing "), "{output}");
+        assert!(!output.contains("Coverage is limited"), "{output}");
+
+        // The gate runs before any dump or pack read: paths that do not exist
+        // still exit 2 with the mismatch line instead of the audit's exit 1.
+        let mut output = Vec::new();
+        assert_eq!(
+            run_with(
+                [
+                    OsString::from("--expect-fingerprint"),
+                    OsString::from(&expected),
+                    OsString::from("missing-dump"),
+                    OsString::from("missing.hsh"),
+                ]
+                .into_iter(),
+                &mut output,
+            ),
+            ExitCode::from(2)
+        );
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .starts_with("fingerprint-mismatch ")
+        );
+    }
+
+    #[test]
+    fn malformed_expected_fingerprint_is_a_usage_error() {
+        let malformed = [
+            "not-hex".to_owned(),
+            "abc".to_owned(),
+            "0011".to_owned(),
+            "00".repeat(15),
+            format!("{}0", "00".repeat(16)),
+        ];
+        for value in &malformed {
+            assert!(
+                parse_args(
+                    ["--expect-fingerprint", value, "dumps", "pack.hsh"]
+                        .map(OsString::from)
+                        .into_iter()
+                )
+                .is_err()
+            );
+            assert_eq!(
+                run_with(
+                    [
+                        OsString::from("--expect-fingerprint"),
+                        OsString::from(value),
+                        OsString::from("dumps"),
+                        OsString::from("pack.hsh"),
+                    ]
+                    .into_iter(),
+                    &mut Vec::new(),
+                ),
+                ExitCode::from(2)
+            );
+        }
+    }
+
     #[test]
     fn dump_and_key_options_parse() {
         let options = parse_args(
@@ -993,6 +1227,7 @@ call=4 size=24 stream=0xb000
                 pack: PathBuf::from("pack.hsh"),
                 node_mask: 7,
                 flags: 19,
+                expect_fingerprint: None,
             }
         );
 
@@ -1004,6 +1239,7 @@ call=4 size=24 stream=0xb000
                 pack: PathBuf::from("pack.hsh"),
                 node_mask: 0,
                 flags: 0,
+                expect_fingerprint: None,
             }
         );
 
