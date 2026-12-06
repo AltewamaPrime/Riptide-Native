@@ -16232,7 +16232,80 @@ macro_rules! missing_list {
     };
 }
 
-missing_list!(list_resolve, "List.ResolveSubresource");
+static RESOLVE_CALLS: AtomicU64 = AtomicU64::new(0);
+static RESOLVE_LAST_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+static RESOLVE_PAIRS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn resolve_pair_key(
+    dst: usize,
+    dst_subresource: usize,
+    src: usize,
+    src_subresource: usize,
+    format: usize,
+) -> String {
+    format!("dst={dst:#x}/{dst_subresource} src={src:#x}/{src_subresource} format={format}")
+}
+
+fn resolve_resource_text(label: &'static str, pointer: usize) -> String {
+    if pointer == 0 {
+        return "title=0x0 host=0x0".to_string();
+    }
+    match host_view_resource(label, pointer as *mut ResourceObject) {
+        None => format!("title={pointer:#x} host=<refused>"),
+        Some(host) => match resource_by_host(host as usize) {
+            Some((title, gpu, desc)) => format!(
+                "title={title:#x} host={host:p} gpu={gpu:#x} dim={} {}x{}x{} format={} samples={}",
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.depth_or_array_size,
+                desc.format,
+                desc.sample_count
+            ),
+            None => format!("title={pointer:#x} host={host:p} desc=<unregistered>"),
+        },
+    }
+}
+
+/// Console list slot 19 `ResolveSubresource`: read-only counter until a host
+/// resolve exists. Every call is counted and the first call of each frame is
+/// named (calls/frame is countable); each distinct resource pair is named once
+/// with its resolved titles, subresources, format and description.
+extern "system" fn list_resolve(
+    this: *mut ListObject,
+    dst: usize,
+    dst_subresource: usize,
+    src: usize,
+    src_subresource: usize,
+    format: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "List.ResolveSubresource");
+    let call = RESOLVE_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let frame = frame_count();
+    let key = resolve_pair_key(dst, dst_subresource, src, src_subresource, format);
+    let first_pair = RESOLVE_PAIRS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key);
+    if first_pair {
+        eprintln!(
+            "RESOLVE-SUBRESOURCE pair call={call} frame={frame} dst={} dst_subresource={dst_subresource} src={} src_subresource={src_subresource} format={format}",
+            resolve_resource_text("ResolveSubresource dst", dst),
+            resolve_resource_text("ResolveSubresource src", src)
+        );
+    }
+    let last = RESOLVE_LAST_FRAME.swap(frame, Ordering::Relaxed);
+    if last != frame || call <= 4 {
+        eprintln!(
+            "RESOLVE-SUBRESOURCE call={call} frame={frame} dst_subresource={dst_subresource} src_subresource={src_subresource} format={format}"
+        );
+    }
+    note_missing("List.ResolveSubresource");
+    E_NOTIMPL as u32 as u64
+}
+
 missing_list!(list_barrier, "List.ResourceBarrier");
 missing_list!(list_begin_query, "List.BeginQuery");
 missing_list!(list_end_query, "List.EndQuery");
@@ -23837,6 +23910,14 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_resolve_pair_key_names_both_resources_and_the_format() {
+        assert_eq!(
+            resolve_pair_key(0x1000, 0, 0x2000, 1, 28),
+            "dst=0x1000/0 src=0x2000/1 format=28"
+        );
     }
 
     #[test]

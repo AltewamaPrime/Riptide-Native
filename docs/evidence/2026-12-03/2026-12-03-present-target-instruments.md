@@ -13632,6 +13632,68 @@ not sample the world pass target `0x1062120000` (`0x1f74cd2c320`) written by
 ps=3032. The mirror gate is closed; the remaining mismatch is the title's
 sampled resource and pass order, not the host mirror.
 
+## Run 532: the title never calls `ResolveSubresource` in the 300 s phase; B is written only as an RTV, so the composite must sample B, not A
+
+### Static
+
+Console list slot 19 is `List.ResolveSubresource`; the vtable wiring is
+`table[19] = list_resolve` (`d3d12_xs.rs:17221`). It was a
+`missing_list!` stub and now has a read-only counter/handler at
+`d3d12_xs.rs:16274` (calls counted, first call per frame named, each distinct
+resource pair named once with resolved titles/subresources/format/description,
+then `E_NOTIMPL` as before; no host resolve).
+
+### Evidence that the title never calls it
+
+- Run 531 (the full 300 s run that reached the world pass, 1,188 frames,
+  9,074 draws, world pass 5,512 indexed draws): the stub's `note_missing` logs
+  the **first call of every missing name** unconditionally. The log has **no**
+  `MISSING-D3D12 List.ResolveSubresource` line and no `ResolveSubresource`
+  string at all. The only `MISSING-D3D12` names are `Device.ConsolePipeline` and
+  `Device.CreateGraphicsPipelineStateX`. Every list stub call would have logged,
+  so the count is **0**; there are no caller offsets to report.
+- Run 531 stream totals: `copies=0` - no copy or resolve command of any kind.
+- The instrumented 300 s capture (Run 532, runner `55C7458B.`) did not reach the
+  world phase: the title hit its own Breakpad at frame 81 (80 presents, 235
+  draws, 0 dispatches, `--- ENTRY FAULT ---`), with **0** `RESOLVE-SUBRESOURCE`
+  lines and **0** `List.ResolveSubresource` lines in those 81 frames, and no
+  access violation. The handler was not entered; the full-phase absence rests
+  on Run 531.
+
+### Every command-list call that names B (`0x1062120000` / `0x1f74cd2c320`)
+
+Run 531: 690 frames carry a B draw, 6,918 B draws total (~10 per such frame).
+
+| kind | PSO | vs | ps | DSV | draws |
+|---|---|---|---|---|---|
+| draw_indexed | 0x1f5f105c060 | 5441 | 3032 | 20 | 5,512 |
+| draw | 0x1f3fbdbe4a0 | 3035 | 1983 | 20 | 702 |
+| draw | 0x1f60b6c9260 | 2619 | 2873 | 20 | 702 |
+| draw_indexed | 0x1f5efb9c0b0 | 4305 | 3032 | 20 | 2 |
+
+- Clears: **none** (`FRAME-CLEAR` names only the two present planes
+  `0x1f32d17d4b0` / `0x1f33ce7d0b0`).
+- Copies/resolve: **none** (`copies=0`, no `COPY-*`, no `ResolveSubresource`).
+- UAV writes: 1,099 dispatches ran; none passes B as a resource argument, and
+  B's observed command-list writes are the four RTV draw pipelines above (the
+  UAV descriptor tables were not traced in this run).
+
+### What the composite would have to sample
+
+The composite (`vs=4481 ps=3237`) currently samples A: title `0xd5cd70000`,
+host `0x1f5d895ea50`, 3840x2160 format 28, written by ps=1983 and ps=2873. For
+the world to reach the present, its texture table cell 1 would have to name B
+(title `0x1062120000`, host `0x1f74cd2c320`, same size/format), or a
+resolve/copy B?A would have to run before the composite - and the title calls
+neither.
+
+### Answer
+
+Branch 2: **the title never calls `ResolveSubresource`.** B is write-only in
+this phase (four RTV pipelines, no clear, no copy, no resolve). The composite
+samples A. No implementation was made; the only change is the read-only slot-19
+counter.
+
 ## Counters
 
 - pso=60676
