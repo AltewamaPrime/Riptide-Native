@@ -212,7 +212,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### Wave64
 
-**Definition.** Wave64 is an AMD GFX10 wavefront of 64 lanes; the native program flag bit 5 selects wave32 when set and wave64 when clear.
+**Definition.** Wave64 is an AMD GFX10 wavefront of 64 lanes; the native program flag bit 5 selects wave32 when set and wave64 when clear. (The record flags sit at `+0x14`; the compute packet uses bit 4 of the `u16` flags at `+0x12` — `crates/riptide-shader/src/native.rs:459,96,129`.)
 
 **Source.** `crates/riptide-shader/src/native.rs:17-20`; `docs/wave64-folded.md:3-7`.
 
