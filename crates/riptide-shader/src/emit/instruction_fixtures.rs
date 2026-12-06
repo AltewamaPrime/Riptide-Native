@@ -435,6 +435,16 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
                 Some(bfe(field, control, instruction.name() == "s_bfe_i32"))
             }
+            "s_bfe_u64" | "s_bfe_i64" => {
+                let field = constant64(program, instruction, src.first()?, depth)?;
+                let control = operand_constant(program, instruction, src.get(1)?, depth)?;
+                let extracted = bfe64(field, control, instruction.name() == "s_bfe_i64");
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (extracted >> (32 * half)) as u32)
+            }
             "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
                 let a = operand_constant(program, instruction, src.first()?, depth)?;
                 let b = operand_constant(program, instruction, src.get(1)?, depth)?;
@@ -601,6 +611,30 @@ fn bfe(field: u32, control: u32, signed: bool) -> u32 {
     }
 }
 
+/// `s_bfe_u64` / `s_bfe_i64`: offset in bits 5:0, width in bits 22:16.
+fn bfe64(field: u64, control: u32, signed: bool) -> u64 {
+    let offset = control & 63;
+    let width = (control >> 16) & 0x7F;
+    let shifted = if signed {
+        ((field as i64) >> offset) as u64
+    } else {
+        field >> offset
+    };
+    let value = if width >= 64 {
+        shifted
+    } else if width == 0 {
+        0
+    } else {
+        shifted & ((1u64 << width) - 1)
+    };
+    if signed && (1..64).contains(&width) {
+        let shift = 64 - width;
+        (((value << shift) as i64) >> shift) as u64
+    } else {
+        value
+    }
+}
+
 /// Whether the instruction's SCC is set, for the operations the seed
 /// fixtures use.
 fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
@@ -611,7 +645,7 @@ fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
             let value = instruction.write(destination)?;
             traced_constant(program, value).map(|constant| constant != 0)
         }
-        "s_bfm_b64" => {
+        "s_bfm_b64" | "s_bfe_u64" | "s_bfe_i64" => {
             let Fields::Sop {
                 dst: Some(Operand::Scalar { code, .. }),
                 ..

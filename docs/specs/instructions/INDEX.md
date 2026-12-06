@@ -15,6 +15,8 @@ instruction has been taken.
 | --- | --- | --- | --- | --- |
 | `s_mov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_mov_b32.txt) | yes, [`lower.rs:7189`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_bfe_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u32.txt) | yes, [`lower.rs:7282`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_u64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u64.txt) | yes, [`lower.rs:7092`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_i64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_i64.txt) | yes, [`lower.rs:7092`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_pack_ll_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_ll_b32_b16.txt) | yes, [`lower.rs:7290`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_pack_lh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_lh_b32_b16.txt) | yes, [`lower.rs:7290`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_pack_hh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_hh_b32_b16.txt) | yes, [`lower.rs:7290`](../../../crates/riptide-shader/src/emit/lower.rs) | no |

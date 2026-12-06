@@ -1,0 +1,28 @@
+case
+words: be800380 be8103ff
+words: 0000ab00 be8403ff
+words: 00080028 94820400
+words: bf810000
+text:  s_bfe_u64 s[2:3], s[0:1], s4
+value: 0x000000ab
+value_hi: 0x00000000
+scc:   nonzero
+
+case
+words: be800380 be8103ff
+words: 0000ab00 be840380
+words: 94820400 bf810000
+text:  s_bfe_u64 s[2:3], s[0:1], s4
+value: 0x00000000
+value_hi: 0x00000000
+scc:   zero
+
+case
+words: be800380 be8103ff
+words: 0000ab00 be8403ff
+words: 00400000 94820400
+words: bf810000
+text:  s_bfe_u64 s[2:3], s[0:1], s4
+value: 0x00000000
+value_hi: 0x0000ab00
+scc:   nonzero
