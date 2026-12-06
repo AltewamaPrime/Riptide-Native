@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 345** · **Closed issues: 600**
+**Merged PRs: 346** · **Closed issues: 602**
 
 **Merged PRs**
+- [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
 - [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
 - [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
 - [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
 - [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
-- [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
-- _... and 335 more._
+- _... and 336 more._
 
 **Closed issues**
+- [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
+- [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
 - [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
 - [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
 - [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1013 test(shader): pin the 32-byte container signature row layout](https://github.com/Nixitov/Riptide-Native/issues/1013)
 - [#1010 tools/docs: use the shared claim definition everywhere (#996 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1010)
 - [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
-- [#995 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/issues/995)
-- [#1008 \[claim\] ignore code fences and inline code in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/issues/1008)
-- _... and 590 more._
+- _... and 592 more._
 <!-- dashboard:end -->
 
 ## The pipeline
