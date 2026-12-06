@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 356** · **Closed issues: 621**
+**Merged PRs: 357** · **Closed issues: 624**
 
 **Merged PRs**
+- [#1065 test(shader): pin literal s_bfe_i64, width-0 fold and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/pull/1065)
 - [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
 - [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
 - [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1041 feat(shader): implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/pull/1041)
 - [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
 - [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
-- [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
-- _... and 346 more._
+- _... and 347 more._
 
 **Closed issues**
+- [#1054 test(shader): pin literal s_bfe_i64, fold width-0 and lowered SCC after #1042](https://github.com/Nixitov/Riptide-Native/issues/1054)
+- [#1056 \[claim\] fix the spec-index links and bfe evidence wording (#1055)](https://github.com/Nixitov/Riptide-Native/issues/1056)
+- [#1055 docs: fix the spec-index links and bfe evidence wording after #1042](https://github.com/Nixitov/Riptide-Native/issues/1055)
 - [#1051 \[claim\] refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/issues/1051)
 - [#1044 fix(loader): refuse a pack whose translator fingerprint is stale](https://github.com/Nixitov/Riptide-Native/issues/1044)
 - [#1050 \[claim\] implement s_bfe_u64 and s_bfe_i64 (#1042)](https://github.com/Nixitov/Riptide-Native/issues/1050)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1048 \[claim\] add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/issues/1048)
 - [#1039 docs(contributing): add the live-run guide for contributors with their own copy](https://github.com/Nixitov/Riptide-Native/issues/1039)
 - [#1043 \[claim\] harden payload-guard fixture path resolution and parsing (#1034)](https://github.com/Nixitov/Riptide-Native/issues/1043)
-- [#1045 \[claim\] refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/issues/1045)
-- [#1038 fix(tools): refuse a real-device run when the shader pack is unset](https://github.com/Nixitov/Riptide-Native/issues/1038)
-- [#1034 tools: harden payload-guard fixture path resolution and parsing (#1026 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1034)
-- _... and 611 more._
+- _... and 614 more._
 <!-- dashboard:end -->
 
 ## The pipeline
