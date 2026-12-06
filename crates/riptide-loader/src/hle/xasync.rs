@@ -528,11 +528,11 @@ pub struct ProviderData {
     pub context: *mut c_void,
 }
 
-const OP_BEGIN: u32 = 0;
-const OP_DO_WORK: u32 = 1;
-const OP_GET_RESULT: u32 = 2;
+pub const OP_BEGIN: u32 = 0;
+pub const OP_DO_WORK: u32 = 1;
+pub const OP_GET_RESULT: u32 = 2;
 const OP_CANCEL: u32 = 3;
-const OP_CLEANUP: u32 = 4;
+pub const OP_CLEANUP: u32 = 4;
 
 /// One call in flight, until its result is taken or it fails.
 struct Call {
@@ -722,6 +722,9 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     }
     if result == E_PENDING {
         return;
+    }
+    if result < 0 && super::failure::enabled() {
+        super::failure::note("XAsyncComplete", result, crate::thunks::caller());
     }
     if call.claimed.swap(true, Ordering::AcqRel) {
         return;

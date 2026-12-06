@@ -15,7 +15,7 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 > `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
 > and resources, and its submitted work reaches real draws and presents. The generated
 > [STATUS scoreboard](docs/STATUS.md) records
-> **60145 PSO objects, 223 draws, 74 presents**; the progress panel below is rendered from it.
+> **60735 PSO objects, 19499 draws, 1837 presents**; the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
@@ -91,7 +91,7 @@ translated pipeline by key, decodes and verifies it, and does not translate at r
 present are real
 ([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)).
 The [STATUS scoreboard](docs/STATUS.md) records the same snapshot:
-**60145 PSO objects, 223 draws, 74 presents**, with evidence for each line linked there.
+**60735 PSO objects, 19499 draws, 1837 presents**, with evidence for each line linked there.
 
 ## Progress
 

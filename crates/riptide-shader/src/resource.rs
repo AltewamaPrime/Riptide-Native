@@ -31,6 +31,10 @@ pub struct Address {
     /// descriptor's address).
     pub offset: u32,
     pub dynamic: Option<Value>,
+    /// A second register-derived term: the console forms an address from a
+    /// base and up to two computed terms (an SGPR index and a VGPR offset).
+    /// Both are byte offsets added to the same base.
+    pub dynamic2: Option<Value>,
 }
 
 /// [`Address::param`] of the program's own code: a constant table the
@@ -626,6 +630,9 @@ impl<'a> Tracer<'a> {
         if base.root != RootType::Table {
             return None;
         }
+        if address.dynamic2.is_some() {
+            return None;
+        }
         let dynamic = address.dynamic?;
         let (input, shift) = match self.sop2(dynamic, &["s_lshl_b32"]) {
             Some((_, [Term::Value(input), Term::Const(shift)])) => (input, (shift & 31) as u8),
@@ -892,6 +899,7 @@ impl<'a> Tracer<'a> {
                 param: MEMORY,
                 offset: 0,
                 dynamic: None,
+                dynamic2: None,
             })
         } else {
             Err(why)
@@ -955,11 +963,33 @@ impl<'a> Tracer<'a> {
             Term::Value(v) if self.inputs[v.0 as usize].is_some() => Term::Value(v),
             _ => hi,
         };
-        let s = self.sum(lo);
-        if s.dynamic.is_some() && extra.dynamic.is_some() {
-            return Err("an address with two computed terms");
+        let mut s = self.sum(lo);
+        // A root-constants dword used as an address base is a descriptor-table
+        // pointer: the title passes the table's heap offset in its root
+        // constants and the code reads a descriptor from it. Promote it to the
+        // base only when the value is provably a constants parameter's dword;
+        // any other register term keeps the named `why_no_base` reason.
+        if s.base.is_none()
+            && let Some(v) = s.dynamic
+            && self.inputs[v.0 as usize].is_some_and(|reg| {
+                self.param_of(reg)
+                    .and_then(|(param, _)| self.layout.get(param))
+                    .is_some_and(|p| p.root == RootType::Constants)
+            })
+        {
+            s = Sum {
+                base: Some(v),
+                offset: s.offset,
+                dynamic: None,
+            };
         }
         let base = s.base.ok_or_else(|| self.why_no_base(s.dynamic))?;
+        // A base plus two register-derived terms: both are byte offsets added
+        // to the same base, so the address keeps both (Run 500).
+        let (dynamic, dynamic2) = match (s.dynamic, extra.dynamic) {
+            (Some(first), Some(second)) => (Some(first), Some(second)),
+            (first, second) => (first.or(second), None),
+        };
         if let Some(pc) = self.getpc(base) {
             // A table in the code: the base is the next instruction's offset.
             let high = pc.writes.get(1).map(|w| w.1);
@@ -977,7 +1007,8 @@ impl<'a> Tracer<'a> {
             return Ok(Address {
                 param: CODE,
                 offset: first.wrapping_add(s.offset).wrapping_add(extra.offset),
-                dynamic: s.dynamic.or(extra.dynamic),
+                dynamic,
+                dynamic2,
             });
         }
         let reg = self.inputs[base.0 as usize].ok_or("an address not from a root parameter")?;
@@ -985,7 +1016,15 @@ impl<'a> Tracer<'a> {
             .param_of(reg)
             .ok_or("an address not from a root parameter")?;
         let high = match self.layout[param].root {
-            RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap => None,
+            RootType::Table | RootType::SamplerHeap | RootType::Constants => None,
+            // A two-SGPR heap entry is the 64-bit heap base the console packs
+            // (the directly indexed CBV/SRV/UAV heap): its high half is the
+            // second user SGPR, like a root descriptor.
+            RootType::ResourceHeap if self.layout[param].sgprs >= 2 => {
+                let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
+                self.p.inputs.iter().find(|i| i.0 == high).map(|i| i.1)
+            }
+            RootType::ResourceHeap => None,
             RootType::Descriptor => {
                 let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
                 let input = self.p.inputs.iter().find(|i| i.0 == high);
@@ -995,16 +1034,17 @@ impl<'a> Tracer<'a> {
         };
         // shortcut: with a computed term, a high half that adds anything to the
         // base's is taken as the carry of that term (offsets below 4 GB).
-        let dynamic = s.dynamic.or(extra.dynamic);
         if !self.high_half(hi, high)
-            && !(dynamic.is_some() && high.is_some_and(|h| self.carried(hi, h)))
+            && !((dynamic.is_some() || dynamic2.is_some())
+                && high.is_some_and(|h| self.carried(hi, h)))
         {
             return Err("an address with an untracked high half");
         }
         Ok(Address {
             param,
             offset: s.offset.wrapping_add(extra.offset),
-            dynamic: s.dynamic.or(extra.dynamic),
+            dynamic,
+            dynamic2,
         })
     }
 
@@ -1014,6 +1054,14 @@ impl<'a> Tracer<'a> {
         hi == want
             || matches!(hi, Term::Value(v) if self.sop2(v, &["s_addc_u32"]).is_some_and(
                 |(_, [a, b])| a == want && b == Term::Const(0) || b == want && a == Term::Const(0)
+            ))
+            // A field extracted from the high half's own word is still the same
+            // address: the console packs the directly indexed CBV/SRV/UAV heap
+            // base and its programs do `s_bfe_u32 s13, s13, lit` before using
+            // `s[12:13]`. Treating it as unattributable refused every such
+            // pipeline, so a bitfield extract of the expected half passes.
+            || matches!(hi, Term::Value(v) if self.sop2(v, &["s_bfe_u32"]).is_some_and(
+                |(_, [a, _])| a == want
             ))
     }
 
@@ -1278,7 +1326,9 @@ impl<'a> Tracer<'a> {
     fn anywhere(&self, source: &Source) -> bool {
         match source {
             Source::Constant(_) => true,
-            Source::Built { address, .. } => address.dynamic.is_none(),
+            Source::Built { address, .. } => {
+                address.dynamic.is_none() && address.dynamic2.is_none()
+            }
             Source::Loaded { load, .. } => {
                 let inst = self.inst(*load);
                 match &inst.fields {
@@ -1289,7 +1339,7 @@ impl<'a> Tracer<'a> {
                         ..
                     } => self
                         .smem_address(inst, base, *offset, soffset)
-                        .is_ok_and(|a| a.dynamic.is_none()),
+                        .is_ok_and(|a| a.dynamic.is_none() && a.dynamic2.is_none()),
                     _ => false,
                 }
             }
@@ -1565,7 +1615,11 @@ impl<'a> Tracer<'a> {
         self.read_first_lane.set(true);
         let address = self.smem_address(inst, base, *offset, soffset);
         self.read_first_lane.set(false);
-        match self.origin(address.ok()?.dynamic?) {
+        let address = address.ok()?;
+        if address.dynamic2.is_some() {
+            return None;
+        }
+        match self.origin(address.dynamic?) {
             Term::Value(v) if self.first_lane_source(v).is_some() => Some(v),
             _ => None,
         }
@@ -1775,7 +1829,7 @@ impl<'a> Tracer<'a> {
             self.runs(site, known)?;
             let a = address(site)?;
             let want = a0.offset.wrapping_add(4 * (first + k) as u32);
-            if (a.param, a.dynamic) != (a0.param, a0.dynamic)
+            if (a.param, a.dynamic, a.dynamic2) != (a0.param, a0.dynamic, a0.dynamic2)
                 || a.offset.wrapping_add(4 * dword as u32) != want
             {
                 return Err("a descriptor read from the first lane of loads that do not line up");
@@ -2219,7 +2273,10 @@ impl<'a> Tracer<'a> {
             }
         };
         let a = address(*loads.first()?)?;
-        if a.dynamic.is_some() || loads.iter().any(|&l| address(l) != Some(a)) {
+        if a.dynamic.is_some()
+            || a.dynamic2.is_some()
+            || loads.iter().any(|&l| address(l) != Some(a))
+        {
             return None;
         }
         // The handle is made where the descriptor is used, from the load's
@@ -2617,6 +2674,7 @@ pub(crate) mod tests {
             param,
             offset,
             dynamic: None,
+            dynamic2: None,
         }
     }
 
@@ -3207,6 +3265,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_64_bit_bit_mask_word_is_a_constant() {
+        // `s_bfm_b64 s[76:77], 2, 54` (Ps `5b57ba1b153299c1`): the sampler
+        // word the console builds with a bit mask. Unfolded, the low dword is
+        // read as an address base and the descriptor refuses; folded, it is a
+        // constant and the sampler is a `Source::Constant`.
+        let code: Vec<u8> = [0x92CC_B682, S_ENDPGM] // s_bfm_b64 s[76:77], 2, 54
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+        let block = &p.blocks[0];
+        let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+        assert_eq!(value(0), Term::Const(0));
+        assert_eq!(value(1), Term::Const(0x00C0_0000));
+    }
+
+    #[test]
     fn a_selection_that_mixes_two_descriptors_fails() {
         // The high half picked from the first load whatever SCC is: when
         // clear, the descriptor is half of one load and half of the other.
@@ -3235,6 +3311,33 @@ pub(crate) mod tests {
                 offset: 36,
                 what: "a descriptor changed after loading"
             }
+        );
+    }
+
+    #[test]
+    fn a_constants_dword_used_as_an_address_base_is_the_table_base() {
+        // Ps `008016ddcc47b045`: the address base is a root-constants dword
+        // (`s_mov_b32 s10, s11` with `s11` a constants dword) and the index a
+        // scaled constants dword. The title passes a descriptor-table pointer
+        // in its root constants, so that dword is the address's base.
+        let r = track_words(
+            &[
+                0xBE8A_030B, // 0x00: s_mov_b32 s10, s11
+                0xBE8B_0380, // 0x04: s_mov_b32 s11, 0
+                0x8F09_8409, // 0x08: s_lshl_b32 s9, s9, 4
+                0xF408_0405,
+                0x1200_0000, // 0x0c: s_load_dwordx4 s[16:19], s[10:11], s9
+                S_ENDPGM,
+            ],
+            &[param(Constants, 8, 4)],
+            HwStage::Ps,
+        );
+        assert_eq!(r.scalar.len(), 1);
+        let a = r.scalar[0].1;
+        assert_eq!(a.param, 0, "the base is the root-constants parameter");
+        assert!(
+            a.dynamic.is_some(),
+            "the scaled constants dword is the computed index"
         );
     }
 

@@ -161,6 +161,12 @@ fn load_pack(path: &Path) -> Option<Mutex<Pack<'static>>> {
     }
 }
 
+/// The hardware stage of a native container, for diagnostics that classify a
+/// refused pipeline without translating it.
+pub fn stage_of(container: &[u8]) -> Option<riptide_shader::HwStage> {
+    native_stage(container)
+}
+
 /// The pre-translated [`HostShader`] for this native container and pipeline
 /// state, or a named reason why there is none.
 pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostShader, String> {
