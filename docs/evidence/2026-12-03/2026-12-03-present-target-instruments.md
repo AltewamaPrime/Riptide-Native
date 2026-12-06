@@ -15530,6 +15530,61 @@ unreachable preferred UDP port. The next candidate is that port value/shape
 title continues its 216-frame loop and never binds the six late PSOs or prints
 `Game State`.
 
+## Run 558: the preferred UDP port now completes S_OK with port 3074 and the result accessor returns it; the title still loops with no failing runtime provider call, so the 216-frame cycle is title-side
+
+### 1) The XNetworking port shape
+
+`crates/riptide-loader/src/hle/xnetwork.rs`:
+
+- `PREFERRED_UDP_PORT = 3074`; `port_for_level(level)` returns `Some(3074)`
+  for `Local (2)` and `Internet (3)`, `None` for `None (1)`.
+- `port_status(level)` returns `S_OK` when a port exists and
+  `E_NETWORK_UNREACHABLE` otherwise.
+- `net_query_port` (sync) writes 3074 and returns `S_OK` online.
+- `net_query_port_async` runs `port_work`, which returns
+  `port_status(configured_level())`; online it completes `S_OK`.
+- `net_query_port_result` writes the same `port_for_level` value (3074 online)
+  and returns `XAsyncGetStatus`, so the result accessor returns the same port.
+- `None` keeps `E_NETWORK_UNREACHABLE` and port 0.
+
+TDD first: online levels must expose the preferred port and `S_OK`, the result
+must use the same value, and `None` must still fail. The tests failed to
+compile before `port_for_level`/`port_status`/`PREFERRED_UDP_PORT` existed, then
+passed. Loader **362 tests**, clippy clean.
+
+### 2) Run 558
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XNETWORK_LEVEL=internet`, same pack, runner
+`A76B6B9E622064D3B9D62D391B0028391934E6BAE202BF85B0ECFB777D6C766B`. Full wall
+(`timeout=True`), 939 present frames/940 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- Port: `XNETWORK port-async level=3 hr=0x00000000`,
+  `XNETWORK port-result port=3074 level=3 hr=0x00000000`. `XAsyncComplete`
+  failure count is **0**; no `XNET.Fail`, no `XNET.Port`. The only network
+  failure from Run 557 is gone.
+- Loop: present black 1-519, transition `0x325caac23e4fd25` 520-522, tint
+  `0x808d939b55123e38` 523-588, then the 60-black/156-tint cycle through 939.
+  `5441/3032` binds/draws from frame 522 (412 draws); the old `4481/3237`,
+  `3035/1983`, `2619/2873` throughout. The six late PSOs
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) still have **0 binds and 0 draws**. `Game State`: absent.
+- IA: ten known buffers upload, `IA-VIEW-INVALID` 0. QAPI: the five boot-only
+  `NOT_SUPPORTED` pairs and 10 calls remain (XPackage, XPersistentStorage,
+  XGameSave, XDisplay, XAccessibility; flags off), but no runtime provider
+  call fails.
+
+### 3) Answer (branch 2)
+
+The loop continues with no failing runtime provider call left. The network hint
+is `Internet` (level 3), the preferred UDP port async and result both succeed
+with port 3074, and the title still returns to the same 216-frame tint/black
+cycle. What it does each frame instead is title-side: it binds and draws
+`5441/3032` plus `4481/3237`, `3035/1983`, `2619/2873`, dispatches the compute
+pipeline, polls the successful connectivity hint (~17/frame) and its input, and
+never binds the six late PSOs or prints `Game State`.
+
 ## Counters
 
 - pso=60676
