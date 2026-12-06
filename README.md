@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 369** · **Closed issues: 648**
+**Merged PRs: 370** · **Closed issues: 651**
 
 **Merged PRs**
+- [#1100 feat(tools): read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/pull/1100)
 - [#1098 docs(glossary): correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/pull/1098)
 - [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
 - [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1084 fix(tools): harden the citation-check allowlist (#1081)](https://github.com/Nixitov/Riptide-Native/pull/1084)
 - [#1077 docs(glossary): correct four native-pack sentences](https://github.com/Nixitov/Riptide-Native/pull/1077)
 - [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
-- [#1070 docs(glossary): add the native-pack key vocabulary (#1058)](https://github.com/Nixitov/Riptide-Native/pull/1070)
-- _... and 359 more._
+- _... and 360 more._
 
 **Closed issues**
+- [#1095 \[claim\] read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/issues/1095)
+- [#1093 tools: read the current shader dump in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/issues/1093)
+- [#1097 \[claim\] correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/issues/1097)
 - [#1096 docs(glossary): correct the CPU/GPU handle entry after #1091](https://github.com/Nixitov/Riptide-Native/issues/1096)
 - [#1090 \[claim\] add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/issues/1090)
 - [#1087 docs(glossary): add the descriptor placement and handle vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1087)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1083 feat(shader): establish and implement s_bitreplicate_b64_b32](https://github.com/Nixitov/Riptide-Native/issues/1083)
 - [#1086 \[claim\] repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/issues/1086)
 - [#1079 docs: repair the seven allowlisted citations and empty the citation allowlist](https://github.com/Nixitov/Riptide-Native/issues/1079)
-- [#1080 \[claim\] define the run counters in the glossary (#1072)](https://github.com/Nixitov/Riptide-Native/issues/1080)
-- [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
-- [#1082 \[claim\] take the citation-check post-merge hardening (#1081)](https://github.com/Nixitov/Riptide-Native/issues/1082)
-- _... and 638 more._
+- _... and 641 more._
 <!-- dashboard:end -->
 
 ## The pipeline
