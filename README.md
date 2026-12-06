@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 364** · **Closed issues: 640**
+**Merged PRs: 365** · **Closed issues: 642**
 
 **Merged PRs**
+- [#1088 docs(plans): repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/pull/1088)
 - [#1085 docs(glossary): define the run counters (#1072)](https://github.com/Nixitov/Riptide-Native/pull/1085)
 - [#1084 fix(tools): harden the citation-check allowlist (#1081)](https://github.com/Nixitov/Riptide-Native/pull/1084)
 - [#1077 docs(glossary): correct four native-pack sentences](https://github.com/Nixitov/Riptide-Native/pull/1077)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1066 fix(pack): store compute entries under the console node mask](https://github.com/Nixitov/Riptide-Native/pull/1066)
 - [#1065 test(shader): pin literal s_bfe_i64, width-0 fold and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/pull/1065)
 - [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
-- [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
-- _... and 354 more._
+- _... and 355 more._
 
 **Closed issues**
+- [#1079 docs: repair the seven allowlisted citations and empty the citation allowlist](https://github.com/Nixitov/Riptide-Native/issues/1079)
+- [#1080 \[claim\] define the run counters in the glossary (#1072)](https://github.com/Nixitov/Riptide-Native/issues/1080)
 - [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
 - [#1082 \[claim\] take the citation-check post-merge hardening (#1081)](https://github.com/Nixitov/Riptide-Native/issues/1082)
 - [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1075 docs(glossary): correct four native-pack sentences after #1070](https://github.com/Nixitov/Riptide-Native/issues/1075)
 - [#1074 \[claim\] complete the next ten evidence headers (#1073)](https://github.com/Nixitov/Riptide-Native/issues/1074)
 - [#1067 \[claim\] implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/issues/1067)
-- [#1057 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair](https://github.com/Nixitov/Riptide-Native/issues/1057)
-- [#1069 \[claim\] add the native-pack key glossary (#1058)](https://github.com/Nixitov/Riptide-Native/issues/1069)
-- _... and 630 more._
+- _... and 632 more._
 <!-- dashboard:end -->
 
 ## The pipeline
