@@ -8,7 +8,9 @@
 //! containers, legacy `<id>-stream.txt` plus `<id>-vertex.bin`/`<id>-pixel.bin`
 //! pairs, or both. Use the same translator revision, build profile, features,
 //! and settings as the loader. The audit checks pack entries, not shader or PSO
-//! validity.
+//! validity. When the pack has a `<pack>.fingerprint` sidecar, the tool prints
+//! it in the header and refuses a pack built by another translator before any
+//! container is audited.
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
@@ -30,8 +32,8 @@ Audit a native translation pack against dumped console containers. The dump
 directory may hold the current hook's <blake3[:16]>.bin containers, legacy
 <id>-stream.txt plus <id>-vertex.bin>/<id>-pixel.bin pairs, or both. The exit
 status is 1 when a key is missing, a container has no known stage, or a legacy
-container file is absent. A mismatched --expect-fingerprint exits 2 before any
-container is audited.
+container file is absent. A mismatched --expect-fingerprint or pack
+fingerprint sidecar exits 2 before any container is audited.
 
 Options:
   --dump <dir>             The dump directory to scan.
@@ -102,6 +104,34 @@ fn fingerprint_matches(expected: &[u8], current: &[u8]) -> bool {
     } else {
         expected == current
     }
+}
+
+/// `<pack>.fingerprint`: the sidecar `native_pack` writes beside the pack.
+fn pack_fingerprint_path(pack: &Path) -> PathBuf {
+    let mut path = pack.as_os_str().to_owned();
+    path.push(".fingerprint");
+    PathBuf::from(path)
+}
+
+/// Reads the sidecar when it exists. A missing sidecar is an older pack, not
+/// an error; an empty, malformed or unreadable one cannot be verified.
+fn read_pack_fingerprint(pack: &Path, full_len: usize) -> Result<Option<Vec<u8>>, String> {
+    let path = pack_fingerprint_path(pack);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("read {}: {error}", path.display())),
+    };
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| format!("{} is not UTF-8", path.display()))?;
+    fingerprint(text.trim(), full_len)
+        .ok_or_else(|| {
+            format!(
+                "{} is not a 16-byte or full hex fingerprint",
+                path.display()
+            )
+        })
+        .map(Some)
 }
 
 fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<Options, String> {
@@ -369,6 +399,7 @@ fn audit(
     node_mask: u32,
     flags: u32,
     fingerprint: &[u8],
+    pack_fingerprint: Option<&[u8]>,
     mut out: impl Write,
 ) -> Result<Coverage, Box<dyn Error>> {
     let (streams, containers) = dump_inputs(dump)?;
@@ -387,6 +418,10 @@ fn audit(
         "Keys use this build and its translation settings (node mask={mask_note}, flags={flags})."
     )?;
     writeln!(out, "fingerprint={}", fingerprint_hex(fingerprint))?;
+    match pack_fingerprint {
+        Some(sidecar) => writeln!(out, "pack-fingerprint={}", fingerprint_hex(sidecar))?,
+        None => writeln!(out, "pack-fingerprint=absent")?,
+    }
     let mut state = State::default();
 
     for stream in &streams {
@@ -547,12 +582,35 @@ fn run_with_fingerprint(
         .ok();
         return ExitCode::from(2);
     }
+    let pack_fingerprint = match read_pack_fingerprint(&options.pack, current.len()) {
+        Ok(fingerprint) => fingerprint,
+        Err(error) => {
+            eprintln!("native_pack_coverage: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(sidecar) = pack_fingerprint.as_deref()
+        && sidecar != current
+    {
+        let (sidecar_text, current_text) = if sidecar.len() > 16 {
+            (full_hex(sidecar), full_hex(current))
+        } else {
+            (fingerprint_hex(sidecar), fingerprint_hex(current))
+        };
+        writeln!(
+            out,
+            "pack-fingerprint-mismatch sidecar={sidecar_text} current={current_text}"
+        )
+        .ok();
+        return ExitCode::from(2);
+    }
     match audit(
         &options.dump,
         &options.pack,
         options.node_mask,
         options.flags,
         current,
+        pack_fingerprint.as_deref(),
         out,
     ) {
         Ok(coverage) if coverage.passes() => ExitCode::SUCCESS,
@@ -789,7 +847,7 @@ mod tests {
         fs::write(&pack, pack_bytes).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("Coverage is limited to the supplied dump containers."));
         assert!(output.contains(&format!(
@@ -845,7 +903,7 @@ mod tests {
         fs::write(&pack, pack_bytes).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         assert!(coverage.passes());
         assert_eq!(
             run([
@@ -902,7 +960,7 @@ call=2 size=72 stream=0x5000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         let hit = hex(&hit);
         let miss = hex(&miss);
@@ -939,7 +997,16 @@ call=2 size=72 stream=0x5000
         );
 
         let mut output = Vec::new();
-        audit(&first, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        audit(
+            &first,
+            &pack,
+            0,
+            0,
+            &current_fingerprint(),
+            None,
+            &mut output,
+        )
+        .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(!output.contains("02-stream.txt"));
         assert!(
@@ -971,7 +1038,7 @@ call=3 size=24 stream=0x9000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(output.contains(&format!(
@@ -1003,7 +1070,7 @@ call=3 size=24 stream=0x9000
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert_eq!(coverage.distinct, 0);
         assert!(!coverage.passes());
@@ -1045,7 +1112,7 @@ call=5 size=24 stream=0xd000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(output.contains(&format!(
@@ -1081,7 +1148,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert_eq!(coverage.distinct, 0);
         assert!(!coverage.passes());
@@ -1111,7 +1178,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(
             "unknown-stage file=ffffffffffffffff.bin reason=no vertex, pixel, compute or mesh program"
@@ -1147,7 +1214,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 5, 9, &current_fingerprint(), &mut output).unwrap();
+        let coverage = audit(dir, &pack, 5, 9, &current_fingerprint(), None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(
@@ -1192,7 +1259,7 @@ call=4 size=24 stream=0xb000
         let fingerprint = current_fingerprint();
 
         let mut output = Vec::new();
-        audit(dir, &pack, 0, 0, &fingerprint, &mut output).unwrap();
+        audit(dir, &pack, 0, 0, &fingerprint, None, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         let expected = format!("fingerprint={}", fingerprint_hex(&fingerprint));
         let header = output
@@ -1331,6 +1398,136 @@ call=4 size=24 stream=0xb000
             "a difference after byte 16 must show the full values"
         );
         assert!(!output.contains("present "), "{output}");
+    }
+
+    #[test]
+    fn a_matching_pack_sidecar_prints_and_audits() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let current = current_fingerprint();
+        fs::write(
+            dir.join("fixture.hsh.fingerprint"),
+            format!("{}\n", hex_bytes(&current)),
+        )
+        .unwrap();
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS, "{output}");
+        assert!(
+            output.contains(&format!("pack-fingerprint={}", fingerprint_hex(&current))),
+            "{output}"
+        );
+        assert!(
+            output.contains("present file=0123456789abcdef.bin"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn a_different_pack_sidecar_exits_two_without_auditing() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let current = current_fingerprint();
+        let mut altered = current.clone();
+        altered[20] ^= 0xff;
+        assert_eq!(
+            altered[..16],
+            current[..16],
+            "the difference starts after the truncation point"
+        );
+        fs::write(
+            dir.join("fixture.hsh.fingerprint"),
+            format!("{}\n", hex_bytes(&altered)),
+        )
+        .unwrap();
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::from(2), "{output}");
+        let expected = format!(
+            "pack-fingerprint-mismatch sidecar={} current={}",
+            full_hex(&altered),
+            full_hex(&current)
+        );
+        assert_eq!(
+            output.lines().next(),
+            Some(expected.as_str()),
+            "a difference after byte 16 must show the full values"
+        );
+        assert!(!output.contains("present "), "{output}");
+        assert!(!output.contains("missing "), "{output}");
+        assert!(!output.contains("Coverage is limited"), "{output}");
+    }
+
+    #[test]
+    fn a_malformed_pack_sidecar_exits_two_without_auditing() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        fs::write(dir.join("fixture.hsh.fingerprint"), "not-hex\n").unwrap();
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        assert_eq!(code, ExitCode::from(2));
+        assert!(output.is_empty(), "{}", String::from_utf8_lossy(&output));
+    }
+
+    #[test]
+    fn an_absent_pack_sidecar_is_reported_and_audits() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS, "{output}");
+        assert!(output.contains("pack-fingerprint=absent"), "{output}");
+        assert!(
+            output.contains("present file=0123456789abcdef.bin"),
+            "{output}"
+        );
     }
 
     #[test]

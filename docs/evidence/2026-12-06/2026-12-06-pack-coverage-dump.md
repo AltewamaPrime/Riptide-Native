@@ -1,10 +1,10 @@
 command: cargo test --locked -p riptide-render --bin native_pack_coverage
 date: 2026-12-06
 host: Windows 11 Pro 10.0.26200; Rust 1.98.1 (x86_64-pc-windows-msvc); only the default adapter vendor is read, with no GPU workload and no title launch
-result: native_pack_coverage configures the default host before the fingerprint and keys, accepts the full 855-byte sidecar fingerprint on this NVIDIA host, prints full values on a full-value mismatch, rejects any hex length other than 16 bytes or the full fingerprint, reads <blake3[:16]>.bin containers and legacy stream pairs, reports per-stage distinct/present/missing with the first three missing keys, derives compute keys at node mask 1, exits 1 on a miss or an empty audit, and exits 2 before auditing on an --expect-fingerprint mismatch; 16 synthetic tests pass, fmt, clippy and docs are clean
-title: Read the current shader dump, configure the host and require its translator fingerprint in native_pack_coverage (#1093, claim #1095; #1115, claim #1117; #1124, claim #1126)
+result: native_pack_coverage configures the default host before the fingerprint and keys, accepts the full 855-byte sidecar fingerprint on this NVIDIA host, prints full values on a full-value mismatch, rejects any hex length other than 16 bytes or the full fingerprint, reads <blake3[:16]>.bin containers and legacy stream pairs, reports per-stage distinct/present/missing with the first three missing keys, derives compute keys at node mask 1, exits 1 on a miss or an empty audit, and exits 2 before auditing on an --expect-fingerprint mismatch; it also reads the pack's <pack>.fingerprint sidecar, prints its 16-byte prefix in the header, reports an absent sidecar, and exits 2 with a named line when the sidecar is stale or malformed; 20 synthetic tests pass, fmt, clippy and docs are clean
+title: Read the current shader dump, configure the host, require its translator fingerprint and read the pack sidecar in native_pack_coverage (#1093, claim #1095; #1115, claim #1117; #1124, claim #1126; #1127, claim #1133)
 
-# Read the current shader dump, configure the host and require its translator fingerprint in native_pack_coverage (#1093, claim #1095; #1115, claim #1117; #1124, claim #1126)
+# Read the current shader dump, configure the host, require its translator fingerprint and read the pack sidecar in native_pack_coverage (#1093, claim #1095; #1115, claim #1117; #1124, claim #1126; #1127, claim #1133)
 
 `RIPTIDE_SHADER_DUMP` writes one console container per submitted shader as
 `<blake3[:16]>.bin` (`crates/riptide-loader/src/hle/d3d12_xs.rs:2972-2975`). The
@@ -22,6 +22,12 @@ computes either, prints the same no-adapter warning as `native_pack`, accepts
 the full sidecar fingerprint, reports full values when a full value differs,
 and rejects every hex length other than 16 bytes or the full fingerprint.
 
+Follow-up #1127 (claim #1133) reads the pack's own build identity: when
+`<pack>.fingerprint` is present the header prints `pack-fingerprint=...`, and a
+sidecar that differs from the running translator exits 2 before the audit, as
+the loader does. An older pack without a sidecar prints `pack-fingerprint=absent`
+and still audits.
+
 Follow-up #1103 (claim #1104) closes the remaining gate holes: an audit with
 zero distinct containers now prints `empty-audit reason=no containers audited`
 and exits 1, legacy streams audit CS and MS containers as well as VS/PS, and
@@ -33,9 +39,9 @@ default.
 `--dump <dir>` and a positional directory scan the same directory:
 
 - a `<hash>.bin` file is a hook container when its stem is exactly 16 ASCII hex
-  digits and its extension is `.bin` (`crates/riptide-render/src/bin/native_pack_coverage.rs:172-181`);
+  digits and its extension is `.bin` (`crates/riptide-render/src/bin/native_pack_coverage.rs:202-211`);
 - an `<id>-stream.txt` file is legacy when its stem before `-stream.txt` is all
-  digits (`crates/riptide-render/src/bin/native_pack_coverage.rs:167-170`).
+  digits (`crates/riptide-render/src/bin/native_pack_coverage.rs:197-200`).
 
 A single `<hash>.bin` or `<id>-stream.txt` path also works. If both shapes are
 present, both are audited. A legacy stream still names its sibling container
@@ -47,7 +53,7 @@ same compute node mask 1 default as the current hook.
 
 For a hook container, `native_stage` parses the `DXIL` or `ACCC` part and reads
 the first vertex, pixel, compute or mesh program
-(`crates/riptide-render/src/bin/native_pack_coverage.rs:436-450`). This mirrors
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:471-486`). This mirrors
 the loader's private reader. A legacy pair takes its stage from the stream's
 `stage=vertex`/`stage=pixel` row with a nonzero `bytes=` value, as before.
 
@@ -56,7 +62,7 @@ the translator fingerprint (`crates/riptide-render/src/roots.rs:38-50`).
 `--node-mask` and `--flags` accept decimal or `0x` hex and default to 0. A
 requested mask of 0 becomes 1 for compute, matching the #1066 writer rule; an
 explicit nonzero mask is preserved, and graphics keep 0
-(`crates/riptide-render/src/bin/native_pack_coverage.rs:271-277`).
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:301-307`).
 
 ## Translator fingerprint
 
@@ -74,7 +80,7 @@ fingerprint=64353539623661393363616664383461
 
 Follow-up #1124 calls `riptide_render::host::configure_default()` before the
 fingerprint is computed and before any key is derived
-(`crates/riptide-render/src/bin/native_pack_coverage.rs:500-518`), the same call
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:535-553`), the same call
 `native_pack` makes. When no adapter is found the tool prints
 `NATIVE-PACK host unknown; fingerprint keeps no host wave limit` and keeps the
 translator's no-host defaults. On this evidence host the default adapter is an
@@ -95,7 +101,7 @@ one `fingerprint-mismatch expected=... current=...` line and exits 2 from
 `present`, `missing`, `per-stage` or `totals` line is produced. A 16-byte
 expected value prints the 16-byte prefixes; when the expected value is longer
 than 16 bytes, both values are printed in full, so a difference after byte 16
-cannot print two equal prefixes (`crates/riptide-render/src/bin/native_pack_coverage.rs:535-548`).
+cannot print two equal prefixes (`crates/riptide-render/src/bin/native_pack_coverage.rs:570-583`).
 Omitting the flag changes nothing except the header line.
 
 The real CLI confirms both paths without reading the dump or pack, since these
@@ -123,6 +129,41 @@ expected and current values at their full 1710 hex digits. Passing that printed
 current value back as the expected fingerprint passes the gate and reaches the
 audit, which reports the deliberately missing dump path and exits 1.
 
+## Pack fingerprint sidecar
+
+`native_pack` writes `<pack>.fingerprint` beside every pack: one line with the
+full fingerprint hex the entries were keyed with
+(`crates/riptide-render/src/bin/native_pack.rs:168-191`). The coverage tool
+reads it with `pack_fingerprint_path` and `read_pack_fingerprint`
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:110-134`) after the
+`--expect-fingerprint` gate and before `audit` reads the dump or the pack. The
+sidecar must equal the current fingerprint exactly, as the loader requires; a
+missing sidecar is not an error.
+
+When the sidecar exists, the header gains its 16-byte prefix immediately after
+the current fingerprint:
+
+```text
+fingerprint=64353539623661393363616664383461
+pack-fingerprint=64353539623661393363616664383461
+```
+
+When it is absent, the same line says so and the audit is unchanged:
+
+```text
+fingerprint=64353539623661393363616664383461
+pack-fingerprint=absent
+```
+
+A different sidecar writes one `pack-fingerprint-mismatch sidecar=... current=...`
+line and exits 2 before the header, `dump_inputs` or any container row. When the
+sidecar is longer than 16 bytes both values print in full, so a difference after
+byte 16 is visible, exactly as the `--expect-fingerprint` mismatch does
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:585-605`). An empty,
+malformed or unreadable sidecar is an error naming the sidecar path and also
+exits 2 before the audit. The header lines themselves come from the audit header
+(`crates/riptide-render/src/bin/native_pack_coverage.rs:420-424`).
+
 ## Report and exit code
 
 Containers are deduplicated by stage and container bytes. One line per distinct
@@ -133,6 +174,7 @@ ends with up to the first three missing keys for that stage:
 Coverage is limited to the supplied dump containers.
 Keys use this build and its translation settings (node mask=0 [compute 1], flags=0).
 fingerprint=64353539623661393363616664383461
+pack-fingerprint=absent
 present file=0000000000000001.bin stage=CS key=c79ca6083e7d4a823d920a55936964544f956c0894eece3b6e3c6146fea907b7 mask=1
 missing file=0000000000000002.bin stage=CS key=f3cf768344b9ba4365145be7068fe2dd661ffbd2de9d88c0673e623867b7e8e8 mask=1
 missing file=0000000000000003.bin stage=CS key=6ce3f9e957420caf6927f26c5d154b0332493a2e6cf7dbe4eeefc1ada397d0de mask=1
@@ -149,9 +191,10 @@ missing, a container has no known stage, or a legacy stream names an absent
 container, so a rebuild gate fails on incomplete coverage. An empty dump
 directory and an audit with zero distinct containers print `empty-audit
 reason=no containers audited` before the totals and exit 1. It is 2 for
-malformed arguments or a mismatched `--expect-fingerprint`; the mismatch is
-checked before the dump is read, so that run prints only the named line. The
-tests below call `run_with` (which configures the host as `main` does) or
+malformed arguments, a mismatched `--expect-fingerprint`, or a pack sidecar
+that is stale, empty, malformed or unreadable; both gates run before the dump
+is read, so such a run prints only the named line. The tests below call
+`run_with` (which configures the host as `main` does) or
 `run_with_fingerprint` after configuring a chosen vendor; the missing case
 asserts exit 1 and the fully covered test asserts exit 0.
 
@@ -208,16 +251,33 @@ directories and build containers from bytes:
   checks both changed, builds the pack under the configured host, writes the
   full fingerprint as `fixture.hsh.fingerprint`, and checks the full value
   audits the present container and exits 0.
+- `a_matching_pack_sidecar_prints_and_audits` writes the full current
+  fingerprint as `fixture.hsh.fingerprint`, checks the header carries its
+  `pack-fingerprint=` prefix, and checks the present container is audited and
+  the run exits 0.
+- `a_different_pack_sidecar_exits_two_without_auditing` changes byte 20 of the
+  full sidecar, checks the 16-byte prefixes still match, and checks the single
+  `pack-fingerprint-mismatch sidecar=... current=...` line carries both full
+  values, exits 2 and has no header, `present` or `missing` row.
+- `a_malformed_pack_sidecar_exits_two_without_auditing` writes a non-hex
+  sidecar and checks the run exits 2 with no audit output.
+- `an_absent_pack_sidecar_is_reported_and_audits` leaves the sidecar out,
+  checks `pack-fingerprint=absent`, and checks the present container is still
+  audited and the run exits 0.
 - `malformed_expected_fingerprint_is_a_usage_error` passes non-hex, short, odd,
   15-byte, 17-byte and 33-hex-digit values and checks `parse_args` rejects them
   and the CLI exits 2.
 
 ```text
-running 16 tests
+running 20 tests
 test tests::a_different_expected_fingerprint_exits_two_without_auditing ... ok
+test tests::a_different_pack_sidecar_exits_two_without_auditing ... ok
 test tests::a_full_expected_fingerprint_mismatch_after_byte_sixteen_prints_both_values ... ok
 test tests::a_fully_covered_dump_exits_success ... ok
+test tests::a_malformed_pack_sidecar_exits_two_without_auditing ... ok
+test tests::a_matching_pack_sidecar_prints_and_audits ... ok
 test tests::a_stream_without_an_audited_container_fails_the_gate ... ok
+test tests::an_absent_pack_sidecar_is_reported_and_audits ... ok
 test tests::an_empty_dump_directory_fails_with_a_named_reason ... ok
 test tests::an_unknown_stage_alone_fails_the_gate ... ok
 test tests::configured_vendor_matches_a_full_sidecar_fingerprint_and_derives_its_keys ... ok
@@ -230,7 +290,7 @@ test tests::legacy_mesh_uses_the_graphics_node_mask ... ok
 test tests::legacy_stream_pairs_still_audit ... ok
 test tests::malformed_expected_fingerprint_is_a_usage_error ... ok
 test tests::matching_expected_fingerprint_audits ... ok
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 `cargo fmt --all -- --check` exits 0. `cargo clippy --locked -p riptide-render
@@ -260,6 +320,7 @@ untouched.
 The pack format, key derivation, roots module, `native_pack` writer, loader and
 glossary are unchanged. Only the coverage reader, its inline tests, this entry
 and the generated evidence index are touched. The audit rows are unchanged; the
-header still prints the 16-byte fingerprint prefix, `--expect-fingerprint` adds
-the pre-audit gate, and #1124 configures the host before either runs, prints
-full values for a full-value mismatch and rejects every other hex length.
+header prints the 16-byte current and pack fingerprint prefixes,
+`--expect-fingerprint` and the pack sidecar add pre-audit gates, and #1124
+configures the host before either runs, prints full values for a full-value
+mismatch and rejects every other hex length.
