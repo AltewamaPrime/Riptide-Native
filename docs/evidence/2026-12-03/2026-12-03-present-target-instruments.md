@@ -14801,6 +14801,104 @@ and never asks for the gamepad kind or `GetGamepadState`. With the arrival
 delivered, the remaining candidates are a non-input gate. Stop; no other input
 source was tried in this build.
 
+## Run 549: 900 s of wall clock changes nothing - the same 60-black/156-tint frame cycle, the same five draws, and the six late PSOs still unbound
+
+No code change. One run with the longest wall the harness accepts
+(`-TimeoutSeconds 900`, not clamped) and the exact Run 548 environment:
+`RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1`,
+same pack (`native-merged.hsh`, 1,039,841,807 B), same runner
+`44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`. The harness
+waited the full 900 s (`timeout=True`, wall 920 s including the rebuild) and
+killed the title at the wall. No boot fault, no Breakpad/AV, `DUMPS removed=0`.
+4,314 present frames/images, 4,314 frames, 386,568 calls, 43,420 draws, 4,226
+dispatches, 3,990 skipped views, 625 lists.
+
+The log has no per-frame wall timestamps, so the buckets below use the one
+clock anchor the run logs (`FAILURE-CENSUS tag=t=280s` at frame 1,024) and the
+end frame at 900 s: frame 0 at 0 s, 1,024 at 280 s, 4,314 at 900 s, linear
+between. Bucket edges are therefore approximate to a few seconds; the steady
+state does not depend on them.
+
+### Per-60-s buckets
+
+| bucket | frames | presents | black | tint | other | FRAME-GRAPH frames | draws | dispatches | late-PSO draws |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0-60 s | 0-218 | 218 | 218 | 0 | - | 213 | 649 | 130 | 0 |
+| 60-120 s | 219-437 | 219 | 219 | 0 | - | 215 | 657 | 219 | 0 |
+| 120-180 s | 438-657 | 220 | 124 | 93 | transition 3 | 216 | 1,880 | 220 | 0 |
+| 180-240 s | 658-876 | 219 | 60 | 159 | - | 215 | 2,411 | 219 | 0 |
+| 240-300 s | 877-1,129 | 253 | 60 | 193 | - | 249 | 2,783 | 253 | 0 |
+| 300-360 s | 1,130-1,447 | 318 | 60 | 258 | - | 312 | 3,500 | 318 | 0 |
+| 360-420 s | 1,448-1,765 | 318 | 120 | 198 | - | 313 | 3,498 | 318 | 0 |
+| 420-480 s | 1,766-2,084 | 319 | 60 | 259 | - | 314 | 3,505 | 319 | 0 |
+| 480-540 s | 2,085-2,402 | 318 | 120 | 198 | - | 312 | 3,497 | 318 | 0 |
+| 540-600 s | 2,403-2,721 | 319 | 60 | 259 | - | 314 | 3,510 | 319 | 0 |
+| 600-660 s | 2,722-3,039 | 318 | 120 | 198 | - | 313 | 3,497 | 318 | 0 |
+| 660-720 s | 3,040-3,357 | 318 | 60 | 258 | - | 313 | 3,504 | 318 | 0 |
+| 720-780 s | 3,358-3,676 | 319 | 120 | 199 | - | 313 | 3,509 | 319 | 0 |
+| 780-840 s | 3,677-3,994 | 318 | 60 | 258 | - | 313 | 3,498 | 318 | 0 |
+| 840-900 s | 3,995-4,314 | 320 | 114 | 206 | - | 315 | 3,521 | 320 | 0 |
+
+From 300 s to 900 s the per-minute work is flat: about 318 presents, 3,500 draws,
+318 dispatches. The stream's cumulative counters at the bucket ends move by the
+same step (draws 8,385 -> 43,420, dispatches 1,041 -> 4,226). The FRAME-GRAPH
+sums (43,430 draws, 4,227 dispatches) match the stream (43,420 / 4,226) apart
+from the 73 frames that have no FRAME-GRAPH line.
+
+### Present: exactly the same frame-locked alternation as Run 548
+
+Distinct present hashes over the full 900 s: only the tint
+`0x808d939b55123e38` (`nonzero=16,575,140`, 2,736 frames), black
+`0x7f2c361deb0f2325` (`nonzero=0`, 1,575 frames), and the three-frame
+transition `0x325caac23e4fd25` (`nonzero=16,588,800`). Run lengths:
+
+- black 501 frames (~137 s), transition 3 frames, tint 84 frames (~23 s);
+- then black 60 frames and tint 156 frames, repeating exactly for the rest of
+  the run: 216 frames per cycle, 38 runs in total (~549 s tint, ~350 s black).
+
+Run 548 has the identical sequence at 300 s: black 488, transition 3, tint 97,
+then black 60 / tint 156 / black 60 / tint 156. The cycle is frame-locked, not
+wall-clocked: it repeats with the same 60/156 frame counts even though Run 549
+runs faster (~5.3 fps late versus ~3.7 fps in Run 548).
+
+### Binds and draws: no new pass
+
+- The six late pipelines are still created together just after present frame
+  488 (`first=4941 ps=8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) and are **never bound or drawn in 900 s**:
+  `NATIVE-BIND pipeline` mentions none of `4941`, `6413`, `9230`, `6721` or
+  `13207` (0 each), and `FRAME-DRAW` mentions none of them (0 each).
+- Distinct bound/drawn pairs over the whole run are the old ones only:
+  `3035/1983` (4,314 binds), `4481/3237` (4,313), `2619/2873` (4,313),
+  `5441/3032` (3,812), `4305/3032` (2, at frames 502-503), plus the compute
+  bind `0/0` (4,227). `FRAME-DRAW` is `4481/3237` 4,249, `3035/1983` 4,227,
+  `2619/2873` 4,220, `5441/3032` 3,749, `4305/3032` 2.
+- The title keeps creating more graphics pipelines during the run (for example
+  `5540/4897` 306 times, `5540/5305`, `6277/5286`, `6277/5218`, `6277/5162`,
+  `5540/5245`, `5183/4356`, `4812/4773`, `7380/4773`, `5540/5321`,
+  `6277/5718` and others about 204 times each), but none of them is bound or
+  drawn either.
+- `Game State`: absent for the whole run; no camera or menu line.
+- Failure census at t=280 s: 25,450 `Device.CreateGraphicsPipelineStateX` (last
+  frame 52), 14,183 `QueryApiImpl` (last 1,024), 4,164/1,044
+  `IASetVertexBuffers`/`IASetIndexBuffer` first-stage (first frame 501),
+  3,071/1,024/1,024 `List.Probe`, 2,689 `Device.ConsolePipeline` (last 23); no
+  input failure.
+- Input stays where Run 548 left it: two registrations, two arrivals consumed,
+  `GetGamepadState` never called; the keyboard remains the only polled kind.
+
+### Answer
+
+After the full 900 s wall the six late PSOs are still unbound and the present
+still alternates in exactly the same way it did at 300 s: a frame-locked
+60-black/156-tint cycle with the same five draws and one dispatch per frame.
+Time alone is not the gate. The frame is a stable loop: flat per-minute presents,
+draws and dispatches; only five draw pairs for 4,314 frames; the same
+216-frame present cycle in both a 300 s and a 900 s run at different frame
+rates; no `Game State`. The remaining candidate class is an **external
+state/event** that the title waits for and we never supply - not elapsed wall
+time, input, or load completion.
+
 ## Counters
 
 - pso=60676
