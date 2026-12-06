@@ -34,11 +34,12 @@ starts from zero at N0.
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-28..2026-12-05)
+### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 335** · **Closed issues: 584**
+**Merged PRs: 336** · **Closed issues: 586**
 
 **Merged PRs**
+- [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
 - [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
 - [#994 feat(tools): report and backfill stated evidence headers (#986)](https://github.com/Nixitov/Riptide-Native/pull/994)
 - [#993 docs: add HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/pull/993)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
 - [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
 - [#954 fix(#950): docs(github): add a pull-request template with the one-variable and fr](https://github.com/Nixitov/Riptide-Native/pull/954)
-- [#973 fix(tools): match GitHub's closing-reference grammar in claim-conflicts (#965)](https://github.com/Nixitov/Riptide-Native/pull/973)
-- _... and 325 more._
+- _... and 326 more._
 
 **Closed issues**
+- [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
+- [#999 \[claim\] correct the evidence-backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/issues/999)
 - [#997 docs(evidence): correct the backfill provenance wording (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/997)
 - [#992 \[claim\] backfill the evidence headers already stated in the file (#986)](https://github.com/Nixitov/Riptide-Native/issues/992)
 - [#986 tools: backfill the evidence headers that are already stated in the file](https://github.com/Nixitov/Riptide-Native/issues/986)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#988 \[claim\] document how the README headline counters are sourced (#982)](https://github.com/Nixitov/Riptide-Native/issues/988)
 - [#982 docs(evidence): write down how the README headline counters are sourced](https://github.com/Nixitov/Riptide-Native/issues/982)
 - [#983 \[claim\] run each Python tool self-test in exactly one CI job (#976)](https://github.com/Nixitov/Riptide-Native/issues/983)
-- [#976 ci(tools): run each Python tool self-test in exactly one job](https://github.com/Nixitov/Riptide-Native/issues/976)
-- [#980 \[claim\] write the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/issues/980)
-- _... and 574 more._
+- _... and 576 more._
 <!-- dashboard:end -->
 
 ## The pipeline
