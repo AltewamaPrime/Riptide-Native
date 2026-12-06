@@ -332,6 +332,116 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Example.** `docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:20` measures the mesh-PSO precompile as finite, finishing by about 90 s.
 
+## DXBC container vocabulary
+
+The DXBC part table, its parts, and the signature-row fields this tree writes or reads. `PSV0` is defined above under [PSV0](#psv0).
+
+### DXBC part table
+
+**Definition.** The DXBC part table is the array of `u32` offsets after the `0x20`-byte container header, one offset per part, each pointing at a `FourCC` and size header followed by the part data; the total size and part count sit in the header at `+0x18` and `+0x1c`.
+
+**Source.** `crates/riptide-shader/src/dxbc.rs:1-11,69-119`; `crates/riptide-dxbc/src/lib.rs:18-27,29-51`.
+
+**Example.** The `round_trips_parts` test at `crates/riptide-shader/src/dxbc.rs:180-188` builds a two-part `SFI0`/`HASH` container and resolves both parts through the table.
+
+### SFI0
+
+**Definition.** SFI0 is the container part that carries the shader feature word, a 64-bit little-endian mask built from the shader flags (doubles, UAVs in every stage, stencil ref, typed UAV loads, ROVs, wave ops, int64, barycentrics, resource and sampler heaps, and 64-bit atomics on typed resources and heaps).
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:1-4`; `crates/riptide-shader/src/emit/shader.rs:931-968`; `crates/riptide-shader/src/dxbc.rs:29`.
+
+**Example.** `crates/riptide-shader/src/emit/shader.rs:968,991` turns the feature bits into `SFI0` and places the part first in every emitted container.
+
+### ISG1
+
+**Definition.** ISG1 is the input-signature part: a `u32` element count, a `u32` row base of 8, the 32-byte rows sorted by register with unallocated last, then the NUL-terminated name block.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/dxbc.rs:25`.
+
+**Example.** `crates/riptide-shader/src/emit/shader.rs:969,991` writes `signature(&self.inputs, true)` as `ISG1`; `crates/riptide-shader/src/emit/container.rs:582-596` reads its `SV_Position` row back.
+
+### OSG1
+
+**Definition.** OSG1 is the output-signature part, written by the same 32-byte-row writer as ISG1 but with the output `rw` convention.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:67-116`; `crates/riptide-shader/src/dxbc.rs:26`.
+
+**Example.** `crates/riptide-shader/src/emit/shader.rs:970,991` writes `signature(&self.outputs, false)` as `OSG1`; `crates/riptide-shader/src/emit/container.rs:598-606` reads its `SV_Target` row back.
+
+### HASH
+
+**Definition.** HASH is the 20-byte DXBC part that the emitter fills with zero bytes; the tree does not establish what the part hashes, and the container's own 16-byte digest at `+0x04` is a separate MD5 over the bytes after `+0x14`.
+
+**Source.** `crates/riptide-shader/src/emit/shader.rs:988,995`; `crates/riptide-shader/src/dxbc.rs:30,180-186`; `crates/riptide-shader/src/emit/container.rs:330-331`.
+
+**Example.** The `round_trips_parts` test at `crates/riptide-shader/src/dxbc.rs:180-188` builds a 20-byte HASH part and asserts that the parser returns all 20 bytes.
+
+**UNVERIFIED.** The HASH part's purpose and algorithm are not established in this tree; the entry does not expand the FourCC.
+
+### DXIL part
+
+**Definition.** The DXIL part is the DXBC part tagged `DXIL` that carries a shader program: a 24-byte program header (kind, shader model, `DXIL` magic at `+0x08`, DXIL version, bitcode offset and size) followed by LLVM bitcode, or on the console by an `XDAT` index and native blobs.
+
+**Source.** `crates/riptide-shader/src/dxil.rs:1-10,87-121`; `crates/riptide-shader/src/dxbc.rs:19`; `crates/riptide-shader/src/native.rs:1-3,424-449`.
+
+**Example.** `docs/evidence/2026-12-03/2026-12-03-native-shader-vertical-slice.md:31-32,43` emits a PC DXIL container and verifies its 2,412-byte `DXIL` part.
+
+### XDAT
+
+**Definition.** XDAT is the index table at `+0x18` of a native console program in a `DXIL` part: the `XDAT` FourCC, a `u32` entry count, a third `u32` header word, then 12-byte entries of kind, offset and size that point at blobs stored around the bitcode.
+
+**Source.** `crates/riptide-shader/src/native.rs:1-29,424-449`; `crates/riptide-dxbc/src/lib.rs:24-27,53-66`; `crates/riptide-shader/src/dxil.rs:78-85,128-133`.
+
+**Example.** The `detects_xbox_layout` test at `crates/riptide-shader/src/dxil.rs:174-201` builds an `XDAT` prefix and an `xbop` trailer and asserts that `xbox_extras().xdat` is true.
+
+### signature row
+
+**Definition.** A signature row is the 32-byte record in an `ISG1` or `OSG1` part that describes one shader input or output; the fields are stream, name offset, semantic index, system value, component type, register, mask, `rw`, and 6 bytes of padding and minimum precision.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:6-25,67-116`.
+
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts those fields at bytes 0, 4, 8, 12, 16, 20, 24, 25 and 26-31 of the input and output rows.
+
+### rw convention
+
+**Definition.** The `rw` convention is the signature row's 4-bit component mask: an input row writes `used` (`usage << col`), while an output row writes `!used & 0xf`, so the same element carries complementary masks by direction.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:96-97`; the `rw_differs_by_direction` test at `:609-629`.
+
+**Example.** `rw_differs_by_direction` at `crates/riptide-shader/src/emit/container.rs:609-629` writes one element (`usage=3`, `col=1`) through both directions and asserts `rw` 6 for the input and 9 for the output.
+
+### semantic index
+
+**Definition.** A semantic index is the row's `u32` field at offset 8 that numbers a semantic among elements that share its name; the writer copies `SigElement.index` into it.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:6-10,100`; the assertions at `:590,600`.
+
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts index 2 for the input row and 4 for the output row.
+
+### system value
+
+**Definition.** A system value is the row's `u32` field at offset 12 that encodes the element's system-value code, or 0 for an arbitrary semantic; `SigElement::system_value` maps the DXIL semantic kind (position, target, vertex id and so on) to that code.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:28-51,102`; the assertions at `:591,601`.
+
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts 1 for `SV_Position` and 64 for `SV_Target`.
+
+### component type
+
+**Definition.** A component type is the row's `u32` field at offset 16 that encodes the element's component type in the signature's codes: `sig_comp` maps bool and u32 to 1, i32 to 2, f32 to 3 and anything else to 0, while `SigElement.comp` keeps the DXIL component code.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:13,53-60,103`; the assertions at `:592,602`.
+
+**Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts 3 for the two `f32` rows (`comp=9`).
+
+### register/row
+
+**Definition.** The register, or row, is the signature row's `u32` field at offset 20 that holds the start register the element occupies, or `u32::MAX` when the element has none; the writer sorts rows by register with unallocated last, then by name offset.
+
+**Source.** `crates/riptide-shader/src/emit/container.rs:17-18,93,104`; the `names_block_follows_the_rows` test at `:631-666`.
+
+**Example.** `names_block_follows_the_rows` at `crates/riptide-shader/src/emit/container.rs:631-666` gives two elements registers 3 and 1 and asserts that the register 1 row comes first.
+
 ## Runs and evidence
 
 ### Capture
