@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 352** · **Closed issues: 614**
+**Merged PRs: 353** · **Closed issues: 616**
 
 **Merged PRs**
+- [#1049 docs(contributing): add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/pull/1049)
 - [#1046 fix(tools): refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/pull/1046)
 - [#1047 fix(tools): harden payload-guard fixture paths and parsing](https://github.com/Nixitov/Riptide-Native/pull/1047)
 - [#1041 feat(shader): implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/pull/1041)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
 - [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
-- [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
-- _... and 342 more._
+- _... and 343 more._
 
 **Closed issues**
+- [#1039 docs(contributing): add the live-run guide for contributors with their own copy](https://github.com/Nixitov/Riptide-Native/issues/1039)
+- [#1043 \[claim\] harden payload-guard fixture path resolution and parsing (#1034)](https://github.com/Nixitov/Riptide-Native/issues/1043)
 - [#1045 \[claim\] refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/issues/1045)
 - [#1038 fix(tools): refuse a real-device run when the shader pack is unset](https://github.com/Nixitov/Riptide-Native/issues/1038)
 - [#1034 tools: harden payload-guard fixture path resolution and parsing (#1026 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1034)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1036 \[claim\] implement s_bfm_b64 for register operands (#1028)](https://github.com/Nixitov/Riptide-Native/issues/1036)
 - [#1028 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/issues/1028)
 - [#1033 \[claim\] implement the s_pack b16 trio (#1027)](https://github.com/Nixitov/Riptide-Native/issues/1033)
-- [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
-- [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
-- _... and 604 more._
+- _... and 606 more._
 <!-- dashboard:end -->
 
 ## The pipeline
