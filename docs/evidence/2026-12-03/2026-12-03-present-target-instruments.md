@@ -12584,6 +12584,101 @@ No corpus/wave64/instruction-handler/renderer/shadow/window change. `master` is
 merged (the `resource.rs` `s_bfm_b64` fold takes master's `scalar_constant`
 form) so `#500` is mergeable again; this entry is part of that merge commit.
 
+## Run 518: the current dump is not the 6,496 target set, and the merge moved the fingerprint again; no verification run
+
+### The dump (one, 120 s, default environment)
+
+`RIPTIDE_SHADER_DUMP=C:\Users\Nix\AppData\Local\Temp\opencode\slot57-dump-518`,
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120` with the stale pack only
+so the guard passes (the pack mismatch is the dump's expected condition).
+Runner `66C076B3305355627FBBACA443E4AF1EFABD6726D4AA45DFFBB1A040F6E90033`.
+The gate wrote **6,552** `<hash>.bin` containers.
+
+### Rebuild (translate path, current binary, into temp)
+
+```text
+native_pack --merge-manifest --allow-partial <temp>\rebuild-518\slot57-pack-518.hsh \
+  <temp>\riptide-native-wave32-gfx143-stream.hsh \
+  <temp>\rebuild-518\dump-manifest.tsv      # every dumped .bin, node_mask 0, flags 0x0
+```
+
+`merged=6518 failed=34 mismatch=0 duplicate=0`, output **1,014,441,400 B**. The 34
+failures are all Cs (`no wave32 lowering for this wave64 program`,
+`an address with an untracked high half`).
+
+### The dump is not the target set
+
+The 6,496 keys from Run 515 are Vs **1,034**, Ms **1,569**, Cs **3,893**, and
+**0 Ps**. The dump's translated new entries (base 11,243 -> built 17,761,
+difference) are:
+
+| stage | dump (new entries) | Run 515 misses |
+|---|---|---|
+| Vs | 482 | 1,034 |
+| Ps | 2,246 | 0 |
+| Ms | 1,090 | 1,569 |
+| Cs | 2,700 | 3,893 |
+| total | 6,518 | 6,496 |
+
+So the dump **includes Ps and Vs** but is **not the same distinct set**: it has
+fewer Vs/Ms and more Ps than the target. The 120 s/stale-pack phase did not reach
+the same PSO set as the Run 515 run.
+
+### Offline gate: 0 of 6,496, and why
+
+Comparing the built pack's directory with `keys-515.tsv`:
+**0/6,496 present**, all stages (Vs 1,034, Ms 1,569, Cs 3,893). Two causes,
+both named:
+
+1. **The set differs** (table above).
+2. **The fingerprint moved after Run 515.** Run 515 was head `0994548`;
+   the user-requested merge `98ab40e` changed the shader source, and
+   `native_pack_flags` includes `riptide_shader::emit::translation_fingerprint()`
+   (`riptide-render/src/roots.rs:17-23`). The current fingerprint is
+   `source=00bc185acea8af82`, `hex=30306263313835616365613861663832`,
+   `fp_len=855`, `wave=32`, `rdna=0`. The 6,496 keys carry the pre-merge source
+   hash, so they cannot be in a pack built by the post-merge binary even for the
+   same container.
+
+The 18 Cs of the old `stream-cs-294` set are **18 of the 3,893 Cs** (0 of the
+Vs/Ms graphics); the 34 failed Cs are a superset. They are the expected failures
+and are reported separately.
+
+### Decision: no 120 s verification run
+
+The offline gate "all 6,496 keys present" is not met, so per the instruction there
+is no verification capture. The remaining work is not another pack build: the
+dump must reach the **same PSO set** as the target run, and the comparison must be
+made on the **current** fingerprint (re-dump on the same build as the run, then
+check the current keys). The 34 Cs stay the expected wave64 failures.
+
+### Design question: why the key includes the assembled bytes, and what a stable key would cost
+
+`native_pack_key` (`crates/riptide-render/src/roots.rs:38-47`) is
+`PipelineKey::derive(stage, container, native_pack_flags(node_mask, flags))`;
+`native_pack_flags` (:17-23) appends
+`riptide_shader::emit::translation_fingerprint()` to the console container bytes,
+the stage, `node_mask` and `flags`. The `container` is the **assembled** native
+container (the FSSM the loader builds from the six-packet record, including the
+synthesized ISG1/OSG1), so a translator change that alters the container (Run
+509's `SV_Target`) or the fingerprint moves **every** key - hence the 661 MB
+pack's invalidation with unchanged console shader bytes.
+
+A key built from the **console** container only (the six-packet code) + stage +
+flags, with **no** fingerprint, would be stable across translator changes: the
+same console shader gets the same key. The cost is exactly the danger: a pack
+built by an older translator would be **silently reused**, serving stale DXIL
+with no signal. That must be guarded explicitly: store the translator
+fingerprint (source hash, `VICTORY_*` switches, host wave/RDNA, limits) as a
+pack-level field in the `HSH` header, and have the loader compare it with
+`translation_fingerprint()` at load, refusing on mismatch with a loud
+`NATIVE-PACK fingerprint mismatch: pack=. runtime=.` (or force an offline
+rebuild). Key stability then comes from an explicit version gate, not from
+ignoring the translator identity. The same guard covers build features/profile
+and `node_mask`/`flags` changes.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676
