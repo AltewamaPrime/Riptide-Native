@@ -36,9 +36,11 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 378** · **Closed issues: 666**
+**Merged PRs: 380** · **Closed issues: 668**
 
 **Merged PRs**
+- [#1130 docs(live-runs): document the pack-coverage fingerprint flag (#1123)](https://github.com/Nixitov/Riptide-Native/pull/1130)
+- [#1128 docs(glossary): apply review fixes to clear and present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1128)
 - [#1125 docs(glossary): define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1125)
 - [#1121 feat(tools): require the translator fingerprint in pack coverage](https://github.com/Nixitov/Riptide-Native/pull/1121)
 - [#1120 docs(plans): mark #369/#371 harnesses as landed (#1118)](https://github.com/Nixitov/Riptide-Native/pull/1120)
@@ -47,11 +49,11 @@ starts from zero at N0.
 - [#1109 refactor(pack): move native_stage into riptide-pack](https://github.com/Nixitov/Riptide-Native/pull/1109)
 - [#1106 fix(tools): gate empty audits and legacy CS/MS coverage (#1103)](https://github.com/Nixitov/Riptide-Native/pull/1106)
 - [#1105 docs(glossary): add the compute and indirect vocabulary (#1094)](https://github.com/Nixitov/Riptide-Native/pull/1105)
-- [#1100 feat(tools): read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/pull/1100)
-- [#1098 docs(glossary): correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/pull/1098)
-- _... and 368 more._
+- _... and 370 more._
 
 **Closed issues**
+- [#1123 docs(live-runs): show the fingerprint flag in the pack-coverage section](https://github.com/Nixitov/Riptide-Native/issues/1123)
+- [#1122 \[claim\] define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/issues/1122)
 - [#1116 docs(glossary): define clear and the present plane](https://github.com/Nixitov/Riptide-Native/issues/1116)
 - [#1117 \[claim\] report and require the translator fingerprint in pack-coverage (#1115)](https://github.com/Nixitov/Riptide-Native/issues/1117)
 - [#1115 tools: report and require the translator fingerprint in the pack-coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1115)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1112 \[claim\] document the pack-coverage gate in live-runs (#1107)](https://github.com/Nixitov/Riptide-Native/issues/1112)
 - [#1107 docs(live-runs): document the pack-coverage gate in the Shader pack section](https://github.com/Nixitov/Riptide-Native/issues/1107)
 - [#1110 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/issues/1110)
-- [#1111 \[claim\] cover native_stage where it now lives (#1110)](https://github.com/Nixitov/Riptide-Native/issues/1111)
-- [#1101 refactor(pack): move native_stage into riptide-pack so the coverage gate cannot drift](https://github.com/Nixitov/Riptide-Native/issues/1101)
-- _... and 656 more._
+- _... and 658 more._
 <!-- dashboard:end -->
 
 ## The pipeline
