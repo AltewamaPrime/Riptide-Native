@@ -152,6 +152,7 @@ missing_method!(set_focus_policy, "SetFocusPolicy", 0);
 const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
 const GAMEPAD_MENU: u32 = 0x0000_0001; // Start
 const GAMEPAD_A: u32 = 0x0000_0004;
+const GAMEPAD_Y: u32 = 0x0000_0020;
 const DEVICE_CONNECTED: u32 = 0x0000_0001;
 
 fn vinput() -> bool {
@@ -212,10 +213,19 @@ fn elapsed_ms() -> u64 {
         .elapsed()
         .as_millis() as u64
 }
-/// Start+A held from 2 s on, so a slow poller (a few frames/s) still sees it.
+/// From 2 s on, an 8 s cycle: `Y` for 2 s (the account picker's accept button,
+/// per its on-screen `(Y)` label), then `A` for 2 s (the player row's `(A)`),
+/// then nothing - so a poller that only starts minutes in still sees fresh
+/// down edges on both buttons.
 fn scripted_buttons(elapsed: u64) -> u32 {
-    if elapsed >= 2000 {
-        GAMEPAD_MENU | GAMEPAD_A
+    if elapsed < 2000 {
+        return 0;
+    }
+    let phase = elapsed % 8000;
+    if phase < 2000 {
+        GAMEPAD_Y
+    } else if (4000..6000).contains(&phase) {
+        GAMEPAD_A
     } else {
         0
     }
@@ -472,6 +482,14 @@ fn build_info(supported_input: u32) -> VInputInfo {
     name[4..8].copy_from_slice(&((NAME.len() - 1) as u32).to_le_bytes());
     name[8..16].copy_from_slice(&(NAME.as_ptr() as usize as u64).to_le_bytes());
     info[0..4].copy_from_slice(&320u32.to_le_bytes()); // infoSize
+    // The title drops a gamepad whose AppLocalDeviceId is all zero: its arrival
+    // callback compares the 32 bytes at DeviceInfo+0x20 against zero and skips
+    // the insert. Without an id the pad is never polled, `GetGamepadState` is
+    // never called, and no button action is ever published - so no press can
+    // reach the front end. Give the scripted pad a stable non-zero id.
+    let mut device_id = [0u8; 32];
+    device_id[..7].copy_from_slice(b"riptide");
+    info[32..64].copy_from_slice(&device_id); // AppLocalDeviceId
     info[104..108].copy_from_slice(&supported_input.to_le_bytes()); // supportedInput
     info[256..264].copy_from_slice(&(gamepad.as_ptr() as usize as u64).to_le_bytes());
     info[272..280].copy_from_slice(&(ui.as_ptr() as usize as u64).to_le_bytes());
