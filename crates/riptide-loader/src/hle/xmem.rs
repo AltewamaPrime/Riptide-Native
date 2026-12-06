@@ -192,6 +192,74 @@ pub fn write(address: u64, bytes: &[u8]) -> bool {
     space().write(address, bytes).is_ok()
 }
 
+/// The state of the page containing `address` (read-only, for diagnostics).
+pub(crate) fn page_state(address: u64) -> riptide_mem::PageState {
+    query_page(address)
+}
+
+/// Every virtual page base whose backing is `(backing, offset)`; a mapped
+/// physical page shared by several VAs returns all of them. Read-only.
+pub(crate) fn backing_alias_pages(backing: usize, offset: u64) -> Vec<u64> {
+    space().aliases_of_backing(backing, offset)
+}
+
+/// One successful host mapping/commit that can produce title pages. Recorded
+/// only under `RIPTIDE_IA_TRACE`; used after the fact by the IA range sample.
+#[derive(Clone, Copy)]
+pub(crate) struct MappingEvent {
+    pub kind: &'static str,
+    pub address: u64,
+    pub bytes: u64,
+    pub host: u64,
+    pub frame: u64,
+}
+
+const MAPPING_EVENTS_MAX: usize = 8192;
+
+static MAPPING_EVENTS: OnceLock<Mutex<Vec<MappingEvent>>> = OnceLock::new();
+
+fn mapping_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RIPTIDE_IA_TRACE").is_some())
+}
+
+pub(crate) fn note_mapping(kind: &'static str, address: u64, bytes: u64, host: u64) {
+    if !mapping_trace() || address == 0 {
+        return;
+    }
+    let frame = super::d3d12_xs::frame_count();
+    let mut events = MAPPING_EVENTS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if events.len() == MAPPING_EVENTS_MAX {
+        events.remove(0);
+    }
+    events.push(MappingEvent {
+        kind,
+        address,
+        bytes,
+        host,
+        frame,
+    });
+}
+
+/// Every recorded mapping event that overlaps `[start, end)`, oldest first.
+pub(crate) fn mapping_events_overlapping(start: u64, end: u64) -> Vec<MappingEvent> {
+    if !mapping_trace() {
+        return Vec::new();
+    }
+    let events = MAPPING_EVENTS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    events
+        .iter()
+        .copied()
+        .filter(|event| event.address < end && start < event.address.saturating_add(event.bytes))
+        .collect()
+}
+
 /// The host base of the 0x283 pool, once the title has allocated it.
 pub fn pool_283_base() -> usize {
     POOL_283_BASE.load(Ordering::Acquire)
@@ -560,6 +628,16 @@ extern "system" fn xmem_virtual_alloc(
         if model_reserve(start, size, placeholder) && kind & MEM_COMMIT != 0 && !placeholder {
             model_commit(start, size);
         }
+        note_mapping(
+            if kind & MEM_COMMIT != 0 {
+                "XMemVirtualAlloc.commit"
+            } else {
+                "XMemVirtualAlloc.reserve"
+            },
+            start as u64,
+            size as u64,
+            at as u64,
+        );
         if trace_pool() && size >= 0x1000_0000 {
             let sub = start.wrapping_add(0x201_0000);
             let expected = start.wrapping_add(0x3ac1_0000);
@@ -1148,6 +1226,12 @@ fn map_pages(address: *mut c_void, n: usize, pages: *const usize) -> *mut c_void
     if !model_map(address as usize, &numbers) {
         return std::ptr::null_mut();
     }
+    note_mapping(
+        "XMemMapPhysicalPages",
+        address as u64,
+        map_bytes as u64,
+        address as u64,
+    );
     super::resource_watch::on_mapped(address as usize as u64, map_bytes as u64);
     address
 }

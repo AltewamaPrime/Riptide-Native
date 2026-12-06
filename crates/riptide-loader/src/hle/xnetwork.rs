@@ -89,6 +89,9 @@ extern "system" fn net_query_port_result(
     unsafe { *port = 0 };
     let hr = XAsyncGetStatus(block, false);
     eprintln!("XNETWORK port-result port=0 hr={hr:#010x}");
+    if hr < 0 && super::failure::enabled() {
+        super::failure::note("XNET.PortResult", hr, crate::thunks::caller());
+    }
     hr
 }
 
@@ -97,6 +100,9 @@ extern "system" fn net_fail(_: *const Object) -> HResult {
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("XNETWORK fail -> E_NETWORK_UNREACHABLE");
+    }
+    if super::failure::enabled() {
+        super::failure::note("XNET.Fail", E_NETWORK_UNREACHABLE, crate::thunks::caller());
     }
     E_NETWORK_UNREACHABLE
 }

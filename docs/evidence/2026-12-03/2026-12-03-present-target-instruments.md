@@ -14094,6 +14094,91 @@ accepted presents over the 300 s cap). That is a title-content/loading fact, not
 a loader write-path defect. Stop here.
 
 
+## Run 540: the ten IA ranges hold real geometry in the title's host mapping, but `xmem::read` returns zero - the CPU/GPU mapping split is the defect, not the title content
+
+One 300 s read-only capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`, `RIPTIDE_FAILURE_CENSUS=1`,
+`RIPTIDE_CONTENT_TRACE=1`, `RIPTIDE_READBACK_TARGETS=900`) with the Run 538
+environment, same pack (`rebuild-528/native-merged.hsh`, 1,039,841,807 B),
+runner `AF7C3A7CDCBB03362D5B0F1A67AAC7C9789733711B2BD03DB5DC20C42A6F99DF`.
+1,173 present images (1,173 accepted), 1,174 frames, 7,648 draws, 1,080
+dispatches, `copies=0`; no Breakpad, no access violation, no `INSERT-FAULT`;
+3.91 presents/s. The ten ranges are created after 654 present images (~frame
+655), so the frame-100 and frame-500 samples had no ranges; the frame-900 sample
+is the measurement.
+
+### Mapping path at frame 900 (every range)
+
+`IA-SAMPLE`: all ten report `nonzero=0`, `first64` all `00`,
+`hash == upload_hash`, `changed_since_upload=false`. `IA-MAP-PATH` at the same
+frame shows the title's own host bytes at the bind VA are **not** zero:
+
+| range | size | state | backing | host nonzero/64 | host first64 (first 16 B) |
+|---|---|---:|---|---:|---|
+| index `0xd04c39e00` | 393,216 | Committed | 1219 | 30 | `00000200040006000400020000000200` |
+| vertex `0xd07684a80` | 1,179,648 | Committed | 1896 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684b00` | 1,179,520 | Committed | 1896 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684c00` | 1,179,264 | Committed | 1896 | 42 | `ffffffff000000ff0028a1c500f0f9c6` |
+| vertex `0xd07687910` | 1,167,728 | Committed | 1896 | 40 | `ffffffff000000ff00000ec4003cfac6` |
+| vertex `0xd0768b030` | 1,153,616 | Committed | 1896 | 42 | `ffffffff000000ff0016c1c600f8f9c6` |
+| vertex `0xd0768f020` | 1,137,248 | Committed | 1896 | 42 | `ffffffff000000ff00a883c600e8f9c6` |
+| vertex `0xd076924a0` | 1,123,808 | Committed | 1897 | 42 | `ffffffff000000ff0084b5c600e4f9c6` |
+| vertex `0xd07694c60` | 1,113,632 | Committed | 1897 | 42 | `ffffffff000000ff0038a5c500faf2c6` |
+| vertex `0xd076970a0` | 1,104,352 | Committed | 1897 | 40 | `ffffffff000000ff0000e04000b8fac6` |
+
+Every line also reports `model_nonzero=0 model_vs_host_split=true aliases=[]
+events=[]`. There is **no second virtual address**: the state is `Committed`, not
+`Mapped`, and the backing-based alias search is empty. The two sides of the
+split are the host mapping at the bind VA and the model shadow behind
+`(backing, offset)`: `0xd07684a80` host first64 is `20202cff.` while
+`xmem::read` at that same VA reads backing 1896/uint 0 and returns zeros.
+
+The host pages are `XMemVirtualAlloc` pages (the export calls `VirtualAlloc2`
+at the title VA and `model_commit`); they are not `XMemMapPhysicalPages` pages.
+The per-call mapping ring did not retain the commit (`events=[]`, the 8,192
+event cap had evicted it), so the producing export is named from the page state
+and the only commit path, not from a retained event.
+
+### Failure census
+
+`FAILURE-CENSUS` top entries at t=280 s (51,420 failing calls; 10 distinct
+keys):
+
+| count | export | HRESULT | caller | first..last frame | verdict |
+|---:|---|---|---|---|---|
+| 25,450 | `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0..46 | boot-only PSO precompile |
+| 13,883 | `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0..1,065 | known QAPI (6 online/telemetry pairs) |
+| 3,259 | `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 655..1,064 | benign; fallback completes |
+| 3,192 | `List.Probe` | `0x80004001` | `+0x33396` | 2..1,065 | benign slot probe |
+| 2,689 | `Device.ConsolePipeline` | `0x80004001` | `+0x24800db` | 0..22 | boot-only; native translation |
+| 1,064 | `List.Probe` | `0x80004001` | `+0x3263e` | 2..1,064 | benign slot probe |
+| 1,064 | `List.Probe` | `0x80004001` | `+0x32820` | 2..1,064 | benign slot probe |
+| 817 | `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 655..1,064 | benign; fallback completes |
+| 1 | `RegisterDeviceCallback` | `0x80004001` | `+0x43a10a3` | 2..2 | boot |
+| 1 | `RegisterDeviceCallback` | `0x80004001` | `+0x592586e` | 0..0 | boot |
+
+The six repeating `QueryApiImpl` pairs are at caller `+0x55de08c`:
+`01acd177.`, `03f0fe74.`, `37e56907.`, `3e241977.`, `af406016.`, `f4faf4d4.`.
+No file, async, fence, page-mapping or streaming call repeats: `MISSING-DSTORAGE=0`,
+`MISSING-CALL=0`, `NET-REFUSE=0`, no `XNETWORK fail`. Content completes cleanly:
+`CONTENT-AGG` final `enqueues=9,767 enqueue_err=0 submits=344 max_batch=3,677
+complete=[ok=344 err=0]` (the large `pending` counter is wait-loop polls, not
+stuck operations).
+
+### Answer (branch 1)
+
+The ten IA ranges are not empty title content. At the bind VA the title's host
+mapping holds vertex/index data (`host nonzero 30-42` of the first 64 bytes),
+while `xmem::read` - the upload source - returns the zero model shadow. The
+defect is the CPU/GPU mapping split: the loader reads the model backing instead
+of the host mapping for these `Committed` pages. The producing call is
+`XMemVirtualAlloc` (commit path; `VirtualAlloc2` at the title VA plus
+`model_commit`); it is not `XMemMapPhysicalPages` (no alias, `aliases=[]`, state
+`Committed`). The next fix is the upload source (`upload_committed_ia` /
+`xmem::read` for host-mapped committed ranges), not the title content and not a
+streaming refusal. No fix, rebind or shader change was made.
+
+
 ## Counters
 
 - pso=60676

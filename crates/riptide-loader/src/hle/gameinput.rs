@@ -63,6 +63,9 @@ fn note_missing(method: &'static str) {
         eprintln!("MISSING-GAMEINPUT {method} from {from} -> failure");
         tracing::error!(method, from = %from, "MISSING-GAMEINPUT");
     }
+    if super::failure::enabled() {
+        super::failure::note(method, E_NOTIMPL, crate::thunks::caller());
+    }
 }
 
 extern "system" fn query_interface(

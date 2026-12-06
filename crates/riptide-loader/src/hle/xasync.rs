@@ -723,6 +723,9 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     if result == E_PENDING {
         return;
     }
+    if result < 0 && super::failure::enabled() {
+        super::failure::note("XAsyncComplete", result, crate::thunks::caller());
+    }
     if call.claimed.swap(true, Ordering::AcqRel) {
         return;
     }

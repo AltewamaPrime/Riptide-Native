@@ -12,6 +12,7 @@ pub mod copy_size;
 pub mod d3d12_xs;
 pub mod dsp;
 pub mod dstorage;
+pub(crate) mod failure;
 pub mod files;
 pub mod gameinput;
 pub mod image_patch;

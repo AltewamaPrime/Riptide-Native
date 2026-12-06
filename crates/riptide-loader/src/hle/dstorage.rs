@@ -219,6 +219,9 @@ fn note_missing_kind(method: &'static str, kind: Option<u64>) {
         }
         tracing::error!(method, ?kind, from = %from, "MISSING-DSTORAGE");
     }
+    if super::failure::enabled() {
+        super::failure::note(method, E_NOTIMPL, crate::thunks::caller());
+    }
 }
 
 extern "system" fn query_interface(

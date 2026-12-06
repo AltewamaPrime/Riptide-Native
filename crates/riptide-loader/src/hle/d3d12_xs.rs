@@ -296,6 +296,9 @@ fn note_missing_hr(method: &'static str, hr: i32) {
         record_call(method, hr as i64, String::new());
         tracing::error!(method, from = %from, hr, "MISSING-D3D12");
     }
+    if hr < 0 && super::failure::enabled() {
+        super::failure::note(method, hr, crate::thunks::caller());
+    }
 }
 
 /// The last few D3D12 calls, successes included, so a generic assert can be
@@ -315,17 +318,17 @@ fn call_history() -> &'static Mutex<VecDeque<CallRecord>> {
 }
 
 fn record_call(label: &'static str, hr: i64, detail: impl Into<String>) {
+    let detail = detail.into();
+    if hr < 0 && !detail.is_empty() && super::failure::enabled() {
+        super::failure::note(label, hr as i32, crate::thunks::caller());
+    }
     let mut history = call_history()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if history.len() == CALL_HISTORY_LEN {
         history.pop_front();
     }
-    history.push_back(CallRecord {
-        label,
-        hr,
-        detail: detail.into(),
-    });
+    history.push_back(CallRecord { label, hr, detail });
 }
 
 #[derive(Clone, Copy)]
@@ -6263,6 +6266,19 @@ fn ia_trace_touch(path: &'static str, address: u64, size: u64, performed: bool, 
 /// first 64 bytes, the hash at the last upload/refresh, whether the title bytes
 /// now differ from that upload, and whether they changed since the previous
 /// sample.
+/// The first `len` bytes at a host-committed title VA, when the process has
+/// them readable. This is the title's own memory, not the model shadow.
+fn host_preview(address: u64, len: usize) -> Option<String> {
+    if !readable(address, len) {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    // SAFETY: readable() checked the committed range.
+    unsafe { std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len) };
+    let (nonzero, first) = ia_bytes_summary(&bytes);
+    Some(format!("nonzero={nonzero} first64={first}"))
+}
+
 fn ia_sample_ranges(frame: u64) {
     if !ia_trace_enabled() || !ia_sample_frames().contains(&frame) {
         return;
@@ -6290,6 +6306,60 @@ fn ia_sample_ranges(frame: u64) {
             changed_since_prev
                 .map(|changed| changed.to_string())
                 .unwrap_or_else(|| "na".to_owned())
+        );
+        // The mapping path: page state/backing, every alias of that backing,
+        // the title's own host bytes at the same VA, and the mapping calls
+        // that produced the range. `xmem::read` reads the model shadow; the
+        // host preview is what the title actually wrote.
+        let state = crate::hle::xmem::page_state(address);
+        let backing = crate::hle::xmem::query_backing(address);
+        let bind_page = address & !0xffff;
+        let aliases: Vec<u64> = backing
+            .map(|(backing, offset)| crate::hle::xmem::backing_alias_pages(backing, offset))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|page| *page != bind_page)
+            .take(3)
+            .collect();
+        let host = host_preview(address, 64);
+        let split = nonzero == 0
+            && host
+                .as_ref()
+                .is_some_and(|text| !text.contains("nonzero=0"));
+        let mut alias_text = Vec::new();
+        for page in aliases {
+            let mut alias_bytes = vec![0u8; 64];
+            let alias_model = if crate::hle::xmem::read(page, &mut alias_bytes) {
+                let (alias_nonzero, alias_first) = ia_bytes_summary(&alias_bytes);
+                format!("nonzero={alias_nonzero} first64={alias_first}")
+            } else {
+                "read=failed".to_owned()
+            };
+            let alias_host = host_preview(page, 64).unwrap_or_else(|| "unreadable".to_owned());
+            alias_text.push(format!(
+                "{page:#x}(model[{alias_model}] host[{alias_host}])"
+            ));
+        }
+        let events = crate::hle::xmem::mapping_events_overlapping(
+            address,
+            address.saturating_add(u64::from(size)),
+        );
+        let event_text = events
+            .iter()
+            .take(4)
+            .map(|event| {
+                format!(
+                    "{} at={:#x} bytes={} host={:#x} frame={}",
+                    event.kind, event.address, event.bytes, event.host, event.frame
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!(
+            "IA-MAP-PATH frame={frame} address={address:#x} size={size} state={state:?} backing={backing:?} bind_page={bind_page:#x} host_readable={} host=[{}] model_nonzero={nonzero} model_vs_host_split={split} aliases=[{}] events=[{event_text}]",
+            host.is_some(),
+            host.as_deref().unwrap_or("unreadable"),
+            alias_text.join(", ")
         );
     }
     drop(previous);
@@ -12785,6 +12855,17 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
     eprintln!(
         "D3D12-LIST {label} address={address:#x} page={state:?} backing={backing} offset={offset:#x} has no registered resource -> E_INVALIDARG"
     );
+    if super::failure::enabled() {
+        super::failure::note(
+            if label.contains("Index") {
+                "IASetIndexBuffer first-stage"
+            } else {
+                "IASetVertexBuffers first-stage"
+            },
+            E_INVALIDARG,
+            crate::thunks::caller(),
+        );
+    }
     None
 }
 
@@ -17517,6 +17598,9 @@ fn list_probe_slot(
             );
         }
     }
+    if super::failure::enabled() {
+        super::failure::note("List.Probe", E_NOTIMPL, crate::thunks::caller());
+    }
     E_NOTIMPL as u32 as u64
 }
 
@@ -20908,6 +20992,7 @@ extern "system" fn resource_map(
     oracle_after_call(host, "Resource.Map");
     // SAFETY: checked non-null; the out pointer was written by the host.
     let ptr = unsafe { *out };
+    crate::hle::xmem::note_mapping("Resource.Map", title, 1, ptr as u64);
     if hr == 0x887a0005u32 as i32 {
         let device = unsafe { (*this).device };
         let host_device = if device.is_null() {
@@ -20975,6 +21060,12 @@ extern "system" fn resource_unmap(
                 true,
                 "UMA shadow write-back",
             );
+            crate::hle::xmem::note_mapping(
+                "UMA-Shadow",
+                shadow.title,
+                shadow.bytes.len() as u64,
+                0,
+            );
             crate::hle::xmem::write(shadow.title, &shadow.bytes);
         }
         eprintln!(
@@ -20990,6 +21081,7 @@ extern "system" fn resource_unmap(
     let unmap = unsafe { host_method::<HostResourceUnmap>(host, pc::resource::UNMAP) };
     // SAFETY: a host resource and the title's range.
     unsafe { unmap(host, subresource, range) };
+    crate::hle::xmem::note_mapping("Resource.Unmap", title, 1, 0);
     oracle_after_call(host, "Resource.Unmap");
 }
 
@@ -23345,6 +23437,7 @@ extern "system" fn wait_frame_event(
         order_frame_marker(frame);
         compute_bind_summary(frame);
         ia_sample_ranges(frame);
+        super::failure::tick(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
