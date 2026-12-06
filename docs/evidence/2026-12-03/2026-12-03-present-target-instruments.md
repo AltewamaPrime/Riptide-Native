@@ -15764,6 +15764,80 @@ candidate would have to keep the keyboard arrival while typing the reading as a
 gamepad, which is a second variable and not this run.
 
 
+## Run 561: the 13-key keyboard sweep is read during the tint/menu loop and ignored, so input is conclusively not the gate
+
+### 1) The keyboard sweep and its tests
+
+`crates/riptide-loader/src/hle/gameinput.rs`:
+
+- `RIPTIDE_VINPUT_KEYS=sweep` (case-insensitive) selects a finite sequence:
+  Escape, Enter, Space, Tab, F1, Up, Down, Left, Right, W, A, S, D. Each key is
+  down for `KEY_HALF_PERIOD_MS` (2 s), then up for 2 s. The default
+  `RIPTIDE_VINPUT` (absent or any other value) keeps the Enter+Space script.
+- HID usages (scan codes): Escape `0x29`, Enter `0x28`, Space `0x2C`, Tab
+  `0x2B`, F1 `0x3A`, Up `0x52`, Down `0x51`, Left `0x50`, Right `0x4F`, W
+  `0x1A`, A `0x04`, S `0x16`, D `0x07`; each carries its code point and Windows
+  virtual-key code (`SWEEP_PRESSES`). A gamepad-only device still types the
+  reading as gamepad with no keys (Run 560's gate unchanged).
+- Timing (two pilots, then the reported capture): a 2 s start showed the
+  title's active poll loop begins about 20 s in (its first post-boot
+  `GetCurrentReading` that it read was seq 11 at ~20 s), so the first five keys
+  were never seen. A 30 s start read every key but at frames 110-408, before the
+  tint/menu transition at frame 493. The final `SWEEP_FIRST_MS` is **130 s**, so
+  the sweep runs at frames ~615-857, inside the 216-frame loop, and ends at
+  180 s.
+- TDD: the tests were written first and failed to compile on the missing
+  `SWEEP_PRESSES`, `sweep_event`, `pump_sweep` and `sweep_enabled_for`; they then
+  passed. The schedule test also guards that the first event is at/after 130 s
+  and the last is before the 300 s wall. Loader **368 tests**, clippy clean.
+
+### 2) Run 561 (final retry)
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_KEYS=sweep RIPTIDE_XUSER=1
+RIPTIDE_XNETWORKING=1 RIPTIDE_XNETWORK_LEVEL=internet`, same pack, runner
+`0D35C14A42F74196B373DFA70E0BE227494EC7AEA2F5516394D883D892BB0941`. Full wall
+(`timeout=True`), 1,068 presents/1,069 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV. (The first 130 s attempt hit the pre-existing
+intermittent boot `INSERT-FAULT` at frame 77, before the sweep; it is kept as
+`slot57-run-561-crash` and retried.)
+
+- **Sweep:** 26 events at 130..180 s. The title's `GetCurrentReading` seq runs
+  2..27 and `GetKeyCount` shows one down/up pair per key: Escape seq 2/3, Enter
+  4/5, Space 6/7, Tab 8/9, F1 10/11, Up 12/13, Down 14/15, Left 16/17, Right
+  18/19, W 20/21, A 22/23, S 24/25, D 26/27. So every key's down edge
+  (`count=1`) and up edge (`count=0`) was read.
+- **Scan code:** the title called `GetKeyState` eight times, all on the Escape
+  reading (seq 2): `scan=0x29 code=0x1b vk=0x1b`. It never fetched the scan code
+  of the other twelve keys; it only read their count edges. Escape itself was
+  ignored.
+- **Frames:** Escape 615, Enter 632, Space 650, Tab 666, F1 683, Up 700, Down
+  720, Left 739, Right 761, W 781, A 803, S 825, D 846 - all after the
+  frame-491 UI pass start, spanning the tint (649-804) and black (805-864)
+  halves of the loop.
+- **Loop:** black `0x7f2c361deb0f2325` 1-488, transition
+  `0x325caac23e4fd25` 489-491, tint `0x808d939b55123e38` 492-588, then the
+  60-black/156-tint cycle through 1,068. No key changed the cycle.
+- **PSOs and draws:** the six world PSOs still have **0 binds and 0 draws**; the
+  same pairs draw (`4481/3237` 1,055, `3035/1983` 1,038, `2619/2873` 1,031,
+  `5441/3032` 570, `4305/3032` 2). No new pass. `Game State` absent.
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 48, `ConsolePipeline` last 22,
+  `QueryApiImpl` 10 last 78; IA first-stage from 488; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`.
+  XNetworking remains level 3 / port 3074.
+
+### 3) Answer (every key read and ignored)
+
+Input is conclusively not the gate. During the menu/tint loop the title saw a
+down/up count edge for every one of the thirteen keys (Escape, Enter, Space,
+Tab, F1, the four arrows, and W/A/S/D) and continued the same 216-frame loop.
+It fetched only the Escape scan code, which it also ignored; not fetching the
+other twelve codes is the title's own decoder choice, not a missing input
+source. The six world PSOs stay unbound and `Game State` never appears. The
+next work is title-state analysis - why the menu/loading state never advances -
+not another input source.
+
+
 ## Counters
 
 - pso=60676
