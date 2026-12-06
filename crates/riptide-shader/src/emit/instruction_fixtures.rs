@@ -372,6 +372,11 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
                 Some(bfe(field, control, instruction.name() == "s_bfe_i32"))
             }
+            "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
+                let a = operand_constant(program, instruction, src.first()?, depth)?;
+                let b = operand_constant(program, instruction, src.get(1)?, depth)?;
+                Some(pack(instruction.name(), a, b))
+            }
             _ => None,
         },
         Fields::Valu(fields) if instruction.name() == "v_mov_b32" => {
@@ -396,6 +401,22 @@ fn operand_constant(
         }
         _ => None,
     }
+}
+
+/// `s_pack_*_b16`: the low 16 bits of the first source (its high 16 bits for
+/// hh), then the low (ll) or high (lh, hh) 16 bits of the second.
+fn pack(name: &str, a: u32, b: u32) -> u32 {
+    let low = if name == "s_pack_hh_b32_b16" {
+        a >> 16
+    } else {
+        a & 0xFFFF
+    };
+    let high = if name == "s_pack_ll_b32_b16" {
+        (b & 0xFFFF) << 16
+    } else {
+        b & 0xFFFF_0000
+    };
+    low | high
 }
 
 /// `s_bfe_u32` / `s_bfe_i32`: offset in bits 4:0, width in bits 22:16.
@@ -426,7 +447,8 @@ fn bfe(field: u32, control: u32, signed: bool) -> u32 {
 /// fixtures use.
 fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
     match instruction.name() {
-        "s_bfe_u32" | "s_bfe_i32" => {
+        "s_bfe_u32" | "s_bfe_i32" | "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16"
+        | "s_pack_hh_b32_b16" => {
             let destination = destination(instruction)?;
             let value = instruction.write(destination)?;
             traced_constant(program, value).map(|constant| constant != 0)

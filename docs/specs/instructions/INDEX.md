@@ -15,10 +15,14 @@ instruction has been taken.
 | --- | --- | --- | --- | --- |
 | `s_mov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_mov_b32.txt) | yes, [`lower.rs:7071`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_bfe_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u32.txt) | yes, [`lower.rs:7153`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_ll_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_ll_b32_b16.txt) | yes, [`lower.rs:7161`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_lh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_lh_b32_b16.txt) | yes, [`lower.rs:7161`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_hh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_hh_b32_b16.txt) | yes, [`lower.rs:7161`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 
-The two rows above are the seed cases for the harness itself. `native-verified`
-stays `no` until a title run records the console and host results side by side;
-the existing handlers being used by translated programs is not that measurement.
+The `s_mov_b32` and `s_bfe_u32` rows are the seed cases for the harness itself.
+`native-verified` stays `no` until a title run records the console and host
+results side by side; the existing handlers being used by translated programs
+is not that measurement.
 
 ## Fixture format
 
