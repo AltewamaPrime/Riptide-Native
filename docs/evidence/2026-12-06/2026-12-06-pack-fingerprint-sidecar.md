@@ -1,16 +1,99 @@
-command: cargo test --locked -p riptide-loader native_pack
+command: cargo test --locked -p riptide-render --bin native_pack
 date: 2026-12-06
 host: Windows 11 Pro 10.0.26200; Rust 1.98.1 (x86_64-pc-windows-msvc); NVIDIA GeForce RTX 5080; no GPU workload and no title launch
-result: native_pack writes <pack>.fingerprint as one hex line and refuses to merge an existing pack whose sidecar is missing, stale or malformed; the loader verifies the sidecar, refuses a stale or malformed one with one named line, and loads a missing one as unverified; loader tests 9 passed, writer tests 24 passed, workspace tests, fmt and clippy exit 0
-title: Refuse a pack with a stale translator fingerprint (#1044, claim #1051)
+result: The #500 merge deleted the sidecar writer and merge check; they are restored so merge_packs, merge_manifest and single_pack write <pack>.fingerprint, a stale or missing merge source is refused by name, a written pack loads as fingerprint=verified, and coverage prints pack-fingerprint=<hex>; writer tests 31 passed and loader tests 7 passed
+title: Restore the pack fingerprint sidecar writer and merge check (#1201, claim #1202; #1044, claim #1051)
 
-# Refuse a pack with a stale translator fingerprint (#1044, claim #1051)
+# Restore the pack fingerprint sidecar writer and merge check (#1201, claim #1202; #1044, claim #1051)
 
-The pack key joins the translator fingerprint (`crates/riptide-render/src/roots.rs:17-23`,
-`crates/riptide-pack/src/lib.rs:113-127`), so a translator change leaves every
-entry unreachable without changing the pack file. Run 509 matched 0 of 6,496
-keys and produced 0 draws. The pack now carries the fingerprint it was built
-with, and the loader refuses it by name when the running translator differs.
+The #500 merge deleted `write_fingerprint_sidecar` and `check_merge_source` from
+`crates/riptide-render/src/bin/native_pack.rs`. New packs then loaded as
+`fingerprint=unverified`, the coverage gate printed `pack-fingerprint=absent`,
+and `--merge` copied entries from a stale source without refusing it. The writer,
+the merge-source check and the six sidecar tests are restored on the #500
+structure; `--merge-manifest` gained the same check and sidecar write. The sidecar
+format and the loader are unchanged.
+
+## Restoration verification
+
+The writer binary tests include the six restored sidecar tests and one new
+`merge_manifest` sidecar test:
+
+```powershell
+cargo test --locked -p riptide-render --bin native_pack
+```
+
+```text
+test tests::fingerprint_sidecar_is_one_hex_line_beside_the_pack ... ok
+test tests::merge_writes_the_fingerprint_sidecar ... ok
+test tests::merge_manifest_writes_the_fingerprint_sidecar ... ok
+test tests::merge_refuses_an_existing_pack_without_a_sidecar ... ok
+test tests::merge_refuses_a_stale_existing_sidecar ... ok
+test tests::merge_refuses_a_malformed_existing_sidecar ... ok
+test tests::merge_accepts_a_matching_existing_sidecar ... ok
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+The loader suite still verifies the same sidecar bytes:
+
+```powershell
+cargo test --locked -p riptide-loader native_pack
+```
+
+```text
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 347 filtered out
+```
+
+A missing source sidecar is refused before any entry is copied, and a stale one
+names both fingerprints:
+
+```powershell
+target\debug\native_pack.exe --merge $dir\missing-out.hsh $dir\missing.hsh
+target\debug\native_pack.exe --merge $dir\stale-out.hsh $dir\stale.hsh
+```
+
+```text
+NATIVE-PACK merge refused: existing pack ...\missing.hsh has no fingerprint sidecar; rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging
+missing_exit=2
+NATIVE-PACK merge refused: existing pack ...\stale.hsh was built with fingerprint deadbeef but the current fingerprint is 61643437626238376237383732653162...; rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging
+stale_exit=2
+```
+
+A matching source merge writes the output pack and its sidecar; the sidecar is
+1,710 hex characters plus one LF:
+
+```text
+NATIVE-PACK fingerprint sidecar=...\matching-out.hsh.fingerprint fp_len=855
+NATIVE-PACK merged entries=0 pack=44 path=...\matching-out.hsh
+matching_exit=0
+sidecar_len=1710
+```
+
+An ad-hoc end-to-end probe wrote `merged.hsh` through `merge_packs` with the
+loader's host configured, then loaded it through the loader's
+`check_fingerprint`/`load_pack` path:
+
+```text
+NATIVE-PACK fingerprint sidecar=...\merged.hsh.fingerprint fp_len=855
+NATIVE-PACK loaded 44 bytes from ...\merged.hsh fingerprint=verified
+```
+
+The coverage gate reads the same file and prints the matching value (it exits 1
+because the empty dump has no containers to audit, not because of the sidecar):
+
+```powershell
+target\debug\native_pack_coverage.exe --dump $dir\empty-dump $dir\matching-out.hsh
+```
+
+```text
+fingerprint=61643437626238376237383732653162
+pack-fingerprint=61643437626238376237383732653162
+empty-audit reason=no containers audited
+coverage_exit=1
+```
+
+The original landing (#1044, claim #1051) is documented below; its loader and
+format sections still describe the unchanged sidecar.
 
 ## Sidecar format
 
@@ -125,7 +208,9 @@ NATIVE-PACK sidecar ...\malformed-sidecar.hsh.fingerprint contains a non-hex cha
 ## Tests
 
 The three required loader cases and the two malformed-sidecar cases run under
-the `native_pack` filter:
+the `native_pack` filter. This block is from the original landing; #500 later
+moved the two `native_stage` tests to `riptide-pack`, so the current filter runs
+7 tests:
 
 ```powershell
 cargo test --locked -p riptide-loader native_pack
@@ -147,8 +232,8 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 253 filtered out; fi
 loader_exit=0
 ```
 
-The writer side is covered by the sidecar format test and the merge source
-checks:
+The writer side is covered by the sidecar format test, the merge source checks
+and the `merge_manifest` sidecar test:
 
 ```powershell
 cargo test --locked -p riptide-render --bin native_pack
@@ -157,11 +242,12 @@ cargo test --locked -p riptide-render --bin native_pack
 ```text
 test tests::fingerprint_sidecar_is_one_hex_line_beside_the_pack ... ok
 test tests::merge_writes_the_fingerprint_sidecar ... ok
+test tests::merge_manifest_writes_the_fingerprint_sidecar ... ok
 test tests::merge_refuses_an_existing_pack_without_a_sidecar ... ok
 test tests::merge_refuses_a_stale_existing_sidecar ... ok
 test tests::merge_refuses_a_malformed_existing_sidecar ... ok
 test tests::merge_accepts_a_matching_existing_sidecar ... ok
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 writer_bin_exit=0
 ```
 
@@ -180,6 +266,8 @@ integration_exit=0
 ```
 
 ## Gates
+
+From the original #1044 landing (pre-#500):
 
 ```text
 cargo test --locked --workspace
@@ -209,4 +297,6 @@ docs/evidence/2026-12-06/2026-12-06-pack-fingerprint-sidecar.md
 docs/evidence/INDEX.md
 ```
 
-Those are exactly the four scoped paths.
+Those were the four scoped paths of the original #1044 landing. The #1201
+restoration changes only `crates/riptide-render/src/bin/native_pack.rs`, this
+entry and `docs/evidence/INDEX.md`; the loader is untouched.

@@ -15010,11 +15010,10 @@ through this console-machine-code refusal.
 The frame-488 transition is not a loader gate. The six pipelines are the tail of
 the title's own pipeline-creation batch (frames 475-489), all of which succeed;
 the content-allocation burst follows at frames 490-491 (`67,108,864`,
-`60,293,120` x3, `52,428,800`, caller `+0x344188`/`+0x1a0dcef`), then the title
-draws its own loop (`4305/3032` at 502-503, `5441/3032` from 504) and the tint
-cycle starts at 505. The last distinct call before that loop is the content
-allocation burst at frame 490 (`67,108,864`, `60,293,120` x2, `52,428,800`,
-`42,270,720`, caller `+0x344188`/`+0x1a0dcef`), after the six precompiles at
+`60,293,120` x2, `52,428,800`, `42,270,720`, caller `+0x344188`/`+0x1a0dcef`),
+then the title draws its own loop (`4305/3032` at 502-503, `5441/3032` from
+504) and the tint cycle starts at 505. The last distinct call before that loop
+is that content allocation burst at frame 490, after the six precompiles at
 489. Every call around the transition succeeds; the only new failure is the
 benign IA first-stage miss whose fallback uploads the buffers.
 

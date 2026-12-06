@@ -36,9 +36,12 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 405** · **Closed issues: 715**
+**Merged PRs: 408** · **Closed issues: 718**
 
 **Merged PRs**
+- [#1208 fix(render): restore the pack fingerprint sidecar writer (#1201)](https://github.com/Nixitov/Riptide-Native/pull/1208)
+- [#1206 docs(contributing): explain first-time contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/pull/1206)
+- [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
 - [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
 - [#1199 fix(tools): refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/pull/1199)
 - [#1196 fix(tools): refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/pull/1196)
@@ -46,12 +49,12 @@ starts from zero at N0.
 - [#1188 docs(glossary): define model shadow and host mapping](https://github.com/Nixitov/Riptide-Native/pull/1188)
 - [#1186 fix(tools): parse emphasized headings and parenthesized anchors](https://github.com/Nixitov/Riptide-Native/pull/1186)
 - [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
-- [#1183 feat(tools): validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/pull/1183)
-- [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
-- [#1173 feat(tools): validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/pull/1173)
-- _... and 395 more._
+- _... and 398 more._
 
 **Closed issues**
+- [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
+- [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
+- [#1200 docs(contributing): explain first-time-contributor CI approval](https://github.com/Nixitov/Riptide-Native/issues/1200)
 - [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
 - [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
 - [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1195 tools: align the runner cwd with the in-repo path guards](https://github.com/Nixitov/Riptide-Native/issues/1195)
 - [#1194 \[claim\] refuse an in-repo native pack path in both runners (#1193)](https://github.com/Nixitov/Riptide-Native/issues/1194)
 - [#1193 tools: refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/issues/1193)
-- [#1190 \[claim\] refuse a shader-dump path inside the repository (#1189)](https://github.com/Nixitov/Riptide-Native/issues/1190)
-- [#1189 tools: refuse a shader-dump path inside the repository](https://github.com/Nixitov/Riptide-Native/issues/1189)
-- [#1187 \[claim\] define the model shadow and host mapping (#1182)](https://github.com/Nixitov/Riptide-Native/issues/1187)
-- _... and 705 more._
+- _... and 708 more._
 <!-- dashboard:end -->
 
 ## The pipeline
