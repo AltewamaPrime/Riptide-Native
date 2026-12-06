@@ -84,6 +84,57 @@ class AnchorCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_summary(result, 1, 1, 0, 0)
 
+    def test_an_emphasized_heading_anchor_passes(self):
+        result = self.check_doc(
+            "## _Foo_\n\nSee [text](#foo).\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+
+    def test_an_emphasized_heading_does_not_keep_its_underscores(self):
+        result = self.check_doc(
+            "## _Foo_\n\nSee [text](#_foo_).\n",
+        )
+
+        self.assert_problem(result, 3, "_foo_")
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_a_strong_emphasized_heading_anchor_passes(self):
+        result = self.check_doc(
+            "## __Foo Bar__\n\nSee [text](#foo-bar).\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+
+    def test_underscores_in_a_heading_code_span_are_literal(self):
+        result = self.check_doc(
+            "## `__init__` method\n\n"
+            "[good](#__init__-method) [bad](#init-method)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 anchor=#init-method -> no heading",
+            result.stderr,
+        )
+        self.assertNotIn("anchor=#__init__-method", result.stderr)
+        self.assert_summary(result, 2, 1, 1, 0)
+
+    def test_an_escaped_underscore_heading_is_literal(self):
+        result = self.check_doc(
+            "## \\_Foo\\_\n\n[good](#_foo_) [bad](#foo)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 anchor=#foo -> no heading",
+            result.stderr,
+        )
+        self.assertNotIn("anchor=#_foo_", result.stderr)
+        self.assert_summary(result, 2, 1, 1, 0)
+
     def test_a_setext_heading_anchor_passes(self):
         result = self.check_doc(
             "Setext Heading\n==============\n\nSee [text](#setext-heading).\n",
@@ -135,6 +186,106 @@ class AnchorCheckTest(unittest.TestCase):
             result.stderr,
         )
         self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_a_parenthesized_cross_file_anchor_passes(self):
+        self.write("docs/other_(v2).md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[other](other_(v2).md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_broken_parenthesized_cross_file_anchor_is_named(self):
+        self.write("docs/other_(v2).md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[other](other_(v2).md#missing-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> docs/other_(v2).md#missing-heading -> no heading",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_a_missing_parenthesized_cross_file_target_is_named(self):
+        result = self.check_doc(
+            "## Local\n\n[other](other_(v2).md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> docs/other_(v2).md#target-heading -> no such file",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_an_escaped_parenthesis_destination_is_checked(self):
+        self.write("docs/foo(v2).md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[other](foo\\(v2\\).md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_nested_parenthesized_target_is_checked(self):
+        result = self.check_doc(
+            "## Local\n\n[other](other_(v2_(beta)).md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> docs/other_(v2_(beta)).md#target-heading "
+            "-> no such file",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_an_angle_destination_anchor_still_passes(self):
+        self.write("docs/other file.md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[other](<other file.md#target-heading>)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_link_title_does_not_hide_the_anchor(self):
+        self.write("docs/other.md", "## Target Heading\n")
+        result = self.check_doc(
+            '## Local\n\n[other](other.md#target-heading "Target section")\n',
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_single_quoted_and_parenthesized_titles_still_work(self):
+        self.write("docs/other.md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n"
+            "[one](other.md#target-heading 'one') "
+            "[two](other.md#target-heading (two))\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 2, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_images_and_escaped_links_are_skipped(self):
+        result = self.check_doc(
+            "## Local\n\n"
+            "[ok](#local) ![alt](image_(v2).png#missing) "
+            "\\[bad](missing_(v2).md#missing)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
 
     def test_a_valid_repo_relative_anchor_outside_docs_passes(self):
         self.write("CONTRIBUTING.md", "# Contributing\n\n## Build\n")

@@ -9,9 +9,10 @@ Usage:
 
 The default targets are every ``*.md`` file under ``docs/``. For each file the
 checker collects the heading anchors GitHub would generate (lowercase, spaces
-to ``-``, punctuation dropped except ``-`` and ``_``, duplicate headings get
-``-1``, ``-2`` ...) and requires every ``[text](#anchor)`` link in that file to
-name one of them. A relative ``[text](other.md#anchor)`` link whose target
+to ``-``, punctuation dropped except ``-`` and ``_``, emphasis markers removed,
+duplicate headings get ``-1``, ``-2`` ...) and requires every ``[text](#anchor)``
+link in that file to name one of them. A relative
+``[text](other.md#anchor)`` link whose target
 resolves anywhere inside the repository is checked the same way, whether the
 target is under ``docs/`` or a root file such as ``../CONTRIBUTING.md``: the
 target's headings are built from its own text and the fragment must name one of
@@ -29,10 +30,11 @@ suppressed; a listed entry that no longer matches a problem is stale and fails.
 With ``--path``, only entries whose source is one of the checked files are
 applied and stale-checked.
 
-ATX headings and single-line setext headings are collected. Headings and links
-inside fenced code blocks, and links inside same-line inline code spans, are
-ignored. Reference-style links, HTML anchors and HTML comments are out of
-scope.
+ATX headings and single-line setext headings are collected. A destination may
+be wrapped in ``<...>`` or contain balanced parentheses, and may be followed by
+a quoted or parenthesized title. Headings and links inside fenced code blocks,
+and links inside same-line inline code spans, are ignored. Reference-style
+links, HTML anchors and HTML comments are out of scope.
 
 ``--report`` prints per-file counts and exits 0 even when anchors are broken.
 The normal mode exits 0 when every checked anchor resolves, 1 when at least one
@@ -47,6 +49,7 @@ from dataclasses import dataclass
 import html
 from pathlib import Path
 import re
+import string
 import sys
 from urllib.parse import unquote
 
@@ -57,12 +60,8 @@ SETEXT_UNDERLINE_RE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 CLOSING_HASHES_RE = re.compile(r"[ \t]+#+[ \t]*$")
 FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
-LINK_RE = re.compile(
-    r"\[([^\]\n]*)\]\("
-    r"\s*(<[^>\n]*>|[^()\s]+)"
-    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?"
-    r"\s*\)"
-)
+EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_+(?=\S)(.+?)(?<=\S)_+(?!\w)")
+ESCAPED_UNDERSCORE_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\_")
 INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
 IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -125,12 +124,26 @@ def _display(path: Path, root: Path) -> str:
 
 def _heading_text(raw: str) -> str:
     """Return the visible text of a heading before it is slugged."""
-    text = CLOSING_HASHES_RE.sub("", raw)
+    protected: list[str] = []
+
+    def protect(value: str) -> str:
+        protected.append(value)
+        return f"\x00{len(protected) - 1}\x00"
+
+    def protect_escape(match: re.Match[str]) -> str:
+        return match.group(1) + protect("_")
+
+    text = INLINE_CODE_RE.sub(lambda match: protect(match.group(2)), raw)
+    text = ESCAPED_UNDERSCORE_RE.sub(protect_escape, text)
+    text = CLOSING_HASHES_RE.sub("", text)
     text = IMAGE_RE.sub(r"\1", text)
     text = LINK_TEXT_RE.sub(r"\1", text)
     text = REFERENCE_LINK_RE.sub(r"\1", text)
     text = HTML_TAG_RE.sub("", text)
     text = text.replace("`", "").replace("*", "").replace("~~", "")
+    text = EMPHASIS_UNDERSCORE_RE.sub(r"\1", text)
+    for index, value in enumerate(protected):
+        text = text.replace(f"\x00{index}\x00", value)
     return html.unescape(text)
 
 
@@ -228,10 +241,120 @@ def _inside(offset: int, ranges: list[tuple[int, int]]) -> bool:
     return any(start <= offset < end for start, end in ranges)
 
 
-def _link_target(raw: str) -> str:
-    if raw.startswith("<") and raw.endswith(">"):
-        return raw[1:-1]
-    return raw
+def _ascii_escaped(text: str, index: int) -> bool:
+    """True when ``text[index]`` starts a CommonMark backslash escape."""
+    return (
+        text[index] == "\\"
+        and index + 1 < len(text)
+        and text[index + 1] in string.punctuation
+    )
+
+
+def _unescape_destination(text: str) -> str:
+    result: list[str] = []
+    index = 0
+    while index < len(text):
+        if _ascii_escaped(text, index):
+            result.append(text[index + 1])
+            index += 2
+        else:
+            result.append(text[index])
+            index += 1
+    return "".join(result)
+
+
+def _link_destination(line: str, index: int) -> tuple[str, int] | None:
+    """Parse a link destination and optional title after ``(``.
+
+    Returns the raw destination and the offset just past the closing ``)``.
+    Bare destinations may contain balanced parentheses; angle destinations may
+    contain spaces. A title is accepted only after whitespace, as in GFM.
+    """
+    length = len(line)
+    while index < length and line[index] in " \t":
+        index += 1
+    if index >= length:
+        return None
+
+    if line[index] == "<":
+        start = index + 1
+        index = start
+        while index < length:
+            if _ascii_escaped(line, index):
+                index += 2
+                continue
+            if line[index] == ">":
+                break
+            index += 1
+        if index >= length:
+            return None
+        target = line[start:index]
+        index += 1
+    else:
+        start = index
+        depth = 0
+        while index < length:
+            character = line[index]
+            if _ascii_escaped(line, index):
+                index += 2
+                continue
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif character in " \t":
+                break
+            index += 1
+        if index == start:
+            return None
+        target = line[start:index]
+
+    spaced = False
+    while index < length and line[index] in " \t":
+        spaced = True
+        index += 1
+    if spaced and index < length and line[index] in "\"'(":
+        closer = ")" if line[index] == "(" else line[index]
+        index += 1
+        while index < length:
+            if _ascii_escaped(line, index):
+                index += 2
+                continue
+            if line[index] == closer:
+                index += 1
+                break
+            index += 1
+        else:
+            return None
+        while index < length and line[index] in " \t":
+            index += 1
+
+    if index >= length or line[index] != ")":
+        return None
+    return _unescape_destination(target), index + 1
+
+
+def _iter_links(line: str):
+    """Yield ``(start, target)`` for each inline link on one line."""
+    index = 0
+    length = len(line)
+    while index < length:
+        start = line.find("[", index)
+        if start < 0:
+            return
+        closing = line.find("]", start + 1)
+        if closing < 0 or closing + 1 >= length or line[closing + 1] != "(":
+            index = start + 1
+            continue
+        parsed = _link_destination(line, closing + 2)
+        if parsed is None:
+            index = start + 1
+            continue
+        target, end = parsed
+        yield start, target
+        index = end
 
 
 def _has_fragment(target: str) -> bool:
@@ -289,12 +412,11 @@ def scan_text(
         if fenced[number - 1]:
             continue
         code_ranges = _inline_code_ranges(line)
-        for match in LINK_RE.finditer(line):
-            if match.start() > 0 and line[match.start() - 1] == "!":
+        for start, target in _iter_links(line):
+            if start > 0 and line[start - 1] == "!":
                 continue
-            if _escaped(line, match.start()) or _inside(match.start(), code_ranges):
+            if _escaped(line, start) or _inside(start, code_ranges):
                 continue
-            target = _link_target(match.group(2))
             if target.startswith("#"):
                 raw_anchor = target[1:]
                 if not raw_anchor:
