@@ -7,7 +7,7 @@
 //! the `HostShader`; it never translates.
 
 use std::fmt::Write as _;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -166,6 +166,102 @@ fn hex(bytes: &[u8]) -> String {
 
 fn prefix(hash: &[u8; 32]) -> String {
     hex(&hash[..8])
+}
+
+/// `<pack>.fingerprint`: the sidecar the loader reads before it uses a pack.
+fn fingerprint_path(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_owned();
+    path.push(".fingerprint");
+    PathBuf::from(path)
+}
+
+/// Write the translator fingerprint the pack's entries were keyed with, as one
+/// hex line beside the pack. The loader compares it with its own fingerprint
+/// and refuses a pack built by another translator.
+fn write_fingerprint_sidecar(output: &Path) -> Result<(), String> {
+    let path = fingerprint_path(output);
+    let fingerprint = riptide_shader::emit::translation_fingerprint();
+    let mut contents = hex(&fingerprint);
+    contents.push('\n');
+    std::fs::write(&path, contents)
+        .map_err(|error| format!("NATIVE-PACK write {}: {error}", path.display()))?;
+    eprintln!(
+        "NATIVE-PACK fingerprint sidecar={} fp_len={}",
+        path.display(),
+        fingerprint.len()
+    );
+    Ok(())
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_fingerprint_sidecar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("is empty");
+    }
+    let digits = text.as_bytes();
+    if digits.len() % 2 != 0 {
+        return Err("has an odd number of hex digits");
+    }
+    let mut decoded = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        let high = hex_digit(pair[0]).ok_or("contains a non-hex character")?;
+        let low = hex_digit(pair[1]).ok_or("contains a non-hex character")?;
+        decoded.push(high << 4 | low);
+    }
+    Ok(decoded)
+}
+
+/// A merge copies the existing entries under their old keys, so it must not
+/// stamp them with the current fingerprint unless the existing pack was built
+/// with it. A missing sidecar cannot be verified and is refused, not assumed.
+fn check_merge_source(existing: &Path) -> Result<(), String> {
+    let sidecar = fingerprint_path(existing);
+    let built = match std::fs::read(&sidecar) {
+        Ok(bytes) => decode_fingerprint_sidecar(&bytes).map_err(|reason| {
+            format!(
+                "NATIVE-PACK merge refused: existing pack {} sidecar {} {reason}; \
+                 rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
+                existing.display(),
+                sidecar.display()
+            )
+        })?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(format!(
+                "NATIVE-PACK merge refused: existing pack {} has no fingerprint sidecar; \
+                 rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
+                existing.display()
+            ));
+        }
+        Err(error) => {
+            return Err(format!(
+                "NATIVE-PACK merge refused: existing pack {} sidecar {} read failed: {error}",
+                existing.display(),
+                sidecar.display()
+            ));
+        }
+    };
+    let current = riptide_shader::emit::translation_fingerprint();
+    if built == current {
+        return Ok(());
+    }
+    Err(format!(
+        "NATIVE-PACK merge refused: existing pack {} was built with fingerprint {} \
+         but the current fingerprint is {}; rebuild it with \
+         `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
+        existing.display(),
+        hex(&built),
+        hex(&current)
+    ))
 }
 
 /// Bytes at the end of [`riptide_shader::emit::translation_fingerprint`] that
@@ -623,6 +719,10 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
     if riptide_render::host::configure_default().is_none() {
         eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
     }
+    if let Err(error) = check_merge_source(&existing) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     let mut builder = PackBuilder::default();
     let bytes = match std::fs::read(&existing) {
         Ok(bytes) => bytes,
@@ -709,6 +809,10 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
     };
     if let Err(error) = std::fs::write(&output, &bytes) {
         eprintln!("NATIVE-PACK write {}: {error}", output.display());
+        std::process::exit(2);
+    }
+    if let Err(error) = write_fingerprint_sidecar(&output) {
+        eprintln!("{error}");
         std::process::exit(2);
     }
     println!(
@@ -884,6 +988,10 @@ fn merge_manifest(
     if riptide_render::host::configure_default().is_none() {
         eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
     }
+    if let Err(error) = check_merge_source(&existing) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     let mut builder = PackBuilder::default();
     let existing_bytes = match std::fs::read(&existing) {
         Ok(bytes) => bytes,
@@ -976,6 +1084,10 @@ fn merge_manifest(
         eprintln!("NATIVE-PACK write {}: {error}", output.display());
         std::process::exit(2);
     }
+    if let Err(error) = write_fingerprint_sidecar(&output) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     ExitCode::SUCCESS
 }
 
@@ -1026,6 +1138,10 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
     };
     if let Err(error) = std::fs::write(&output, &bytes) {
         eprintln!("NATIVE-PACK write {}: {error}", output.display());
+        std::process::exit(2);
+    }
+    if let Err(error) = write_fingerprint_sidecar(&output) {
+        eprintln!("{error}");
         std::process::exit(2);
     }
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -1481,6 +1597,178 @@ mod tests {
     fn switch_values_stay_on_one_line() {
         assert_eq!(escape_switch("plain-1"), "plain-1");
         assert_eq!(escape_switch("a b,c\\d\n"), "a\\x20b\\,c\\\\d\\n");
+    }
+
+    #[test]
+    fn merge_writes_the_fingerprint_sidecar() {
+        let dir =
+            std::env::temp_dir().join(format!("native-pack-merge-sidecar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("existing.hsh");
+        let output = dir.join("merged.hsh");
+        let (empty, _) = riptide_pack::PackBuilder::default().build().unwrap();
+        std::fs::write(&existing, empty).unwrap();
+        // The CLI configures the host before it derives the fingerprint.
+        riptide_render::host::configure_default();
+        std::fs::write(
+            super::fingerprint_path(&existing),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            ),
+        )
+        .unwrap();
+
+        super::merge_packs(output.clone(), existing, Vec::new());
+
+        assert!(output.exists());
+        let sidecar = super::fingerprint_path(&output);
+        assert_eq!(
+            std::fs::read_to_string(&sidecar).unwrap(),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            )
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_manifest_writes_the_fingerprint_sidecar() {
+        let dir = merge_dir("manifest-sidecar");
+        let existing = existing_empty_pack(&dir);
+        riptide_render::host::configure_default();
+        std::fs::write(
+            super::fingerprint_path(&existing),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            ),
+        )
+        .unwrap();
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(&manifest, "container\tnode_mask\tpso_flags\texpected-key\n").unwrap();
+        let output = dir.join("merged.hsh");
+
+        let exit = super::merge_manifest(output.clone(), existing, manifest, false);
+
+        assert_eq!(exit, ExitCode::SUCCESS);
+        assert!(output.exists());
+        let sidecar = super::fingerprint_path(&output);
+        assert_eq!(
+            std::fs::read_to_string(&sidecar).unwrap(),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            )
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn merge_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "native-pack-merge-source-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn existing_empty_pack(dir: &std::path::Path) -> std::path::PathBuf {
+        let existing = dir.join("existing.hsh");
+        let (empty, _) = riptide_pack::PackBuilder::default().build().unwrap();
+        std::fs::write(&existing, empty).unwrap();
+        existing
+    }
+
+    #[test]
+    fn merge_refuses_an_existing_pack_without_a_sidecar() {
+        let dir = merge_dir("missing");
+        let existing = existing_empty_pack(&dir);
+
+        let error = super::check_merge_source(&existing).unwrap_err();
+        assert!(error.contains("has no fingerprint sidecar"), "{error}");
+        assert!(error.contains("rebuild it with `native_pack"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_refuses_a_stale_existing_sidecar() {
+        let dir = merge_dir("stale");
+        let existing = existing_empty_pack(&dir);
+        let built = [0xde, 0xad, 0xbe, 0xef];
+        std::fs::write(
+            super::fingerprint_path(&existing),
+            format!("{}\n", super::hex(&built)),
+        )
+        .unwrap();
+        let current = riptide_shader::emit::translation_fingerprint();
+
+        let error = super::check_merge_source(&existing).unwrap_err();
+        assert!(
+            error.contains(&format!("built with fingerprint {}", super::hex(&built))),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("current fingerprint is {}", super::hex(&current))),
+            "{error}"
+        );
+        assert!(
+            error.contains("native_pack <container> <out.hsh>"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_refuses_a_malformed_existing_sidecar() {
+        let dir = merge_dir("malformed");
+        let existing = existing_empty_pack(&dir);
+        std::fs::write(super::fingerprint_path(&existing), b"zz\n").unwrap();
+
+        let error = super::check_merge_source(&existing).unwrap_err();
+        assert!(error.contains("contains a non-hex character"), "{error}");
+        assert!(error.contains("merge refused"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_accepts_a_matching_existing_sidecar() {
+        let dir = merge_dir("matching");
+        let existing = existing_empty_pack(&dir);
+        std::fs::write(
+            super::fingerprint_path(&existing),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(super::check_merge_source(&existing), Ok(()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fingerprint_sidecar_is_one_hex_line_beside_the_pack() {
+        let output = std::env::temp_dir().join(format!(
+            "native-pack-fingerprint-{}.hsh",
+            std::process::id()
+        ));
+        let sidecar = super::fingerprint_path(&output);
+        let _ = std::fs::remove_file(&sidecar);
+        super::write_fingerprint_sidecar(&output).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&sidecar).unwrap(),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            )
+        );
+        assert!(sidecar.to_string_lossy().ends_with(".hsh.fingerprint"));
+        let _ = std::fs::remove_file(sidecar);
     }
 
     #[test]
