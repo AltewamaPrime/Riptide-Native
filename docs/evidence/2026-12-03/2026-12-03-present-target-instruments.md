@@ -14349,6 +14349,84 @@ frame 500. The remaining reason the present is a uniform `[32,32,44,255]` is not
 missing or zero-filled vertex data; it is the next shader/composite/state
 question. No fix, rebind or shader change was made.
 
+## Run 543: the 25,450 slot-57 refusals are boot-only and never bind; the uniform tint is the title's own vertex attribute, not the ps=2873 CBV
+
+Read-only aggregate diagnostics (no fix): the slot-57 census key now carries the
+console vs/ps byte lengths; the tint resolver samples the ps=2873 draw into A at
+frame 900 (the frame the target readback uses). Pipe census and tint are
+unchanged otherwise. Loader 346 tests, clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_TINT_RESOLVE=1`,
+`RIPTIDE_READBACK_TARGETS=900`, `RIPTIDE_OFFSCREEN_PSO_DUMP`,
+`RIPTIDE_UI_PSO_DUMP`, `RIPTIDE_FRAME_GRAPH`, `RIPTIDE_AGILITY_SDK`), same
+pack, runner `53049BC5D9BF61D0529F32D1B1E7A66AF60674933D8D4C2C459D8267DEC2031F`:
+1,131 present images, 1,132 frames, 8,498 draws, 1,045 dispatches, no
+Breakpad/AV/`INSERT-FAULT`; 3.77 presents/s. The slot-57 census is from the
+surviving `RIPTIDE_PIPE_CENSUS`/`RIPTIDE_PIPE_CENSUS_OUT` run `74E6A7AA...` (510
+frames, same pack); its total is the full 25,450. Several attempts hit the
+pre-existing title boot `INSERT-FAULT` at ~frame 80-110 before the steady loop.
+
+### Slot-57 refusals
+
+`PIPE-CENSUS`/`OUT` totals: **25,450 calls, 10,277 console variants**, all at
+caller `game_scarlett_master.exe+0x247757e`, all preceded by the named refusal
+`MISSING-D3D12 Device.CreateGraphicsPipelineStateX ... -> E_NOTIMPL`
+(`0x80004001`). The failure census from Run 540 gives first frame 0, last frame
+46: these are the title's boot precompile, and the calls stop there.
+
+Top five groups by count:
+
+| count | named/refusal group | vs (console bytes) | ps (console bytes) | caller |
+|---:|---|---:|---:|---|
+| 1,336 | `graphics57|unknown|unreadable|pairs=7` (descriptor unreadable) | - | - | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6ab991130ce9fef3(1024),ps=b691f5a8c44af092(576)` | 1,024 | 576 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6a6758646d4da8bd(512),ps=8c41a2febb0713fc(448)` | 512 | 448 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6a378b5a8bd09eed(448),ps=b6d3019d1167b353(576)` | 448 | 576 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6db0f99a828a2e23(512),ps=2b7f51f4e5943603(640)` | 512 | 640 | `+0x247757e` |
+
+The remaining ~1,330 groups also count 18 each. No group is a pipeline the
+steady loop binds. The steady loop's bound offscreen set is the five translated
+pairs `4305/3032` and `5441/3032` (B, title `0x1062120000`), `4481/3237`
+(title `0x0`), `3035/1983` and `2619/2873` (A, title `0xd5cd70000`). The refused
+calls return `E_NOTIMPL` and never create a PSO; the title stops issuing them at
+frame 46. They are boot-only and harmless for the frame.
+
+### Tint source at frame 900
+
+`OFFSCREEN-PSO-STATE vs=2619 ps=2873 target=0x... title=0xd5cd70000` confirms
+the sampled draw is the composite's source A. At that draw `TINT-RESOLVE`
+resolves the tint path to a CBV that is **all zero**:
+
+`TINT-RESOLVE upload title=0x3afbf210 size=96 host_bytes=256 dwords=[all 0]`,
+`TINT-RESOLVE title_bytes ... [all 0]`, `host_bytes ... [all 0]`,
+`TINT-RESOLVE tint gpu=0x48eb23000 unreadable/not registered`.
+
+It does **not** match `(0.125, 0.125, 0.1725)` (nor any non-zero float). The
+disassembly names the writers:
+
+- `ps=1983` loads input `TEXCOORD0` (`loadInput` inputSigId 1, four components)
+  and stores it unchanged (`storeOutput` x4): a pure passthrough.
+- `ps=2873` loads the same `COLOR0` input, reads `CB0` reg 2 and the heap CBV,
+  and multiplies (`fmul`); its CBV is the zero one above.
+
+The readback colour `[32,32,44,255]` equals the first vertex attribute dword
+`0x20202cff` (bytes `0x20 0x20 0x2c 0xff` = `0.1255, 0.1255, 0.1725, 1.0`
+UNORM), written by the `ps=1983` TEXCOORD passthrough. B readback:
+nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples all
+`[32,32,44,255]`; present: nonzero `16,575,140`, hash
+`0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+
+### Answer
+
+The slot-57 failures are boot-only pipelines that never bind; they are harmless
+for the frame and are not the missing UI/scene layer. The tint does not match
+the ps=2873 CBV (it is zero); the uniform `[32,32,44,255]` is the title's own
+vertex `TEXCOORD` attribute, passed through by `ps=1983`, with the ps=2873
+`COLOR x CBV` tint contributing nothing. The present is therefore the title's
+own background attribute; the next question is game state/content, not the
+loader's pipeline creation or the tint CBV. No fix, shader change, rebind or
+ordering change was made.
+
 ## Counters
 
 - pso=60676

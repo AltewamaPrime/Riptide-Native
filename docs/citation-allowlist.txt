@@ -1,1 +1,0 @@
-docs/glossary.md:445: crates/riptide-loader/src/hle/d3d12_xs.rs:8290,8342,8358-8360

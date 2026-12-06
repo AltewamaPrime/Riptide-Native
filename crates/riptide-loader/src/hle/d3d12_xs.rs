@@ -2985,15 +2985,21 @@ fn note_graphics57_census(desc: *const c_void) {
         match (pair(2), pair(4)) {
             (Some(vs), Some(ps)) => {
                 stage = "Vs+Ps";
-                shader = format!("vs={},ps={}", hash(vs), hash(ps));
+                shader = format!(
+                    "vs={}({}),ps={}({})",
+                    hash(vs),
+                    vs.len(),
+                    hash(ps),
+                    ps.len()
+                );
             }
             (Some(vs), None) => {
                 stage = "Vs";
-                shader = format!("vs={}", hash(vs));
+                shader = format!("vs={}({})", hash(vs), vs.len());
             }
             (None, Some(ps)) => {
                 stage = "Ps";
-                shader = format!("ps={}", hash(ps));
+                shader = format!("ps={}({})", hash(ps), ps.len());
             }
             (None, None) => {}
         }
@@ -13984,6 +13990,12 @@ fn dwords(bytes: &[u8]) -> Vec<String> {
 /// `b0[32] -> (b0[32] >> 5) -> descriptor heap cell -> CBV -> tint bytes`.
 fn resolve_tint_descriptor(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
     static LOGGED: AtomicU64 = AtomicU64::new(0);
+    // The first vs=2619 draws are the boot UI; the ps=2873 pass into A is the
+    // steady loop. Sample the first steady draws (the frame the readback uses)
+    // so the tint CBV is the one that produced the read-back colour.
+    if frame_count() < 900 {
+        return;
+    }
     let sample = LOGGED.fetch_add(1, Ordering::Relaxed);
     if sample >= 8 {
         return;
