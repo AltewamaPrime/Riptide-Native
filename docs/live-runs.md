@@ -125,6 +125,8 @@ run.
 
 | Gate | What it logs | Question it answers |
 | --- | --- | --- |
+Seven of the gates below — `RIPTIDE_DRAW_TRACE`, `RIPTIDE_FRAME_PROBE`, `RIPTIDE_MESH_BIND`, `RIPTIDE_UI_STATE`, `RIPTIDE_QAPI_TRACE`, `RIPTIDE_DESC_WINDOW` and `RIPTIDE_PRESENT_DUMP` — exist only on `research/483-pso-gap`. On `master` the loader is the older HLE (`d3d12_xs.rs` is about 15k lines there, about 25k on the branch), so setting them does nothing and produces no log lines. `RIPTIDE_D3D12_REAL`, `RIPTIDE_NATIVE_PACK`, `RIPTIDE_SHADER_DUMP`, `RIPTIDE_FENCE_ORACLE` and `RIPTIDE_SKIP_CLEARS` exist on both.
+
 | `RIPTIDE_DRAW_TRACE` | `DRAW-TRACE` lines for the first 40 draws: PSO and container, target, viewport and scissor, blend/depth/cull, root constants, SRV lists | What does the draw chain issue, and with which pipeline and target state? |
 | `RIPTIDE_FRAME_PROBE=<present>` | One present's draw chain, clear order and 8x8 readback grid (`FRAME-PROBE`) when the given present index is reached | Why is this frame black? What happens inside one frame? |
 | `RIPTIDE_MESH_BIND` | The first 8 `SetPipelineState` calls that bind an `Ms` pipeline (`MESH-BIND n=`) | Did the title bind a mesh pipeline at all? No line means no bind. |
