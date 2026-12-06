@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 336** · **Closed issues: 586**
+**Merged PRs: 337** · **Closed issues: 587**
 
 **Merged PRs**
+- [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
 - [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
 - [#994 feat(tools): report and backfill stated evidence headers (#986)](https://github.com/Nixitov/Riptide-Native/pull/994)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
 - [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
 - [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
-- [#954 fix(#950): docs(github): add a pull-request template with the one-variable and fr](https://github.com/Nixitov/Riptide-Native/pull/954)
-- _... and 326 more._
+- _... and 327 more._
 
 **Closed issues**
+- [#996 tools: make claims.ps1 and claim-conflicts agree on what a claim is](https://github.com/Nixitov/Riptide-Native/issues/996)
 - [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
 - [#999 \[claim\] correct the evidence-backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/issues/999)
 - [#997 docs(evidence): correct the backfill provenance wording (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/997)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#990 docs: add a glossary for the HLE, PSO and milestone vocabulary](https://github.com/Nixitov/Riptide-Native/issues/990)
 - [#988 \[claim\] document how the README headline counters are sourced (#982)](https://github.com/Nixitov/Riptide-Native/issues/988)
 - [#982 docs(evidence): write down how the README headline counters are sourced](https://github.com/Nixitov/Riptide-Native/issues/982)
-- [#983 \[claim\] run each Python tool self-test in exactly one CI job (#976)](https://github.com/Nixitov/Riptide-Native/issues/983)
-- _... and 576 more._
+- _... and 577 more._
 <!-- dashboard:end -->
 
 ## The pipeline
