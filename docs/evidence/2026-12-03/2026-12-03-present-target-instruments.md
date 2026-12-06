@@ -12454,6 +12454,72 @@ third run was started.
 No corpus, wave64, instruction-handler, renderer, present-path or runtime
 translation change beyond the merge; game data only in temp; #500 draft.
 
+## Run 515: the pack env is necessary but the 661,000,726 B pack predates Run 509; the IA line was never the divergence
+
+### Run 514 correction (IA)
+
+The `IASet. has no registered resource -> E_INVALIDARG` line is emitted by
+`host_buffer_address_inner` **before** the `upload_committed_ia` fallback
+(`d3d12_xs.rs`: the IA setters call
+`committed_ia_gpu(..).or_else(|| host_buffer_address_inner(..)).or_else(|| upload_committed_ia(..))`).
+The fallback creates 10 distinct committed host buffers and then serves every
+repeat from `committed_ia()`; its failure log paths are 0 in the run. The bind
+is therefore not refused, and Run 480 had 17,486 of the same IA refusals while
+drawing 19,499 times. **The IA refusal was not the divergence.** The IA
+experiment was reverted (uncommitted tree) and is abandoned; the true divergence
+is the missing `RIPTIDE_NATIVE_PACK` in `tools/run-bounded.ps1`.
+
+### The pack run (one, 120 s, window on)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`,
+`RIPTIDE_NATIVE_PACK=C:\Users\Nix\AppData\Local\Temp\opencode\riptide-native-wave32-gfx143-stream-cs.hsh`
+(661,000,726 B, SHA256 `5D1E425F.2353947`), default title environment plus the
+frame/UI/MESH-BIND probes.
+
+| field | value |
+|---|---|
+| NATIVE-PACK loaded | **661000726 bytes** |
+| `has no translation` (pack-not-set line) | **0** |
+| `is not in the translation pack` | **61,914** (6,496 distinct graphics keys) |
+| `D3D12-PSO graphics object=` | **0** |
+| `D3D12-PSO compute object=` | 53 |
+| draws | **0** |
+| presents | 519 |
+| frame-180 present | `nonzero=0 plane_nonzero=0 hash=0x7f2c361deb0f2325` |
+| `Game State` | absent |
+| `MESH-BIND` | **0** |
+| device removal | **0** |
+| `DESC-SHADOW-BOUNDS . index=. shadow_slots=.` | **absent** (no table bind; #10 never ran) |
+| `DESC-TABLE-WINDOW .` | **absent** (no table bind; #10 never ran) |
+| runner sha256 | `E5E3CC84A0673DF0CFC12A8B0E7284F08F0613A09C5FD83728A7E3911DE2DC60` |
+
+The pack is loaded, but every current graphics key misses it. The missing-key
+count (61,914) equals the pre-pack Run 513a count, so loading the pack changed
+nothing for graphics.
+
+### Why the pack misses: it predates Run 509
+
+The pack files are dated 2026-12-04/05. Run 509 (`d564938`, the OSG1
+`SV_Target` fix that changes the assembled container) is dated
+**2026-12-06 01:59**. The pack key is
+`PipelineKey::derive(stage, container, flags)`
+(`crates/riptide-render/src/roots.rs` `native_pack_key`), so a container change
+changes every key. The 480/487/491 pack matched the pre-509 containers; it
+cannot match this post-509 build. The fix is to **rebuild the pack** from the
+current translation (content work), not another environment variable.
+
+### Decision
+
+The pack **environment** is fixed (`run-bounded.ps1 -RealDevice` now exits 9 if
+`RIPTIDE_NATIVE_PACK` is unset or not a file). The pack **content** is stale, so
+the draw/object counters did not move; this pack experiment is abandoned with
+that reason, and the IA work is abandoned (it was never the divergence). No
+renderer, shadow or window change; no corpus/wave64/instruction-handler change.
+
+The composite table/shadow question is untested this run: draw #10 never bound a
+table, so neither `DESC-SHADOW-BOUNDS` nor `DESC-TABLE-WINDOW` appeared. Do not
+infer the table's shadow position from this run.
+
 ## Counters
 
 - pso=60676

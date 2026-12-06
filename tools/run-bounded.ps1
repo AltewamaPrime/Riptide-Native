@@ -41,6 +41,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# A live run must translate through the native pack; without it the title logs
+# "has no translation" for every PSO, creates no graphics PSO and draws nothing.
+if ($RealDevice -and [string]::IsNullOrWhiteSpace($env:RIPTIDE_NATIVE_PACK)) {
+    Write-Output 'RIPTIDE_NATIVE_PACK is not set: -RealDevice requires the native pack'
+    exit 9
+}
+if ($RealDevice -and -not (Test-Path -LiteralPath $env:RIPTIDE_NATIVE_PACK -PathType Leaf)) {
+    Write-Output "RIPTIDE_NATIVE_PACK not found: $($env:RIPTIDE_NATIVE_PACK)"
+    exit 9
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $repoFull = [IO.Path]::GetFullPath($repo)
 $runner = Join-Path $repo 'target\release\examples\run.exe'
