@@ -8,7 +8,7 @@ The four-register test uses the pinned verifier compute container as a
 template. It replaces DXIL and PSV0 with a synthetic shader that declares
 `t0`, `u0`, `u1`, and `b0` in space 0. It uses a DXC-serialized root
 signature 1.0 that matches the
-[call #48 signature](../2026-12-02/2026-12-02-typed-load-host-probe.md#L643-L652).
+[call #48 signature](../2026-12-02/2026-12-02-typed-load-host-probe.md#root-signature-at-call-48).
 The test checks that the `RTS0` version field is 1 (root signature 1.0).
 
 | Result | Register | Resource |

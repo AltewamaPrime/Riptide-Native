@@ -1,6 +1,6 @@
 # N3: typed-load lowering through a generic DXIL 3.7 writer (2026-12-02, #77)
 
-> **Status: historical (2026-12-05).** The writer port landed in [PR #108](https://github.com/Nixitov/Riptide-Native/pull/108), and the current native front-end status is recorded in [the N3 status row](../STATUS.md#L163). See [ADR 0026](../decisions/0026-native-shader-front-end-port.md) for the accepted port decision. The dated route analysis below is retained as a historical record, not current work direction.
+> **Status: historical (2026-12-05).** The writer port landed in [PR #108](https://github.com/Nixitov/Riptide-Native/pull/108), and the current native front-end status is recorded in [the in-progress status rows](../STATUS.md#in-progress). See [ADR 0026](../decisions/0026-native-shader-front-end-port.md) for the accepted port decision. The dated route analysis below is retained as a historical record, not current work direction.
 
 The 7.0.1 control proved no stock `llvm-as` emits the host's `BC C0 DE 21 0C`
 format. The translator's `emit/bitcode.rs` does. The original note compared two

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a Markdown intra-document ``#anchor`` link names a heading.
+"""Check that a Markdown ``#anchor`` link names a heading.
 
 Usage:
     python tools/anchor-check.py
@@ -11,15 +11,21 @@ The default targets are every ``*.md`` file under ``docs/``. For each file the
 checker collects the heading anchors GitHub would generate (lowercase, spaces
 to ``-``, punctuation dropped except ``-`` and ``_``, duplicate headings get
 ``-1``, ``-2`` ...) and requires every ``[text](#anchor)`` link in that file to
-name one of them. A link that names another file (``other.md#anchor``), or an
-external URL with a fragment, is out of scope and counted as skipped, not
-failed.
+name one of them. A relative ``[text](other.md#anchor)`` link whose target
+resolves under ``docs/`` is checked the same way: the target's headings are
+built from its own text and the fragment must name one of them. External URLs
+(``https:``, ``mailto:``), absolute site links (``/...``), links to files outside
+``docs/`` (including ``..`` paths that escape the tree), and non-Markdown
+targets stay out of scope and are counted as skipped, not failed.
 
-A problem is reported as ``file:line anchor=#x -> no heading``. The allowlist
-holds one problem per line, written exactly as the row's ``file:line
-anchor=#x`` prefix. A listed problem is suppressed; a listed entry that no
-longer matches a problem is stale and fails. With ``--path``, only entries whose
-source is one of the checked files are applied and stale-checked.
+A same-file problem is reported as ``file:line anchor=#x -> no heading``. A
+cross-file problem is reported as ``file:line -> target.md#anchor -> no heading``
+or ``-> no such file``. The allowlist holds one problem per line, written
+exactly as the row's prefix: ``file:line anchor=#x`` for a same-file problem or
+``file:line -> target.md#x`` for a cross-file problem. A listed problem is
+suppressed; a listed entry that no longer matches a problem is stale and fails.
+With ``--path``, only entries whose source is one of the checked files are
+applied and stale-checked.
 
 ATX headings and single-line setext headings are collected. Headings and links
 inside fenced code blocks, and links inside same-line inline code spans, are
@@ -27,9 +33,9 @@ ignored. Reference-style links, HTML anchors and HTML comments are out of
 scope.
 
 ``--report`` prints per-file counts and exits 0 even when anchors are broken.
-The normal mode exits 0 when every same-file anchor resolves, 1 when at least
-one fails or a listed entry is stale, and 2 when the targets or the allowlist
-are invalid.
+The normal mode exits 0 when every checked anchor resolves, 1 when at least one
+fails or a listed entry is stale, and 2 when the targets or the allowlist are
+invalid.
 """
 
 from __future__ import annotations
@@ -61,6 +67,7 @@ LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 REFERENCE_LINK_RE = re.compile(r"\[([^\]]*)\]\[[^\]]*\]")
 HTML_TAG_RE = re.compile(r"<[^>]*>")
 ALLOWLIST_ANCHOR_RE = re.compile(r"#[^\s]+")
+SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 STALE_ERROR = "ANCHOR_CHECK_STALE_ALLOWLIST"
 ALLOWLIST_ERROR = "ANCHOR_CHECK_ALLOWLIST"
@@ -77,12 +84,18 @@ class Problem:
     source: str
     line: int
     anchor: str
+    target: str | None = None
+    reason: str = "no heading"
 
     @property
     def key(self) -> str:
+        if self.target is not None:
+            return f"{self.source}:{self.line} -> {self.target}{self.anchor}"
         return f"{self.source}:{self.line} anchor={self.anchor}"
 
     def __str__(self) -> str:
+        if self.target is not None:
+            return f"{self.key} -> {self.reason}"
         return f"{self.key} -> no heading"
 
 
@@ -223,10 +236,51 @@ def _has_fragment(target: str) -> bool:
     return "#" in target
 
 
-def scan_text(text: str, source: str) -> tuple[int, int, list[Problem]]:
+def _cross_file_target(
+    target: str,
+    source_path: Path,
+    root: Path,
+    docs_root: Path,
+    anchor_cache: dict[Path, set[str] | None],
+) -> tuple[str, set[str] | None] | None:
+    """Resolve an in-scope cross-file fragment to its display name and anchors.
+
+    Returns ``None`` when the link is out of scope: no path, a scheme, an
+    absolute site path, a target outside ``docs/``, or a non-Markdown target.
+    The anchors are ``None`` when the Markdown target does not exist. Results
+    are cached per resolved path for the duration of one run.
+    """
+    path_part, separator, _fragment = target.partition("#")
+    if not path_part or not separator:
+        return None
+    if path_part.startswith("/") or SCHEME_RE.match(path_part):
+        return None
+
+    resolved = (source_path.parent / unquote(path_part)).resolve()
+    if not _within(resolved, docs_root) or resolved.suffix.lower() != ".md":
+        return None
+
+    if resolved not in anchor_cache:
+        if resolved.is_file():
+            text = resolved.read_text(encoding="utf-8-sig", errors="replace")
+            anchor_cache[resolved] = heading_anchors(text.splitlines())
+        else:
+            anchor_cache[resolved] = None
+    return _display(resolved, root), anchor_cache[resolved]
+
+
+def scan_text(
+    text: str,
+    source: str,
+    *,
+    path: Path | None = None,
+    root: Path | None = None,
+    anchor_cache: dict[Path, set[str] | None] | None = None,
+) -> tuple[int, int, list[Problem]]:
     lines = text.splitlines()
     anchors = heading_anchors(lines)
     fenced = _fence_mask(lines)
+    docs_root = (root / DOCS_RELATIVE).resolve() if root is not None else None
     checked = 0
     skipped = 0
     problems: list[Problem] = []
@@ -249,7 +303,39 @@ def scan_text(text: str, source: str) -> tuple[int, int, list[Problem]]:
                 if unquote(raw_anchor) not in anchors:
                     problems.append(Problem(source, number, f"#{raw_anchor}"))
             elif _has_fragment(target):
-                skipped += 1
+                cross_file = None
+                if (
+                    path is not None
+                    and root is not None
+                    and docs_root is not None
+                    and anchor_cache is not None
+                ):
+                    cross_file = _cross_file_target(
+                        target, path, root, docs_root, anchor_cache
+                    )
+                if cross_file is None:
+                    skipped += 1
+                    continue
+                target_display, target_anchors = cross_file
+                raw_anchor = target.partition("#")[2]
+                if not raw_anchor:
+                    skipped += 1
+                    continue
+                checked += 1
+                if target_anchors is None:
+                    problems.append(
+                        Problem(
+                            source,
+                            number,
+                            f"#{raw_anchor}",
+                            target_display,
+                            "no such file",
+                        )
+                    )
+                elif unquote(raw_anchor) not in target_anchors:
+                    problems.append(
+                        Problem(source, number, f"#{raw_anchor}", target_display)
+                    )
     return checked, skipped, problems
 
 
@@ -275,10 +361,14 @@ def _deduplicate(paths: list[Path]) -> list[Path]:
     return unique
 
 
-def scan_file(path: Path, root: Path) -> FileResult:
+def scan_file(
+    path: Path, root: Path, anchor_cache: dict[Path, set[str] | None]
+) -> FileResult:
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     source = _display(path, root)
-    checked, skipped, problems = scan_text(text, source)
+    checked, skipped, problems = scan_text(
+        text, source, path=path, root=root, anchor_cache=anchor_cache
+    )
     return FileResult(source, checked, skipped, tuple(problems))
 
 
@@ -290,9 +380,20 @@ def _normalize_entry(raw: str) -> str:
 
 
 def _allowlist_source(entry: str) -> str | None:
-    head, separator, anchor = entry.partition(" anchor=")
-    if not separator or ALLOWLIST_ANCHOR_RE.fullmatch(anchor) is None:
-        return None
+    if " -> " in entry:
+        head, separator, target = entry.partition(" -> ")
+        target_path, hashmark, anchor = target.rpartition("#")
+        if (
+            not separator
+            or not target_path
+            or not hashmark
+            or ALLOWLIST_ANCHOR_RE.fullmatch(f"#{anchor}") is None
+        ):
+            return None
+    else:
+        head, separator, anchor = entry.partition(" anchor=")
+        if not separator or ALLOWLIST_ANCHOR_RE.fullmatch(anchor) is None:
+            return None
     source, separator, line = head.rpartition(":")
     if not separator or not source or not line.isdigit() or int(line) < 1:
         return None
@@ -327,7 +428,10 @@ def _read_allowlist(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Check that Markdown intra-document #anchor links name a heading.",
+        description=(
+            "Check that Markdown #anchor links name a heading in the same file "
+            "or in a docs/ Markdown target."
+        ),
     )
     parser.add_argument(
         "--path",
@@ -347,8 +451,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--allowlist",
         metavar="FILE",
         help=(
-            "file of known problems, one 'file:line anchor=#x' per line; "
-            "relative to --root"
+            "file of known problems, one 'file:line anchor=#x' (same-file) or "
+            "'file:line -> target.md#x' (cross-file) per line; relative to --root"
         ),
     )
     parser.add_argument(
@@ -386,10 +490,11 @@ def main(argv: list[str] | None = None) -> int:
         targets = discovered
 
     targets = _deduplicate(targets)
+    anchor_cache: dict[Path, set[str] | None] = {}
     results = []
     for target in targets:
         try:
-            results.append(scan_file(target, root))
+            results.append(scan_file(target, root, anchor_cache))
         except OSError as exc:
             print(
                 f"{INPUT_ERROR}: cannot read {_display(target, root)}: {exc}",
