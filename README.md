@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 344** · **Closed issues: 599**
+**Merged PRs: 345** · **Closed issues: 600**
 
 **Merged PRs**
+- [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
 - [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
 - [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
 - [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
-- [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
-- _... and 334 more._
+- _... and 335 more._
 
 **Closed issues**
+- [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
 - [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
 - [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
 - [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
 - [#995 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/issues/995)
 - [#1008 \[claim\] ignore code fences and inline code in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/issues/1008)
-- [#1002 fix(tools): ignore fenced and inline code in stale-claims references](https://github.com/Nixitov/Riptide-Native/issues/1002)
-- _... and 589 more._
+- _... and 590 more._
 <!-- dashboard:end -->
 
 ## The pipeline
