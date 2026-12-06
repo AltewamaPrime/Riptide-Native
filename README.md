@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 377** · **Closed issues: 664**
+**Merged PRs: 378** · **Closed issues: 666**
 
 **Merged PRs**
+- [#1125 docs(glossary): define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1125)
 - [#1121 feat(tools): require the translator fingerprint in pack coverage](https://github.com/Nixitov/Riptide-Native/pull/1121)
 - [#1120 docs(plans): mark #369/#371 harnesses as landed (#1118)](https://github.com/Nixitov/Riptide-Native/pull/1120)
 - [#1114 docs(live-runs): document the pack-coverage gate (#1107)](https://github.com/Nixitov/Riptide-Native/pull/1114)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1105 docs(glossary): add the compute and indirect vocabulary (#1094)](https://github.com/Nixitov/Riptide-Native/pull/1105)
 - [#1100 feat(tools): read the current shader dump in native_pack_coverage (#1093)](https://github.com/Nixitov/Riptide-Native/pull/1100)
 - [#1098 docs(glossary): correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/pull/1098)
-- [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
-- _... and 367 more._
+- _... and 368 more._
 
 **Closed issues**
+- [#1116 docs(glossary): define clear and the present plane](https://github.com/Nixitov/Riptide-Native/issues/1116)
+- [#1117 \[claim\] report and require the translator fingerprint in pack-coverage (#1115)](https://github.com/Nixitov/Riptide-Native/issues/1117)
 - [#1115 tools: report and require the translator fingerprint in the pack-coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1115)
 - [#1119 \[claim\] stop describing the landed #369/#371 harnesses as active (#1118)](https://github.com/Nixitov/Riptide-Native/issues/1119)
 - [#1118 docs(plans): stop describing the landed #369/#371 harnesses as active](https://github.com/Nixitov/Riptide-Native/issues/1118)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1110 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/issues/1110)
 - [#1111 \[claim\] cover native_stage where it now lives (#1110)](https://github.com/Nixitov/Riptide-Native/issues/1111)
 - [#1101 refactor(pack): move native_stage into riptide-pack so the coverage gate cannot drift](https://github.com/Nixitov/Riptide-Native/issues/1101)
-- [#1108 \[claim\] move native_stage into riptide-pack (#1101)](https://github.com/Nixitov/Riptide-Native/issues/1108)
-- [#1104 \[claim\] harden the pack-coverage gate (#1103)](https://github.com/Nixitov/Riptide-Native/issues/1104)
-- _... and 654 more._
+- _... and 656 more._
 <!-- dashboard:end -->
 
 ## The pipeline
