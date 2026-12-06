@@ -12,8 +12,9 @@ TOOL = Path(__file__).resolve().with_name("anchor-check.py")
 class AnchorCheckTest(unittest.TestCase):
     def setUp(self):
         self._temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self._temporary.name)
-        (self.root / "docs").mkdir()
+        self.workspace = Path(self._temporary.name)
+        self.root = self.workspace / "repo"
+        (self.root / "docs").mkdir(parents=True)
 
     def tearDown(self):
         self._temporary.cleanup()
@@ -135,10 +136,46 @@ class AnchorCheckTest(unittest.TestCase):
         )
         self.assert_summary(result, 1, 1, 1, 0)
 
-    def test_an_escaping_cross_file_anchor_is_skipped(self):
-        self.write("outside.md", "## Outside Heading\n")
+    def test_a_valid_repo_relative_anchor_outside_docs_passes(self):
+        self.write("CONTRIBUTING.md", "# Contributing\n\n## Build\n")
         result = self.check_doc(
-            "## Local\n\n[outside](../outside.md#outside-heading)\n",
+            "## Local\n\n[build](../CONTRIBUTING.md#build)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_broken_repo_relative_anchor_is_named(self):
+        self.write("CONTRIBUTING.md", "# Contributing\n\n## Build\n")
+        result = self.check_doc(
+            "## Local\n\n[build](../CONTRIBUTING.md#missing-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> CONTRIBUTING.md#missing-heading -> no heading",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_a_missing_repo_relative_target_is_named(self):
+        result = self.check_doc(
+            "## Local\n\n[status](../STATUS.md#in-progress)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> STATUS.md#in-progress -> no such file",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_an_out_of_repo_cross_file_anchor_is_skipped(self):
+        outside = self.workspace / "outside.md"
+        outside.write_text("## Outside Heading\n", encoding="utf-8")
+        result = self.check_doc(
+            "## Local\n\n[outside](../../outside.md#outside-heading)\n",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -214,6 +251,27 @@ class AnchorCheckTest(unittest.TestCase):
         self.write(
             "docs/anchor-allowlist.txt",
             "docs/check.md:3 -> docs/other.md#missing-heading\n",
+        )
+
+        result = self.run_check(
+            "--path", "docs/check.md", "--allowlist", "docs/anchor-allowlist.txt"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(
+            result, 1, 1, 0, 0, "; allowlist 1 entries, 0 stale"
+        )
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_repo_relative_problem_can_be_allowlisted(self):
+        self.write("CONTRIBUTING.md", "# Contributing\n\n## Build\n")
+        self.write(
+            "docs/check.md",
+            "## Local\n\n[build](../CONTRIBUTING.md#missing-heading)\n",
+        )
+        self.write(
+            "docs/anchor-allowlist.txt",
+            "docs/check.md:3 -> CONTRIBUTING.md#missing-heading\n",
         )
 
         result = self.run_check(

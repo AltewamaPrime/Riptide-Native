@@ -66,8 +66,8 @@ jobs:
       - name: Self-test anchor-check
         run: python tools/anchor-check.test.py
 
-      # Every same-file #anchor link must name a heading in its own file; a
-      # cross-file link is out of scope (#1159).
+      # Same-file, docs-relative and repo-relative anchors are checked against
+      # a heading; external and out-of-repo links are skipped (#1175).
       - name: Check the documentation anchors
         run: python tools/anchor-check.py
 
