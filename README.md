@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 398** · **Closed issues: 701**
+**Merged PRs: 399** · **Closed issues: 704**
 
 **Merged PRs**
+- [#1186 fix(tools): parse emphasized headings and parenthesized anchors](https://github.com/Nixitov/Riptide-Native/pull/1186)
 - [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
 - [#1183 feat(tools): validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/pull/1183)
 - [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1168 feat(tools): check intra-document anchors](https://github.com/Nixitov/Riptide-Native/pull/1168)
 - [#1167 test(tools): harden native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/pull/1167)
 - [#1163 test(tools): cover native_pack_coverage single-file inputs (#1158)](https://github.com/Nixitov/Riptide-Native/pull/1163)
-- [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
-- _... and 388 more._
+- _... and 389 more._
 
 **Closed issues**
+- [#1184 \[claim\] handle emphasized headings and parenthesized targets (#1180)](https://github.com/Nixitov/Riptide-Native/issues/1184)
+- [#1180 tools: handle emphasized headings and parenthesized link targets in anchor-check](https://github.com/Nixitov/Riptide-Native/issues/1180)
+- [#1181 \[claim\] include live-runs in the citation-check scope (#1179)](https://github.com/Nixitov/Riptide-Native/issues/1181)
 - [#1179 tools: include docs/live-runs.md in the citation-check default scope](https://github.com/Nixitov/Riptide-Native/issues/1179)
 - [#1177 \[claim\] validate anchors for repo files linked from docs (#1175)](https://github.com/Nixitov/Riptide-Native/issues/1177)
 - [#1175 tools: validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/issues/1175)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1174 docs(live-runs): document pack-fingerprint in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1174)
 - [#1172 \[claim\] validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/issues/1172)
 - [#1169 tools: validate cross-file anchors inside docs](https://github.com/Nixitov/Riptide-Native/issues/1169)
-- [#1170 \[claim\] index the log prefixes a run report quotes (#1164)](https://github.com/Nixitov/Riptide-Native/issues/1170)
-- [#1164 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/issues/1164)
-- [#1136 docs(glossary): define the input layout and vertex stream vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1136)
-- _... and 691 more._
+- _... and 694 more._
 <!-- dashboard:end -->
 
 ## The pipeline
