@@ -11,7 +11,7 @@ use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use riptide_pack::{PackBuilder, PackError, PipelineKey};
+use riptide_pack::{PackBuilder, PackError, PipelineKey, Stage};
 use riptide_render::roots::{native_pack_flags, native_pack_stage};
 use riptide_shader::emit::{encode_host_shader, translate};
 
@@ -32,7 +32,11 @@ or print the translation profile.
                            match=false.
   <container>              Also derive the key from this source container and
                            report match=true when it equals the pack's first key.
-  [node_mask] [flags]      Key arguments for <container> (default 0 0).
+  [node_mask] [flags]      Key arguments for <container>. The single-container
+                           and merge builders store a compute entry at the
+                           single-GPU console mask 1 when this is omitted or 0;
+                           graphics keep 0. --fingerprint keeps the given value
+                           (default 0). Flags default 0.
 
   --merge                  Merge translated containers into an existing pack.
 
@@ -56,6 +60,26 @@ fn parse_key_args(args: &[String]) -> Result<(u32, u32), &'static str> {
         Some(value) => number(value).ok_or("NATIVE-PACK invalid key argument"),
     };
     Ok((parse(0)?, parse(1)?))
+}
+
+/// The console node mask a stage's pack entries use when the command line does
+/// not give a valid one. A single-GPU title addresses node 0 with bit `1`, and
+/// `0` is not a valid console mask. The runtime keys every graphics entry at 0
+/// and all of them resolve there, so graphics keep that value; compute entries
+/// must use the mask the runtime queries.
+fn default_node_mask(stage: Stage) -> u32 {
+    if stage == Stage::Cs { 1 } else { 0 }
+}
+
+/// The key node mask for a stage: the requested mask when it is valid, or the
+/// stage's console default. `0` never names a console node, so it selects the
+/// default (compute 1, graphics 0).
+fn key_node_mask(stage: Stage, requested: u32) -> u32 {
+    if requested == 0 {
+        default_node_mask(stage)
+    } else {
+        requested
+    }
 }
 
 struct ProfileLine {
@@ -695,7 +719,7 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
             eprintln!("NATIVE-PACK unsupported stage {:?}", host.stage);
             std::process::exit(1);
         };
-        let flags = native_pack_flags(0, 0);
+        let flags = native_pack_flags(default_node_mask(stage), 0);
         let blob = encode_host_shader(&host);
         let key = match builder.add(stage, &container, &flags, blob) {
             Ok(key) => key,
@@ -766,7 +790,7 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
         eprintln!("NATIVE-PACK unsupported stage {:?}", host.stage);
         std::process::exit(1);
     };
-    let flags = native_pack_flags(node_mask, pso_flags);
+    let flags = native_pack_flags(key_node_mask(stage, node_mask), pso_flags);
     let blob = encode_host_shader(&host);
     let mut builder = PackBuilder::default();
     let key = match builder.add(stage, &container, &flags, blob) {
@@ -806,7 +830,8 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
 mod tests {
     use super::{
         Command, ExitCode, FINGERPRINT_TAIL, PackLine, ProfileLine, escape_switch,
-        fingerprint_parts, first_pack_key, parse_args, parse_key_args, profile_line, run,
+        fingerprint_parts, first_pack_key, key_node_mask, parse_args, parse_key_args, profile_line,
+        run,
     };
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -873,6 +898,99 @@ mod tests {
     fn key_arguments_default_to_zero() {
         assert_eq!(parse_key_args(&[]), Ok((0, 0)));
         assert_eq!(parse_key_args(&args(&["7"])), Ok((7, 0)));
+    }
+
+    #[test]
+    fn the_stage_node_mask_defaults_are_pinned() {
+        use riptide_pack::Stage;
+
+        assert_eq!(super::default_node_mask(Stage::Cs), 1);
+        assert_eq!(super::default_node_mask(Stage::Vs), 0);
+        assert_eq!(super::default_node_mask(Stage::Ps), 0);
+        assert_eq!(super::default_node_mask(Stage::Ms), 0);
+        for stage in [Stage::Cs, Stage::Vs, Stage::Ps, Stage::Ms] {
+            assert_eq!(
+                super::key_node_mask(stage, 0),
+                super::default_node_mask(stage),
+                "an omitted or invalid 0 mask selects the stage default"
+            );
+            assert_eq!(
+                super::key_node_mask(stage, 1),
+                1,
+                "an explicit node 0 mask is preserved for every stage"
+            );
+        }
+    }
+
+    #[test]
+    fn a_compute_entry_is_stored_under_the_console_node_mask_and_found_by_lookup() {
+        use riptide_pack::{PackReader, Stage};
+        use riptide_render::roots::{native_pack_flags, native_pack_key};
+        use riptide_shader::HwStage;
+
+        let containers: [&[u8]; 3] = [
+            b"compute container 0",
+            b"compute container 1",
+            b"compute container 2",
+        ];
+        let mut builder = riptide_pack::PackBuilder::default();
+        let mut keys = Vec::new();
+        for (index, container) in containers.iter().enumerate() {
+            let mask = key_node_mask(Stage::Cs, 0);
+            assert_eq!(
+                mask, 1,
+                "a single-GPU console compute PSO addresses node 0 with mask 1"
+            );
+            let flags = native_pack_flags(mask, 0);
+            let key = builder
+                .add(Stage::Cs, container, &flags, vec![index as u8; 8])
+                .unwrap();
+            keys.push(key);
+        }
+        let graphics_mask = key_node_mask(Stage::Vs, 0);
+        assert_eq!(
+            graphics_mask, 0,
+            "graphics entries keep the mask the runtime queries"
+        );
+        let graphics_flags = native_pack_flags(graphics_mask, 0);
+        let graphics_key = builder
+            .add(
+                Stage::Vs,
+                b"graphics container",
+                &graphics_flags,
+                vec![0xaa; 8],
+            )
+            .unwrap();
+
+        let (bytes, _) = builder.build().unwrap();
+        let mut reader = PackReader::open(bytes).unwrap();
+        let hex = |key: &riptide_pack::PipelineKey| -> String {
+            key.hash.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        for (index, (container, key)) in containers.iter().zip(keys).enumerate() {
+            let runtime = native_pack_key(HwStage::Cs, container, 1, 0).unwrap();
+            assert_eq!(key, runtime);
+            assert!(
+                reader.lookup(&runtime).is_ok(),
+                "the runtime's (Cs, 1) key must resolve"
+            );
+            let invalid = native_pack_key(HwStage::Cs, container, 0, 0).unwrap();
+            assert!(
+                reader.lookup(&invalid).is_err(),
+                "no compute entry is stored under the invalid mask 0"
+            );
+            eprintln!(
+                "COMPUTE-NODE-MASK container={index} mask=1 key={} lookup=hit mask0=miss",
+                hex(&runtime)
+            );
+        }
+        let graphics_runtime = native_pack_key(HwStage::Vs, b"graphics container", 0, 0).unwrap();
+        assert_eq!(graphics_key, graphics_runtime);
+        assert!(reader.lookup(&graphics_runtime).is_ok());
+        eprintln!(
+            "GRAPHICS-NODE-MASK container=0 mask=0 key={} lookup=hit",
+            hex(&graphics_runtime)
+        );
     }
 
     #[test]
