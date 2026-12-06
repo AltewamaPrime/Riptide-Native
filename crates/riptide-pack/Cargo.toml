@@ -9,6 +9,7 @@ description = "Offline content-addressed shader and pipeline pack"
 
 [dependencies]
 blake3.workspace = true
+riptide-shader = { path = "../riptide-shader" }
 thiserror.workspace = true
 
 [lints]

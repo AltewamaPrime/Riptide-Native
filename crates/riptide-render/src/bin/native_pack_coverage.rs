@@ -18,9 +18,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use riptide_pack::{PackLookupError, PackReader};
+use riptide_pack::{PackLookupError, PackReader, native_stage};
 use riptide_render::roots::native_pack_key;
-use riptide_shader::{Container, FourCC, HwStage, native_programs};
+use riptide_shader::HwStage;
 
 const USAGE: &str = "\
 usage: native_pack_coverage --dump <dir> <pack.hsh> [--node-mask N] [--flags N]
@@ -202,25 +202,6 @@ fn stage_name(stage: HwStage) -> &'static str {
         HwStage::Ms => "MS",
         _ => "??",
     }
-}
-
-/// The translated stage of a native container, or `None` when it has no
-/// vertex/pixel/compute/mesh program. This mirrors the loader's reader.
-fn native_stage(container: &[u8]) -> Option<HwStage> {
-    let container = Container::parse(container).ok()?;
-    let part = container
-        .part(FourCC::DXIL)
-        .or(container.part(FourCC::ACCC))?;
-    let programs = native_programs(part.data).ok()?;
-    programs
-        .iter()
-        .find(|program| {
-            matches!(
-                program.stage,
-                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
-            )
-        })
-        .map(|program| program.stage)
 }
 
 /// The pack key's node mask. The writer stores compute entries at the
@@ -491,6 +472,7 @@ mod tests {
     use super::*;
     use riptide_pack::{PackBuilder, PipelineKey, Stage};
     use riptide_render::roots::native_pack_flags;
+    use riptide_shader::FourCC;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct Scratch(PathBuf);

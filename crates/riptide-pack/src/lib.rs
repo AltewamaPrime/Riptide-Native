@@ -45,6 +45,8 @@ use std::{
     ops::Range,
 };
 
+use riptide_shader::{Container, FourCC, HwStage, native_programs};
+
 const MAGIC: &[u8; 4] = b"HSH\0";
 const VERSION: u32 = 1;
 const HEADER_LEN: usize = 44;
@@ -101,6 +103,25 @@ impl Stage {
             .into_iter()
             .find(|stage| stage.name().eq_ignore_ascii_case(name))
     }
+}
+
+/// The translated stage of a native container, or `None` when it has no
+/// vertex/pixel/compute/mesh program.
+pub fn native_stage(container: &[u8]) -> Option<HwStage> {
+    let container = Container::parse(container).ok()?;
+    let part = container
+        .part(FourCC::DXIL)
+        .or(container.part(FourCC::ACCC))?;
+    let programs = native_programs(part.data).ok()?;
+    programs
+        .iter()
+        .find(|program| {
+            matches!(
+                program.stage,
+                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
+            )
+        })
+        .map(|program| program.stage)
 }
 
 /// A pipeline's content hash and stage. Keep the stage to report misses.

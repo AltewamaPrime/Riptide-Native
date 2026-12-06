@@ -9,11 +9,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use riptide_pack::Pack;
+use riptide_pack::{Pack, native_stage};
 use riptide_render::roots::native_pack_key;
 use riptide_shader::emit::{HostShader, decode_host_shader};
-use riptide_shader::native_programs;
-use riptide_shader::{Container, FourCC, HwStage};
 
 static PACK: OnceLock<Option<Mutex<Pack<'static>>>> = OnceLock::new();
 
@@ -163,25 +161,6 @@ fn load_pack(path: &Path) -> Option<Mutex<Pack<'static>>> {
     }
 }
 
-/// The translated stage of a native container, or `None` when it has no
-/// vertex/pixel/compute/mesh program.
-fn native_stage(container: &[u8]) -> Option<HwStage> {
-    let container = Container::parse(container).ok()?;
-    let part = container
-        .part(FourCC::DXIL)
-        .or(container.part(FourCC::ACCC))?;
-    let programs = native_programs(part.data).ok()?;
-    programs
-        .iter()
-        .find(|program| {
-            matches!(
-                program.stage,
-                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
-            )
-        })
-        .map(|program| program.stage)
-}
-
 /// The pre-translated [`HostShader`] for this native container and pipeline
 /// state, or a named reason why there is none.
 pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostShader, String> {
@@ -247,6 +226,7 @@ mod tests {
     use std::sync::MutexGuard;
 
     use super::*;
+    use riptide_shader::{Container, HwStage};
 
     /// Serializes the one test that changes `RIPTIDE_NATIVE_PACK`.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -269,7 +249,7 @@ mod tests {
     }
 
     /// An `ACCC` part holding one FSPX compute program: enough of the native
-    /// format for [`native_programs`] to name its stage, with no code.
+    /// format for `native_programs` to name its stage, with no code.
     fn fspx_part() -> Vec<u8> {
         const PACKET_LEN: usize = 0x1c;
         const RECORDS: usize = 0x18;
