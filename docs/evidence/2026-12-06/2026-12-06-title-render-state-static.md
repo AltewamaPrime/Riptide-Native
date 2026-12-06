@@ -6,6 +6,13 @@ title: Title render-state static check: six/UI PSO creation callers missing, dum
 
 # Title render-state static check: six/UI PSO creation callers missing, dumped image not fully analysable
 
+## Method
+
+```bash
+python -P C:\Users\Nix\AppData\Local\Temp\opencode\title-563-inspect.py
+python -P C:\Users\Nix\AppData\Local\Temp\opencode\title-563-funcs.py
+```
+
 ## Question
 
 What condition makes the title bind the six world/G-buffer PSOs (`4941/8925`,
