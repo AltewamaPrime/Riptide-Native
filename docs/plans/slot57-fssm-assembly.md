@@ -106,6 +106,7 @@ record offset and the record hash; no default is filled.
 | address bases outside the FSSM resource table | **partly supported (Run 503)**: an input SGPR the resource table does not list is a root-constants dword when the code uses it as a scalar-load base (`emit::extend_root_constants`), and an `s_bfm_b64` mask of constants is folded so a bit-mask sampler word is `Source::Constant`. Full corpus: #2 2,157 -> **1,137**, #3 2,068 -> **12**; translated share unchanged (1,006/11,331) because the moved records stop at the interpolated attribute (3,808), the opaque lane mask (3,264) or the compressed export (718) | the remaining #2 1,137 (bases not in `Smem`/`Flat`, or also used as offsets), #3 12 (XOR-built buffer descriptors), and the three later classes. The accepted root-constants base is a title value not verified offline |
 | lane masks read as values (opaque) | **diagnosed, not implemented (Run 505)**: the full-corpus opaque class is execution masks - `s_wqm_b64` 3,755, `s_mov_b64` 1,146, `s_and_b64` 330, `s_andn2` 244, `s_and_saveexec` 194, loaded 22 - used 83 % as branch/exec conditions (`s_cbranch_execz` 3,954, `s_cbranch_vccz` 741, `s_endpgm` 867) and ~1 % as data. Not a lane-id value (no `v_mbcnt`/`s_mbcnt`/`s_ff1`) | a correct lowering must model the console's 64-lane EXEC/WQM/ballot per 32-lane host wave (the `console_lanes` path does it only when the host wave equals the console wave); faking it is unsound, so the named class stays |
 | compressed pixel exports (`exp mrt<n> compr`) | **diagnosed, not implemented (Run 506)**: all 760 are one form, `exp Color(0) compr` (two f16 values per source dword, not R11G11B10) - channels 1111 702, 1100 48, 0011 10; `done` 610, not 150 | the split is local, but the pixel output signature is the missing field: every slot-57 Ps has an empty `OSG1` (`self.s.outputs == []`), so even the 468 translated non-compressed Ps exports are no-ops; the MRT row and RTV format are the PSO's, not in the six packets. `compr` gives f16 and the channel mask 2/4, but not the row/RTV format, so a decompressed store has no proven target. Stop; keep the named class |
+| pixel output signature (OSG1) | **attempted, reverted (Run 507)**: an OSG1 built from the recorded RTVs (one `SV_Target` per written `exp Color<n>`, the bound format at that index via `pc_format`; 29 = `R8G8B8A8_UNORM_SRGB`) plus an `ISG1` per interpolated attr; the non-interp `0009cb617bc76511` emits a store (DXIL 1268 -> 1515) | `dxil-validate` rejects the synthesized OSG1 (`Program Output Signature does not match expected for module`); the interp Ps then stop at `s_pack_ll_b32_b16` (100 shaders). Needs the validator's exact OSG1 form and the interp code; the option default (`num_render_targets = 0`) keeps the corpus unchanged |
 | VS outputs, PS inputs | **guessed (synthesised, Run 499)**: vertex outputs from `exp param<n>`, pixel inputs from `v_interp attr<n>` including the fp16 `v_interp_p1ll_f16`/`v_interp_p2_f16` VALU forms (Run 504), index-linked, names `TEXCOORD<n>`; VM inputs (IA layout) still unused | the console links by index; a title keying on semantics would get the right register flow and the wrong name; the DXIL validator cannot detect it |
 | state blob, input layout | **not decoded**; unused | none in this path |
 | v2 `0x42` views | **decoded, carriage only** | no FSSM view table exists |
@@ -137,7 +138,7 @@ them translates yet, so no two-term shader is validated. The three records
 that translated before Run 500 (`0009cb617bc76511`, `0140fcfe769a8159`,
 `014fe1a50868cf4a`) still translate and validate.
 
-### Full corpus (Runs 502-505)
+### Full corpus (Runs 502-507)
 
 The bounded sample above was superseded by the whole corpus: 25,208 records,
 11,331 unique shaders (Ps 9,991, Vs 1,340), 10,277 `(vs,ps)` keys (10,276 with
@@ -178,6 +179,15 @@ values, and 64-lane masks are host-width dependent (the `console_lanes` path
 models them only when the host wave equals the console wave). Faking a
 32-lane host reading of them is unsound, so nothing was implemented and the
 rates/classes are unchanged from Run 504.
+
+Run 507 tried the pixel output signature from the recorded RTVs (UI PSO:
+`rtv=29 dsv=20 targets=6`; one `SV_Target` per written `exp Color`, the
+format via `pc_format`, plus an `ISG1` per interpolated attr). The non-interp
+`0009cb617bc76511` emits a store (DXIL 1268 -> 1515), but `dxil-validate`
+rejects the synthesized OSG1 (`Program Output Signature does not match
+expected for module`), and the interp Ps then stop at `s_pack_ll_b32_b16`
+(100 shaders). The unvalidated code was reverted; the option default keeps
+the corpus unchanged and no Ps emit a validated colour store this build.
 
 ### Synthesised stage signatures — **GUESSED** (Run 499)
 

@@ -11841,6 +11841,67 @@ the runtime observation.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 507: the pixel output signature from the recorded RTVs - built and stored, but the validator rejects the synthesized OSG1 and the interp Ps expose s_pack_ll
+
+**Run 506 first (restated).** Compressed export is one form `exp Color(0)
+compr` (two f16 per dword), blocked on `OSG1`; every slot-57 Ps container has no
+pixel output signature, so even the 468 translated Ps push no colour stores.
+
+### What was tried (then reverted)
+
+- `Slot57AssembleOptions` gained `rtv_formats: [u32; 8]` and
+  `num_render_targets`.
+- **OSG1**: one `SV_Target` per **written** `exp Color<n>` target, with the
+  bound RTV format at that index mapped by the existing `pc_format` table
+  (29 = `R8G8B8A8_UNORM_SRGB`); a named `Slot57Unknown` for a format the table
+  does not know.
+- **ISG1**: `TEXCOORD<attr>` per interpolated attribute, because once the
+  output makes the interpolation live the interp Ps also need the input
+  signature.
+- The store path (`export`) already exists.
+
+### Measured
+
+- Recorded slot-57 (UI) PSO: `rtv=29 dsv=20 targets=6` (evidence
+  `2026-12-03-present-target-instruments.md`, Run 180).
+- `0009cb617bc76511` (no interpolation): the OSG1 is built (one written target
+  `SV_Target0`, mask `0xf`, format 29) and the DXIL grows 1268 -> 1515 (a
+  `storeOutput` is emitted). `dxil-validate`:
+  **`Container part 'Program Output Signature' does not match expected for
+  module.`** Both `rw = !mask` and `rw = mask` were rejected; the synthesized
+  OSG1 is not the form the validator derives from the module. Not resolved.
+- `0140fcfe769a8159` / `014fe1a50868cf4a` (interpolation): with the output
+  signature and ISG1 they stop at `0x13c s_pack_ll_b32_b16` (the 100-shader
+  class, forbidden this build); without the output signature they translated
+  with the export dropped (the interpolation was dead code). Enabling the
+  signature for all Ps would **drop** the translated count, not keep it.
+
+### Decision
+
+Revert the unvalidated signature code. The one variable cannot ship: it needs
+(a) the validator's exact output-signature form (the container OSG1 vs the
+module's expected signature, including the `rw`/usage relation) and (b) the
+interp code (`s_pack_ll_b32_b16`) before the 468 Ps can store. The option
+default (`num_render_targets = 0`) is unchanged, so the corpus is unaffected.
+
+### Corpus (unchanged; no code committed)
+
+| stage | Run 506 | Run 507 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | 1,006/11,331 (8.88 %) |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+Classes unchanged: opaque 5,821, no-root 1,137, lane-mask-read 929, compressed
+760, input-signature 386, typed-root-view 383. Colour stores: **0 enabled**
+(the mechanism reaches a store for a non-interp Ps but fails the validator;
+the interp Ps regress). The field still missing for a validated signature is
+the validator's OSG1 form, not the RTV format.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676
