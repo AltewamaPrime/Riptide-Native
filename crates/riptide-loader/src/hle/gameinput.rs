@@ -175,6 +175,32 @@ fn device_kind() -> u32 {
     let setting = std::env::var(VINPUT_DEVICE_ENV).ok();
     device_kind_for(setting.as_deref())
 }
+
+/// `RIPTIDE_VINPUT_DEVICE=gamepad-read`: keep both registrations so the title's
+/// keyboard callback starts polling, but type the reading as a gamepad so it
+/// can reach `GetGamepadState`.
+fn gamepad_read_for(setting: Option<&str>) -> bool {
+    setting.is_some_and(|value| value.eq_ignore_ascii_case("gamepad-read"))
+}
+
+fn gamepad_read_mode() -> bool {
+    let setting = std::env::var(VINPUT_DEVICE_ENV).ok();
+    gamepad_read_for(setting.as_deref())
+}
+
+/// `RIPTIDE_VINPUT_UINAV=gamepad`: serve a gamepad UI-navigation state.
+fn uinav_state_for(setting: Option<&str>) -> u32 {
+    if setting.is_some_and(|value| value.eq_ignore_ascii_case("gamepad")) {
+        1
+    } else {
+        0
+    }
+}
+
+fn uinav_state() -> u32 {
+    let setting = std::env::var("RIPTIDE_VINPUT_UINAV").ok();
+    uinav_state_for(setting.as_deref())
+}
 fn timestamp_now() -> u64 {
     // SAFETY: plain monotonic tick counter; microseconds is the console's unit.
     (unsafe { GetTickCount64() }) * 1000
@@ -665,8 +691,10 @@ impl Stream {
     fn push_record(&mut self, at_ms: u64, kind: u32, key_count: u32, keys: [KeyState; 2]) {
         self.next_seq += 1;
         // A gamepad-only device carries buttons and no keyboard keys; the
-        // combined default keeps the keyboard payload.
-        let (kind, key_count, keys) = if kind & KEYBOARD_KIND == 0 {
+        // combined default keeps the keyboard payload, unless gamepad-read
+        // deliberately types it as a gamepad.
+        let gamepad_read = gamepad_read_mode();
+        let (kind, key_count, keys) = if kind & KEYBOARD_KIND == 0 || gamepad_read {
             (GAMEINPUT_KIND_GAMEPAD, 0, [KeyState::ZERO; 2])
         } else {
             (KEYBOARD_KIND, key_count, keys)
@@ -869,9 +897,16 @@ extern "system" fn reading_gamepad(this: *const Object, out: *mut GamepadState) 
     1
 }
 extern "system" fn reading_ui_nav(_: *const Object, out: *mut u32) -> u8 {
+    let state = uinav_state();
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
-        unsafe { *out = 0 };
+        unsafe { *out = state };
+    }
+    if state != 0 {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("VINPUT ui-nav gamepad state={state:#x}");
+        }
     }
     1
 }
@@ -1729,6 +1764,21 @@ mod tests {
         let second = stream.history.back().expect("second down");
         assert_eq!(second.key_count, 1);
         assert_eq!(second.keys[0], SWEEP_PRESSES[1]);
+    }
+
+    #[test]
+    fn the_gamepad_read_mode_and_ui_nav_knobs_are_opt_in() {
+        assert!(gamepad_read_for(Some("gamepad-read")));
+        assert!(!gamepad_read_for(Some("gamepad")));
+        assert!(!gamepad_read_for(None));
+        assert_eq!(
+            device_kind_for(Some("gamepad-read")),
+            GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND
+        );
+        assert_eq!(device_kind_for(Some("gamepad")), GAMEINPUT_KIND_GAMEPAD);
+        assert_eq!(uinav_state_for(Some("gamepad")), 1);
+        assert_eq!(uinav_state_for(Some("other")), 0);
+        assert_eq!(uinav_state_for(None), 0);
     }
 
     #[test]

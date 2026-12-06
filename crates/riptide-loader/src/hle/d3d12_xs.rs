@@ -10459,6 +10459,30 @@ fn present_copy_and_readback(
             );
         }
         let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
+        if std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some() {
+            let w = (width as usize).max(1);
+            let h = (height as usize).max(1);
+            let mut first = None;
+            let mut last = None;
+            let mut rows = 0usize;
+            for y in 0..h {
+                let start = (y * w * 4).min(presented.len());
+                let end = (start + w * 4).min(presented.len());
+                if presented[start..end].iter().any(|&byte| byte != 0) {
+                    first.get_or_insert(y);
+                    last = Some(y);
+                    rows += 1;
+                }
+            }
+            let viewport = *LAST_VIEWPORT
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            eprintln!(
+                "D3D12-PRESENT extent width={w} height={h} first_row={} last_row={} nonzero_rows={rows} viewport={viewport:?}",
+                first.unwrap_or(0),
+                last.unwrap_or(0)
+            );
+        }
         if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
             static DUMPED: AtomicU64 = AtomicU64::new(0);
             let rgb_nonzero = presented
@@ -23436,6 +23460,48 @@ fn log_frame_stream(frame: u64) {
     crate::hle::resource_watch::log_line(&format!("frame={frame}"));
 }
 
+/// `RIPTIDE_TITLE_RVA_READ=<frame>`: one read-only sample of the two state
+/// bytes and the object field at the first frame at/after the target.
+fn title_rva_due(target: Option<u64>, frame: u64, done: bool) -> bool {
+    target.is_some_and(|target| !done && frame >= target)
+}
+
+fn title_rva_probe(frame: u64) {
+    static TARGET: OnceLock<Option<u64>> = OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_TITLE_RVA_READ")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    });
+    if !title_rva_due(target, frame, DONE.load(Ordering::Relaxed)) {
+        return;
+    }
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(target) = target else {
+        return;
+    };
+    let Some(base) = crate::boot::main_base() else {
+        eprintln!("TITLE-RVA base=missing target={target} frame={frame}");
+        return;
+    };
+    // SAFETY: read-only reads of the mapped title image; the RVAs are resolved
+    // against the main image base. `read_volatile` keeps the live values.
+    let a = unsafe { std::ptr::read_volatile((base + 0x98f90b4) as *const u8) };
+    let b = unsafe { std::ptr::read_volatile((base + 0x75e1a93) as *const u8) };
+    let obj = unsafe { std::ptr::read_volatile((base + 0x875a900) as *const usize) };
+    let obj18 = if obj != 0 {
+        unsafe { std::ptr::read_volatile((obj + 0x18) as *const u8) }
+    } else {
+        0
+    };
+    eprintln!(
+        "TITLE-RVA base={base:#x} a={a} b={b} obj={obj:#x} obj18={obj18} frame={frame} target={target}"
+    );
+}
+
 /// The frame marker exists once `WaitFrameEventX` hands out an origin token.
 pub(crate) fn frame_count() -> u64 {
     FRAMES.load(Ordering::Relaxed)
@@ -23562,6 +23628,7 @@ extern "system" fn wait_frame_event(
         compute_bind_summary(frame);
         ia_sample_ranges(frame);
         super::failure::tick(frame);
+        title_rva_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -23922,6 +23989,15 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_rva_probe_fires_once_at_or_after_the_target() {
+        assert!(!title_rva_due(None, 900, false));
+        assert!(!title_rva_due(Some(900), 899, false));
+        assert!(title_rva_due(Some(900), 900, false));
+        assert!(title_rva_due(Some(900), 901, false));
+        assert!(!title_rva_due(Some(900), 901, true));
+    }
 
     #[test]
     fn the_pso_backtrace_gate_logs_once_per_world_or_ui_pair() {
