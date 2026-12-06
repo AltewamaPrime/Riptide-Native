@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 338** · **Closed issues: 587**
+**Merged PRs: 339** · **Closed issues: 590**
 
 **Merged PRs**
+- [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
 - [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
 - [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#989 docs(evidence): document how the README headline is sourced (#982)](https://github.com/Nixitov/Riptide-Native/pull/989)
 - [#985 ci: run each Python tool self-test in one job (#976)](https://github.com/Nixitov/Riptide-Native/pull/985)
 - [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
-- [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
-- _... and 328 more._
+- _... and 329 more._
 
 **Closed issues**
+- [#1002 fix(tools): ignore fenced and inline code in stale-claims references](https://github.com/Nixitov/Riptide-Native/issues/1002)
+- [#1003 \[claim\] make claims.ps1 and claim-conflicts agree on a claim (#996)](https://github.com/Nixitov/Riptide-Native/issues/1003)
+- [#1001 \[claim\] tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/issues/1001)
 - [#996 tools: make claims.ps1 and claim-conflicts agree on what a claim is](https://github.com/Nixitov/Riptide-Native/issues/996)
 - [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
 - [#999 \[claim\] correct the evidence-backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/issues/999)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#992 \[claim\] backfill the evidence headers already stated in the file (#986)](https://github.com/Nixitov/Riptide-Native/issues/992)
 - [#986 tools: backfill the evidence headers that are already stated in the file](https://github.com/Nixitov/Riptide-Native/issues/986)
 - [#991 \[claim\] add the HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/issues/991)
-- [#990 docs: add a glossary for the HLE, PSO and milestone vocabulary](https://github.com/Nixitov/Riptide-Native/issues/990)
-- [#988 \[claim\] document how the README headline counters are sourced (#982)](https://github.com/Nixitov/Riptide-Native/issues/988)
-- [#982 docs(evidence): write down how the README headline counters are sourced](https://github.com/Nixitov/Riptide-Native/issues/982)
-- _... and 577 more._
+- _... and 580 more._
 <!-- dashboard:end -->
 
 ## The pipeline
