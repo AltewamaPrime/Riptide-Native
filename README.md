@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 351** · **Closed issues: 612**
+**Merged PRs: 352** · **Closed issues: 614**
 
 **Merged PRs**
+- [#1046 fix(tools): refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/pull/1046)
 - [#1047 fix(tools): harden payload-guard fixture paths and parsing](https://github.com/Nixitov/Riptide-Native/pull/1047)
 - [#1041 feat(shader): implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/pull/1041)
 - [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
 - [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
-- [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
-- _... and 341 more._
+- _... and 342 more._
 
 **Closed issues**
+- [#1045 \[claim\] refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/issues/1045)
+- [#1038 fix(tools): refuse a real-device run when the shader pack is unset](https://github.com/Nixitov/Riptide-Native/issues/1038)
 - [#1034 tools: harden payload-guard fixture path resolution and parsing (#1026 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1034)
 - [#1040 \[claim\] implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/issues/1040)
 - [#1029 feat(shader): implement the SOP1 bit-scan and bit-set family](https://github.com/Nixitov/Riptide-Native/issues/1029)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1033 \[claim\] implement the s_pack b16 trio (#1027)](https://github.com/Nixitov/Riptide-Native/issues/1033)
 - [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
 - [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
-- [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
-- [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
-- _... and 602 more._
+- _... and 604 more._
 <!-- dashboard:end -->
 
 ## The pipeline
