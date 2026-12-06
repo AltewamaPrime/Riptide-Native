@@ -1,0 +1,198 @@
+# Live runs
+
+This guide is for contributors who have their own copy of the title and want to
+take a `needs-live` or `evidence` issue. It covers the bounded launcher, the
+environment gates that answer a specific question, and the counters to record.
+The evidence and claim rules are in
+[CONTRIBUTING](../CONTRIBUTING.md#evidence-discipline); the launcher is
+`tools/run-bounded.ps1`.
+
+## Before you start
+
+### Build
+
+The launcher always rebuilds its target, the release `run` example:
+
+```powershell
+cargo build --release -p riptide-loader --example run
+```
+
+Install the prerequisites in [Build](../CONTRIBUTING.md#build) first: Windows
+10/11 x64, Rust 1.98.1, a D3D12 capable GPU and the Windows SDK. The launcher
+rebuilds on every run, so a previous build does not excuse a broken toolchain.
+
+### Title
+
+`-Exe` is the path to the title executable, for example
+`...\game_scarlett_master.exe`. Record the title build (the version folder or
+the file version) with the run: a different game build is a different
+measurement. The folder that contains the executable is mounted as `G:` for
+the run, so keep the title's data beside it.
+
+### Cache
+
+`-Cache` is a writable directory outside the checkout. The launcher refuses a
+path inside the repository (`CACHE INSIDE REPO`, exit 8), deletes an existing
+directory at that path, and recreates it. Point it at a new per-run directory
+such as `C:\Users\<you>\AppData\Local\Temp\riptide-live-1`; never point it at
+data you want to keep. The parent directory must already exist.
+
+### Shader pack
+
+Set `RIPTIDE_NATIVE_PACK` to the `.hsh` pack that matches the runner and the
+title build:
+
+```powershell
+$env:RIPTIDE_NATIVE_PACK = 'C:\packs\riptide-native-release.hsh'
+```
+
+The file must exist. The pack is built from the title's shaders and pipelines
+and is never committed to this repository. Use the pack for the same profile as
+the runner: the launcher builds release, so use a release pack.
+
+A real-device run without a pack creates zero graphics PSOs and makes zero
+draws, while presents and dispatches still look healthy. The launcher now
+refuses that mistake before taking the lock (`RIPTIDE_NATIVE_PACK MISSING`,
+exit 9), but a direct runner invocation or an older launcher does not.
+
+## Run one bounded instance
+
+From a PowerShell prompt in the repository root:
+
+```powershell
+tools\run-bounded.ps1 `
+  -Exe 'C:\path\to\game_scarlett_master.exe' `
+  -Cache 'C:\path\to\cache\riptide-live-1' `
+  -TimeoutSeconds 120 `
+  -RealDevice
+```
+
+If script execution is restricted, use the same parameters through
+`powershell -File tools\run-bounded.ps1 ...`. `-RealDevice` sets
+`RIPTIDE_D3D12_REAL=1` for the runner and forwards `RIPTIDE_NATIVE_PACK`.
+
+The launcher builds the release runner, hashes it, copies the runner and PDB
+into the cache, takes the lock, starts the runner with `--exe`, `--cache` and
+`--runner-hash`, waits for the timeout, kills the process when it expires,
+releases the lock, and removes the dump and crash logs unless `-KeepDump`.
+
+The run's logs are in the cache: `stdout.log`, `stderr.log`,
+`loader-report.txt` and `runner-sha256.txt`. The launcher's console output is a
+summary; the counters below are in `stderr.log`. A bounded run normally ends
+with `timeout=true`. That is the wall doing its job, not a failure.
+
+### The lock
+
+`-LockPath` sets the measurement lock file. The default is
+`<repo>\..\..\public-v082\tools\game.lock`; a relative path is resolved against
+the repository root. The launcher creates the file new, so `LOCK HELD` means
+another run owns it, and removes it in `finally`, including after a failed run.
+The lock's directory must exist (`LOCK DIR MISSING`, exit 5). Pass the same
+`-LockPath` to every run on the machine; otherwise two runs use different locks
+and do not serialize. `-ValidateOnly` checks the executable, cache and lock and
+takes and releases the lock without building or launching; with `-RealDevice`
+it also checks the pack preconditions.
+
+### 120 s or 300 s
+
+`-TimeoutSeconds` is the wall, not a target runtime. The default is 120 s.
+
+- 120 s for a counter check: presence, presents, draws, dispatches, and whether
+  the run reaches the present path at all.
+- 300 s when the question is whether the title reaches and holds the draw
+  phase, or when you need steady-state counters. The mesh-PSO precompile can
+  take about 90 s; a 120 s cut can end while the run is still in the
+  transition, before the steady-state draw/dispatch loop is established.
+
+A 300 s run costs the machine and the lock five minutes; use it when the
+question needs it, not by default.
+
+## Which gate answers which question
+
+The gates are environment variables read by the loader. `tools/run-bounded.ps1`
+passes its environment to the runner, so set one in the same PowerShell session
+before you launch:
+
+```powershell
+$env:RIPTIDE_DRAW_TRACE = '1'
+tools\run-bounded.ps1 -Exe 'C:\path\to\game_scarlett_master.exe' `
+  -Cache 'C:\path\to\cache\riptide-live-1' -TimeoutSeconds 120 -RealDevice
+```
+
+Set one gate at a time unless you are deliberately comparing them; each gate
+adds lines to `stderr.log` and some are large. Remove the variable after the
+run.
+
+| Gate | What it logs | Question it answers |
+| --- | --- | --- |
+| `RIPTIDE_DRAW_TRACE` | `DRAW-TRACE` lines for the first 40 draws: PSO and container, target, viewport and scissor, blend/depth/cull, root constants, SRV lists | What does the draw chain issue, and with which pipeline and target state? |
+| `RIPTIDE_FRAME_PROBE=<present>` | One present's draw chain, clear order and 8x8 readback grid (`FRAME-PROBE`) when the given present index is reached | Why is this frame black? What happens inside one frame? |
+| `RIPTIDE_MESH_BIND` | The first 8 `SetPipelineState` calls that bind an `Ms` pipeline (`MESH-BIND n=`) | Did the title bind a mesh pipeline at all? No line means no bind. |
+| `RIPTIDE_UI_STATE` | The first depth-less (UI) draw's state: target, blend, write mask, PS length and hash, input layout, roots, constants, descriptors (`UI-STATE`) | Is the UI pass configured as the pixels suggest, and does it run? |
+| `RIPTIDE_PRESENT_DUMP=<path>` | Writes the presented image to the path (first frame and the first RGB frames, up to 6) and logs `D3D12-PRESENT dump` | What is actually presented? The file is a capture: keep it outside the repository and never commit it. |
+| `RIPTIDE_QAPI_TRACE` | Every `QueryApiImpl` call in order (`QAPI n= provider= iid=`), including repeats | Which QAPI interface is the title polling or waiting on? The trace can be large; record counts and excerpts. |
+| `RIPTIDE_DESC_WINDOW` | On by default; `=0` disables the reserved descriptor-table window and the `DESC-TABLE-WINDOW` lines | Is the descriptor-window path changing the draw or present result? A/B the same binary. |
+
+The draw and present gates live in
+`crates/riptide-loader/src/hle/d3d12_xs.rs`; the QAPI gate lives in
+`crates/riptide-loader/src/hle/xgameruntime.rs`.
+
+`stage=` is not one of the draw gates. Set `RIPTIDE_FENCE_ORACLE=1` to log
+`FENCE-ORACLE stage=<stage> completed=<value> removed=<bool> first=<bool>` at
+the host stages (Device/Queue, RootSignature, PSOs, CBV, Queue,
+ResourcesHeaps). The last line names the last stage that completed;
+`removed=true` marks device loss at that stage.
+
+Set `RIPTIDE_DEVICE_REMOVED_PROBE=1` to log `DEVICE-REMOVED` and
+`DEVICE-REMOVED-TRANSITION` with the reason. Record `absent` for device removal
+only when `RIPTIDE_DEVICE_REMOVED_PROBE` or `RIPTIDE_FENCE_ORACLE` was on;
+without one of them, the lines cannot appear.
+
+## What to record
+
+Record the run header and the fields below. The header needs the exact command,
+the wall (`-TimeoutSeconds` and the launcher's `timeout=` line), the title
+build and the host. Counts, hashes and short log excerpts are evidence; title
+memory, dumps and captures are not.
+
+```text
+host: Windows 11, <GPU>
+command: tools\run-bounded.ps1 -Exe <path> -Cache <dir> -TimeoutSeconds 120 -RealDevice
+wall: 120 s, timeout=true
+title: <version folder or file version>
+date: 2026-12-06
+```
+
+| Field | Where it comes from | Record |
+| --- | --- | --- |
+| Command and wall | the launcher invocation and its `timeout=` line | The exact command, the timeout value, and `timeout=true/false`. |
+| Presents | the last `D3D12-PRESENT accepted presents=N` line, or the last `D3D12-PRESENT presents=N failed hr=` line | `N`. |
+| Draws | the last `D3D12-STREAM after submit:` line, field `draws=` | `N`. |
+| Dispatches | the same `D3D12-STREAM` line, field `dispatches=` | `N`. |
+| Present hash and nonzero | the last `D3D12-PRESENT image` line: `nonzero=N`, `hash=0x...` and `plane_hash=0x...` | The count and both hashes; if there is no image line, say so and quote the named copy failure. |
+| `stage=` | the last `FENCE-ORACLE stage=...` line with `RIPTIDE_FENCE_ORACLE=1` | The stage, `completed=`, and `removed=`. |
+| `Game State` | the title's crash log under `<cache>\temp\*.crash.log`; run with `-KeepDump` so the launcher does not delete it | The `Game State:` and `Frame:` lines; record `absent` only when a run with `-KeepDump` produced no crash log. |
+| `MESH-BIND` | the `MESH-BIND n=` lines with `RIPTIDE_MESH_BIND=1` | The highest `n` logged (at least that many binds), or `0` when the gate logged no bind. |
+| Device removal | any `DEVICE-REMOVED` or `DEVICE-REMOVED-TRANSITION` line, or `removed=true` in a `FENCE-ORACLE` line | The first line, with its `reason=` when present, or `absent`. |
+
+Never paste title memory, a minidump, a crash log body or a frame capture. Keep
+the address and the count, not the bytes. A `RIPTIDE_PRESENT_DUMP` file and a
+`-KeepDump` minidump stay outside the repository and are not attached to an
+issue or a pull request.
+
+## Rules
+
+- One instance per machine. Do not start a second bounded run while one is
+  running, even with a different cache or lock; the GPU, the title and the
+  counters are shared.
+- Take the lock and release it. Use the launcher: it creates the lock new and
+  releases it in `finally`. If it prints `LOCK HELD`, wait for the owner. Do not
+  delete a lock you do not own.
+- Never commit dumps or captures. `*.dmp`, `*.crash.log`,
+  `RIPTIDE_PRESENT_DUMP` output, frame captures and screenshots with title
+  content stay out of the tree. `tools/payload-guard.py` enforces the
+  extensions and the 5 MB cap in CI.
+- Evidence is counts, hashes and log excerpts. Record the command, wall, title
+  build and date with them. Keep the address and the count, never the bytes.
+- Use a new cache outside the checkout for each run; the launcher deletes the
+  cache it is given.
