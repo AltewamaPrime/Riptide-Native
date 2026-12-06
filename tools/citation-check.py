@@ -8,7 +8,7 @@ Usage:
     python tools/citation-check.py --path docs/glossary.md
 
 The default targets are ``docs/specs/instructions/INDEX.md``,
-``docs/glossary.md`` and ``docs/plans/*.md``.
+``docs/glossary.md``, ``docs/live-runs.md`` and ``docs/plans/*.md``.
 
 Grammar
 -------
@@ -90,6 +90,7 @@ LINK_LABEL_RE = re.compile(
 DEFAULT_PATHS = (
     "docs/specs/instructions/INDEX.md",
     "docs/glossary.md",
+    "docs/live-runs.md",
 )
 DEFAULT_GLOB = "docs/plans/*.md"
 ALLOWLIST_RELATIVE = "docs/citation-allowlist.txt"
@@ -385,8 +386,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help=(
             "Markdown file to check, relative to --root; repeat as needed. "
-            "Default: docs/specs/instructions/INDEX.md, docs/glossary.md and "
-            "docs/plans/*.md."
+            "Default: docs/specs/instructions/INDEX.md, docs/glossary.md, "
+            "docs/live-runs.md and docs/plans/*.md."
         ),
     )
     parser.add_argument(
