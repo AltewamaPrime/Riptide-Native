@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 348** · **Closed issues: 606**
+**Merged PRs: 349** · **Closed issues: 608**
 
 **Merged PRs**
+- [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
 - [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
 - [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
 - [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
 - [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
 - [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
-- [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
-- _... and 338 more._
+- _... and 339 more._
 
 **Closed issues**
+- [#1028 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/issues/1028)
+- [#1033 \[claim\] implement the s_pack b16 trio (#1027)](https://github.com/Nixitov/Riptide-Native/issues/1033)
 - [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
 - [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
 - [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
 - [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
 - [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
-- [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
-- [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
-- _... and 596 more._
+- _... and 598 more._
 <!-- dashboard:end -->
 
 ## The pipeline
