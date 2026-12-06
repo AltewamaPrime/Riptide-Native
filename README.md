@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 367** · **Closed issues: 647**
+**Merged PRs: 368** · **Closed issues: 647**
 
 **Merged PRs**
+- [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
 - [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
 - [#1092 feat(shader): implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/pull/1092)
 - [#1088 docs(plans): repair the seven allowlisted citations (#1079)](https://github.com/Nixitov/Riptide-Native/pull/1088)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
 - [#1070 docs(glossary): add the native-pack key vocabulary (#1058)](https://github.com/Nixitov/Riptide-Native/pull/1070)
 - [#1068 feat(tools): add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/pull/1068)
-- [#1066 fix(pack): store compute entries under the console node mask](https://github.com/Nixitov/Riptide-Native/pull/1066)
-- _... and 357 more._
+- _... and 358 more._
 
 **Closed issues**
 - [#1090 \[claim\] add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/issues/1090)
