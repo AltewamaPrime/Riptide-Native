@@ -5145,6 +5145,9 @@ fn mirror_bound_table(
     // bound shaders read adjacent heap cells (+32 the PS texture, +64 the VS
     // CBV); mirror the shader window and name the declared count.
     let declared = root_range_count(this, slot, label);
+    if label == "compute table" {
+        compute_note_table_count(this, slot, declared);
+    }
     if std::env::var_os("RIPTIDE_DUMP_ROOT_RANGES").is_some() {
         // SAFETY: the caller checked the list is non-null and live.
         let root = unsafe {
@@ -15202,6 +15205,7 @@ extern "system" fn list_dispatch(
     // SAFETY: a live host list, the bound compute PSO and the three counts.
     unsafe { call(host, x as u32, y as u32, z as u32) };
     PLANE_TWIN_WRITTEN.store(true, Ordering::Relaxed);
+    compute_note_dispatch(this, native);
     let srv = unsafe {
         (*this)
             .root_views
@@ -15627,6 +15631,12 @@ extern "system" fn list_pipeline(
         vs_len,
         ps_len,
     );
+    if native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs {
+        if compute_bind_enabled() {
+            COMPUTE_LAST_PSO.store(host_pso as u64, Ordering::Relaxed);
+        }
+        compute_dump(&native.binding.pipeline.host.dxil);
+    }
     let pointer = Box::into_raw(Box::new(native));
     // SAFETY: checked non-null; the box is owned by the list now.
     unsafe { (*this).native = pointer };
@@ -22215,6 +22225,206 @@ fn order_note_clear(target: usize, title: u64, color: [f32; 4]) {
     ));
 }
 
+fn compute_bind_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RIPTIDE_COMPUTE_BIND").is_some())
+}
+
+fn compute_dump_name(len: usize) -> String {
+    format!("cs-{len}.dxil")
+}
+
+static COMPUTE_DUMPED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn compute_dump(dxil: &[u8]) {
+    let Ok(dir) = std::env::var("RIPTIDE_COMPUTE_DUMP") else {
+        return;
+    };
+    let len = dxil.len();
+    let mut dumped = COMPUTE_DUMPED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !dumped.insert(len) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(
+        std::path::Path::new(&dir).join(compute_dump_name(len)),
+        dxil,
+    );
+}
+
+static COMPUTE_TABLE_COUNTS: OnceLock<Mutex<HashMap<(usize, usize), u64>>> = OnceLock::new();
+static COMPUTE_LAST_PSO: AtomicU64 = AtomicU64::new(0);
+
+fn compute_note_table_count(this: *mut ListObject, slot: usize, declared: u64) {
+    if !compute_bind_enabled() || this.is_null() {
+        return;
+    }
+    COMPUTE_TABLE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert((this as usize, slot), declared);
+}
+
+#[derive(Clone, Copy)]
+struct ComputeBind {
+    dispatches: u64,
+    first: u64,
+    last: u64,
+}
+
+static COMPUTE_BINDS: OnceLock<Mutex<HashMap<String, ComputeBind>>> = OnceLock::new();
+
+fn compute_binds() -> &'static Mutex<HashMap<String, ComputeBind>> {
+    COMPUTE_BINDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// One dispatch's compute bindings, aggregated by content: each declared
+/// descriptor table's base/count and resolved cells, plus root views. The
+/// rotating table offset is named on the first line but kept out of the key so
+/// the same resources aggregate across frames.
+fn compute_note_dispatch(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if !compute_bind_enabled() || this.is_null() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    if pipeline.host.stage != riptide_shader::HwStage::Cs {
+        return;
+    }
+    // SAFETY: checked non-null; the caller checked the list is live.
+    let record = unsafe { (*this).heap_record };
+    let stride = u64::from(record.stride.max(1));
+    if stride == 0 {
+        return;
+    }
+    let counts = COMPUTE_TABLE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let srv = srv_descriptors()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let roots = native.binding.roots().to_vec();
+    let mut detail: Vec<String> = Vec::new();
+    let mut key: Vec<String> = Vec::new();
+    for (slot, root) in roots.iter().enumerate() {
+        match root {
+            Some(riptide_render::roots::TitleRoot::Table { offset }) => {
+                let count = counts
+                    .get(&(this as usize, slot))
+                    .copied()
+                    .unwrap_or(32)
+                    .min(32);
+                let mut resources: Vec<String> = Vec::new();
+                let mut nonnull = 0usize;
+                for cell in 0..count {
+                    let at = record
+                        .start
+                        .saturating_add(*offset)
+                        .saturating_add(cell.saturating_mul(stride));
+                    if !desc_readable(at as usize, 32) {
+                        break;
+                    }
+                    // SAFETY: desc_readable checked the 32-byte title cell.
+                    let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+                    let gpu = frame_graph_cell_gpu(words);
+                    if gpu == 0 {
+                        resources.push("null".to_string());
+                        continue;
+                    }
+                    nonnull += 1;
+                    if let Some(record) = srv.get(&words) {
+                        resources.push(format!(
+                            "title={:#x} host={:#x} dim={} {}x{} format={}",
+                            record.title,
+                            record.host,
+                            record.desc.dimension,
+                            record.desc.width,
+                            record.desc.height,
+                            record.desc.format
+                        ));
+                    } else if let Some((host, title, _inner, desc)) =
+                        frame_graph_resource_for_gpu(gpu)
+                    {
+                        resources.push(format!(
+                            "title={title:#x} host={host:#x} dim={} {}x{} format={}",
+                            desc.dimension, desc.width, desc.height, desc.format
+                        ));
+                    } else {
+                        resources.push(format!("va={gpu:#x} unresolved"));
+                    }
+                }
+                detail.push(format!(
+                    "slot={slot} table base={offset:#x} count={count} nonnull={nonnull} resources={resources:?}"
+                ));
+                key.push(format!(
+                    "slot={slot} count={count} nonnull={nonnull} resources={resources:?}"
+                ));
+            }
+            Some(riptide_render::roots::TitleRoot::View { address }) => {
+                let text = match resource_by_gpu(*address) {
+                    Some((host, title, inner, desc)) => format!(
+                        "title={title:#x} host={host:#x} dim={} {}x{} format={} inner={inner:#x}",
+                        desc.dimension, desc.width, desc.height, desc.format
+                    ),
+                    None => format!("address={address:#x} unresolved"),
+                };
+                detail.push(format!("slot={slot} root-view {text}"));
+                key.push(format!("slot={slot} root-view {text}"));
+            }
+            _ => {}
+        }
+    }
+    drop(srv);
+    if detail.is_empty() {
+        return;
+    }
+    let pso = COMPUTE_LAST_PSO.load(Ordering::Relaxed);
+    let signature = format!("pso={pso:#x} {}", key.join(" | "));
+    let frame = frame_count();
+    let mut aggregates = compute_binds()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(entry) = aggregates.get_mut(&signature) {
+        entry.dispatches += 1;
+        entry.last = frame;
+        return;
+    }
+    if aggregates.len() < 24 {
+        eprintln!(
+            "COMPUTE-BIND first frame={frame} pso={pso:#x} {}",
+            detail.join(" | ")
+        );
+    }
+    aggregates.insert(
+        signature,
+        ComputeBind {
+            dispatches: 1,
+            first: frame,
+            last: frame,
+        },
+    );
+}
+
+fn compute_bind_summary(frame: u64) {
+    if !compute_bind_enabled() || frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let aggregates = compute_binds()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for (signature, entry) in aggregates.iter() {
+        eprintln!(
+            "COMPUTE-BIND-SUMMARY frame={frame} dispatches={} first={} last={} {signature}",
+            entry.dispatches, entry.first, entry.last
+        );
+    }
+}
+
 fn frame_graph_note_dispatch(
     native: &crate::hle::native_bind::ListNative,
     srv: usize,
@@ -22751,6 +22961,7 @@ extern "system" fn wait_frame_event(
         frame_graph_frame(frame);
         coverage_summary(frame);
         order_frame_marker(frame);
+        compute_bind_summary(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -24212,6 +24423,11 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_compute_dump_name_is_keyed_by_translated_length() {
+        assert_eq!(compute_dump_name(33784), "cs-33784.dxil");
     }
 
     #[test]

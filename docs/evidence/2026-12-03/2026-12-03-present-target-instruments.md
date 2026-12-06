@@ -13811,6 +13811,47 @@ Branch 2 in substance, with the ordering fact explicit:
   clear, copy, resolve or sample of B. What B is used for beyond being written
   is not visible in the command list; the loader cannot tell.
 
+## Run 535: the compute dispatch is a small LUT/volume build - it reads no B and writes no A
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `063645A1.`,
+`RIPTIDE_COMPUTE_BIND=1`, `RIPTIDE_COMPUTE_DUMP=<dir>`, `RIPTIDE_FRAME_GRAPH=1`).
+502 presents, all `nonzero=0 hash=0x7f2c361deb0f2325`; 393 dispatches by the
+frame-480 stream line; no Breakpad, no access violation.
+
+### Cs shader (translated DXBC `cs-33784.dxil`, 33,784 B, `dxc -dumpbin`)
+
+- 3 `dx.op.textureLoad`, 2 `dx.op.textureStore`; **0** `dx.op.sample`,
+  0 raw/typed buffer load or store, 0 atomics, 0 mesh dispatch.
+- Resources: one `Texture2D<4xF32>` SRV (via `createHandleFromHeap`) for the
+  loads and one `RWTexture3D<4xF32>` UAV for the stores; a root CBV and a
+  heap-indexed CBV (registers 114-131).
+- So the Cs builds a small 3D volume from a small 2D texture LUT and constants;
+  it is not a scene/colour pass.
+
+### Per-dispatch bindings (aggregated; 24 distinct signatures)
+
+- slot 0, table count **32**, 2-5 non-null cells: CBV buffers of 2,048, 2,044
+  and 16 bytes, and a **1x1** `R8G8B8A8_UNORM` Texture2D (`0xd579c9000`).
+- slot 1, table count **10**, 7 non-null cells: a **1x1/2x2** `R32G32B32A32_FLOAT`
+  or `R8G8B8A8_UNORM` LUT texture, the **33x33** `R16G16B16A16_FLOAT` Texture3D
+  UAV (`0xd62660000`) used by `textureStore`, plus three unresolved VAs
+  (`0x304b9b000`, `0x304b9a000`, `0x45cb2000.`).
+- No root-view slots; no other tables.
+
+**No compute binding names A (`0xd5cd70000`) or B (`0x1062120000`).** The
+`0xd5cd70000` occurrences in the log are the producer lines, not the compute.
+
+### Answer
+
+The compute is not the scene path. It is a small LUT/volume build: it reads a
+1x1/2x2 2D LUT through `textureLoad` and writes a 33x33 3D `RWTexture3D` through
+`textureStore`, with CBV buffers; it never names B (or A). B is therefore not
+part of the presented image through the compute dispatch.
+
+This is branch 2's conclusion but not its premise: the compute touches small
+texture SRV/UAVs as well as buffers, not buffers only. The world B's route to
+the present is still not in the compute; the draw path remains where it stops.
+
 ## Counters
 
 - pso=60676
