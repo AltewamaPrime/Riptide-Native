@@ -138,7 +138,7 @@ them translates yet, so no two-term shader is validated. The three records
 that translated before Run 500 (`0009cb617bc76511`, `0140fcfe769a8159`,
 `014fe1a50868cf4a`) still translate and validate.
 
-### Full corpus (Runs 502-509)
+### Full corpus (Runs 502-510)
 
 The bounded sample above was superseded by the whole corpus: 25,208 records,
 11,331 unique shaders (Ps 9,991, Vs 1,340), 10,277 `(vs,ps)` keys (10,276 with
@@ -210,6 +210,16 @@ no-signature fallback, 253 of the 468 translated Ps now emit colour stores,
 = 8.88 % (no regression). The accepted row is `00 00 00 00 28 00 00 00 00 00
 00 00 40 00 00 00 03 00 00 00 00 00 00 00 0f 0e 00 00 00 00 00 00` plus
 `SV_Target\0`; the writer was right, the caller passed the index in the name.
+
+Run 510 joined the 253 colour Ps to their pipelines: of the 10,276 keys, 3,124
+have both stages and 7,152 are pixel-only; only **5** of the 3,124 have both
+stages translating and **4** have the Ps writing colour. The 261
+fully-translated pipelines are 256 pixel-only + 5 both-stage, so only 4 are
+complete colour pairs. The 212 fallback Ps are 211 `s_pack_ll_b32_b16` and 1
+select on an untracked mask. An AOT pack over the complete pairs would be 4
+entries; the root signature is available per record, but the per-record RTV
+formats are not captured (the one recorded UI state is `rtv=29 dsv=20
+targets=6`). The pack is not the shortest path to a bindable scene pipeline.
 
 ### Synthesised stage signatures — **GUESSED** (Run 499)
 

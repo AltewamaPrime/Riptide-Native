@@ -12031,6 +12031,66 @@ error, a missing store as black. The fallback is a caller policy; the pack
 must apply it so the 211 `s_pack_ll` Ps keep translating without a store.
 Dumps in temp; #500 draft.
 
+## Run 510: joining the 253 colour Ps to their pipelines - 4 complete (vs,ps) colour pairs, and the 261 fully-translated pipelines are mostly pixel-only
+
+**Run 509 first (restated).** The OSG1 name is `SV_Target` with the index
+separate; 253 Ps emit colour stores, 215 fall back, corpus unchanged at
+1,006/11,331 = 8.88 %.
+
+### The join (whole corpus)
+
+| pipelines | count |
+|---|---|
+| distinct `(vs,ps)` keys | 10,276 |
+| both stages present | 3,124 |
+| pixel-only (no Vs) | 7,152 |
+| both present and **both translate** (Ps with the fallback) | **5** |
+| both translate and the Ps **writes colour** | **4** |
+| all present stages translate (the Run 502 "261") | 261 |
+
+So the 261 fully-translated pipelines are **256 pixel-only + 5 both-stage**,
+and only **4** are complete colour-writing pairs. The bottleneck is the
+conjunction: Vs 538/1,340 = 40.15 %, Ps 468/9,991 = 4.68 %, and both together
+is 5 of the 3,124.
+
+### The 212 fallback Ps (the Run 509 215; 3 are assembly failures)
+
+| signature-translate error, default succeeds | Ps |
+|---|---|
+| `s_pack_ll_b32_b16` | **211** |
+| `a select on an untracked mask` | 1 |
+
+No compressed export or interpolation form appears in the fallback: the 211
+are `s_pack_ll_b32_b16` (the interp code the output signature makes live), the
+1 is a select on an untracked mask. They translate without a store.
+
+### What an AOT pack over the complete pairs would contain
+
+- **4 pipeline entries** (the complete colour pairs), versus 261 present-stage
+  entries of which 256 are pixel-only.
+- Per entry the **root signature** is available (`pso57-signatures.tsv` maps
+  the record to `rootsig-496/*.blob`), and the translation already consumes it.
+- The **RTV state** is the one recorded slot-57 (UI) PSO `rtv=29 dsv=20
+  targets=6`; the dump carries **no per-record RTV capture** (`pso57-rtv.tsv`
+  is not written). The 4 entries can use the recorded UI state if they belong
+  to it; otherwise their per-entry RTV formats are an assumption. That is the
+  field still missing for a general pack.
+- The existing import path (`native_pack` / `decode_host_shader` /
+  `register_pso`, `PipelineKey`) can create the entries; no runtime change is
+  needed. Not built this build.
+
+### Acceptance
+
+4 complete colour `(vs,ps)` pairs (5 both-translate), against the 261 (256
+pixel-only + 5 both). Fallback: 211 `s_pack_ll_b32_b16`, 1 select. The pack is
+**not** the shortest path to a bindable scene pipeline: a 4-entry pack serves
+almost nothing; the shortest path remains the shader-class fixes (the Vs 40 %,
+the Ps 4.68 %, the opaque/no-root classes), after which the pack is a
+packaging step, not a wall.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676
