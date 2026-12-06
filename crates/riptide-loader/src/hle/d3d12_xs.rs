@@ -3505,6 +3505,10 @@ extern "system" fn create_console_pipeline(
         );
     }
     let container = slot67_container(&pairs);
+    // Dump exactly the containers the runtime asks the pack about: a miss is
+    // what the offline merge needs, while a DXBC source is refused before the
+    // lookup and is not dumped.
+    let _ = dump_slot67_container(container.as_deref(), dxbc);
     if !dxbc && let Some(container) = container.as_deref() {
         match crate::hle::native_pack::translated(container, 1, 0) {
             Ok(host_shader) => {
@@ -4189,6 +4193,40 @@ fn shader_dump_wanted(hash: &str) -> bool {
     }
 }
 
+/// Write one shader artifact under `RIPTIDE_SHADER_DUMP`. This is the only
+/// place that reads the two dump variables and writes a file, so every dump
+/// site uses the same filter and naming rule. Returns true when the directory
+/// was requested and the hash prefix passed the filter.
+fn write_shader_dump(hash_prefix: &str, name: &str, bytes: &[u8]) -> bool {
+    let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") else {
+        return false;
+    };
+    if !shader_dump_wanted(hash_prefix) {
+        return false;
+    }
+    let dir = std::path::Path::new(&dir);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(name), bytes);
+    true
+}
+
+/// Keep one submitted shader container as `<blake3[:16]>.bin`. Writing the same
+/// bytes again replaces the same file with the same contents, so the dump is
+/// idempotent.
+fn dump_shader_container(bytes: &[u8]) -> bool {
+    let short = &blake3::hash(bytes).to_hex()[..16];
+    write_shader_dump(short, &format!("{short}.bin"), bytes)
+}
+
+/// Dump a slot-67 container when the console description produced one and the
+/// runtime would translate it. The console path calls this before
+/// `native_pack::translated`; a description with fewer than four readable
+/// packets yields no container, and a `DXBC` source is refused before the pack
+/// lookup, so neither writes anything.
+fn dump_slot67_container(container: Option<&[u8]>, dxbc: bool) -> bool {
+    !dxbc && container.is_some_and(dump_shader_container)
+}
+
 fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
     let hash = blake3::hash(bytes);
     let short = &hash.to_hex()[..16];
@@ -4206,14 +4244,7 @@ fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
                 .collect::<String>()
         })
         .unwrap_or_default();
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-        && shader_dump_wanted(short)
-    {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(
-            std::path::Path::new(&dir).join(format!("{short}.bin")),
-            bytes,
-        );
+    if dump_shader_container(bytes) {
         // The graphics manifest tool reads this line; it is emitted only when
         // the dump directory is requested, not on every PSO creation.
         eprintln!(
@@ -4514,13 +4545,7 @@ fn create_compute_pipeline_state_x_inner(
         dump_root_signature(head.root_signature);
     }
     // Optional diagnostic: keep every submitted shader container, keyed by hash.
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-        && shader_dump_wanted(&hash.to_hex()[..16])
-    {
-        let _ = std::fs::create_dir_all(&dir);
-        let name = format!("{}.bin", &hash.to_hex()[..16]);
-        let _ = std::fs::write(std::path::Path::new(&dir).join(name), cs);
-    }
+    let _ = dump_shader_container(cs);
     // A one-shot debug override, scoped to one source hash. The production
     // path below is hash-independent: `prepare` rebuilds the container when
     // (and only when) it replaces the DXIL part.
@@ -4574,19 +4599,13 @@ fn create_compute_pipeline_state_x_inner(
                     head.flags,
                     &hash.to_hex()[..16]
                 );
-                if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-                    && shader_dump_wanted(&hash.to_hex()[..16])
-                {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(
-                        std::path::Path::new(&dir).join(format!(
-                            "{}-{}.dxil",
-                            &hash.to_hex()[..16],
-                            host.dxil.len()
-                        )),
-                        &host.dxil,
-                    );
-                }
+                let short = hash.to_hex();
+                let prefix = &short[..16];
+                let _ = write_shader_dump(
+                    prefix,
+                    &format!("{prefix}-{}.dxil", host.dxil.len()),
+                    &host.dxil,
+                );
                 replacement = Some(host.dxil.clone());
                 translated = Some(host);
             }
@@ -27675,6 +27694,180 @@ mod console_pipeline_tests {
         let (root, pairs) = console_pipeline_pairs(0, 4);
         assert_eq!(root, 0);
         assert!(pairs.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod shader_dump_tests {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard};
+
+    use super::*;
+
+    /// Serializes every test that changes the two shader-dump variables.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_env() -> MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Puts both dump variables back when the test ends, including on panic.
+    struct RestoreEnv([(&'static str, Option<OsString>); 2]);
+
+    impl RestoreEnv {
+        fn new() -> Self {
+            Self([
+                (
+                    "RIPTIDE_SHADER_DUMP",
+                    std::env::var_os("RIPTIDE_SHADER_DUMP"),
+                ),
+                (
+                    "RIPTIDE_SHADER_DUMP_HASH",
+                    std::env::var_os("RIPTIDE_SHADER_DUMP_HASH"),
+                ),
+            ])
+        }
+    }
+
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                // SAFETY: the env lock serializes the tests that touch these
+                // variables, and this guard drops before the lock is released.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "riptide-shader-dump-{}-{label}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl std::ops::Deref for TempDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn set_dump(dir: &Path, filter: Option<&str>) {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("RIPTIDE_SHADER_DUMP", dir);
+            match filter {
+                Some(filter) => std::env::set_var("RIPTIDE_SHADER_DUMP_HASH", filter),
+                None => std::env::remove_var("RIPTIDE_SHADER_DUMP_HASH"),
+            }
+        }
+    }
+
+    fn unset_dump(filter: Option<&str>) {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            std::env::remove_var("RIPTIDE_SHADER_DUMP");
+            match filter {
+                Some(filter) => std::env::set_var("RIPTIDE_SHADER_DUMP_HASH", filter),
+                None => std::env::remove_var("RIPTIDE_SHADER_DUMP_HASH"),
+            }
+        }
+    }
+
+    fn short(bytes: &[u8]) -> String {
+        blake3::hash(bytes).to_hex()[..16].to_string()
+    }
+
+    #[test]
+    fn a_container_is_written_as_its_blake3_prefix_and_is_idempotent() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("name");
+        set_dump(&dir, None);
+        let bytes = b"synthetic slot-67 container bytes";
+
+        assert!(dump_shader_container(bytes));
+        let path = dir.join(format!("{}.bin", short(bytes)));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        assert!(dump_shader_container(bytes));
+        let files: Vec<_> = std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files.len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn the_hash_filter_admits_only_matching_containers() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("filter");
+        let wanted = b"synthetic wanted container";
+        let other = b"synthetic other container";
+        set_dump(&dir, Some(&short(wanted)[..8]));
+
+        assert!(!dump_shader_container(other));
+        assert!(!dir.join(format!("{}.bin", short(other))).exists());
+        assert!(dump_shader_container(wanted));
+        assert_eq!(
+            std::fs::read(dir.join(format!("{}.bin", short(wanted)))).unwrap(),
+            wanted
+        );
+    }
+
+    #[test]
+    fn an_unset_dump_directory_writes_nothing() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("unset");
+        unset_dump(Some(&short(b"synthetic filtered container")[..8]));
+
+        assert!(!dump_shader_container(b"synthetic unset container"));
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_missing_or_dxbc_slot67_container_is_skipped() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("slot67-none");
+        set_dump(&dir, None);
+
+        assert!(!dump_slot67_container(None, false));
+        assert!(!dir.exists());
+
+        let dxbc = b"synthetic slot-67 DXBC container";
+        assert!(!dump_slot67_container(Some(dxbc), true));
+        assert!(!dir.join(format!("{}.bin", short(dxbc))).exists());
+
+        let bytes = b"synthetic slot-67 FSPX container";
+        assert!(dump_slot67_container(Some(bytes), false));
+        assert_eq!(
+            std::fs::read(dir.join(format!("{}.bin", short(bytes)))).unwrap(),
+            bytes
+        );
     }
 }
 
