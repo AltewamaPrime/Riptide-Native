@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 367** · **Closed issues: 646**
+**Merged PRs: 367** · **Closed issues: 647**
 
 **Merged PRs**
 - [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
@@ -52,6 +52,7 @@ starts from zero at N0.
 - _... and 357 more._
 
 **Closed issues**
+- [#1090 \[claim\] add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/issues/1090)
 - [#1087 docs(glossary): add the descriptor placement and handle vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1087)
 - [#1089 \[claim\] establish and implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/issues/1089)
 - [#1083 feat(shader): establish and implement s_bitreplicate_b64_b32](https://github.com/Nixitov/Riptide-Native/issues/1083)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
 - [#1082 \[claim\] take the citation-check post-merge hardening (#1081)](https://github.com/Nixitov/Riptide-Native/issues/1082)
 - [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
-- [#1073 tools: complete the next ten evidence headers from the report](https://github.com/Nixitov/Riptide-Native/issues/1073)
-- _... and 636 more._
+- _... and 637 more._
 <!-- dashboard:end -->
 
 ## The pipeline
