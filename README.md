@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 342** · **Closed issues: 594**
+**Merged PRs: 343** · **Closed issues: 595**
 
 **Merged PRs**
+- [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
 - [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
 - [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
 - [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
 - [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
 - [#994 feat(tools): report and backfill stated evidence headers (#986)](https://github.com/Nixitov/Riptide-Native/pull/994)
-- [#993 docs: add HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/pull/993)
-- _... and 332 more._
+- _... and 333 more._
 
 **Closed issues**
+- [#1013 test(shader): pin the 32-byte container signature row layout](https://github.com/Nixitov/Riptide-Native/issues/1013)
 - [#1010 tools/docs: use the shared claim definition everywhere (#996 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1010)
 - [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
 - [#995 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/issues/995)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1001 \[claim\] tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/issues/1001)
 - [#996 tools: make claims.ps1 and claim-conflicts agree on what a claim is](https://github.com/Nixitov/Riptide-Native/issues/996)
 - [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
-- [#999 \[claim\] correct the evidence-backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/issues/999)
-- _... and 584 more._
+- _... and 585 more._
 <!-- dashboard:end -->
 
 ## The pipeline
