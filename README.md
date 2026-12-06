@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 405** · **Closed issues: 714**
+**Merged PRs: 405** · **Closed issues: 715**
 
 **Merged PRs**
 - [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
@@ -52,6 +52,7 @@ starts from zero at N0.
 - _... and 395 more._
 
 **Closed issues**
+- [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
 - [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
 - [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
 - [#1192 tools: refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/issues/1192)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1190 \[claim\] refuse a shader-dump path inside the repository (#1189)](https://github.com/Nixitov/Riptide-Native/issues/1190)
 - [#1189 tools: refuse a shader-dump path inside the repository](https://github.com/Nixitov/Riptide-Native/issues/1189)
 - [#1187 \[claim\] define the model shadow and host mapping (#1182)](https://github.com/Nixitov/Riptide-Native/issues/1187)
-- [#1182 docs(glossary): define the model shadow and host mapping, and the read rule](https://github.com/Nixitov/Riptide-Native/issues/1182)
-- _... and 704 more._
+- _... and 705 more._
 <!-- dashboard:end -->
 
 ## The pipeline
