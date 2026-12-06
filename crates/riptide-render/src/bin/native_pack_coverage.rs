@@ -71,6 +71,16 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
+/// Decodes an even number of hex digits. The caller decides which byte
+/// lengths are acceptable.
+fn decode_hex(digits: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        bytes.push(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?);
+    }
+    Some(bytes)
+}
+
 /// A full fingerprint or its 16-byte truncated form. Any other byte length,
 /// an odd number of digits or a non-hex character is malformed.
 fn fingerprint(text: &str, full_len: usize) -> Option<Vec<u8>> {
@@ -82,11 +92,25 @@ fn fingerprint(text: &str, full_len: usize) -> Option<Vec<u8>> {
     if bytes_len != 16 && bytes_len != full_len {
         return None;
     }
-    let mut bytes = Vec::with_capacity(bytes_len);
-    for pair in digits.as_chunks::<2>().0 {
-        bytes.push(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?);
+    decode_hex(digits)
+}
+
+/// Decodes the pack sidecar exactly as the loader does
+/// (`crates/riptide-loader/src/hle/native_pack.rs:64-81`); keep the two in
+/// step. UTF-8, surrounding whitespace ignored, any non-empty even-length hex.
+/// A different length is valid here and is refused by the byte comparison,
+/// not by the decoder.
+fn decode_sidecar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("is empty");
     }
-    Some(bytes)
+    let digits = text.as_bytes();
+    if !digits.len().is_multiple_of(2) {
+        return Err("has an odd number of hex digits");
+    }
+    decode_hex(digits).ok_or("contains a non-hex character")
 }
 
 fn full_hex(bytes: &[u8]) -> String {
@@ -114,24 +138,18 @@ fn pack_fingerprint_path(pack: &Path) -> PathBuf {
 }
 
 /// Reads the sidecar when it exists. A missing sidecar is an older pack, not
-/// an error; an empty, malformed or unreadable one cannot be verified.
-fn read_pack_fingerprint(pack: &Path, full_len: usize) -> Result<Option<Vec<u8>>, String> {
+/// an error; an empty, malformed or unreadable one cannot be verified. Any
+/// non-empty even-length hex is valid, matching the loader.
+fn read_pack_fingerprint(pack: &Path) -> Result<Option<Vec<u8>>, String> {
     let path = pack_fingerprint_path(pack);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("read {}: {error}", path.display())),
     };
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| format!("{} is not UTF-8", path.display()))?;
-    fingerprint(text.trim(), full_len)
-        .ok_or_else(|| {
-            format!(
-                "{} is not a 16-byte or full hex fingerprint",
-                path.display()
-            )
-        })
+    decode_sidecar(&bytes)
         .map(Some)
+        .map_err(|reason| format!("{} {reason}", path.display()))
 }
 
 fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<Options, String> {
@@ -582,7 +600,7 @@ fn run_with_fingerprint(
         .ok();
         return ExitCode::from(2);
     }
-    let pack_fingerprint = match read_pack_fingerprint(&options.pack, current.len()) {
+    let pack_fingerprint = match read_pack_fingerprint(&options.pack) {
         Ok(fingerprint) => fingerprint,
         Err(error) => {
             eprintln!("native_pack_coverage: {error}");
@@ -592,14 +610,11 @@ fn run_with_fingerprint(
     if let Some(sidecar) = pack_fingerprint.as_deref()
         && sidecar != current
     {
-        let (sidecar_text, current_text) = if sidecar.len() > 16 {
-            (full_hex(sidecar), full_hex(current))
-        } else {
-            (fingerprint_hex(sidecar), fingerprint_hex(current))
-        };
         writeln!(
             out,
-            "pack-fingerprint-mismatch sidecar={sidecar_text} current={current_text}"
+            "pack-fingerprint-mismatch sidecar={} current={}",
+            full_hex(sidecar),
+            full_hex(current)
         )
         .ok();
         return ExitCode::from(2);
@@ -1483,12 +1498,58 @@ call=4 size=24 stream=0xb000
     }
 
     #[test]
-    fn a_malformed_pack_sidecar_exits_two_without_auditing() {
+    fn a_different_length_pack_sidecar_exits_two_with_full_values() {
         let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let pack = full_fixture(dir);
-        fs::write(dir.join("fixture.hsh.fingerprint"), "not-hex\n").unwrap();
+        let current = current_fingerprint();
+        assert!(
+            current.len() > 16,
+            "the full fingerprint is longer than its prefix"
+        );
+        // Valid even-length hex at lengths that are neither 16 bytes nor the
+        // current full length: 17 bytes (shorter) and one byte longer. The
+        // loader decodes both and refuses them as stale.
+        for sidecar in ["ab".repeat(17), "cd".repeat(current.len() + 1)] {
+            fs::write(dir.join("fixture.hsh.fingerprint"), format!("{sidecar}\n")).unwrap();
+
+            let mut output = Vec::new();
+            let code = run_with(
+                [
+                    OsString::from("--dump"),
+                    dir.clone().into_os_string(),
+                    pack.clone().into_os_string(),
+                ]
+                .into_iter(),
+                &mut output,
+            );
+            let output = String::from_utf8(output).unwrap();
+            assert_eq!(code, ExitCode::from(2), "{output}");
+            assert_eq!(
+                output,
+                format!(
+                    "pack-fingerprint-mismatch sidecar={sidecar} current={}\n",
+                    full_hex(&current)
+                ),
+                "a valid sidecar of any length must name both full values and nothing else"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sixteen_byte_pack_sidecar_prefix_is_a_mismatch() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let current = current_fingerprint();
+        assert!(
+            current.len() > 16,
+            "the full fingerprint is longer than its prefix"
+        );
+        let prefix = full_hex(&current[..16]);
+        fs::write(dir.join("fixture.hsh.fingerprint"), format!("{prefix}\n")).unwrap();
 
         let mut output = Vec::new();
         let code = run_with(
@@ -1500,8 +1561,83 @@ call=4 size=24 stream=0xb000
             .into_iter(),
             &mut output,
         );
-        assert_eq!(code, ExitCode::from(2));
-        assert!(output.is_empty(), "{}", String::from_utf8_lossy(&output));
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::from(2), "{output}");
+        assert_eq!(
+            output,
+            format!(
+                "pack-fingerprint-mismatch sidecar={prefix} current={}\n",
+                full_hex(&current)
+            ),
+            "the sidecar compares exactly as the loader does; a 16-byte prefix is stale"
+        );
+    }
+
+    #[test]
+    fn a_pack_sidecar_mismatch_is_the_only_output_before_any_read() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let current = current_fingerprint();
+        let sidecar = "00".repeat(current.len());
+        // No pack and no dump exist. The sidecar gate must run first and print
+        // only its named line; the audit would otherwise fail with exit 1.
+        fs::write(dir.join("missing.hsh.fingerprint"), format!("{sidecar}\n")).unwrap();
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.join("missing-dump").into_os_string(),
+                dir.join("missing.hsh").into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::from(2), "{output}");
+        assert_eq!(
+            output,
+            format!(
+                "pack-fingerprint-mismatch sidecar={sidecar} current={}\n",
+                full_hex(&current)
+            ),
+            "the mismatch line is the only output and the audit never runs"
+        );
+    }
+
+    #[test]
+    fn a_malformed_pack_sidecar_exits_two_without_auditing() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        for sidecar in [
+            b"zz\n".as_slice(),
+            b"0\n".as_slice(),
+            b"".as_slice(),
+            b" \n".as_slice(),
+            b"\xff\xfe".as_slice(),
+        ] {
+            fs::write(dir.join("fixture.hsh.fingerprint"), sidecar).unwrap();
+
+            let mut output = Vec::new();
+            let code = run_with(
+                [
+                    OsString::from("--dump"),
+                    dir.clone().into_os_string(),
+                    pack.clone().into_os_string(),
+                ]
+                .into_iter(),
+                &mut output,
+            );
+            assert_eq!(code, ExitCode::from(2), "{sidecar:?}");
+            assert!(
+                output.is_empty(),
+                "{sidecar:?}: {}",
+                String::from_utf8_lossy(&output)
+            );
+        }
     }
 
     #[test]
