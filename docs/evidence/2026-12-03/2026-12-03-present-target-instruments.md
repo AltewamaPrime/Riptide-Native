@@ -13958,6 +13958,71 @@ Per branch 3, the next refused call is **list slot 70 (placed SRV)**, whose
 A's content is not read because the frame-1000 A copy preceded a title
 Breakpad and the fallback was reverted. No shader, ordering, or other change.
 
+## Run 538: B is alpha-only, and the large IA vertex/index ranges are all zero at bind - bytes wrong, not layout or shader input
+
+One 300 s capture (same pack, runner `E2439BB4.`, `RIPTIDE_READBACK_TARGETS=900`,
+B and present only; A was not read). 1,197 presents; no Breakpad, no access
+violation.
+
+### Readback (frame 900)
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 resource=0x1cc326bb8d0
+format=28 width=3840 height=2160 bytes=33177600 nonzero=4147200
+hash=0xa374632a16076d25 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,255], known=[0,0,0,0]]`
+
+`D3D12-TARGET-READBACK label=present title=0x0 resource=0x1c7b61fe0b0
+format=28 width=3840 height=2160 bytes=33177600 nonzero=0
+hash=0x7f2c361deb0f2325 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,0], known=[0,0,0,0]]`
+
+B is alpha-only (half the buffer nonzero, RGB 0 at every sample); the present is
+black. The run did not reach the frame-1000 breakpoint.
+
+### IA uploads
+
+- 10 distinct `IA-COMMITTED` ranges: index `0xd04b22480` 393,216 B; vertex
+  `0xd04a02400` 1,179,648 B (largest), then `0xd04a02480` 1,179,520,
+  `0xd04a02580` 1,179,264, `0xd04a05290` 1,167,728, `0xd04a089b0` 1,153,616,
+  `0xd04a0c9a0` 1,137,248, `0xd04a0fe20` 1,123,808, `0xd04a125e0` 1,113,632,
+  `0xd04a14a20` 1,104,352.
+- 1,047 distinct `IA-UPLOAD` small views, each 4,080 B (one call each); the
+  `D3D12-IA` dumps of those show nonzero title bytes (24-30 of the first 256).
+
+**Every one of the 10 committed ranges is all zero at bind**:
+`IA-TITLE-SHADOW` for the largest vertex buffer and the index buffer reports
+`nonzero=0 host_nonzero=0 match=true first64=0000.`, and the same for all 10.
+The host copy matches the title range byte-for-byte; the title range itself is
+zero.
+
+### Vertex shader input signatures (`dxc -dumpbin`)
+
+- `vs=3035` (`vs-3035.dxil`): inputs are **SV_VertexID** and **SV_InstanceID**
+  only (uint), no vertex-buffer slot. Its TEXCOORD output is generated from the
+  IDs; the large IA buffers are irrelevant to this pass.
+- `vs=2619` (`vs-2619.dxil`): inputs are **POSITION** (float xyz),
+  **COLOR** (float xyzw), **TEXCOORD** (float xy). It cannot produce colour
+  from an all-zero vertex buffer.
+
+### Which of the three
+
+**Bytes wrong.** The title ranges behind the largest vertex buffer
+(`0xd04a02400`, 1,179,648 B) and the index buffer (`0xd04b22480`, 393,216 B)
+are zero when the loader copies them; `match=true` shows the upload is faithful
+to the zero title range. `vs=3035` needs no IA buffer at all, and `vs=2619`'s
+declared inputs are the expected POSITION/COLOR/TEXCOORD - neither points at a
+layout or shader-input mismatch. The 4,080-byte small views do carry nonzero
+title bytes, but the large scene ranges do not.
+
+`upload_committed_ia` re-reads the title bytes into the persistent mapping on
+every cache hit, so a later title write would refresh; B is still alpha-only at
+frame 900. The next check is where the large vertex/index title ranges are
+supposed to be filled (a GPU copy/upload path not performed, or a write after
+the bind), not the shader or the input layout.
+
+No fix, shader or ordering change. The readback is B/present only; A was not
+read (its frame-1000 copy preceded a Breakpad in Run 537).
+
 ## Counters
 
 - pso=60676

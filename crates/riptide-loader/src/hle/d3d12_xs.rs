@@ -6157,6 +6157,15 @@ fn upload_ia_buffer(
 /// a VA. The buffer is retained for the process and refreshed from the title
 /// bytes on every bind. Returns the buffer's GPU VA, or `None` when the range is
 /// empty, unreadable, over the upload limit, or there is no device.
+fn ia_bytes_summary(bytes: &[u8]) -> (usize, String) {
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    let mut first = String::with_capacity(128);
+    for byte in bytes.iter().take(64) {
+        first.push_str(&format!("{byte:02x}"));
+    }
+    (nonzero, first)
+}
+
 fn upload_committed_ia(
     this: *mut ListObject,
     label: &'static str,
@@ -6304,6 +6313,29 @@ fn upload_committed_ia(
         });
         states.len()
     };
+    {
+        static SHADOW_LOGGED: AtomicU64 = AtomicU64::new(0);
+        if SHADOW_LOGGED.fetch_add(1, Ordering::Relaxed) < 32 {
+            let sample_len = len.min(64);
+            let mut host_bytes = vec![0u8; sample_len];
+            if sample_len != 0 {
+                // SAFETY: the mapping holds len bytes and was just filled.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        cpu as *const u8,
+                        host_bytes.as_mut_ptr(),
+                        sample_len,
+                    )
+                };
+            }
+            let (nonzero, first64) = ia_bytes_summary(&bytes);
+            let host_nonzero = host_bytes.iter().filter(|&&byte| byte != 0).count();
+            eprintln!(
+                "IA-TITLE-SHADOW label={label} title={address:#x} size={size} host={staging:p} bytes={len} nonzero={nonzero} host_nonzero={host_nonzero} match={} first64={first64}",
+                host_bytes.as_slice() == &bytes[..sample_len]
+            );
+        }
+    }
     eprintln!("IA-COMMITTED {label} address={address:#x} gpu={gpu:#x} size={size} total={total}");
     Some(gpu)
 }
@@ -9833,7 +9865,10 @@ fn present_copy_and_readback(
             transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
         }
         if read_targets {
-            for (label, title) in [("A", 0xd5cd70000u64), ("B", 0x1062120000u64)] {
+            // A is not read: its frame-1000 copy preceded a title Breakpad
+            // (Run 537) and the A fallback was reverted; only B and the present
+            // plane are safe.
+            for (label, title) in [("B", 0x1062120000u64)] {
                 let Some(pointer) = resource_at(title) else {
                     continue;
                 };
@@ -24525,6 +24560,13 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_ia_byte_summary_counts_nonzero_and_prints_the_first_64() {
+        let (nonzero, first) = ia_bytes_summary(&[0, 1, 2, 0]);
+        assert_eq!(nonzero, 2);
+        assert_eq!(first, "00010200");
     }
 
     #[test]
