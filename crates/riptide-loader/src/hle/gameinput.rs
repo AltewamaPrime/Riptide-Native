@@ -157,6 +157,24 @@ const DEVICE_CONNECTED: u32 = 0x0000_0001;
 fn vinput() -> bool {
     std::env::var_os("RIPTIDE_VINPUT").is_some()
 }
+
+/// `RIPTIDE_VINPUT_DEVICE=gamepad` advertises only the gamepad kind, so the
+/// keyboard registration no longer matches and every reading is gamepad-typed.
+/// Absent or any other value keeps the original combined device.
+const VINPUT_DEVICE_ENV: &str = "RIPTIDE_VINPUT_DEVICE";
+
+fn device_kind_for(setting: Option<&str>) -> u32 {
+    if setting.is_some_and(|value| value.eq_ignore_ascii_case("gamepad")) {
+        GAMEINPUT_KIND_GAMEPAD
+    } else {
+        GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND
+    }
+}
+
+fn device_kind() -> u32 {
+    let setting = std::env::var(VINPUT_DEVICE_ENV).ok();
+    device_kind_for(setting.as_deref())
+}
 fn timestamp_now() -> u64 {
     // SAFETY: plain monotonic tick counter; microseconds is the console's unit.
     (unsafe { GetTickCount64() }) * 1000
@@ -286,29 +304,31 @@ struct VInputInfo {
     _name: Box<[u8; 16]>,
 }
 
+fn build_info(supported_input: u32) -> VInputInfo {
+    const NAME: &[u8] = b"Scripted pad\0";
+    let mut info = Box::new([0u8; 320]);
+    let gamepad = Box::new([0u8; 56]);
+    let ui = Box::new([0u8; 84]);
+    let mut name = Box::new([0u8; 16]);
+    name[0..4].copy_from_slice(&(NAME.len() as u32).to_le_bytes());
+    name[4..8].copy_from_slice(&((NAME.len() - 1) as u32).to_le_bytes());
+    name[8..16].copy_from_slice(&(NAME.as_ptr() as usize as u64).to_le_bytes());
+    info[0..4].copy_from_slice(&320u32.to_le_bytes()); // infoSize
+    info[104..108].copy_from_slice(&supported_input.to_le_bytes()); // supportedInput
+    info[256..264].copy_from_slice(&(gamepad.as_ptr() as usize as u64).to_le_bytes());
+    info[272..280].copy_from_slice(&(ui.as_ptr() as usize as u64).to_le_bytes());
+    info[296..304].copy_from_slice(&(name.as_ptr() as usize as u64).to_le_bytes());
+    VInputInfo {
+        info,
+        _gamepad: gamepad,
+        _ui: ui,
+        _name: name,
+    }
+}
+
 fn vinput_info() -> &'static VInputInfo {
     static INFO: OnceLock<VInputInfo> = OnceLock::new();
-    INFO.get_or_init(|| {
-        const NAME: &[u8] = b"Scripted pad\0";
-        let mut info = Box::new([0u8; 320]);
-        let gamepad = Box::new([0u8; 56]);
-        let ui = Box::new([0u8; 84]);
-        let mut name = Box::new([0u8; 16]);
-        name[0..4].copy_from_slice(&(NAME.len() as u32).to_le_bytes());
-        name[4..8].copy_from_slice(&((NAME.len() - 1) as u32).to_le_bytes());
-        name[8..16].copy_from_slice(&(NAME.as_ptr() as usize as u64).to_le_bytes());
-        info[0..4].copy_from_slice(&320u32.to_le_bytes()); // infoSize
-        info[104..108].copy_from_slice(&(GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND).to_le_bytes()); // supportedInput
-        info[256..264].copy_from_slice(&(gamepad.as_ptr() as usize as u64).to_le_bytes());
-        info[272..280].copy_from_slice(&(ui.as_ptr() as usize as u64).to_le_bytes());
-        info[296..304].copy_from_slice(&(name.as_ptr() as usize as u64).to_le_bytes());
-        VInputInfo {
-            info,
-            _gamepad: gamepad,
-            _ui: ui,
-            _name: name,
-        }
-    })
+    INFO.get_or_init(|| build_info(device_kind()))
 }
 
 fn device_object() -> *const Object {
@@ -454,17 +474,28 @@ impl Stream {
     }
 
     fn push(&mut self, at_ms: u64, key_count: u32) {
+        self.push_kind(at_ms, key_count, device_kind());
+    }
+
+    fn push_kind(&mut self, at_ms: u64, key_count: u32, kind: u32) {
         self.next_seq += 1;
-        let keys = if key_count >= SCRIPTED_PRESS.len() as u32 {
-            SCRIPTED_PRESS
+        // A gamepad-only device carries buttons and no keyboard keys; the
+        // combined default keeps the keyboard payload.
+        let (kind, key_count, keys) = if kind & KEYBOARD_KIND == 0 {
+            (GAMEINPUT_KIND_GAMEPAD, 0, [KeyState::ZERO; 2])
         } else {
-            [KeyState::ZERO; 2]
+            let keys = if key_count >= SCRIPTED_PRESS.len() as u32 {
+                SCRIPTED_PRESS
+            } else {
+                [KeyState::ZERO; 2]
+            };
+            (KEYBOARD_KIND, key_count, keys)
         };
         let object = Box::new(ReadingObject {
             vtable: reading_vtable().as_ptr(),
             seq: self.next_seq,
             timestamp_us: at_ms * 1000,
-            kind: KEYBOARD_KIND,
+            kind,
             key_count,
             keys,
             buttons: scripted_buttons(at_ms),
@@ -873,8 +904,6 @@ extern "system" fn virt_previous_reading(
         None => GAMEINPUT_E_READING_NOT_FOUND,
     }
 }
-/// Device kinds the virtual pad says it supports.
-const SUPPORTED_KINDS: u32 = GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND;
 
 /// One device-callback registration: the token the title gets back and the
 /// callback/context pair to invoke when the device arrives.
@@ -905,9 +934,13 @@ fn registrations() -> &'static Mutex<Registrations> {
 
 /// A blocking enumeration reports the devices already connected, so a
 /// registration matches only when it asks for the connected status and for a
-/// kind the virtual device produces.
+/// kind the configured virtual device produces.
+fn arrival_matches_with(kind: u32, status: u32, supported: u32) -> bool {
+    status & DEVICE_CONNECTED != 0 && kind & supported != 0
+}
+
 fn arrival_matches(kind: u32, status: u32) -> bool {
-    status & DEVICE_CONNECTED != 0 && kind & SUPPORTED_KINDS != 0
+    arrival_matches_with(kind, status, device_kind())
 }
 
 /// Stores the callback and hands back a nonzero token, unique per
@@ -1314,6 +1347,57 @@ mod tests {
         // SAFETY: points to our 16-byte GameInputString.
         let name_bytes = unsafe { std::slice::from_raw_parts(name, 16) };
         assert_ne!(u64::from_le_bytes(name_bytes[8..16].try_into().unwrap()), 0);
+    }
+
+    #[test]
+    fn a_gamepad_only_device_info_advertises_only_the_gamepad() {
+        let info = build_info(device_kind_for(Some("gamepad")));
+        // SAFETY: build_info fills all 320 bytes.
+        let supported = u32::from_le_bytes(info.info[104..108].try_into().unwrap());
+        assert_eq!(supported, GAMEINPUT_KIND_GAMEPAD);
+        assert_eq!(
+            supported & KEYBOARD_KIND,
+            0,
+            "the keyboard kind is not advertised"
+        );
+
+        let both = build_info(device_kind_for(None));
+        let supported = u32::from_le_bytes(both.info[104..108].try_into().unwrap());
+        assert_eq!(supported, GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND);
+        assert_ne!(supported & KEYBOARD_KIND, 0);
+    }
+
+    #[test]
+    fn a_gamepad_registration_still_matches_when_the_device_is_gamepad_only() {
+        let supported = device_kind_for(Some("gamepad"));
+        assert!(arrival_matches_with(
+            GAMEINPUT_KIND_GAMEPAD,
+            DEVICE_CONNECTED,
+            supported
+        ));
+        assert!(!arrival_matches_with(
+            KEYBOARD_KIND,
+            DEVICE_CONNECTED,
+            supported
+        ));
+        assert!(!arrival_matches_with(KEYBOARD_KIND, 0, supported));
+    }
+
+    #[test]
+    fn a_gamepad_only_reading_is_typed_as_a_gamepad_with_no_keys() {
+        let kind = device_kind_for(Some("gamepad"));
+        let mut stream = Stream::new();
+        stream.push_kind(0, 2, kind);
+        let idle = stream.history.back().expect("idle reading");
+        assert_eq!(idle.kind, GAMEINPUT_KIND_GAMEPAD);
+        assert_eq!(idle.key_count, 0);
+        assert_eq!(idle.buttons, 0);
+
+        stream.push_kind(KEY_FIRST_MS, 2, kind);
+        let pressed = stream.history.back().expect("pressed reading");
+        assert_eq!(pressed.kind, GAMEINPUT_KIND_GAMEPAD);
+        assert_eq!(pressed.key_count, 0);
+        assert_eq!(pressed.buttons, GAMEPAD_MENU | GAMEPAD_A);
     }
 
     #[test]

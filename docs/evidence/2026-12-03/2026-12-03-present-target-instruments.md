@@ -15676,6 +15676,94 @@ advance to binding the world pipelines it built. The loader has no refused call
 left to fix in this loop.
 
 
+## Run 560: `RIPTIDE_VINPUT_DEVICE=gamepad` makes the virtual device gamepad-only; the title receives the gamepad arrival and reads its info once, but never polls it (0 `GetCurrentReading`, 0 `GetGamepadState`), so the 216-frame loop is unchanged
+
+### 1) The device-info gate and its tests
+
+`crates/riptide-loader/src/hle/gameinput.rs`:
+
+- `device_kind_for(setting)` returns `GAMEINPUT_KIND_GAMEPAD` (`0x00040000`)
+  for `RIPTIDE_VINPUT_DEVICE=gamepad`, case-insensitive; absent or any other
+  value keeps `GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND` (`0x00040010`).
+- `build_info(supported_input)` writes it at `GameInputDeviceInfo + 0x68`
+  (byte 104); `vinput_info()` initialises the static info with
+  `device_kind()`.
+- `arrival_matches_with(kind, status, supported)` is the pure filter;
+  `arrival_matches` passes `device_kind()`. A keyboard (`0x10`) registration no
+  longer matches a gamepad-only device; a gamepad registration still does.
+- `Stream::push_kind` types a gamepad-only reading as
+  `GAMEINPUT_KIND_GAMEPAD`, with `key_count = 0` and zeroed keys, while the
+  buttons still follow `scripted_buttons` (Start+A from 2 s). `Stream::push`
+  passes `device_kind()`, so the default combined device keeps the keyboard
+  payload unchanged.
+
+TDD: the tests were written first and failed to compile with the missing
+`device_kind_for`, `build_info`, `arrival_matches_with` and `push_kind`; they
+then passed. The three tests are:
+
+- `a_gamepad_only_device_info_advertises_only_the_gamepad` - info byte 104 is
+  `GAMEPAD` and `GAMEPAD & KEYBOARD_KIND == 0`; the default info is still both.
+- `a_gamepad_registration_still_matches_when_the_device_is_gamepad_only` - the
+  gamepad kind matches; `KEYBOARD_KIND` does not, even with the connected
+  status.
+- `a_gamepad_only_reading_is_typed_as_a_gamepad_with_no_keys` - reading kind
+  `GAMEPAD`, `key_count 0`, buttons 0 then `GAMEPAD_MENU | GAMEPAD_A` at 2 s.
+
+Loader **365 tests**, clippy clean. The gate is opt-in; the default combined
+device is unchanged.
+
+### 2) Run 560
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_DEVICE=gamepad
+RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1 RIPTIDE_XNETWORK_LEVEL=internet`, same
+pack (`native-merged.hsh`, 1,039,841,807 bytes, fingerprint unverified), runner
+`62FC9CF6DEDE948266591FE35EC772E96DA16E7B6D0087D8F4E5A7AB2903A3BE`. Full wall
+(`timeout=True`), 831 presents/832 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- **Registrations:** token=1 `input_kind=0x40000` (GAMEPAD), `status=0x1`,
+  delivered; token=2 `input_kind=0x10` (KEYBOARD), `status=0x1`, recorded but
+  **not delivered** (the gamepad-only filter drops it). One
+  `VINPUT device-arrival`; the gamepad callback calls `GetDeviceInfo` once
+  (`VINPUT device-method GetDeviceInfo n=1`) and nothing else.
+- **Polling:** `GetCurrentReading` **0**, `GetNextReading` 0,
+  `GetPreviousReading` 0, `GetKeyCount` 0, `GetKeyState` 0,
+  `GetGamepadState` **0**, `GetUiNavigationState` 0. No pad state is read at
+  all. For contrast, the combined-device Runs 557/558 delivered both arrivals
+  and polled `GetCurrentReading kind=0x10` 4 times and `GetKeyCount` ~102 times
+  (still 0 `GetGamepadState`).
+- **PSOs and draws:** the six world PSOs still have **0 binds and 0 draws**;
+  the same pairs draw (`4481/3237` 821, `3035/1983` 777, `2619/2873` 765,
+  `5441/3032` 332, `4305/3032` 1). No new pass. `Game State` is absent.
+- **Present:** black `0x7f2c361deb0f2325` 1-493, transition
+  `0x325caac23e4fd25` 494-496, tint `0x808d939b55123e38` 497-588, then the
+  60-black/156-tint cycle through 831. The two hashes are the same as 557/558;
+  the earlier transition (493 versus 519) is run-to-run timing, not a content
+  change. The frame-500 readback therefore logged `label=B` fully filled
+  `[32, 32, 44, 255]` and the present tint `[32, 32, 44, 255]`, because the
+  transition had already happened by the sample point (in 558 the sample was
+  still black).
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 52, `ConsolePipeline` last 20,
+  `QueryApiImpl` 10 last 83; IA first-stage from 493; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`. XNetworking
+  remains level 3 / port 3074.
+
+### 3) Answer (the title ignores the pad)
+
+The title registers the gamepad, receives its arrival and reads
+`GetDeviceInfo` once, then never polls it: 0 `GetCurrentReading` and 0
+`GetGamepadState`. The gamepad-only device also suppresses the keyboard
+arrival, and the title has no independent gamepad poll path in this state, so
+it polls nothing at all. It keeps drawing the same flat UI pairs and presents
+the same black/tint cycle; the six world PSOs stay unbound. There was no
+rejection or crash, so the gate stays (opt-in; the default combined device is
+unchanged). The observed mechanism is that the title's input polling is started
+by the keyboard registration callback, not by the gamepad one; the next
+candidate would have to keep the keyboard arrival while typing the reading as a
+gamepad, which is a second variable and not this run.
+
+
 ## Counters
 
 - pso=60676
