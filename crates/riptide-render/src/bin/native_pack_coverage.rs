@@ -146,11 +146,7 @@ fn dump_inputs(dump: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Box<dyn Erro
         }
     }
     if streams.is_empty() && containers.is_empty() {
-        return Err(format!(
-            "no <hash>.bin containers or <id>-stream.txt files in {}",
-            dump.display()
-        )
-        .into());
+        return Ok((streams, containers));
     }
     streams.sort_unstable();
     containers.sort_unstable();
@@ -255,7 +251,7 @@ struct Coverage {
 
 impl Coverage {
     fn passes(&self) -> bool {
-        self.missing == 0 && self.unknown_stage == 0 && self.missing_input == 0
+        self.distinct > 0 && self.missing == 0 && self.unknown_stage == 0 && self.missing_input == 0
     }
 }
 
@@ -354,8 +350,12 @@ fn audit(
             .map_err(|error| format!("read {}: {error}", stream.display()))?;
         let layout = dump_layout(&text);
         let stages = declared_stages(&text);
-        for (stage, label, suffix) in [(HwStage::Vs, "VS", "vertex"), (HwStage::Ps, "PS", "pixel")]
-        {
+        for (stage, label, suffix) in [
+            (HwStage::Vs, "VS", "vertex"),
+            (HwStage::Ps, "PS", "pixel"),
+            (HwStage::Cs, "CS", "compute"),
+            (HwStage::Ms, "MS", "mesh"),
+        ] {
             if !stages.contains(&suffix) {
                 continue;
             }
@@ -381,7 +381,7 @@ fn audit(
                     container: &container,
                     prefix,
                     suffix: String::new(),
-                    node_mask,
+                    node_mask: key_node_mask(stage, node_mask),
                     flags,
                 },
             )?;
@@ -434,6 +434,9 @@ fn audit(
             line.push_str(&coverage.first_missing.join(","));
         }
         writeln!(out, "{line}")?;
+    }
+    if state.coverage.distinct == 0 {
+        writeln!(out, "empty-audit reason=no containers audited")?;
     }
     writeln!(
         out,
@@ -733,14 +736,16 @@ call=2 size=72 stream=0x5000
         assert!(output.contains(
             "missing-input stream=02-stream.txt layout=\"[0] POSITION index=1 format=6 slot=0 offset=0 class=0 step=0\" stage=PS file=02-pixel.bin\n"
         ));
-        assert!(!output.contains("02-compute.bin"));
+        assert!(output.contains(
+            "missing-input stream=02-stream.txt layout=\"[0] POSITION index=1 format=6 slot=0 offset=0 class=0 step=0\" stage=CS file=02-compute.bin\n"
+        ));
         assert!(output.contains("per-stage stage=VS distinct=1 present=1 missing=0"));
         assert!(output.contains(&format!(
             "per-stage stage=PS distinct=1 present=0 missing=1 first-missing={miss}"
         )));
         assert!(
             output
-                .contains("totals distinct=2 present=1 missing=1 unknown-stage=0 missing-input=1")
+                .contains("totals distinct=2 present=1 missing=1 unknown-stage=0 missing-input=2")
         );
         assert!(!coverage.passes());
         assert_eq!(
@@ -760,6 +765,155 @@ call=2 size=72 stream=0x5000
         assert!(
             output
                 .contains("totals distinct=2 present=1 missing=1 unknown-stage=0 missing-input=0")
+        );
+    }
+
+    #[test]
+    fn legacy_compute_uses_the_console_node_mask() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        fs::write(
+            dir.join("03-stream.txt"),
+            "\
+call=3 size=24 stream=0x9000
+  at=0x0 kind=6 size=24 stage=compute code=0xa000 bytes=2
+",
+        )
+        .unwrap();
+        let container = fspx_container();
+        fs::write(dir.join("03-compute.bin"), &container).unwrap();
+        let mut builder = PackBuilder::default();
+        let key = builder
+            .add(Stage::Cs, &container, &native_pack_flags(1, 0), vec![1])
+            .unwrap();
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, builder.build().unwrap().0).unwrap();
+
+        let mut output = Vec::new();
+        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(coverage.passes());
+        assert!(output.contains(&format!(
+            "present stream=03-stream.txt layout=\"not recorded\" stage=CS file=03-compute.bin key={}",
+            hex(&key)
+        )));
+        assert!(output.contains("per-stage stage=CS distinct=1 present=1 missing=0"));
+        assert!(
+            output
+                .contains("totals distinct=1 present=1 missing=0 unknown-stage=0 missing-input=0")
+        );
+        assert_eq!(
+            run([
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn an_empty_dump_directory_fails_with_a_named_reason() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
+
+        let mut output = Vec::new();
+        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(coverage.distinct, 0);
+        assert!(!coverage.passes());
+        assert!(output.contains("empty-audit reason=no containers audited"));
+        assert!(
+            output
+                .contains("totals distinct=0 present=0 missing=0 unknown-stage=0 missing-input=0")
+        );
+        assert_eq!(
+            run([
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),),
+            ExitCode::from(1)
+        );
+    }
+
+    #[test]
+    fn legacy_mesh_uses_the_graphics_node_mask() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        fs::write(
+            dir.join("05-stream.txt"),
+            "\
+call=5 size=24 stream=0xd000
+  at=0x0 kind=24 size=24 stage=mesh code=0xe000 bytes=2
+",
+        )
+        .unwrap();
+        fs::write(dir.join("05-mesh.bin"), b"ms").unwrap();
+        let mut builder = PackBuilder::default();
+        let key = builder
+            .add(Stage::Ms, b"ms", &native_pack_flags(0, 0), vec![2])
+            .unwrap();
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, builder.build().unwrap().0).unwrap();
+
+        let mut output = Vec::new();
+        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(coverage.passes());
+        assert!(output.contains(&format!(
+            "present stream=05-stream.txt layout=\"not recorded\" stage=MS file=05-mesh.bin key={}",
+            hex(&key)
+        )));
+        assert!(output.contains("per-stage stage=MS distinct=1 present=1 missing=0"));
+        assert_eq!(
+            run([
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn a_stream_without_an_audited_container_fails_the_gate() {
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        fs::write(
+            dir.join("04-stream.txt"),
+            "\
+call=4 size=24 stream=0xb000
+  at=0x0 kind=3 size=24 stage=domain code=0xc000 bytes=2
+",
+        )
+        .unwrap();
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
+
+        let mut output = Vec::new();
+        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(coverage.distinct, 0);
+        assert!(!coverage.passes());
+        assert!(output.contains("empty-audit reason=no containers audited"));
+        assert!(
+            output
+                .contains("totals distinct=0 present=0 missing=0 unknown-stage=0 missing-input=0")
+        );
+        assert_eq!(
+            run([
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),),
+            ExitCode::from(1)
         );
     }
 
