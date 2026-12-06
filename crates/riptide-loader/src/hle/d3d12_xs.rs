@@ -4930,6 +4930,9 @@ fn table_window_reserved_start(record: HeapRecord) -> Option<u64> {
 }
 
 static DESC_TABLE_MIRROR: AtomicU64 = AtomicU64::new(0);
+/// First eight successfully mirrored tables also print their cells (the watch
+/// offset cannot match a per-frame rotating table); capped, read-only.
+static DESC_TABLE_CELLS_LOGGED: AtomicU64 = AtomicU64::new(0);
 
 /// Bind-time mirror of a descriptor table from the title's heap
 /// (`record.start`, where the title's own writer stores cells) into the
@@ -4945,9 +4948,11 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
     }
     let stride = u64::from(record.stride);
     let span = u64::from(record.logical_count).saturating_mul(stride);
-    // The title's CPU shadow only owns `shadow_count` cells; a cell past them is
-    // not descriptor memory (it can be another live allocation).
-    let backed = u64::from(record.shadow_count).saturating_mul(stride);
+    // The table mirror is bounded by the logical heap, not by the backed
+    // shadow (`shadow_count` still bounds view handles and
+    // `DESC-SHADOW-BOUNDS`). A table cell the title wrote in the committed
+    // logical tail is descriptor memory; readability is checked per page so an
+    // uncommitted tail cell is refused by name rather than dereferenced.
     let reserved = table_window_reserved_start(record);
     for cell in 0..count {
         let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
@@ -4966,8 +4971,16 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
         }
         let from = record.start.saturating_add(cell_offset);
         let to = record.host_start.saturating_add(cell_offset);
+        let source_committed =
+            query_mbi(from).is_some_and(|(base, _allocation, region, state, protect)| {
+                let at = from as usize;
+                state == MEM_COMMIT
+                    && protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+                    && at >= base
+                    && at.saturating_add(stride as usize) <= base.saturating_add(region)
+            });
         if cell_offset.saturating_add(stride) > span
-            || cell_offset.saturating_add(stride) > backed
+            || !source_committed
             || !desc_readable(from as usize, stride as usize)
             || !desc_readable(to as usize, stride as usize)
         {
@@ -5315,7 +5328,9 @@ fn mirror_bound_table(
             dump_bound_table_srv(label, record, cell_offset);
             upload_bound_table_srv(this, label, record, cell_offset);
         }
-        if watched_descriptor_offset() == Some(offset) {
+        if watched_descriptor_offset() == Some(offset)
+            || DESC_TABLE_CELLS_LOGGED.fetch_add(1, Ordering::Relaxed) < 8
+        {
             for cell in 0..range {
                 let title_at = record
                     .start
@@ -23825,6 +23840,109 @@ mod tests {
     }
 
     #[test]
+    fn a_table_cell_past_the_backed_shadow_but_inside_the_logical_range_is_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let bytes = 128usize;
+        // SAFETY: two private allocations owned by this test.
+        let source = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!source.is_null() && !host.is_null());
+        // SAFETY: the source allocation is `bytes` long.
+        unsafe { std::ptr::write_bytes(source as *mut u8, 0xAB, bytes) };
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: 4,
+            shadow_count: 2,
+            logical_count: 4,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // Cells 2 and 3 are past the 2-cell backed shadow but inside the 4-cell
+        // logical heap; the page is committed and readable.
+        let (mirrored, skipped) = mirror_table_range(record, 2 * 32, 2);
+        assert_eq!(mirrored, 2, "an in-logical table cell was not mirrored");
+        assert!(
+            skipped.is_empty(),
+            "in-logical cells were skipped: {skipped:?}"
+        );
+        // SAFETY: both allocations are `bytes` long; the cells were mirrored.
+        let copied = unsafe { std::slice::from_raw_parts((host as *const u8).add(2 * 32), 2 * 32) };
+        assert!(
+            copied.iter().all(|&byte| byte == 0xAB),
+            "the host cell did not take the title words"
+        );
+        // SAFETY: the allocations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
+    fn a_table_cell_on_an_unreadable_page_is_not_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree,
+        };
+        let page = 4096usize;
+        let bytes = 2 * page;
+        // SAFETY: two private allocations owned by this test. The source is
+        // reserved with only its first page committed, so the second page is
+        // unreadable.
+        let source = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE, PAGE_NOACCESS) };
+        assert!(!source.is_null());
+        // SAFETY: committing the first page of the reservation above.
+        let committed = unsafe { VirtualAlloc(source, page, MEM_COMMIT, PAGE_READWRITE) };
+        assert!(!committed.is_null());
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!host.is_null());
+        let cells = (bytes / 32) as u32;
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: cells,
+            shadow_count: cells,
+            logical_count: cells,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // The cell is inside the logical range but on the reserved page; it must
+        // be refused, not dereferenced.
+        let (mirrored, skipped) = mirror_table_range(record, page as u64, 1);
+        assert_eq!(mirrored, 0, "an unreadable page was mirrored");
+        assert_eq!(skipped, vec![0]);
+        // SAFETY: the reservations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
     fn a_table_cell_past_the_backed_shadow_is_not_mirrored() {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
@@ -23862,8 +23980,11 @@ mod tests {
         let (mirrored, skipped) = mirror_table_range(record, 0, 2);
         assert_eq!(mirrored, 2);
         assert!(skipped.is_empty());
-        let (mirrored, skipped) = mirror_table_range(record, 64, 2);
-        assert_eq!(mirrored, 0, "a cell past the backed shadow was mirrored");
+        // The table mirror is bounded by the logical heap now, not by the
+        // backed shadow. A cell at/past logical_count (4) is still refused,
+        // before any read: the source allocation ends at this offset.
+        let (mirrored, skipped) = mirror_table_range(record, 4 * 32, 2);
+        assert_eq!(mirrored, 0, "a cell past the logical range was mirrored");
         assert_eq!(skipped, vec![0, 1]);
         // SAFETY: the allocations above, released once each.
         unsafe {

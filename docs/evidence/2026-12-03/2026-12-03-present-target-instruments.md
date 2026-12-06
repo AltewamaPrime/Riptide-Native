@@ -13557,6 +13557,81 @@ index 1 names the world-colour target is not confirmed in this 120 s run
 because `ps=3032` never ran; the next check needs a 300 s run after the mirror
 bound is addressed. No fix in this build.
 
+## Run 531: the table-mirror bound is fixed - host cell equals title cell and the composite samples a real offscreen, but it samples the early offscreen, not the world pass target
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `3793A9DB.`). The
+change is only the table mirror bound: `mirror_table_range` is now bounded by
+`logical_count` and checks the source page with `query_mbi` for
+`MEM_COMMIT`/no-guard/no-access; `shadow_count` keeps its meaning for view
+handles and `DESC-SHADOW-BOUNDS`.
+
+### TDD
+
+- `a_table_cell_past_the_backed_shadow_but_inside_the_logical_range_is_mirrored`
+  failed before the change (`an in-logical table cell was not mirrored`) and
+  passes after: cells 2 and 3 (past the 2-cell backed shadow, inside the 4-cell
+  logical heap) mirror and the host bytes equal the source words.
+- `a_table_cell_past_the_backed_shadow_is_not_mirrored` now pins the **logical**
+  bound: offset `4 * 32` is refused before any read (`mirrored=0`,
+  `skipped=[0, 1]`).
+- `a_table_cell_on_an_unreadable_page_is_not_mirrored`: a cell inside the
+  logical range on a reserved (uncommitted) page is refused
+  (`mirrored=0`, `skipped=[0]`), not dereferenced.
+- Loader suite 333 tests pass, clippy clean.
+
+### Capture
+
+1,187 presents, every present `nonzero=0 equal=true psnr_db=inf
+hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`; draws 9,074,
+dispatches 1,099; misses 1,232 lines / 1,229 distinct all Cs; `MESH-BIND` 0,
+`DrawMeshTasks` 0, `Game State` 0, device removal 0, no access violation or
+crash.
+
+- `DESC-TABLE-RANGE . mirrored>0`: **8,851** (was 0). The composite's bind is
+  `DESC-TABLE-RANGE graphics table slot=0 declared=1 cells=4 mirrored=4
+  cached=false skipped=[]`.
+- `DESC-TABLE-CELLS`: 32 lines (8 tables × 4 cells), **host == title in 32/32**.
+
+### What the composite samples
+
+- index 0: 128-byte buffer, title `0x3c2de20` / host `0x1f219b16250`
+  (later frames `0x3c4de20` / `0x1f66d9560a0`), `dim=1 128x1x1 format=0`.
+- index 1: texture, title `0xd5cd70000` / host `0x1f5d895ea50`,
+  `dim=3 3840x2160 format=28`; title-side first 64 bytes are zero
+  (`nonzero=0 hash=0xb9b23f3a46fd0825`) - the title shadow copy, not the GPU
+  content.
+- The composite itself: `vs=4481 ps=3237 dsv=0 rtv_fmt=28`, writing the present
+  plane (first report target `0x1f32d17d4b0`).
+
+### Which pass wrote the sampled texture
+
+The sampled target (host `0x1f5d895ea50`, title `0xd5cd70000`) is written by
+two passes:
+
+| PSO | vs | ps | DSV | draws |
+|---|---|---|---|---|
+| 0x1f3fbdbe4a0 | 3035 | 1983 | 20 | 485 |
+| 0x1f60b6c9260 | 2619 | 2873 | 20 | 484 |
+
+`OFFSCREEN-PRODUCER-FIRST frame=2 stage=Ps dsv=20 rtv=28
+target=0x1f5d895ea50 title=0xd5cd70000 depth_enable=false blend_enable=false
+write_mask=15`.
+
+The world pass renders somewhere else: pso `0x1f5f105c060` (vs=5441, ps=3032,
+indexed, DSV 20) writes host `0x1f74cd2c320` (title VA `0x1062120000`) with
+**5,512** draws; ps=1983/2873 also write that target (702 each). The composite
+never names it: all 532 `FRAME-COMPOSITE world-srv` lines are `none`, and its
+texture cell is title `0xd5cd70000`.
+
+### Acceptance
+
+Branch 2: **cells mirror and sample real resources, but the present stays
+black.** The composite samples the early offscreen `0xd5cd70000`
+(`0x1f5d895ea50`, 3840x2160 format 28), written by ps=1983 and ps=2873; it does
+not sample the world pass target `0x1062120000` (`0x1f74cd2c320`) written by
+ps=3032. The mirror gate is closed; the remaining mismatch is the title's
+sampled resource and pass order, not the host mirror.
+
 ## Counters
 
 - pso=60676
