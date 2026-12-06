@@ -5082,6 +5082,7 @@ fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
 struct CommittedIa {
     address: u64,
     size: u32,
+    label: &'static str,
     /// FNV-1a of the title bytes at the last upload/refresh.
     hash: u64,
     /// Kept alive for the draws that reference it.
@@ -5091,6 +5092,9 @@ struct CommittedIa {
 }
 
 static COMMITTED_IA: OnceLock<Mutex<Vec<CommittedIa>>> = OnceLock::new();
+/// Set when the first committed IA range exists. The view/draw diagnostics do
+/// not run before that, so the title's boot timing is unchanged.
+static IA_RANGES_PRESENT: AtomicBool = AtomicBool::new(false);
 
 fn committed_ia() -> &'static Mutex<Vec<CommittedIa>> {
     COMMITTED_IA.get_or_init(|| Mutex::new(Vec::new()))
@@ -6196,6 +6200,209 @@ fn read_ia_bytes(address: u64, len: usize) -> Option<(Vec<u8>, &'static str)> {
     None
 }
 
+/// Per-page summary of the bytes `read_ia_bytes` actually supplied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageMapSummary {
+    pages: usize,
+    nonzero_pages: usize,
+    first_nonzero: Option<usize>,
+    last_nonzero: Option<usize>,
+}
+
+fn page_map_summary(bytes: &[u8], page: usize) -> PageMapSummary {
+    let page = page.max(1);
+    let pages = bytes.len().div_ceil(page);
+    let mut nonzero_pages = 0;
+    let mut first_nonzero = None;
+    let mut last_nonzero = None;
+    for (index, chunk) in bytes.chunks(page).enumerate() {
+        if chunk.iter().any(|&byte| byte != 0) {
+            nonzero_pages += 1;
+        }
+        for (offset, &byte) in chunk.iter().enumerate() {
+            if byte != 0 {
+                let at = index * page + offset;
+                first_nonzero.get_or_insert(at);
+                last_nonzero = Some(at);
+            }
+        }
+    }
+    PageMapSummary {
+        pages,
+        nonzero_pages,
+        first_nonzero,
+        last_nonzero,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct VbViewKey {
+    stride: u32,
+    offset: u32,
+    size: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct IbViewKey {
+    format: u32,
+    offset: u32,
+    size: u32,
+}
+
+#[derive(Clone, Default)]
+struct ViewStat {
+    count: u64,
+    vs: Vec<u32>,
+}
+
+static VB_VIEW_STATS: OnceLock<Mutex<HashMap<VbViewKey, ViewStat>>> = OnceLock::new();
+static IB_VIEW_STATS: OnceLock<Mutex<HashMap<IbViewKey, ViewStat>>> = OnceLock::new();
+static LAST_VB_KEYS: OnceLock<Mutex<Vec<VbViewKey>>> = OnceLock::new();
+static LAST_IB_KEY: OnceLock<Mutex<Option<IbViewKey>>> = OnceLock::new();
+
+fn vb_view_stats() -> &'static Mutex<HashMap<VbViewKey, ViewStat>> {
+    VB_VIEW_STATS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ib_view_stats() -> &'static Mutex<HashMap<IbViewKey, ViewStat>> {
+    IB_VIEW_STATS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn top_counts<K: Ord + Copy>(mut entries: Vec<(K, u64)>, n: usize) -> Vec<(K, u64)> {
+    entries.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+    entries.truncate(n);
+    entries
+}
+
+/// Record one title vertex view: stride, its offset inside the 64 KiB committed
+/// page, and SizeInBytes. Returns the key for the draw-time pipeline join.
+fn note_vb_view(stride: u32, address: u64, size: u32) -> VbViewKey {
+    let key = VbViewKey {
+        stride,
+        offset: (address & 0xffff) as u32,
+        size,
+    };
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        vb_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(key)
+            .or_default()
+            .count += 1;
+    }
+    key
+}
+
+/// Record one title index view: format, its offset inside the 64 KiB committed
+/// page, and SizeInBytes.
+fn note_ib_view(format: u32, address: u64, size: u32) -> IbViewKey {
+    let key = IbViewKey {
+        format,
+        offset: (address & 0xffff) as u32,
+        size,
+    };
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        ib_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(key)
+            .or_default()
+            .count += 1;
+    }
+    key
+}
+
+/// Join the currently bound IA views to the pipeline of the draw that uses
+/// them. `vs` is the translated vertex shader's DXIL length.
+fn note_ia_draw_pipelines(native: &crate::hle::native_bind::ListNative) {
+    if !ia_trace_enabled() || !IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        return;
+    }
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len() as u32)
+        .unwrap_or(0);
+    if vs_len == 0 {
+        return;
+    }
+    let vb_keys: Vec<VbViewKey> = LAST_VB_KEYS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    if !vb_keys.is_empty() {
+        let mut stats = vb_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for key in vb_keys {
+            if let Some(stat) = stats.get_mut(&key)
+                && !stat.vs.contains(&vs_len)
+            {
+                stat.vs.push(vs_len);
+            }
+        }
+    }
+    let ib_key = *LAST_IB_KEY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(key) = ib_key {
+        let mut stats = ib_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(stat) = stats.get_mut(&key)
+            && !stat.vs.contains(&vs_len)
+        {
+            stat.vs.push(vs_len);
+        }
+    }
+}
+
+fn log_ia_views(frame: u64) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    let vb: Vec<(VbViewKey, ViewStat)> = vb_view_stats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|(key, stat)| (*key, stat.clone()))
+        .collect();
+    let vb_counts = vb.iter().map(|(key, stat)| (*key, stat.count)).collect();
+    for (key, count) in top_counts(vb_counts, 3) {
+        let vs = vb
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, stat)| stat.vs.clone())
+            .unwrap_or_default();
+        eprintln!(
+            "IA-VIEW-VB frame={frame} stride={} offset={:#x} size={} count={count} vs={vs:?}",
+            key.stride, key.offset, key.size
+        );
+    }
+    let ib: Vec<(IbViewKey, ViewStat)> = ib_view_stats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|(key, stat)| (*key, stat.clone()))
+        .collect();
+    let ib_counts = ib.iter().map(|(key, stat)| (*key, stat.count)).collect();
+    for (key, count) in top_counts(ib_counts, 3) {
+        let vs = ib
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, stat)| stat.vs.clone())
+            .unwrap_or_default();
+        eprintln!(
+            "IA-VIEW-IB frame={frame} format={} offset={:#x} size={} count={count} vs={vs:?}",
+            key.format, key.offset, key.size
+        );
+    }
+}
+
 /// `RIPTIDE_IA_TRACE=1`: read-only write-history diagnostics for the committed
 /// IA ranges (sampled at frame boundaries, plus first-touch logs from every
 /// candidate write path). Off by default.
@@ -6246,6 +6453,29 @@ fn ia_ranges() -> Vec<(u64, u32, u64)> {
         .iter()
         .map(|state| (state.address, state.size, state.hash))
         .collect()
+}
+
+/// The largest vertex range and the index range, for the per-page map. The
+/// label is the bind export that created the range.
+fn ia_page_map_targets() -> Vec<(u64, u32, &'static str)> {
+    let states = committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut targets = Vec::new();
+    if let Some(index) = states
+        .iter()
+        .find(|state| state.label == "IASetIndexBuffer")
+    {
+        targets.push((index.address, index.size, index.label));
+    }
+    if let Some(vertex) = states
+        .iter()
+        .filter(|state| state.label == "IASetVertexBuffers")
+        .max_by_key(|state| state.size)
+    {
+        targets.push((vertex.address, vertex.size, vertex.label));
+    }
+    targets
 }
 
 /// `true` when `[address, address+size)` touches any committed IA range. A zero
@@ -6399,6 +6629,28 @@ fn ia_sample_ranges(frame: u64) {
         .collect();
     parts.sort();
     eprintln!("IA-TRACE-COUNTERS frame={frame} {}", parts.join(" "));
+    for (address, size, label) in ia_page_map_targets() {
+        let Some((bytes, source)) = read_ia_bytes(address, size as usize) else {
+            eprintln!(
+                "IA-PAGE-MAP frame={frame} label={label} address={address:#x} size={size} unreadable"
+            );
+            continue;
+        };
+        let map = page_map_summary(&bytes, 4096);
+        let zero_pages = map.pages.saturating_sub(map.nonzero_pages);
+        let unreadable = (0..map.pages)
+            .filter(|index| {
+                let at = address as usize + index * 4096;
+                let len = (size as usize - index * 4096).min(4096);
+                title_pointer(at, len).is_err()
+            })
+            .count();
+        eprintln!(
+            "IA-PAGE-MAP frame={frame} label={label} address={address:#x} size={size} source={source} pages={} nonzero_pages={} zero_pages={zero_pages} first_nonzero={:?} last_nonzero={:?} unreadable_pages={unreadable} zero_filled=0",
+            map.pages, map.nonzero_pages, map.first_nonzero, map.last_nonzero
+        );
+    }
+    log_ia_views(frame);
 }
 
 fn upload_committed_ia(
@@ -6544,11 +6796,13 @@ fn upload_committed_ia(
         states.push(CommittedIa {
             address,
             size,
+            label,
             hash: fnv1a(&bytes),
             _staging: staging as usize,
             cpu: cpu as usize,
             gpu,
         });
+        IA_RANGES_PRESENT.store(true, Ordering::Relaxed);
         states.len()
     };
     {
@@ -12969,6 +13223,13 @@ extern "system" fn list_index_buffer(
     else {
         return E_INVALIDARG as u32 as u64;
     };
+    let ib_key = note_ib_view(console.format, console.address, console.size);
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        *LAST_IB_KEY
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(ib_key);
+    }
     let converted = HostIndexBufferView {
         buffer_location: location,
         size_in_bytes: console.size,
@@ -13034,6 +13295,7 @@ extern "system" fn list_vertex_buffers(
     }
     let mut converted = Vec::with_capacity(count as usize);
     let mut ia_views = Vec::with_capacity(count as usize);
+    let mut ia_view_keys = Vec::with_capacity(count as usize);
     for index in 0..count as usize {
         // SAFETY: desc_readable checked the whole console view array.
         let view = unsafe {
@@ -13044,6 +13306,7 @@ extern "system" fn list_vertex_buffers(
         else {
             return E_INVALIDARG as u32 as u64;
         };
+        ia_view_keys.push(note_vb_view(view.stride, view.address, view.size));
         dump_ia_buffer(
             "IASetVertexBuffers",
             view.address,
@@ -13066,6 +13329,12 @@ extern "system" fn list_vertex_buffers(
         });
     }
     *IA_VIEWS.lock().unwrap_or_else(|error| error.into_inner()) = ia_views;
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        *LAST_VB_KEYS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = ia_view_keys;
+    }
     // SAFETY: a live host list and the translated views.
     unsafe { call(host, start, count, converted.as_ptr()) };
     S_OK as u32 as u64
@@ -14870,6 +15139,7 @@ extern "system" fn list_draw(
         eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    note_ia_draw_pipelines(native);
     LAST_DRAW_VERTICES.store(vertices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
@@ -15225,6 +15495,7 @@ extern "system" fn list_draw_indexed(
         eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    note_ia_draw_pipelines(native);
     LAST_DRAW_VERTICES.store(indices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
@@ -24975,6 +25246,58 @@ mod tests {
         assert_eq!(second_source, "host");
         assert_eq!(second[0], 9);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn the_page_map_counts_nonzero_pages_and_the_first_and_last_nonzero_offset() {
+        let mut bytes = vec![0u8; 12];
+        bytes[5] = 1;
+        bytes[10] = 2;
+        let map = page_map_summary(&bytes, 4);
+        assert_eq!(map.pages, 3);
+        assert_eq!(map.nonzero_pages, 2);
+        assert_eq!(map.first_nonzero, Some(5));
+        assert_eq!(map.last_nonzero, Some(10));
+        let empty = page_map_summary(&[0u8; 8], 4);
+        assert_eq!(empty.pages, 2);
+        assert_eq!(empty.nonzero_pages, 0);
+        assert_eq!(empty.first_nonzero, None);
+        assert_eq!(empty.last_nonzero, None);
+    }
+
+    #[test]
+    fn the_top_view_keys_order_by_count_then_key_and_truncate() {
+        let entries = vec![
+            (
+                VbViewKey {
+                    stride: 24,
+                    offset: 0,
+                    size: 10,
+                },
+                2,
+            ),
+            (
+                VbViewKey {
+                    stride: 24,
+                    offset: 0,
+                    size: 20,
+                },
+                9,
+            ),
+            (
+                VbViewKey {
+                    stride: 40,
+                    offset: 0,
+                    size: 10,
+                },
+                2,
+            ),
+        ];
+        let top = top_counts(entries, 2);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].0.size, 20);
+        assert_eq!(top[0].1, 9);
+        assert_eq!(top[1].0.stride, 24);
     }
 
     #[test]

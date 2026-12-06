@@ -14263,6 +14263,92 @@ objects), not binds. The IA source change does not touch the mesh path.
 
 No shader, composite, ordering, `xmem`-wide read, pack or window change.
 
+## Run 542: the vertex data is present and every page is written - the uniform frame is not a missing-vertex-data or zero-fill fact
+
+Read-only aggregate instrumentation (no fix): `IA-PAGE-MAP` counts 4 KB pages of
+the upload source at the sample frames; `IA-VIEW-VB`/`IA-VIEW-IB` record the top
+three distinct title view tuples `(stride, offset, SizeInBytes)` /
+`(format, offset, SizeInBytes)` and the `vs` DXIL lengths of the draws that use
+them; `IA_RANGES_PRESENT` keeps the view/draw hooks off before the first
+committed IA range so boot timing is unchanged. Tests: `page_map_summary` and
+`top_counts` written first (failed on the missing helpers). Loader 346 tests,
+clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,700,900`, `RIPTIDE_READBACK_TARGETS=900`,
+`RIPTIDE_OFFSCREEN_PSO_DUMP`, `RIPTIDE_UI_PSO_DUMP`, `RIPTIDE_FRAME_GRAPH`,
+`RIPTIDE_AGILITY_SDK`), same pack, runner
+`9EFB31E75053BD5CC5D306B4FA8565FFF1150E6B9F46CE0EAA8F2610D49A5268`: 1,105
+present images, 1,106 frames, 8,284 draws, 1,022 dispatches, `copies=0`, no
+Breakpad/AV/`INSERT-FAULT`; 3.68 presents/s. Several earlier attempts hit the
+pre-existing title boot `INSERT-FAULT` at ~frame 77 (the same uninitialized
+container fault as Runs 537/539/541) before any large IA range existed; none of
+them produced a sample. The successful run omits the failure/content trace, which
+restored the frame rate.
+
+### Per-page map (frames 500, 700, 900 - identical)
+
+`IA-PAGE-MAP` for the index and the largest vertex range, from
+`read_ia_bytes` (the upload source):
+
+| range | size | source | 4 KB pages | nonzero pages | zero pages | first nonzero | last nonzero | unreadable pages | zero-filled |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| index `0xd04b22480` | 393,216 | host | 96 | 96 | 0 | 2 | 393,215 | 0 | 0 |
+| vertex `0xd04a02400` | 1,179,648 | host | 288 | 288 | 0 | 0 | 1,179,647 | 0 | 0 |
+
+The full ranges are host-readable, **not** mostly unwritten: every 4 KB page has
+nonzero bytes, the first and last nonzero offsets span the whole range, and
+`read_ia_bytes` zero-fills nothing (`unreadable_pages=0`, `zero_filled=0`). The
+counts are identical at 500, 700 and 900, so there is no growth to report: the
+data was already there when the first sample ran.
+
+`IA-TITLE-SHADOW` (upload source) confirms the same ranges are populated:
+index `nonzero=332,361` of 393,216; the nine vertex ranges
+`985,508 / 985,345 / 979,773 / 971,186 / 960,918 / 948,724 / 938,550 / 931,091 /
+924,050` of ~1.1 MB each, all `source=host match=true`. (`IA-SAMPLE` still reads
+the model shadow and reports zero; the upload and page map use the host source,
+unchanged by this build.)
+
+### Draw views (frame 900)
+
+| kind | stride/format | offset in 64 KiB page | SizeInBytes | binds | vs |
+|---|---:|---:|---:|---:|---|
+| vertex | stride 24 | `0xe220` | 4,080 | 418 | `2619` |
+| vertex | stride 16 | `0x2480` | 1,179,520 | 417 | `5441` |
+| vertex | stride 16 | `0x2580` | 1,179,264 | 416 | `5441` |
+| index | format 57 | `0x2480` | 393,216 | 835 | `4305, 4481, 3035, 2619, 5441` |
+
+The `vs=2619` draws use the small stride-24 4,080-byte view; the `vs=5441` draws
+use the large stride-16 views. The large views start at `0x2480`/`0x2580` inside
+the 64 KiB committed page, not at the page base, but their own upload range
+starts at the view address (`offset=0` in the range) and the nonzero bytes span
+the whole range (`first=0`, `last=size-1`). The index starts at `0x2480` in its
+page and is used by every VS. The largest vertex range (`0xd04a02400`,
+1,179,648 B) is the page-mapped one; the top bound views are its
+`0xd04a02480`/`0xd04a02580` siblings.
+
+### Readback at frame 900
+
+`label=B title=0x1062120000 format=28 width=3840 height=2160 bytes=33177600
+nonzero=33162435 hash=0x6aa61c3a309e2da9
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[32,32,44,255],
+known=[32,32,44,255]]`
+
+present: `nonzero=16575140 hash=0x808d939b55123e38`, p00/centre/known
+`[32,32,44,255]`, last `[0,0,0,0]`; `equal=true psnr_db=inf`.
+
+### Answer
+
+None of the three data-availability branches holds in this run: the pages are
+readable and **written** (96/96 and 288/288 pages nonzero), `read_ia_bytes`
+zero-fills nothing, and the view offsets (`0x2480`/`0x2580` inside the page) do
+not put the real data elsewhere - the nonzero bytes cover the entire view range.
+The earlier Run 541 counts (84-55,635 nonzero of 1.1 MB) were that run's
+pre-completion state; in this run the vertex data is present and stable from
+frame 500. The remaining reason the present is a uniform `[32,32,44,255]` is not
+missing or zero-filled vertex data; it is the next shader/composite/state
+question. No fix, rebind or shader change was made.
+
 ## Counters
 
 - pso=60676
