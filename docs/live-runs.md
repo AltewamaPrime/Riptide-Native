@@ -68,7 +68,12 @@ cargo run --release -q -p riptide-render --bin native_pack_coverage -- `
 ```
 
 The tool prints `fingerprint=<hex>` in the header, directly after the
-node-mask line. `--expect-fingerprint` takes the first 16 bytes of the
+node-mask line. The tool also prints `pack-fingerprint=<hex>`, the first
+16 bytes of the build fingerprint the pack was keyed with, from
+`<pack>.fingerprint`, or `pack-fingerprint=absent` for a pack without one
+(the audit still runs); a sidecar mismatch prints
+`pack-fingerprint-mismatch sidecar=... current=...` and exits `2` before any
+container is audited. `--expect-fingerprint` takes the first 16 bytes of the
 fingerprint of the build that wrote the pack; the full fingerprint and the
 16-byte form are both accepted, in upper or lower case. A mismatch prints
 `fingerprint-mismatch expected=... current=...` and exits `2` before any
@@ -91,8 +96,9 @@ every audited container has a key in the pack. `1` means a key is missing, a
 container has no known stage (`unknown-stage`), a stream declares a sibling
 that is absent (`missing-input`), or nothing was audited. The last case prints
 `empty-audit reason=no containers audited` before the totals: an empty
-directory is not `0 missing`, it is a failed gate. A malformed command line or
-a mismatched `--expect-fingerprint` exits `2`.
+directory is not `0 missing`, it is a failed gate. A malformed command line, a
+mismatched `--expect-fingerprint`, or a pack sidecar that is mismatched, empty,
+malformed or unreadable exits `2`.
 
 Leave `--node-mask` unset. Its default `0` is read per stage: compute (`Cs`)
 keys use the pack writer's console node mask `1`, while graphics (`Vs`, `Ps`,
@@ -105,12 +111,13 @@ that wrote the pack. A dump audited from another build can report fingerprint
 misses that are not missing shaders; `--expect-fingerprint` refuses that run
 before the audit instead of reporting those misses.
 
-For a report, paste the `fingerprint=` header line, the `totals` line and every
-`per-stage` line, then the pack size in bytes and the number of containers in
-the dump:
+For a report, paste the `fingerprint=` and `pack-fingerprint=` header lines
+(or `pack-fingerprint=absent`), the `totals` line and every `per-stage` line,
+then the pack size in bytes and the number of containers in the dump:
 
 ```text
 fingerprint=<hex>
+pack-fingerprint=<hex>
 totals distinct=<n> present=<n> missing=<n> unknown-stage=<n> missing-input=<n>
 per-stage stage=<VS|PS|CS|MS> distinct=<n> present=<n> missing=<n> first-missing=<key>,...
 pack: <bytes> B
