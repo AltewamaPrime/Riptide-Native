@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 392** · **Closed issues: 690**
+**Merged PRs: 393** · **Closed issues: 692**
 
 **Merged PRs**
+- [#1142 docs(glossary): define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/pull/1142)
 - [#1168 feat(tools): check intra-document anchors](https://github.com/Nixitov/Riptide-Native/pull/1168)
 - [#1167 test(tools): harden native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/pull/1167)
 - [#1163 test(tools): cover native_pack_coverage single-file inputs (#1158)](https://github.com/Nixitov/Riptide-Native/pull/1163)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1153 docs(glossary): apply container-parts review fixes](https://github.com/Nixitov/Riptide-Native/pull/1153)
 - [#1149 docs(glossary): define psnr_db for the present readback](https://github.com/Nixitov/Riptide-Native/pull/1149)
 - [#1147 docs(glossary): define the native container parts](https://github.com/Nixitov/Riptide-Native/pull/1147)
-- [#1144 fix(tools): accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/pull/1144)
-- _... and 382 more._
+- _... and 383 more._
 
 **Closed issues**
+- [#1136 docs(glossary): define the input layout and vertex stream vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1136)
+- [#1162 \[claim\] validate intra-document anchors in the docs (#1159)](https://github.com/Nixitov/Riptide-Native/issues/1162)
 - [#1159 tools: validate intra-document anchors in the docs](https://github.com/Nixitov/Riptide-Native/issues/1159)
 - [#1166 \[claim\] harden the native_pack_coverage input tests (#1165)](https://github.com/Nixitov/Riptide-Native/issues/1166)
 - [#1165 test(tools): harden the native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/issues/1165)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1154 \[claim\] pin a corrupt pack entry as an error (#1150)](https://github.com/Nixitov/Riptide-Native/issues/1154)
 - [#1155 \[claim\] distinguish console vtable slots from host slots (#1146)](https://github.com/Nixitov/Riptide-Native/issues/1155)
 - [#1150 test(tools): pin a corrupt pack entry as an error, not a missing key](https://github.com/Nixitov/Riptide-Native/issues/1150)
-- [#1146 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/issues/1146)
-- [#1152 \[claim\] apply the container-parts review fixes (#1151)](https://github.com/Nixitov/Riptide-Native/issues/1152)
-- _... and 680 more._
+- _... and 682 more._
 <!-- dashboard:end -->
 
 ## The pipeline
