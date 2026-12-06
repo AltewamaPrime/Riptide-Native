@@ -13906,6 +13906,58 @@ copies A and B into the existing readback buffers at the first present at/after
 the target and logs format/dimensions/nonzero/hash/four samples; the present
 plane uses the same plane readback. No fix, rebind or shader change.
 
+## Run 537: the IA fallback already exists and works; the frame-1000 A readback crashed the title, so A remains unread
+
+### Correction to Run 536
+
+`upload_committed_ia` (`d3d12_xs.rs:6160`, on this branch since commit
+`8f5f622`) is already the requested fallback, called from both IA sites
+(`:12683`, `:12758`) after `host_buffer_address` returns `None`. It reads the
+title range through `xmem`, creates one upload buffer, and on a cache hit
+re-reads the bytes into the persistent mapping before returning the cached GPU
+address - so it refreshes on every bind and cannot serve stale bytes silently.
+
+Run 536 therefore did **not** refuse those IA binds: it logged 10
+`IA-COMMITTED` uploads (index `0xd04b22480` 393,216 B; vertex
+`0xd04a02400/./0xd04a0fe20` 1.1-1.2 MB each) and 1,045 `IA-UPLOAD` small-view
+uploads in Run 537. The 5,535 / 1,387 `has no registered resource` lines are
+`host_buffer_address`'s first-stage miss; they are printed before the fallback
+runs and are not the final result. The Run 536 "IA refused -> zero vertex data"
+conclusion was a misreading.
+
+### The one capture (Run 537)
+
+Same pack, runner `27B4D3EA.`, `RIPTIDE_READBACK_TARGETS=1000`. 999 presents;
+10 `IA-COMMITTED`, 1,045 `IA-UPLOAD`, 5,036 first-stage misses, 6,000
+`probe slot=70` calls; **no `D3D12-TARGET-READBACK` line**; the title hit its
+own Breakpad at the frame-1000 boundary (`frames=1000`, no access violation).
+
+The only difference from Run 536 (same target, which logged B and the present
+and survived) is that A now resolved through the composite's SRV record
+(`readback_view_host`) and its copy was issued. The crash follows the first A
+copy; the A readback fallback was therefore reverted as unsafe, and A remains
+unread. No A content is claimed.
+
+### Content and the next refused call
+
+- B, from Run 536: format 28 3840x2160, nonzero 4,147,200, hash
+  `0xa374632a16076d25`, samples p00/centre/known `[0,0,0,0]`, last
+  `[0,0,0,255]` - alpha coverage only, no RGB.
+- Present, from Run 536: all samples `[0,0,0,0]`, hash
+  `0x7f2c361deb0f2325`.
+- The next refused call in the same logs is
+  `D3D12-LIST probe slot=70 arg=b=. refused: title pointer is outside the user
+  range` (6,000). Slot 70 is the placed-SRV list method the loader probes
+  (`list_probe_70` at `table[70]`), not a bind it fulfils.
+
+### Answer
+
+IA binds succeed (10 committed + 1,045 small uploads), and B still has no RGB.
+Per branch 3, the next refused call is **list slot 70 (placed SRV)**, whose
+`arg=b` pointer is outside the user range; it is a probe, not a fulfilled bind.
+A's content is not read because the frame-1000 A copy preceded a title
+Breakpad and the fallback was reverted. No shader, ordering, or other change.
+
 ## Counters
 
 - pso=60676
