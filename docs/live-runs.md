@@ -81,7 +81,9 @@ container is audited, so no `present` or `missing` row is produced. The flag
 only refuses a run whose build does not match the expected fingerprint; it does
 not repair the pack or change its keys.
 
-The dump may be a directory of `<blake3[:16]>.bin` containers, a directory of
+The dump directory must live outside the repository, and
+`tools/run-bounded.ps1` refuses an in-tree path. The dump may be a directory of
+`<blake3[:16]>.bin` containers, a directory of
 legacy `<id>-stream.txt` pairs, or both. A legacy stream names its
 `<id>-vertex.bin`, `<id>-pixel.bin`, `<id>-compute.bin` or `<id>-mesh.bin`
 siblings for the stages it records with a nonzero byte count; a named sibling
