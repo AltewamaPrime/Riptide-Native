@@ -69,27 +69,31 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-/// A full fingerprint or its 16-byte truncated form. Shorter, odd-length or
-/// non-hex values are malformed.
-fn fingerprint(text: &str) -> Option<Vec<u8>> {
+/// A full fingerprint or its 16-byte truncated form. Any other byte length,
+/// an odd number of digits or a non-hex character is malformed.
+fn fingerprint(text: &str, full_len: usize) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.len() < 32 || !digits.len().is_multiple_of(2) {
+    if !digits.len().is_multiple_of(2) {
         return None;
     }
-    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    let bytes_len = digits.len() / 2;
+    if bytes_len != 16 && bytes_len != full_len {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(bytes_len);
     for pair in digits.as_chunks::<2>().0 {
         bytes.push(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?);
     }
     Some(bytes)
 }
 
+fn full_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The header value: the first 16 bytes, as `RIPTIDE_KEY_LOG` prints them.
 fn fingerprint_hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    full_hex(&bytes[..bytes.len().min(16)])
 }
 
 fn fingerprint_matches(expected: &[u8], current: &[u8]) -> bool {
@@ -100,7 +104,7 @@ fn fingerprint_matches(expected: &[u8], current: &[u8]) -> bool {
     }
 }
 
-fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
+fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<Options, String> {
     let mut dump = None;
     let mut node_mask = 0;
     let mut flags = 0;
@@ -136,7 +140,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
                 expect_fingerprint = Some(
                     value
                         .to_str()
-                        .and_then(fingerprint)
+                        .and_then(|text| fingerprint(text, full_len))
                         .ok_or("--expect-fingerprint needs a full or 16-byte hex fingerprint")?,
                 );
             }
@@ -364,6 +368,7 @@ fn audit(
     pack_path: &Path,
     node_mask: u32,
     flags: u32,
+    fingerprint: &[u8],
     mut out: impl Write,
 ) -> Result<Coverage, Box<dyn Error>> {
     let (streams, containers) = dump_inputs(dump)?;
@@ -381,11 +386,7 @@ fn audit(
         out,
         "Keys use this build and its translation settings (node mask={mask_note}, flags={flags})."
     )?;
-    writeln!(
-        out,
-        "fingerprint={}",
-        fingerprint_hex(&riptide_shader::emit::translation_fingerprint())
-    )?;
+    writeln!(out, "fingerprint={}", fingerprint_hex(fingerprint))?;
     let mut state = State::default();
 
     for stream in &streams {
@@ -494,6 +495,14 @@ fn audit(
     Ok(state.coverage)
 }
 
+/// Give the translator the default adapter's host facts, as `native_pack`
+/// does, so the fingerprint and pack keys match the builder and the loader.
+fn configure_host() {
+    if riptide_render::host::configure_default().is_none() {
+        eprintln!("NATIVE-PACK host unknown; fingerprint keeps no host wave limit");
+    }
+}
+
 fn run_with(args: impl Iterator<Item = OsString>, out: &mut impl Write) -> ExitCode {
     let args: Vec<_> = args.collect();
     if args.iter().any(|arg| {
@@ -503,22 +512,37 @@ fn run_with(args: impl Iterator<Item = OsString>, out: &mut impl Write) -> ExitC
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let options = match parse_args(args.into_iter()) {
+    configure_host();
+    let current = riptide_shader::emit::translation_fingerprint();
+    run_with_fingerprint(args.into_iter(), out, &current)
+}
+
+/// Gate and audit with the host facts the caller has configured. `run_with`
+/// configures them once and computes `current` once; tests call this directly
+/// to exercise a chosen host.
+fn run_with_fingerprint(
+    args: impl Iterator<Item = OsString>,
+    out: &mut impl Write,
+    current: &[u8],
+) -> ExitCode {
+    let options = match parse_args(args, current.len()) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("native_pack_coverage: {error}");
             return ExitCode::from(2);
         }
     };
-    let current = riptide_shader::emit::translation_fingerprint();
     if let Some(expected) = options.expect_fingerprint.as_deref()
-        && !fingerprint_matches(expected, &current)
+        && !fingerprint_matches(expected, current)
     {
+        let (expected_text, current_text) = if expected.len() > 16 {
+            (full_hex(expected), full_hex(current))
+        } else {
+            (fingerprint_hex(expected), fingerprint_hex(current))
+        };
         writeln!(
             out,
-            "fingerprint-mismatch expected={} current={}",
-            fingerprint_hex(expected),
-            fingerprint_hex(&current)
+            "fingerprint-mismatch expected={expected_text} current={current_text}"
         )
         .ok();
         return ExitCode::from(2);
@@ -528,6 +552,7 @@ fn run_with(args: impl Iterator<Item = OsString>, out: &mut impl Write) -> ExitC
         &options.pack,
         options.node_mask,
         options.flags,
+        current,
         out,
     ) {
         Ok(coverage) if coverage.passes() => ExitCode::SUCCESS,
@@ -553,7 +578,33 @@ mod tests {
     use riptide_pack::{PackBuilder, PipelineKey, Stage};
     use riptide_render::roots::native_pack_flags;
     use riptide_shader::FourCC;
+    use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// The translator's host settings are process-wide, so one test at a time
+    /// may configure them and derive keys from them.
+    static HOST: Mutex<()> = Mutex::new(());
+
+    struct HostGuard {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl HostGuard {
+        fn new() -> Self {
+            let guard = HOST.lock().unwrap_or_else(|error| error.into_inner());
+            riptide_render::host::configure_default();
+            Self { _guard: guard }
+        }
+    }
+
+    /// Puts the process-wide wave cap back even when an assertion fails.
+    struct RestoreWave(u32);
+
+    impl Drop for RestoreWave {
+        fn drop(&mut self) {
+            riptide_shader::emit::set_host_max_wave(self.0);
+        }
+    }
 
     struct Scratch(PathBuf);
 
@@ -582,6 +633,66 @@ mod tests {
 
     fn hex_bytes(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn current_fingerprint() -> Vec<u8> {
+        riptide_shader::emit::translation_fingerprint()
+    }
+
+    #[test]
+    fn configured_vendor_matches_a_full_sidecar_fingerprint_and_derives_its_keys() {
+        let _host = HostGuard::new();
+        let _restore = RestoreWave(riptide_shader::emit::host_settings()[0]);
+
+        riptide_shader::emit::set_host_max_wave(0);
+        let container = fspx_container();
+        let zero_key = native_pack_key(HwStage::Cs, &container, 1, 0).unwrap();
+        let zero_fingerprint = current_fingerprint();
+
+        let profile = riptide_render::host::configure_vendor(riptide_render::host::VENDOR_NVIDIA);
+        assert_eq!(profile.max, 32);
+        let current = current_fingerprint();
+        assert_ne!(
+            current, zero_fingerprint,
+            "the configured host must join the fingerprint"
+        );
+        let configured_key = native_pack_key(HwStage::Cs, &container, 1, 0).unwrap();
+        assert_ne!(
+            configured_key.hash, zero_key.hash,
+            "the configured host must join the pack key"
+        );
+
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        fs::write(dir.join("0123456789abcdef.bin"), &container).unwrap();
+        let (pack_bytes, _) = pack_with_cs(&container);
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, &pack_bytes).unwrap();
+        // `native_pack` writes the full fingerprint as one hex line beside the
+        // pack; the coverage tool must accept that same value.
+        let sidecar = format!("{}\n", hex_bytes(&current));
+        fs::write(dir.join("fixture.hsh.fingerprint"), &sidecar).unwrap();
+
+        let mut output = Vec::new();
+        let code = run_with_fingerprint(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                OsString::from("--expect-fingerprint"),
+                OsString::from(sidecar.trim()),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+            &current,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS, "{output}");
+        assert!(output.contains(&format!(
+            "present file=0123456789abcdef.bin stage=CS key={} mask=1",
+            hex(&configured_key)
+        )));
+        assert!(output.contains(&format!("fingerprint={}", fingerprint_hex(&current))));
     }
 
     fn dxbc(parts: &[(FourCC, &[u8])]) -> Vec<u8> {
@@ -652,6 +763,7 @@ mod tests {
 
     #[test]
     fn dump_containers_report_per_stage_hits_misses_and_gate() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let present = fspx_container();
@@ -677,7 +789,7 @@ mod tests {
         fs::write(&pack, pack_bytes).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("Coverage is limited to the supplied dump containers."));
         assert!(output.contains(&format!(
@@ -723,6 +835,7 @@ mod tests {
 
     #[test]
     fn a_fully_covered_dump_exits_success() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let container = fspx_container();
@@ -732,7 +845,7 @@ mod tests {
         fs::write(&pack, pack_bytes).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         assert!(coverage.passes());
         assert_eq!(
             run([
@@ -747,6 +860,7 @@ mod tests {
 
     #[test]
     fn legacy_stream_pairs_still_audit() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let first = dir.join("01-stream.txt");
@@ -788,7 +902,7 @@ call=2 size=72 stream=0x5000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         let hit = hex(&hit);
         let miss = hex(&miss);
@@ -825,7 +939,7 @@ call=2 size=72 stream=0x5000
         );
 
         let mut output = Vec::new();
-        audit(&first, &pack, 0, 0, &mut output).unwrap();
+        audit(&first, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(!output.contains("02-stream.txt"));
         assert!(
@@ -836,6 +950,7 @@ call=2 size=72 stream=0x5000
 
     #[test]
     fn legacy_compute_uses_the_console_node_mask() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         fs::write(
@@ -856,7 +971,7 @@ call=3 size=24 stream=0x9000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(output.contains(&format!(
@@ -881,13 +996,14 @@ call=3 size=24 stream=0x9000
 
     #[test]
     fn an_empty_dump_directory_fails_with_a_named_reason() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let pack = dir.join("fixture.hsh");
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert_eq!(coverage.distinct, 0);
         assert!(!coverage.passes());
@@ -909,6 +1025,7 @@ call=3 size=24 stream=0x9000
 
     #[test]
     fn legacy_mesh_uses_the_graphics_node_mask() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         fs::write(
@@ -928,7 +1045,7 @@ call=5 size=24 stream=0xd000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(output.contains(&format!(
@@ -949,6 +1066,7 @@ call=5 size=24 stream=0xd000
 
     #[test]
     fn a_stream_without_an_audited_container_fails_the_gate() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         fs::write(
@@ -963,7 +1081,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert_eq!(coverage.distinct, 0);
         assert!(!coverage.passes());
@@ -985,6 +1103,7 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn an_unknown_stage_alone_fails_the_gate() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         fs::write(dir.join("ffffffffffffffff.bin"), b"not a native container").unwrap();
@@ -992,7 +1111,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, PackBuilder::default().build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 0, 0, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(
             "unknown-stage file=ffffffffffffffff.bin reason=no vertex, pixel, compute or mesh program"
@@ -1015,6 +1134,7 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn explicit_node_mask_and_flags_select_the_pack_key() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let container = fspx_container();
@@ -1027,7 +1147,7 @@ call=4 size=24 stream=0xb000
         fs::write(&pack, builder.build().unwrap().0).unwrap();
 
         let mut output = Vec::new();
-        let coverage = audit(dir, &pack, 5, 9, &mut output).unwrap();
+        let coverage = audit(dir, &pack, 5, 9, &current_fingerprint(), &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(coverage.passes());
         assert!(
@@ -1065,17 +1185,16 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn header_carries_the_translation_fingerprint() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let pack = full_fixture(dir);
+        let fingerprint = current_fingerprint();
 
         let mut output = Vec::new();
-        audit(dir, &pack, 0, 0, &mut output).unwrap();
+        audit(dir, &pack, 0, 0, &fingerprint, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
-        let expected = format!(
-            "fingerprint={}",
-            fingerprint_hex(&riptide_shader::emit::translation_fingerprint())
-        );
+        let expected = format!("fingerprint={}", fingerprint_hex(&fingerprint));
         let header = output
             .lines()
             .find(|line| line.starts_with("fingerprint="))
@@ -1086,6 +1205,7 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn matching_expected_fingerprint_audits() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let pack = full_fixture(dir);
@@ -1119,6 +1239,7 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn a_different_expected_fingerprint_exits_two_without_auditing() {
+        let _host = HostGuard::new();
         let scratch = Scratch::new();
         let dir = &scratch.0;
         let pack = full_fixture(dir);
@@ -1171,12 +1292,57 @@ call=4 size=24 stream=0xb000
     }
 
     #[test]
+    fn a_full_expected_fingerprint_mismatch_after_byte_sixteen_prints_both_values() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let pack = full_fixture(dir);
+        let current = riptide_shader::emit::translation_fingerprint();
+        let mut changed = current.clone();
+        changed[20] ^= 0xff;
+        assert_eq!(
+            changed[..16],
+            current[..16],
+            "the difference starts after the truncation point"
+        );
+        let expected = hex_bytes(&changed);
+
+        let mut output = Vec::new();
+        let code = run_with(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                OsString::from("--expect-fingerprint"),
+                OsString::from(&expected),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(code, ExitCode::from(2), "{output}");
+        let line = output.lines().next().expect("the mismatch line");
+        assert_eq!(
+            line,
+            format!(
+                "fingerprint-mismatch expected={expected} current={}",
+                hex_bytes(&current)
+            ),
+            "a difference after byte 16 must show the full values"
+        );
+        assert!(!output.contains("present "), "{output}");
+    }
+
+    #[test]
     fn malformed_expected_fingerprint_is_a_usage_error() {
+        let _host = HostGuard::new();
+        let full_len = current_fingerprint().len();
         let malformed = [
             "not-hex".to_owned(),
             "abc".to_owned(),
             "0011".to_owned(),
             "00".repeat(15),
+            "00".repeat(17),
             format!("{}0", "00".repeat(16)),
         ];
         for value in &malformed {
@@ -1184,7 +1350,8 @@ call=4 size=24 stream=0xb000
                 parse_args(
                     ["--expect-fingerprint", value, "dumps", "pack.hsh"]
                         .map(OsString::from)
-                        .into_iter()
+                        .into_iter(),
+                    full_len,
                 )
                 .is_err()
             );
@@ -1206,6 +1373,8 @@ call=4 size=24 stream=0xb000
 
     #[test]
     fn dump_and_key_options_parse() {
+        let _host = HostGuard::new();
+        let full_len = current_fingerprint().len();
         let options = parse_args(
             [
                 "--dump",
@@ -1218,6 +1387,7 @@ call=4 size=24 stream=0xb000
             ]
             .map(OsString::from)
             .into_iter(),
+            full_len,
         )
         .unwrap();
         assert_eq!(
@@ -1231,7 +1401,11 @@ call=4 size=24 stream=0xb000
             }
         );
 
-        let legacy = parse_args(["dumps", "pack.hsh"].map(OsString::from).into_iter()).unwrap();
+        let legacy = parse_args(
+            ["dumps", "pack.hsh"].map(OsString::from).into_iter(),
+            full_len,
+        )
+        .unwrap();
         assert_eq!(
             legacy,
             Options {
@@ -1255,7 +1429,8 @@ call=4 size=24 stream=0xb000
                         .iter()
                         .map(OsString::from)
                         .collect::<Vec<_>>()
-                        .into_iter()
+                        .into_iter(),
+                    full_len,
                 )
                 .is_err()
             );
