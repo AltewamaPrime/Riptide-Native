@@ -246,6 +246,8 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 The vocabulary of the console descriptor heap's placement and its two handle kinds. Three invariants hold across these entries:
 
+**Branch note.** `xmem::reserve_placement` and `mirror_table_range` exist only on `research/483-pso-gap` (Runs 522-523). On `master` the placement is committed through `commit_range` (`crates/riptide-loader/src/hle/xmem.rs:1138`) and there is no separate mirror helper, so read those two names as the fix's names, not as master symbols.
+
 1. A placed resource is created at its **console VA**; `xmem::reserve_placement` must reserve the whole declared range, and a later allocation inside it is a collision the loader must refuse or relocate (`crates/riptide-loader/src/hle/xmem.rs`).
 2. `commit_range` backs only the pages the range actually owns; a mirror that reads past `shadow.backed` reads another allocation (`mirror_table_range`; the stop is `crates/riptide-loader/src/hle/xmem.rs:1178-1189,1268-1277`, and `view_handle` enforces the same bound at `crates/riptide-loader/src/hle/d3d12_xs.rs:3191-3211`).
 3. The CPU handle is where the title writes and reads descriptors; the GPU handle is the host heap's, and the table offset is computed from the GPU start (`BindingState::record_table`, `crates/riptide-loader/src/hle/native_bind.rs:392-404`). Run 524 crashed with a null vtable when the CPU handle was moved to a private shadow, so the two cannot be swapped (issue #1087).
