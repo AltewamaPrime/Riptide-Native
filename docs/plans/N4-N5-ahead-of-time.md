@@ -40,7 +40,7 @@ their issue scopes; this plan does not change them.
 - **Window, swapchain, clear, present (#363).** The existing smoke test creates
   a hidden-window swapchain, presents, waits on a fence, and checks resize
   and release, but it does not clear or read back pixels
-  (`crates/riptide-render/src/swapchain/tests.rs:378-455`). #363 adds clear
+  (`crates/riptide-render/src/swapchain/tests.rs:289-433`). #363 adds clear
   submission at the target shape (two 3840 x 2160 buffers, format 28), fence
   completion, back-buffer index tracking, a pixel check, and intervals from
   accepted presents. If the host
