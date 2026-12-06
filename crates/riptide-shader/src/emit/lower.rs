@@ -7089,6 +7089,68 @@ impl<'a> Lower<'a> {
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
+                "s_bfe_u64" | "s_bfe_i64" => {
+                    // src1: offset in bits 0-5, width in bits 16-22; the
+                    // offset is 6 bits here, unlike s_bfe_b32's 5. Widths
+                    // from 64 on take every bit; a signed field narrower
+                    // than 64 sign-extends from its top bit.
+                    let (a0, a1) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let control = src32(self, 1)?;
+                    let i64t = self.s.m.int(64);
+                    self.s.flags |= flags::INT64;
+                    let a0 = self.s.m.cast(c, Cast::ZExt, a0, i64t);
+                    let a1 = self.s.m.cast(c, Cast::ZExt, a1, i64t);
+                    let k32 = self.s.m.int_const(i64t, 32);
+                    let a1 = self.s.m.bin(c, Bin::Shl, a1, k32);
+                    let a = self.s.m.bin(c, Bin::Or, a0, a1);
+                    let (k16, k63, k64, k127) = (
+                        self.s.m.i32(16),
+                        self.s.m.i32(63),
+                        self.s.m.i32(64),
+                        self.s.m.i32(0x7F),
+                    );
+                    let off = self.s.m.bin(c, Bin::And, control, k63);
+                    let off = self.s.m.cast(c, Cast::ZExt, off, i64t);
+                    let width = self.s.m.bin(c, Bin::LShr, control, k16);
+                    let width = self.s.m.bin(c, Bin::And, width, k127);
+                    let shift = if name == "s_bfe_i64" {
+                        Bin::AShr
+                    } else {
+                        Bin::LShr
+                    };
+                    let shifted = self.s.m.bin(c, shift, a, off);
+                    let full = self.s.m.cmp(c, pred::IUGE, width, k64);
+                    let w = self.s.m.bin(c, Bin::And, width, k63);
+                    let w64 = self.s.m.cast(c, Cast::ZExt, w, i64t);
+                    let one = self.s.m.int_const(i64t, 1);
+                    let mask = self.s.m.bin(c, Bin::Shl, one, w64);
+                    let mask = self.s.m.bin(c, Bin::Sub, mask, one);
+                    let ones = self.s.m.int_const(i64t, -1);
+                    let mask = self.s.m.select(c, full, ones, mask);
+                    let mut r = self.s.m.bin(c, Bin::And, shifted, mask);
+                    if name == "s_bfe_i64" {
+                        // Sign-extend a field narrower than 64 bits (none
+                        // for width 0).
+                        let k64_64 = self.s.m.int_const(i64t, 64);
+                        let k63_64 = self.s.m.int_const(i64t, 63);
+                        let left = self.s.m.bin(c, Bin::Sub, k64_64, w64);
+                        let left = self.s.m.bin(c, Bin::And, left, k63_64);
+                        let t = self.s.m.bin(c, Bin::Shl, r, left);
+                        let t = self.s.m.bin(c, Bin::AShr, t, left);
+                        let z = self.s.m.i32(0);
+                        let is0 = self.s.m.cmp(c, pred::EQ, w, z);
+                        let keep = self.s.m.bin(c, Bin::Or, full, is0);
+                        r = self.s.m.select(c, keep, r, t);
+                    }
+                    let rl = self.s.m.cast(c, Cast::Trunc, r, self.s.t.i32);
+                    let rh = self.s.m.bin(c, Bin::LShr, r, k32);
+                    let rh = self.s.m.cast(c, Cast::Trunc, rh, self.s.t.i32);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
+                    let s = nonzero(self, rl, rh);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
                 "s_bfm_b64" => {
                     // D.u64 = ((1 << (S0 & 63)) - 1) << (S1 & 63), zero
                     // when the width is 0: 6-bit source masks, unlike
@@ -14662,6 +14724,81 @@ mod tests {
             l.vals[&bfm.write(ir::Reg::Scc).unwrap()],
             super::Val::Bit(_)
         ));
+    }
+
+    /// `s_bfe_u64` / `s_bfe_i64` with constant operands: the 64-bit forms'
+    /// 6-bit offset. All ones from bit 40, eight bits wide, is `0xff` in the
+    /// low dword and the signed form sign-extends it; `-16` shifted by 63 is
+    /// `1`, where a 5-bit offset (31) leaves `0xffff_ffff`. These are the
+    /// cases `resource.rs` folds.
+    #[test]
+    fn bfe_64_constant_operands_fold_to_the_same_field() {
+        let cases: [(&[u32], u32, u32); 4] = [
+            (&[0x9482_C1D0, S_ENDPGM], 1, 0),
+            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0),
+            (
+                &[0x9502_FFC1, 0x0008_0028, S_ENDPGM],
+                0xFFFF_FFFF,
+                0xFFFF_FFFF,
+            ),
+            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF),
+        ];
+        for (words, low, high) in cases {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let native = NativeProgram {
+                stage: HwStage::Cs,
+                wave64: false,
+                vgprs: 256,
+                layout: vec![],
+                used: vec![],
+                io: StageIo::Cs(ComputeIo {
+                    rsrc2: 0,
+                    threads: [1, 1, 1],
+                }),
+                code,
+            };
+            let p = ir::build(&native.code, false, 256).unwrap();
+            let st = structure::structure(&p).unwrap();
+            let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+            let io = io::raise(&p, &native).unwrap();
+            let parts = Parts {
+                native: &native,
+                p: &p,
+                st: &st,
+                io: &io,
+                res: &res,
+                inputs: vec![],
+                outputs: vec![],
+                prims: vec![],
+                mesh_stride: 0,
+            };
+            let bad = std::collections::HashMap::new();
+            let mut l = super::Lower::new(&parts, &bad);
+            let bfe = &p.blocks[0].insts[0];
+            l.sop(bfe).unwrap();
+            let value =
+                |l: &super::Lower, reg: u8| match l.vals[&bfe.write(ir::Reg::S(reg)).unwrap()] {
+                    super::Val::I32(v) => v,
+                    _ => panic!("s_bfe s{reg} is not an integer value"),
+                };
+            assert_eq!(
+                l.s.m.eval_int(value(&l, 2)),
+                Some((32, u64::from(low))),
+                "{:#010x} low",
+                words[0]
+            );
+            assert_eq!(
+                l.s.m.eval_int(value(&l, 3)),
+                Some((32, u64::from(high))),
+                "{:#010x} high",
+                words[0]
+            );
+            assert_ne!(l.s.flags & super::flags::INT64, 0);
+            assert!(matches!(
+                l.vals[&bfe.write(ir::Reg::Scc).unwrap()],
+                super::Val::Bit(_)
+            ));
+        }
     }
 
     #[test]
