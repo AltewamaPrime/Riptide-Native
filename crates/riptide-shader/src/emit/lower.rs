@@ -69,6 +69,9 @@ pub(crate) struct Lowered {
     #[cfg(test)]
     #[allow(dead_code)]
     pub early_depth: bool,
+    /// The 32-bit constant each value lowers to, for the instruction fixtures.
+    #[cfg(test)]
+    pub scalar_values: HashMap<Value, Option<u32>>,
 }
 
 pub(crate) struct Parts<'a> {
@@ -3044,6 +3047,25 @@ impl<'a> Lower<'a> {
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
+        // The fixture harness asks what each destination lowered to, not only
+        // what the IR traced it to, so a missing arm cannot hide behind an
+        // unused result.
+        #[cfg(test)]
+        let scalar_values = self
+            .vals
+            .iter()
+            .map(|(&v, val)| {
+                let constant = match val {
+                    Val::I32(x) => self
+                        .s
+                        .m
+                        .eval_int(*x)
+                        .and_then(|(width, value)| (width == 32).then_some(value as u32)),
+                    _ => None,
+                };
+                (v, constant)
+            })
+            .collect();
         Ok(Lowered {
             wave_size,
             cmp_samplers,
@@ -3056,6 +3078,8 @@ impl<'a> Lower<'a> {
             wave_ops: self.s.flags & flags::WAVE_OPS != 0,
             #[cfg(test)]
             early_depth: self.s.flags & flags::EARLY_DEPTH_STENCIL != 0,
+            #[cfg(test)]
+            scalar_values,
             dxil: self.s.finish(),
             user_data,
             samplers: self.samplers,
@@ -6945,7 +6969,7 @@ impl<'a> Lower<'a> {
                     self.set(scc, Val::Bit(nonzero));
                     Ok(())
                 }
-                "s_bcnt1_i32_b64" => {
+                "s_bcnt1_i32_b64" | "s_bcnt0_i32_b64" => {
                     let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
                     let i32t = self.s.t.i32;
                     let na = self
@@ -6954,16 +6978,29 @@ impl<'a> Lower<'a> {
                     let nb = self
                         .s
                         .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 31, &[b]);
-                    let r = self.s.m.bin(c, Bin::Add, na, nb);
+                    let count = self.s.m.bin(c, Bin::Add, na, nb);
+                    let r = if name == "s_bcnt0_i32_b64" {
+                        // 64 minus the set bits of both dwords.
+                        let k64 = self.s.m.i32(64);
+                        self.s.m.bin(c, Bin::Sub, k64, count)
+                    } else {
+                        count
+                    };
                     self.set(lo, Val::I32(r));
                     let z = self.s.m.i32(0);
                     let s = self.s.m.cmp(c, pred::NE, r, z);
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
-                "s_ff1_i32_b64" => {
+                "s_ff0_i32_b64" | "s_ff1_i32_b64" => {
                     // The lowest set bit; -1 for none (as DXIL's first bit low).
-                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    // The first zero bit is the first set bit of the complement.
+                    let (mut a, mut b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    if name == "s_ff0_i32_b64" {
+                        let ones = self.s.m.i32(u32::MAX);
+                        a = self.s.m.bin(c, Bin::Xor, a, ones);
+                        b = self.s.m.bin(c, Bin::Xor, b, ones);
+                    }
                     let i32t = self.s.t.i32;
                     let fa = self
                         .s
@@ -6978,6 +7015,17 @@ impl<'a> Lower<'a> {
                     let low = self.s.m.cmp(c, pred::NE, a, z);
                     let r = self.s.m.select(c, low, fa, fb);
                     self.set(lo, Val::I32(r));
+                    Ok(())
+                }
+                "s_brev_b64" => {
+                    // The halves cross: the low result reverses the high
+                    // source, the high result the low source.
+                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let i32t = self.s.t.i32;
+                    let rl = self.s.op(c, "unary.i32", Attr::ReadNone, i32t, 30, &[b]);
+                    let rh = self.s.op(c, "unary.i32", Attr::ReadNone, i32t, 30, &[a]);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
                     Ok(())
                 }
                 "s_and_b64" | "s_or_b64" | "s_xor_b64" | "s_andn2_b64" | "s_orn2_b64"
@@ -7064,6 +7112,50 @@ impl<'a> Lower<'a> {
                     self.set(lo, Val::I32(rl));
                     self.set(hi, Val::I32(rh));
                     let s = nonzero(self, rl, rh);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
+                "s_bitset0_b64" | "s_bitset1_b64" => {
+                    // Read the destination pair, then set (clear) bit S0 & 63
+                    // in the dword S0's bit 5 selects. The 32-bit form masks
+                    // the bit with 31; here the pair needs 63.
+                    let old_lo = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
+                    let code = dst_code.ok_or("a missing operand")?;
+                    let old_hi =
+                        self.i32_of(inst.read(Reg::S(code + 1)).ok_or("an unread operand")?)?;
+                    let a = src32(self, 0)?;
+                    let (k31, k32, k63, one, z) = (
+                        self.s.m.i32(31),
+                        self.s.m.i32(32),
+                        self.s.m.i32(63),
+                        self.s.m.i32(1),
+                        self.s.m.i32(0),
+                    );
+                    let a = self.s.m.bin(c, Bin::And, a, k63);
+                    let low = self.s.m.bin(c, Bin::And, a, k31);
+                    let bit = self.s.m.bin(c, Bin::Shl, one, low);
+                    let high_bit = self.s.m.bin(c, Bin::And, a, k32);
+                    let upper = self.s.m.cmp(c, pred::NE, high_bit, z);
+                    let ones = self.s.m.i32(u32::MAX);
+                    let (new_lo, new_hi) = if name == "s_bitset1_b64" {
+                        let mask_lo = self.s.m.select(c, upper, z, bit);
+                        let mask_hi = self.s.m.select(c, upper, bit, z);
+                        (
+                            self.s.m.bin(c, Bin::Or, old_lo, mask_lo),
+                            self.s.m.bin(c, Bin::Or, old_hi, mask_hi),
+                        )
+                    } else {
+                        let not_bit = self.s.m.bin(c, Bin::Xor, bit, ones);
+                        let mask_lo = self.s.m.select(c, upper, ones, not_bit);
+                        let mask_hi = self.s.m.select(c, upper, not_bit, ones);
+                        (
+                            self.s.m.bin(c, Bin::And, old_lo, mask_lo),
+                            self.s.m.bin(c, Bin::And, old_hi, mask_hi),
+                        )
+                    };
+                    self.set(lo, Val::I32(new_lo));
+                    self.set(hi, Val::I32(new_hi));
+                    let s = nonzero(self, new_lo, new_hi);
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
@@ -7167,13 +7259,24 @@ impl<'a> Lower<'a> {
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
                 (r, None)
             }
-            "s_ff1_i32_b32" | "s_bcnt1_i32_b32" => {
-                // First set bit (-1 for zero, as DXIL's), or the bit count.
-                let a = src32(self, 0)?;
-                let op = if name == "s_ff1_i32_b32" { 32 } else { 31 };
+            "s_ff0_i32_b32" | "s_ff1_i32_b32" | "s_bcnt0_i32_b32" | "s_bcnt1_i32_b32" => {
+                // First zero/set bit (-1 for none, as DXIL's), or the bit
+                // count; bcnt0 counts the clear bits.
+                let mut a = src32(self, 0)?;
+                if name == "s_ff0_i32_b32" {
+                    let ones = self.s.m.i32(u32::MAX);
+                    a = self.s.m.bin(c, Bin::Xor, a, ones);
+                }
+                let op = if name.starts_with("s_ff") { 32 } else { 31 };
                 let r = self
                     .s
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
+                let r = if name == "s_bcnt0_i32_b32" {
+                    let k32 = self.s.m.i32(32);
+                    self.s.m.bin(c, Bin::Sub, k32, r)
+                } else {
+                    r
+                };
                 (r, None)
             }
             "s_bfe_u32" | "s_bfe_i32" => {

@@ -346,7 +346,7 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
         .unwrap_or_else(|error| panic!("{at}: resource tracking failed: {error}"));
     let raised = io::raise(&program, &native)
         .unwrap_or_else(|error| panic!("{at}: io raising failed: {error}"));
-    lower(&Parts {
+    let lowered = lower(&Parts {
         native: &native,
         p: &program,
         st: &structured,
@@ -358,6 +358,36 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
         mesh_stride: 0,
     })
     .unwrap_or_else(|error| panic!("{at}: lowering failed: {error}"));
+
+    // An unused scalar result is allowed to stay `Missing`, so the arm is
+    // proven here: its destination must lower to the same constant the IR
+    // traced. A missing or wrong arm fails the case even though nothing
+    // consumes the value.
+    if let (Some(expected), Reg::S(code)) = (case.value, destination) {
+        let lowered_value = |reg: u8| {
+            let written = instruction
+                .write(Reg::S(reg))
+                .unwrap_or_else(|| panic!("{at}: the lowering does not write s{reg}"));
+            lowered
+                .scalar_values
+                .get(&written)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| panic!("{at}: the lowering left the destination uncomputed"))
+        };
+        assert_eq!(
+            lowered_value(code),
+            expected,
+            "{at}: lowering evaluated a different constant"
+        );
+        if let Some(expected) = case.value_hi {
+            assert_eq!(
+                lowered_value(code + 1),
+                expected,
+                "{at}: lowering evaluated a different high dword"
+            );
+        }
+    }
 }
 
 fn destination(instruction: &Inst) -> Option<Reg> {
@@ -420,6 +450,63 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                     .position(|(_, written)| *written == value)?;
                 (half < 2).then(|| (mask >> (32 * half)) as u32)
             }
+            "s_bcnt0_i32_b32" => {
+                let a = operand_constant(program, instruction, src.first()?, depth)?;
+                Some(32 - a.count_ones())
+            }
+            "s_bcnt0_i32_b64" => {
+                let a = constant64(program, instruction, src.first()?, depth)?;
+                Some(64 - a.count_ones())
+            }
+            "s_ff0_i32_b32" => {
+                let a = operand_constant(program, instruction, src.first()?, depth)?;
+                Some(if a == u32::MAX {
+                    u32::MAX
+                } else {
+                    (!a).trailing_zeros()
+                })
+            }
+            "s_ff0_i32_b64" => {
+                let a = constant64(program, instruction, src.first()?, depth)?;
+                Some(if a == u64::MAX {
+                    u32::MAX
+                } else {
+                    (!a).trailing_zeros()
+                })
+            }
+            "s_brev_b64" => {
+                let a = constant64(program, instruction, src.first()?, depth)?;
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (a.reverse_bits() >> (32 * half)) as u32)
+            }
+            "s_bitset0_b64" | "s_bitset1_b64" => {
+                let Fields::Sop {
+                    dst: Some(Operand::Scalar { code, .. }),
+                    ..
+                } = &instruction.fields
+                else {
+                    return None;
+                };
+                let low = instruction.read(Reg::S(*code))?;
+                let high = instruction.read(Reg::S(*code + 1))?;
+                let old = u64::from(trace(program, low, depth + 1)?)
+                    | u64::from(trace(program, high, depth + 1)?) << 32;
+                let bit = operand_constant(program, instruction, src.first()?, depth)? & 63;
+                let mask = 1u64 << bit;
+                let new = if instruction.name() == "s_bitset1_b64" {
+                    old | mask
+                } else {
+                    old & !mask
+                };
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (new >> (32 * half)) as u32)
+            }
             _ => None,
         },
         Fields::Valu(fields) if instruction.name() == "v_mov_b32" => {
@@ -442,6 +529,34 @@ fn operand_constant(
             let value = instruction.read(Reg::S(code))?;
             trace(program, value, depth + 1)
         }
+        _ => None,
+    }
+}
+
+/// The 64-bit constant a scalar pair operand holds. Inline integers
+/// sign-extend, literals zero-extend.
+fn constant64(program: &Program, instruction: &Inst, operand: &Operand, depth: u32) -> Option<u64> {
+    match *operand {
+        Operand::Scalar {
+            code: gfx10::NULL, ..
+        } => Some(0),
+        Operand::Scalar { code, .. } => {
+            let low = instruction.read(Reg::S(code))?;
+            let high = instruction.read(Reg::S(code + 1))?;
+            Some(
+                u64::from(trace(program, low, depth + 1)?)
+                    | u64::from(trace(program, high, depth + 1)?) << 32,
+            )
+        }
+        Operand::Const(code @ 128..=208) => {
+            let value = crate::resource::inline(code)?;
+            Some(if code >= 193 {
+                ((value as i32) as i64) as u64
+            } else {
+                u64::from(value)
+            })
+        }
+        Operand::Literal(value) => Some(u64::from(value)),
         _ => None,
     }
 }
@@ -491,7 +606,7 @@ fn bfe(field: u32, control: u32, signed: bool) -> u32 {
 fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
     match instruction.name() {
         "s_bfe_u32" | "s_bfe_i32" | "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16"
-        | "s_pack_hh_b32_b16" => {
+        | "s_pack_hh_b32_b16" | "s_bcnt0_i32_b32" | "s_bcnt0_i32_b64" => {
             let destination = destination(instruction)?;
             let value = instruction.write(destination)?;
             traced_constant(program, value).map(|constant| constant != 0)
