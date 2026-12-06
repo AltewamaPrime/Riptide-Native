@@ -39,6 +39,17 @@ fn prefix(hash: &[u8; 32]) -> String {
         .collect()
 }
 
+/// Mirrors the binary's `key_node_mask`: a requested mask of 0 selects the
+/// stage's console default, which is node 1 for compute and node 0 for
+/// graphics.
+fn key_node_mask(stage: riptide_pack::Stage, requested: u32) -> u32 {
+    match (stage, requested) {
+        (riptide_pack::Stage::Cs, 0) => 1,
+        (_, 0) => 0,
+        (_, requested) => requested,
+    }
+}
+
 #[test]
 fn a_synthetic_one_entry_pack_reports_match_and_mismatch() {
     // The binary applies the default adapter's wave cap before it derives the
@@ -62,7 +73,12 @@ fn a_synthetic_one_entry_pack_reports_match_and_mismatch() {
     let source = b"synthetic one-entry container";
     let source_path = dir.join("source.xsc");
     fs::write(&source_path, source).unwrap();
-    let flags = riptide_render::roots::native_pack_flags(0, 0);
+    // A compute entry is stored under the console node mask, not the raw
+    // requested 0. `--fingerprint` derives the key from the pack entry's stage
+    // and must apply the same default, otherwise this pack reports match=false.
+    let key_mask = key_node_mask(riptide_pack::Stage::Cs, 0);
+    assert_eq!(key_mask, 1);
+    let flags = riptide_render::roots::native_pack_flags(key_mask, 0);
     let mut builder = riptide_pack::PackBuilder::default();
     let key = builder
         .add(riptide_pack::Stage::Cs, source, &flags, vec![0xa5])
