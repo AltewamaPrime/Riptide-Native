@@ -1,3 +1,8 @@
+command: cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run
+date: 2026-12-03
+host: Linux x86-64, Rust 1.98.1, Wine 11.23, GE-Proton 11-15 vkd3d-proton and DXVK.
+result: 65x32 RGBA8; expected pitch 260, GPU pitch 512, fence 1 passed
+
 # Detiled texture upload and GPU readback
 
 Refs #312. Base: `57cffed`.

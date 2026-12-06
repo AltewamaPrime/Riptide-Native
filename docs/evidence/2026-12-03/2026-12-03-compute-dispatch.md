@@ -1,3 +1,8 @@
+command: cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run
+date: 2026-12-03
+host: Linux x86-64, Wine 11.23, Xvfb, and GE-Proton11-15's vkd3d-proton and DXVK.
+result: fence 1 passed
+
 # Compute dispatch and UAV readback
 
 Refs #349. Base: `a5af688`.

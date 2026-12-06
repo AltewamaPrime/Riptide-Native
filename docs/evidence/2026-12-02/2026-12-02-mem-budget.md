@@ -1,3 +1,8 @@
+command: cargo test -p riptide-mem --test budget
+date: 2026-12-02
+host: Linux x86_64, Rust 1.98.1; `CARGO_TARGET_DIR=/arboretum/riptide-membudget-target`.
+result: test result: ok. 3 passed; 0 failed
+
 # N1 memory budget (#67)
 
 `AddressSpace::new()` still uses the uncapped `Default` profile. Use

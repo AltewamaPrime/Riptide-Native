@@ -1,3 +1,8 @@
+command: cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_fence_handoff --no-run
+date: 2026-12-03
+host: Linux 7.3.6-3-cachyos x86_64
+result: test gpu_two_queue_fence_handoff ... ok
+
 # GPU fence handoff across two queues (#393)
 
 Base: `329ae10`. The Windows-only, ignored
