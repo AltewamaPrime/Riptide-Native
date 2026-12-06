@@ -15118,6 +15118,77 @@ ends the run. XGameSave is the new boot-only QAPI miss (10 calls,
 `NOT_SUPPORTED`), and XNetworking returns level `None`; neither stopped the
 advance. The immediate next gate is the new-pass crash at frame 503.
 
+## Run 552: the IA view guard is in place and the ten known buffers still upload; the 300 s run survives with no heap corruption, the new 5441/3032 pass draws, but the six late PSOs stay unbound and the tint/black loop returns
+
+Code change, IA only: a named guard before `read_ia_bytes` allocates or copies.
+`ia_view_guard` refuses a view unless it is non-empty, within the 16 MiB frame
+cap, and fully inside the committed readable run at its address; the run is the
+host mapping when it covers the whole span, else the contiguous model pages.
+The refusal logs `IA-VIEW-INVALID address=... size=... committed=...` and
+`upload_committed_ia` returns `None`, so `list_vertex_buffers` returns
+`E_INVALIDARG` before the copy. TDD first: the absurd-size test, the ten known
+sizes, and the committed-run stop test were added and failed to compile before
+the helpers existed (`ia_view_allowed`, `ia_view_invalid_message`,
+`committed_run`); then they passed. Loader 357 tests (3 new), clippy clean. No
+shader or composite change.
+
+One 300 s run with the same environment (`RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1
+RIPTIDE_XNETWORKING=1`, readback 500, failure census on) and the same pack;
+XPackage, XPersistentStorage, XGameSave, XDisplay and XAccessibility left off.
+Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 77 (Breakpad dump,
+`DUMPS removed=1`); attempt 2 is the measured run. Runner
+`C8F3F425214DF6BD1297065626759CC61897346FA8461FE534FE31BA54F28736`.
+
+### Result: no heap corruption, no guard fire
+
+The run reached the full 300 s (`timeout=True`, wall 309 s), 1,065 present
+frames/1,066 frames, 80,751 calls, 7,593 draws, 980 dispatches. No
+`INSERT-FAULT`, no `EXCEPTION-OTHER 0xc0000374`, no Breakpad, no
+`IA-VIEW-INVALID` line, no minidump. The 551b crash did not reproduce.
+
+The ten known IA buffers uploaded (exact sizes seen):
+`393,216` (index), then `1,104,352`, `1,113,632`, `1,123,808`, `1,137,248`,
+`1,153,616`, `1,167,728`, `1,179,264`, `1,179,520`, `1,179,648` - ten
+`IA-COMMITTED` and ten `IA-TITLE-SHADOW` lines. The 551b crash address
+`0x107894c60` does not appear in this run; the new pass's view set is the ten
+known buffers. `IA-COMMITTED ... unreadable` and `ineligible` are zero.
+
+IA first-stage misses begin at frame 512 (the new pass), 3,618
+`IASetVertexBuffers` and 907 `IASetIndexBuffer` by the t=280 s snapshot; as
+before these are the pre-fallback lookups whose uploads complete.
+
+### QAPI and providers (unchanged from Run 551)
+
+XUser and XNetworking return `S_OK`; `MISSING-QAPI` is five pairs and 10 calls
+(first frame 0, last 82): XGameSave (new, `704c3f58`), XPackage,
+XPersistentStorage, XDisplay, XAccessibility, all `NOT_SUPPORTED`. XUser logs
+query, register-for-change, add-async offline user, get-id; XNetworking logs
+connectivity-hint `level 1` (`None`), `initialized`, through n=15,000. No
+`XNET.Fail` and no `RuntimeMethod` failure.
+
+### What appears
+
+- Present: black frames 1-512; the three-frame transition `0x325caac23e4fd25`
+  at 513-515; tint `0x808d939b55123e38` 516-588; then the known 60-black /
+  156-tint cycle through frame 1,065 (last black). Same 216-frame loop as Runs
+  548/549, not a new menu frame.
+- Draws: `5441/3032` binds and draws from frame 515 (543 draws through 1,066);
+  `4305/3032` at 513-514 only; the old `4481/3237`, `3035/1983`, `2619/2873`
+  throughout. The six late PSOs
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) are created again but still have **0 binds and 0 draws**.
+- `Game State`: absent.
+
+### Answer (branch 1)
+
+No heap corruption and the pass continues: the guard is in place, the ten known
+IA buffers upload, the new `5441/3032` pass draws from frame 515, and the run
+reaches 300 s. What does **not** appear is a menu/player-select frame: the
+present returns to the same 60/156 tint-black cycle, the six late PSOs stay
+unbound, and `Game State` is absent. The guard did not fire and the 551b
+`0xc0000374` did not reproduce, so this one run does not prove the crash fixed;
+it shows the IA views in this run are all backed. Stop here.
+
 ## Counters
 
 - pso=60676
