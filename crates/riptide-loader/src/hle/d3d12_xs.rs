@@ -4858,12 +4858,26 @@ const TABLE_WINDOW_SLOTS: u64 = 8;
 
 static DESC_TABLE_WINDOW: AtomicU64 = AtomicU64::new(0);
 
+/// One env gate for the descriptor window: default on, `RIPTIDE_DESC_WINDOW=0`
+/// disables it so the same binary can be compared.
+fn desc_window_on(value: Option<&str>) -> bool {
+    value != Some("0")
+}
+
+fn desc_window_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| desc_window_on(std::env::var("RIPTIDE_DESC_WINDOW").ok().as_deref()))
+}
+
 /// Serve a bound table whose range lies outside the host heap from the reserved
 /// tail window: copy exactly `range` cells from the title's CPU shadow
 /// (`record.start + offset`) into `record.host_start + window`, and return the
 /// window's byte offset for the `b0` table value. `None` keeps the title offset
 /// (the in-range path, or no window fits).
 fn table_window_offset(record: HeapRecord, slot: usize, offset: u64, range: u64) -> Option<u64> {
+    if !desc_window_enabled() {
+        return None;
+    }
     let stride = u64::from(record.stride.max(1));
     if record.start == 0 || record.host_start == 0 || !offset.is_multiple_of(stride) {
         return None;
@@ -22913,6 +22927,15 @@ mod tests {
     }
 
     /// A bound range is mirrored in one bind-time copy, cell by cell.
+    /// The window is behind one env gate: default on, `RIPTIDE_DESC_WINDOW=0`
+    /// disables it so the same binary can be compared.
+    #[test]
+    fn the_descriptor_window_gate_defaults_on_and_zero_disables_it() {
+        assert!(desc_window_on(None), "default on");
+        assert!(desc_window_on(Some("1")));
+        assert!(!desc_window_on(Some("0")), "RIPTIDE_DESC_WINDOW=0 disables");
+    }
+
     /// A table whose base cell lies past the host heap is served from the
     /// reserved tail window: the declared range is copied from the title shadow
     /// and the returned offset points at the window, inside the host heap.

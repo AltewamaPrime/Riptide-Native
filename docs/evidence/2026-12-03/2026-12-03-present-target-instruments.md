@@ -12317,6 +12317,59 @@ Source lines move because the fix inserts ~90 lines before the cap: the cap is
 now `d3d12_xs.rs:17497`, `list_graphics_table` :15780, `mirror_bound_table`
 :5093, `mirror_table_range` :4924.
 
+## Run 513: the descriptor window behind one gate; both bounded runs made 0 draws, so this is a bad phase, not the window
+
+**One variable.** The window is now behind `RIPTIDE_DESC_WINDOW`: default **on**
+(unchanged), `RIPTIDE_DESC_WINDOW=0` disables it so the same binary can be
+compared. `desc_window_on` / `desc_window_enabled` gate `table_window_offset`;
+`the_descriptor_window_gate_defaults_on_and_zero_disables_it` pins
+None/1 -> on and `0` -> off. 319 loader tests pass; clippy and fmt clean.
+
+### Two bounded runs, same build, same wall (120 s)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`, default title
+environment plus the probe/UI/MESH-BIND gates only. Both runs:
+`runner sha256=AB975F0BCF7F34586E126E7DAF01C23FC3DC2A20DACE0B58D7F57C2E3182D733`,
+`real-device=True`, `timeout=True` (killed by the harness at 120 s).
+
+| | (a) baseline `RIPTIDE_DESC_WINDOW=0` | (b) windowed (default) |
+|---|---|---|
+| presents | 535 | 553 |
+| frames | 536 | 554 |
+| **draws** | **0** | **0** |
+| dispatches | 461 | 486 |
+| copies | 0 | 0 |
+| skipped_views | 3,990 | 3,990 |
+| present nonzero / plane | 0 / 0 | 0 / 0 |
+| present hash | `0x7f2c361deb0f2325` | `0x7f2c361deb0f2325` |
+| frame-180 clear | `color=[0,0,0,0]`, `draws_in_frame=0` | same |
+| `DESC-TABLE-WINDOW` / `DESC-WINDOW-RESERVED` | 0 / 0 | 0 / 0 |
+| `DESC-TABLE-RANGE` / `DESC-TABLE-MIRROR` / `DESC-TABLE-SRV` | 0 / 0 / 0 | 0 / 0 / 0 |
+| `SetPipelineState` | 461 (all compute) | 486 (all compute) |
+| device removal | none | none |
+| `Game State` / `MESH-BIND` | absent / absent | absent / absent |
+| breakpoint | none | none |
+
+### Acceptance (stated plainly)
+
+**Both runs made 0 draws.** Under the stated rule this is a **bad phase, not
+the change**: the title spent the 120 s in a compute/streaming phase (461/486
+dispatches, 3,990 skipped views), never bound a graphics descriptor table
+(`DESC-TABLE-RANGE = 0` in both), never ran composite draw #10, and the
+frame-180 present is the zero clear (`hash=0x7f2c361deb0f2325`, `nonzero=0`).
+Because the window was never exercised, the two runs cannot distinguish it from
+the baseline; the window is neither blamed nor proven. Per instruction there
+was **no third run**.
+
+The live sample/present question therefore remains open; the blocker is getting
+the title into the draw phase, not this descriptor path. Run 512's real-device
+run had the same 0-draw phase, so it is reproducible in this environment, and
+the baseline here also has 0 draws - the window is not what removed the draws.
+
+No corpus, wave64, instruction-handler, renderer or present-path change; no
+runtime translation; game data only in temp; env gates off by default; #500
+draft.
+
 ## Counters
 
 - pso=60676
