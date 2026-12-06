@@ -49,21 +49,50 @@ struct ConnectivityHint {
     roaming: u8,
 }
 
+/// The plausible local UDP multiplayer port when the hint is online.
+const PREFERRED_UDP_PORT: u16 = 3074;
+
+/// The preferred local UDP port for a connectivity level: `None` has no
+/// network, `Local` and `Internet` expose the same plausible port.
+fn port_for_level(level: u32) -> Option<u16> {
+    (level > 1).then_some(PREFERRED_UDP_PORT)
+}
+
+fn port_status(level: u32) -> HResult {
+    if port_for_level(level).is_some() {
+        S_OK
+    } else {
+        E_NETWORK_UNREACHABLE
+    }
+}
+
 extern "system" fn net_query_port(_: *const Object, port: *mut u16) -> HResult {
     crate::hle::census::note("XNET.Port");
     if port.is_null() {
         return E_POINTER;
     }
-    // SAFETY: caller passes room for the port.
-    unsafe { *port = 0 };
-    eprintln!("XNETWORK query-port -> no network");
-    E_NETWORK_UNREACHABLE
+    let level = configured_level();
+    match port_for_level(level) {
+        Some(value) => {
+            // SAFETY: caller passes room for the port.
+            unsafe { *port = value };
+            eprintln!("XNETWORK query-port level={level} -> {value}");
+            S_OK
+        }
+        None => {
+            // SAFETY: caller passes room for the port.
+            unsafe { *port = 0 };
+            eprintln!("XNETWORK query-port level={level} -> no network");
+            E_NETWORK_UNREACHABLE
+        }
+    }
 }
 
 /// The offline work of `XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync`:
-/// there is no network, so the call completes with `ERROR_NETWORK_UNREACHABLE`.
-extern "system" fn fail_no_network(_: *mut AsyncBlock) -> HResult {
-    E_NETWORK_UNREACHABLE
+/// an online hint completes with the preferred port; `None` completes with
+/// `ERROR_NETWORK_UNREACHABLE`.
+extern "system" fn port_work(_: *mut AsyncBlock) -> HResult {
+    port_status(configured_level())
 }
 
 extern "system" fn net_query_port_async(_: *const Object, block: *mut AsyncBlock) -> HResult {
@@ -71,8 +100,9 @@ extern "system" fn net_query_port_async(_: *const Object, block: *mut AsyncBlock
     if block.is_null() {
         return E_POINTER;
     }
-    let hr = XAsyncRun(block, Some(fail_no_network));
-    eprintln!("XNETWORK port-async hr={hr:#010x}");
+    let level = configured_level();
+    let hr = XAsyncRun(block, Some(port_work));
+    eprintln!("XNETWORK port-async level={level} hr={hr:#010x}");
     hr
 }
 
@@ -85,10 +115,15 @@ extern "system" fn net_query_port_result(
     if block.is_null() || port.is_null() {
         return E_POINTER;
     }
+    let level = configured_level();
+    let preferred = port_for_level(level);
     // SAFETY: caller passes room for the port.
-    unsafe { *port = 0 };
+    unsafe { *port = preferred.unwrap_or(0) };
     let hr = XAsyncGetStatus(block, false);
-    eprintln!("XNETWORK port-result port=0 hr={hr:#010x}");
+    eprintln!(
+        "XNETWORK port-result port={} level={level} hr={hr:#010x}",
+        preferred.unwrap_or(0)
+    );
     if hr < 0 && super::failure::enabled() {
         super::failure::note("XNET.PortResult", hr, crate::thunks::caller());
     }
@@ -234,6 +269,24 @@ mod tests {
         assert_eq!(level_for(Some("local")), 2);
         assert_eq!(level_for(Some("INTERNET")), 3);
         assert_eq!(level_for(Some("bogus")), 1);
+    }
+
+    #[test]
+    fn online_network_levels_have_a_preferred_port() {
+        assert_eq!(port_for_level(1), None);
+        assert_eq!(port_for_level(2), Some(PREFERRED_UDP_PORT));
+        assert_eq!(port_for_level(3), Some(PREFERRED_UDP_PORT));
+        assert_eq!(port_status(1), E_NETWORK_UNREACHABLE);
+        assert_eq!(port_status(2), S_OK);
+        assert_eq!(port_status(3), S_OK);
+    }
+
+    #[test]
+    fn the_port_result_uses_the_same_value_as_the_async_work() {
+        for level in [2, 3] {
+            assert_eq!(port_for_level(level), Some(PREFERRED_UDP_PORT));
+            assert_eq!(port_status(level), S_OK);
+        }
     }
 
     #[test]
