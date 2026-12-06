@@ -15405,6 +15405,79 @@ allocation/block for it. The last loader call before the fault is the
 `vs=5441/3032` graphics root/table/constants bind; the title's own write to
 the container is not in the loader records. Stop; no fix in this build.
 
+## Run 556: the UMA shadow now allocates a full 4 KB page while keeping the 1,024-byte data length; the frame-966 INSERT-FAULT is gone and the run reaches the full 300 s (1,021 frames)
+
+### 1) The write length
+
+The log confirmed the 1,024-byte data length but a 4,096-byte page-granular
+write:
+
+- `D3D12-RESOURCE map UMA shadow title=0xdcb788000 ptr=0x241d8dc7550`, with
+  `unmap ... bytes=1024 (retained)` - the data length.
+- `XG-TEXTURE create width=256 height=1 format=2 layout=0x100 size=4096
+  mips=1` - the title's page-granular texture write is 4,096 bytes.
+- The corrupted field was `out+0x10 = 0x241d8dc7d10`, i.e. `+0x7C0` from the
+  map pointer, 0x3C0 past the old 1,024-byte allocation end
+  (`0x241d8dc7950`) and inside a 4,096-byte write. The title's write call site
+  itself is not in the loader log.
+
+### 2) The fix (shadow allocation + tests)
+
+`d3d12_xs.rs`:
+
+- `ShadowBuffer` (`shadow_allocation_len`, `new`) allocates
+  `max(data_len, 0x1000)` rounded up to 4 KiB, page-aligned, zeroed
+  (`std::alloc::alloc_zeroed` with a 4 KiB layout), and keeps `data_len`
+  separate from `alloc_len`. `MappedShadow` holds the buffer; `map_shadow`
+  returns `(ptr, data_len, alloc_len)`; copy-out on Unmap uses `data_len` only.
+- The map/unmap records now carry the full range:
+  `D3D12-RESOURCE map UMA shadow ... data=... alloc=... range=start..end`
+  and `unmap ... bytes=... alloc=...`, and `note_mapping("UMA-Shadow", ...,
+  alloc_len, ptr)` records the allocation, not just the data length.
+- TDD first: a 1,024-byte shadow must get a 4,096-byte page-aligned
+  allocation; a full-page write must stay inside it; two live shadows must get
+  different pages. The tests failed to compile before `shadow_allocation_len`/
+  `ShadowBuffer` existed, then passed. Loader **360 tests**, clippy clean. No
+  shader/composite change.
+
+### 3) Run 556
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1`,
+same pack, runner
+`C5DD43E5F70DD81C9220873430F432F8ABD3E1CDE8CDBE794FBDCB2A586D283E`.
+The run reached the full wall (`timeout=True`), 1,020 present frames/1,021
+frames, 76,589 calls, 7,101 draws, 938 dispatches. **No `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad, no access violation, no minidump.**
+
+The LUT's shadow record is now:
+`map UMA shadow title=0xdcb788000 ptr=0x19bbcf5b000 data=1024 alloc=4096
+range=0x19bbcf5b000..0x19bbcf5c000` and `unmap ... bytes=1024 alloc=4096
+(retained)`. The 4,096-byte write is inside the allocation; the fault at
+frame 966 does not recur and the pass continues past frame 1,000.
+
+What appears is the same content loop, not a menu:
+
+- Present: black frames 1-513; transition `0x325caac23e4fd25` 514-516; tint
+  `0x808d939b55123e38` 517-588; then the 60-black / 156-tint cycle through
+  1,020. The readback at frame 500 is still black (`nonzero=0`, hash
+  `0x7f2c361deb0f2325`) because 500 is before the transition.
+- Draws: `5441/3032` binds/draws from frame 516 (496 draws); `4305/3032` only
+  at 514-515; the old `4481/3237`, `3035/1983`, `2619/2873` throughout. The
+  six late PSOs (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) still have **0 binds and 0 draws**.
+- `Game State`: absent. IA: the ten known buffers upload; `IA-VIEW-INVALID`
+  did not fire. QAPI: five `NOT_SUPPORTED` pairs and 10 boot-only calls
+  (XGameSave was off this run); XUser/XNetworking serve; no `XNET.Fail` or
+  `RuntimeMethod`.
+
+### 4) Answer (branch 1)
+
+The fault is gone and the pass continues: the 4 KB shadow removes the
+out-of-bounds write, the frame-966 `INSERT-FAULT` no longer occurs, and the run
+reaches the 300 s cap at frame 1,021. What appears is the new `5441/3032` pass
+and the same 216-frame tint/black cycle; the six late PSOs still do not bind
+and `Game State` stays absent.
+
 ## Counters
 
 - pso=60676
