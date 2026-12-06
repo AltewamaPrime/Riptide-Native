@@ -8,11 +8,13 @@ fails with a named error when:
   PAYLOAD_GUARD_OVERSIZED  it is larger than 5 MB and not size-allowlisted;
   PAYLOAD_GUARD_MAGIC      its first bytes are a PE image or an archive.
 
-Under the instruction-fixture prefix a file also fails with a named error when:
+Under the instruction-fixture prefix (compared against the git work tree top as
+well as the given root) a file also fails with a named error when:
 
   PAYLOAD_GUARD_FIXTURE_FILE   it is not a .txt or .md file;
   PAYLOAD_GUARD_FIXTURE_SIZE   it is larger than 4 KiB;
-  PAYLOAD_GUARD_FIXTURE_WORDS  a words: line carries more than two dwords;
+  PAYLOAD_GUARD_FIXTURE_WORDS  a words: line carries more than two dwords or
+                               repeats the 0x prefix;
   PAYLOAD_GUARD_FIXTURE_MAGIC  it contains a DXBC, DXIL, ACCC or XEX2 magic.
 
 The extension set is the single constant GAME_PAYLOAD_EXTENSIONS. It mirrors
@@ -161,6 +163,7 @@ def _check_fixture(path, display, relative):
         )
 
     for number, line in enumerate(data.splitlines(), 1):
+        line = line.strip().removeprefix(b"\xef\xbb\xbf").lstrip()
         key, separator, rest = line.partition(b":")
         if separator and key.strip().lower() == b"words":
             dwords = rest.split()
@@ -173,6 +176,17 @@ def _check_fixture(path, display, relative):
                         f"{FIXTURE_MAX_WORDS} per words: line",
                     )
                 )
+            for word in dwords:
+                if word.lower().startswith(b"0x0x"):
+                    problems.append(
+                        Problem(
+                            FIXTURE_WORDS_ERROR,
+                            display,
+                            f"line {number} repeats the 0x prefix in "
+                            f"{word.decode('ascii', 'replace')}",
+                        )
+                    )
+                    break
 
     for magic in FIXTURE_MAGICS:
         if magic in data:
@@ -187,7 +201,7 @@ def _check_fixture(path, display, relative):
     return problems
 
 
-def _check_file(path, display, relative, allowlist):
+def _check_file(path, display, relative, fixture_relative, allowlist):
     problems = []
     suffix = path.suffix.lower()
     if suffix in GAME_PAYLOAD_EXTENSIONS:
@@ -216,15 +230,20 @@ def _check_file(path, display, relative, allowlist):
                 Problem(MAGIC_ERROR, display, f"starts with {label} magic {magic!r}")
             )
             break
-    if relative.startswith(FIXTURE_PREFIX):
-        problems.extend(_check_fixture(path, display, relative))
+    if fixture_relative.startswith(FIXTURE_PREFIX):
+        problems.extend(_check_fixture(path, display, fixture_relative))
     return problems
 
 
 def check_paths(paths, root=None, size_allowlist=None):
-    """Return every Problem for the given paths, relative to root."""
+    """Return every Problem for the given paths, relative to root.
+
+    The fixture prefix is also tested against the git work tree top, so a path
+    passed relative to a nested directory still gets the fixture rules.
+    """
     root = Path.cwd() if root is None else Path(root)
     root = root.resolve()
+    top = _git_toplevel(root)
     entries = SIZE_ALLOWLIST if size_allowlist is None else size_allowlist
     allowlist = _normalise_allowlist(entries)
 
@@ -239,7 +258,14 @@ def check_paths(paths, root=None, size_allowlist=None):
             problems.append(Problem(MISSING_ERROR, display, "no such regular file"))
             continue
         relative = _relative(candidate, root)
-        problems.extend(_check_file(candidate, display, relative, allowlist))
+        fixture_relative = relative
+        if top is not None:
+            from_top = _relative(candidate, top)
+            if from_top.startswith(FIXTURE_PREFIX):
+                fixture_relative = from_top
+        problems.extend(
+            _check_file(candidate, display, relative, fixture_relative, allowlist)
+        )
     return problems
 
 
@@ -257,6 +283,15 @@ def _run_git(root, arguments):
         reason = detail[-1] if detail else f"git exited {completed.returncode}"
         raise GuardError(reason)
     return completed.stdout
+
+
+def _git_toplevel(root):
+    """Return the work tree top for root, or None when root is not in one."""
+    try:
+        raw = _run_git(root, ["rev-parse", "--show-toplevel"])
+    except GuardError:
+        return None
+    return Path(os.fsdecode(raw).strip()).resolve()
 
 
 def git_diff_paths(rev, root):
