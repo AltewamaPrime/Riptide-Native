@@ -4847,6 +4847,72 @@ fn descriptor_copy_handle(label: &'static str, handle: u64) -> Option<(u64, Heap
     Some((host_handle, record))
 }
 
+/// Host window reserved at the tail of the shader-visible heap for table ranges
+/// whose base cell lies past the host heap: the console's logical heap is
+/// larger than the host cap, and the translated shader reads
+/// `ResourceDescriptorHeap[]`, so the cells must be served from inside the
+/// bound host heap. One window per root slot, `TABLE_WINDOW_CELLS` cells each
+/// (a table's shader window is at most 32 cells).
+const TABLE_WINDOW_CELLS: u64 = 32;
+const TABLE_WINDOW_SLOTS: u64 = 8;
+
+static DESC_TABLE_WINDOW: AtomicU64 = AtomicU64::new(0);
+
+/// Serve a bound table whose range lies outside the host heap from the reserved
+/// tail window: copy exactly `range` cells from the title's CPU shadow
+/// (`record.start + offset`) into `record.host_start + window`, and return the
+/// window's byte offset for the `b0` table value. `None` keeps the title offset
+/// (the in-range path, or no window fits).
+fn table_window_offset(record: HeapRecord, slot: usize, offset: u64, range: u64) -> Option<u64> {
+    let stride = u64::from(record.stride.max(1));
+    if record.start == 0 || record.host_start == 0 || !offset.is_multiple_of(stride) {
+        return None;
+    }
+    let host_slots = u64::from(record.host_count);
+    let base = offset / stride;
+    if base < host_slots && base.saturating_add(range) <= host_slots {
+        return None;
+    }
+    if range == 0 || range > TABLE_WINDOW_CELLS || slot as u64 >= TABLE_WINDOW_SLOTS {
+        return None;
+    }
+    let reserved = TABLE_WINDOW_SLOTS * TABLE_WINDOW_CELLS;
+    let start = host_slots.checked_sub(reserved)?;
+    let window_cell = start + slot as u64 * TABLE_WINDOW_CELLS;
+    for cell in 0..range {
+        let from = record
+            .start
+            .saturating_add(offset)
+            .saturating_add(cell * stride);
+        let to = record
+            .host_start
+            .saturating_add(window_cell * stride)
+            .saturating_add(cell * stride);
+        if !desc_readable(from as usize, stride as usize)
+            || !desc_readable(to as usize, stride as usize)
+        {
+            return None;
+        }
+        // SAFETY: both cells were checked committed; the title cell is kept.
+        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, stride as usize) };
+    }
+    let total = DESC_TABLE_WINDOW.fetch_add(1, Ordering::Relaxed) + 1;
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        eprintln!(
+            "DESC-TABLE-WINDOW slot={slot} title_offset={offset:#x} window={:#x} cells={range} total={total}",
+            window_cell * stride
+        );
+    }
+    Some(window_cell * stride)
+}
+
+/// The first host cell of the reserved window; a title mirror into it is skipped.
+fn table_window_reserved_start(record: HeapRecord) -> Option<u64> {
+    let reserved = TABLE_WINDOW_SLOTS * TABLE_WINDOW_CELLS;
+    u64::from(record.host_count).checked_sub(reserved)
+}
+
 static DESC_TABLE_MIRROR: AtomicU64 = AtomicU64::new(0);
 
 /// Bind-time mirror of a descriptor table from the title's heap
@@ -4863,8 +4929,22 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
     }
     let stride = u64::from(record.stride);
     let span = u64::from(record.logical_count).saturating_mul(stride);
+    let reserved = table_window_reserved_start(record);
     for cell in 0..count {
         let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
+        // The reserved tail window is the host's, not a mirror target: a
+        // title cell there would overwrite the window's copied cells.
+        if reserved.is_some_and(|reserved| cell_offset / stride >= reserved) {
+            static RESERVED_HIT: AtomicU64 = AtomicU64::new(0);
+            if RESERVED_HIT.fetch_add(1, Ordering::Relaxed) < 4 {
+                eprintln!(
+                    "DESC-WINDOW-RESERVED offset={cell_offset:#x} host_slots={} (a title cell in the window)",
+                    record.host_count
+                );
+            }
+            skipped.push(cell);
+            continue;
+        }
         let from = record.start.saturating_add(cell_offset);
         let to = record.host_start.saturating_add(cell_offset);
         if cell_offset.saturating_add(stride) > span
@@ -5012,7 +5092,7 @@ fn root_range_count(this: *mut ListObject, slot: usize, label: &'static str) -> 
 
 fn mirror_bound_table(
     this: *mut ListObject,
-    native: &crate::hle::native_bind::ListNative,
+    native: &mut crate::hle::native_bind::ListNative,
     slot: usize,
     label: &'static str,
 ) {
@@ -5024,6 +5104,7 @@ fn mirror_bound_table(
     else {
         return;
     };
+    let offset = *offset;
     // SAFETY: the caller checked the list is non-null and live.
     let record = unsafe { (*this).heap_record };
     // The title's root signature declares one descriptor at this slot, but the
@@ -5055,6 +5136,16 @@ fn mirror_bound_table(
         );
     }
     let range = declared.clamp(4, 32);
+    // The console's logical heap is larger than the host cap. A table whose
+    // base cell is past the host heap cannot be read through the bound host
+    // heap, so copy the declared cells into the reserved tail window and rebase
+    // the table's b0 offset to it. In-range tables keep the title offset.
+    if let Some(window) = table_window_offset(record, slot, offset, range) {
+        native.binding.set_table_offset(slot as u8, window);
+        dump_bound_table_srv(label, record, window);
+        upload_bound_table_srv(this, label, record, window);
+        return;
+    }
     // Queue the depth-plane pass for any twin UAV this table binds. The
     // reference's `twin_use` sees the bind; the loader maps the host
     // descriptor handle recorded when the UAV was made.
@@ -5083,8 +5174,8 @@ fn mirror_bound_table(
                         "D3D12-TWIN bind diag {label} slot={slot} start={:#x} host_start={:#x} offset={:#x} range={range} stride={stride} span={span:#x} twin_in_heap={count} min_twin={min_handle:#x} cell_of_min={:#x}",
                         record.start,
                         record.host_start,
-                        *offset,
-                        (min_handle.saturating_sub(record.start)).saturating_sub(*offset) / stride
+                        offset,
+                        (min_handle.saturating_sub(record.start)).saturating_sub(offset) / stride
                     );
                 }
             }
@@ -5093,11 +5184,11 @@ fn mirror_bound_table(
         for cell in 0..range {
             let title_handle = record
                 .start
-                .saturating_add(*offset)
+                .saturating_add(offset)
                 .saturating_add(cell.saturating_mul(stride));
             let host_handle = record
                 .host_start
-                .saturating_add(*offset)
+                .saturating_add(offset)
                 .saturating_add(cell.saturating_mul(stride));
             let request = {
                 let views = twin_views()
@@ -5126,11 +5217,11 @@ fn mirror_bound_table(
     {
         TWIN_VIEW_ZERO_LIST.fetch_add(1, Ordering::Relaxed);
     }
-    let cached = mirrored_this_frame(record, *offset, range);
+    let cached = mirrored_this_frame(record, offset, range);
     let (mirrored, skipped) = if cached {
         (0, Vec::new())
     } else {
-        mirror_table_range(record, *offset, range)
+        mirror_table_range(record, offset, range)
     };
     eprintln!(
         "DESC-TABLE-RANGE {label} slot={slot} declared={declared} cells={range} mirrored={mirrored} cached={cached} skipped={skipped:?}"
@@ -5146,15 +5237,15 @@ fn mirror_bound_table(
             dump_bound_table_srv(label, record, cell_offset);
             upload_bound_table_srv(this, label, record, cell_offset);
         }
-        if watched_descriptor_offset() == Some(*offset) {
+        if watched_descriptor_offset() == Some(offset) {
             for cell in 0..range {
                 let title_at = record
                     .start
-                    .saturating_add(*offset)
+                    .saturating_add(offset)
                     .saturating_add(cell * 32);
                 let host_at = record
                     .host_start
-                    .saturating_add(*offset)
+                    .saturating_add(offset)
                     .saturating_add(cell * 32);
                 let mut title_words = [0u32; 8];
                 let mut host_words = [0u32; 8];
@@ -22459,6 +22550,9 @@ mod tests {
     static TEST_TRANSITION_BEFORE: AtomicU32 = AtomicU32::new(0);
     #[cfg(target_arch = "x86_64")]
     static TEST_TRANSITION_AFTER: AtomicU32 = AtomicU32::new(0);
+    /// Serialises the tests that share the clear/transition counters: the suite
+    /// runs in parallel, and the counters and `rtv_states` are process-wide.
+    static RTV_CLEAR_TEST: Mutex<()> = Mutex::new(());
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_clear(
@@ -22489,6 +22583,9 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_clear_maps_the_rtv_and_transitions_once() {
+        let _guard = RTV_CLEAR_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut host_table = [0usize; 53];
         host_table[26] = fake_transition as *const () as usize;
         host_table[48] = fake_clear as *const () as usize;
@@ -22816,6 +22913,94 @@ mod tests {
     }
 
     /// A bound range is mirrored in one bind-time copy, cell by cell.
+    /// A table whose base cell lies past the host heap is served from the
+    /// reserved tail window: the declared range is copied from the title shadow
+    /// and the returned offset points at the window, inside the host heap.
+    #[test]
+    fn a_table_past_the_host_heap_is_served_from_the_reserved_window() {
+        let mut title = vec![0u8; 1104 * 32];
+        let host = vec![0u8; 1024 * 32];
+        for (index, byte) in title.iter_mut().enumerate() {
+            *byte = (index * 7) as u8;
+        }
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1104,
+            logical_count: 1104,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // Base cell 1100 is past host_slots = 1024.
+        let offset = 1100 * 32;
+        let window = table_window_offset(record, 0, offset, 4).expect("a window");
+        let window_cell = window / 32;
+        assert!(
+            window_cell + 4 <= 1024,
+            "the window is inside the host heap: {window_cell}"
+        );
+        assert_eq!(
+            &host[window as usize..window as usize + 4 * 32],
+            &title[offset as usize..offset as usize + 4 * 32],
+            "the declared cells are copied from the title shadow"
+        );
+        // The title cell is kept, and the reserved window is per slot.
+        assert_eq!(
+            &title[offset as usize..offset as usize + 32],
+            &host[window as usize..window as usize + 32]
+        );
+        let other = table_window_offset(record, 1, offset, 4).expect("slot 1 window");
+        assert_ne!(window, other, "each root slot has its own window");
+    }
+
+    /// An in-range table keeps its title offset and copies nothing.
+    #[test]
+    fn an_in_range_table_keeps_its_offset() {
+        let title = vec![0x5a; 1024 * 32];
+        let host = vec![0u8; 1024 * 32];
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1024,
+            logical_count: 1024,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        assert_eq!(table_window_offset(record, 0, 2 * 32, 4), None);
+        assert!(host.iter().all(|&byte| byte == 0), "nothing copied");
+        assert!(
+            title.iter().all(|&byte| byte == 0x5a),
+            "the title is untouched"
+        );
+    }
+
+    /// A title mirror that would land in the reserved window is skipped, so the
+    /// window's copied cells are not overwritten by a later in-range bind.
+    #[test]
+    fn a_title_mirror_skips_the_reserved_window() {
+        let title = vec![0x11u8; 1024 * 32];
+        let host = vec![0u8; 1024 * 32];
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1024,
+            logical_count: 1024,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        let reserved = table_window_reserved_start(record).expect("reserved");
+        let (mirrored, skipped) = mirror_table_range(record, reserved * 32, 2);
+        assert_eq!(
+            mirrored, 0,
+            "the reserved window is not a title mirror target"
+        );
+        assert_eq!(skipped, vec![0, 1]);
+        assert!(host[reserved as usize * 32..].iter().all(|&byte| byte == 0));
+    }
+
     #[test]
     fn a_bound_table_range_mirrors_every_cell() {
         let mut title = [0u8; 256];
@@ -24643,6 +24828,9 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_clear_with_an_overflowing_rect_count_is_refused() {
+        let _guard = RTV_CLEAR_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let host_table = [0usize; 53];
         let mut host_list = host_table.as_ptr();
         let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
@@ -24659,7 +24847,10 @@ mod tests {
         };
         register_heap(record);
         let handle = shadow.as_ptr() as u64 + 32;
-        let resource = 0x2000usize;
+        // A resource key of its own: this test shares the global rtv_states map
+        // with `a_clear_maps_the_rtv_and_transitions_once` and must not clear
+        // that test's state when the suite runs in parallel.
+        let resource = 0x2001usize;
         rtv_resources().lock().unwrap().insert(handle, resource);
         let color = [0.25f32, 0.5, 0.75, 1.0];
         let rects = [ClearRect {

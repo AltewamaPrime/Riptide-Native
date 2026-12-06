@@ -12198,6 +12198,125 @@ variable; this build did not change it.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 512: the table whose base is past the host heap is served from a reserved window; the bounded run made 0 draws, so the sample is untested live
+
+**Priority.** The first visible frame is the only target. Corpus coverage, wave64
+and instruction handlers are content work after the frame. One variable: the
+descriptor table that falls outside the host heap.
+
+### 1. Current behaviour (before the change)
+
+The host shader-visible CBV/SRV/UAV heap is capped at `HOST_VIEW_HEAP_CAP =
+1_000_000` cells (`crates/riptide-loader/src/hle/d3d12_xs.rs:17497`;
+`descriptor_host_count` at :17499-17506) because that is the D3D12 Tier-3
+maximum; the console logical heap is 1,245,184 (`DESC-HEAP-CAP host=1000000
+tail=245184`).
+
+`SetGraphicsRootDescriptorTable` is `list_graphics_table`
+(`d3d12_xs.rs:15780`); the compute counterpart is `list_compute_table`
+(:15500). Both:
+
+1. record the title handle (`native.binding.record_table`, offset = handle -
+   heap GPU start),
+2. call `mirror_bound_table` (`:5093`), which calls
+   `mirror_table_range` (`:4924`) for `range = declared.clamp(4, 32)`,
+3. call `set_translated_b0`, which writes the table byte offset into the `b0`
+   root constants.
+
+There is **no rejection** and **no rebase**: the title handle is passed
+through, and `mirror_table_range` checks only the *console logical* heap
+(`cell_offset + stride > logical_count * stride`, :4949). For a base cell in
+`[host_count, logical_count)` - exactly `b0[8] = 0x219a0a0`, cell 1,101,061 -
+it computes `to = host_start + offset`, which is past the 1,000,000-cell host
+heap allocation, and `desc_readable(to)` can still be true for mapped memory,
+so it copies and returns `mirrored = range`.
+
+**Yes, `DESC-TABLE-RANGE ... mirrored=4` can report success while the host cell
+is unserved.** The shader reads descriptors through
+`ResourceDescriptorHeap[]` (the bound shader-visible heap), so an index at
+1,101,061 is outside that heap; the fetch returns (0,0,0,0). The same frame's
+`words=None` is the SRV lookup failing on the unserved cell (`DESC-TABLE-SRV
+... no-resource`), not a second failure. The run's own heap confirms the split:
+`D3D12-DESC placement address=0x16160000 size=39845888 backed=10485760` (the
+backed shadow is 327,680 cells; the watched cell at `0x219a0a0` is past it).
+
+### 2. The fix (one variable)
+
+`mirror_bound_table` now tests the table against the **host** heap first:
+
+- `table_window_offset` (`:4866`): if `base >= host_slots` or
+  `base + range > host_slots`, copy exactly `range` cells from
+  `record.start + offset` (the title CPU shadow) into a reserved window at
+  `host_count - TABLE_WINDOW_SLOTS*TABLE_WINDOW_CELLS + slot*TABLE_WINDOW_CELLS`
+  and return the window's byte offset.
+- Constants: `TABLE_WINDOW_CELLS = 32` (a table's shader window is at most 32
+  cells), `TABLE_WINDOW_SLOTS = 8`, so 256 cells (8 KiB) at the heap tail are
+  reserved.
+- The caller rebases the binding (`BindingState::set_table_offset`,
+  `native_bind.rs:547`) so `set_translated_b0` publishes the window offset;
+  `dump_bound_table_srv`/`upload_bound_table_srv` then read the copied cell
+  from the window.
+- `mirror_table_range` skips a title cell in the reserved window
+  (`DESC-WINDOW-RESERVED`) so a later in-range bind cannot overwrite it.
+- The in-range path (`base < host_slots && base+range <= host_slots`) is
+  unchanged and returns `None`; the same mirroring machinery is reused, no
+  second heap.
+
+The window is inside the existing bound host heap (the shader's
+`ResourceDescriptorHeap[]` is that heap), so no second heap and no per-draw
+rebind is needed. The only cost is the 256-cell reserve; a title in-range
+descriptor that lands there is named and skipped.
+
+### 3. Tests (TDD)
+
+- `a_table_past_the_host_heap_is_served_from_the_reserved_window`: base 1,100
+  past `host_count` 1,024 -> a window inside the heap, the 4 declared cells
+  copied from the title shadow, the title cells kept, and slot 1 gets a
+  different window. (RED before the copy existed, GREEN after.)
+- `an_in_range_table_keeps_its_offset`: base 2 -> `None`, nothing copied.
+- `a_title_mirror_skips_the_reserved_window`: a title range into the reserve
+  mirrors 0 cells and names both (`RED: mirrored 2, expected 0`, then GREEN).
+- `native_bind::tests::a_rebased_table_offset_reaches_b0`: a title offset
+  `0x219a0a0` rebased to `0x1e80000` reaches `b0[4]` as the window offset.
+- Test isolation: `a_clear_with_an_overflowing_rect_count_is_refused` used the
+  same `rtv_states` key as `a_clear_maps_the_rtv_and_transitions_once`; the two
+  now take `RTV_CLEAR_TEST` and use distinct resource keys, so the parallel
+  suite is not flaky (10/10 full runs green; 318 tests pass; clippy clean).
+
+### 4. Bounded run (one, <= 120 s, real device, default title environment)
+
+`RIPTIDE_D3D12_REAL=1`, `RIPTIDE_FRAME_PROBE=180`, `RIPTIDE_UI_STATE=1`,
+`RIPTIDE_DUMP_ROOT_RANGES=1`, `RIPTIDE_WATCH_DESC=0x219a0a0`,
+`RIPTIDE_WATCH_TABLE=1`, fresh cache, 120 s bound (stopped after the bound).
+
+- `D3D12-DEVICE mode=real`.
+- **0 draws through 1,391 presents** (`D3D12-PRESENT accepted presents=1391
+  ... 0 draws is still not a frame`); every `D3D12-STREAM ... draws=0`.
+- `FRAME-PROBE clear frame=180 ... color=[0,0,0,0]` and
+  `FRAME-PROBE present frame=180 ... nonzero=0 plane_nonzero=0
+  grid=[[0,0,0,0], ...]`.
+- `DESC-TABLE-CELL start=0x16160000 host_start=0x22306450000 stride=32
+  offset=0x219a0a0 cell=0x182fa0a0 watch ... armed=true` - the watched cell is
+  the forensic's, but no table bind reached `mirror_bound_table`, so
+  `DESC-TABLE-WINDOW` did not fire and composite draw #10 never ran.
+- `Game State` absent; `MESH-BIND` absent (no `Ms` draws).
+
+So the bounded run **cannot answer the sample/present question**: draw #10 did
+not execute. The present is zero for the same pre-scene reason as before, not a
+verdict on the window. A first attempt without `RIPTIDE_D3D12_REAL=1` used the
+instrument device, `CreateCommandQueue` returned `E_NOTIMPL`, and the title hit
+its generic `+0x19f4f58` assert; that is the documented real-device switch, not
+this change.
+
+### 5. Scope
+
+No corpus, wave64, instruction-handler or renderer change; no runtime
+translation; game data only in temp; env gates off by default; #500 draft.
+
+Source lines move because the fix inserts ~90 lines before the cap: the cap is
+now `d3d12_xs.rs:17497`, `list_graphics_table` :15780, `mirror_bound_table`
+:5093, `mirror_table_range` :4924.
+
 ## Counters
 
 - pso=60676
