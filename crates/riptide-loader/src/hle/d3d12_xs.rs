@@ -2660,6 +2660,49 @@ fn note_graphics57_census(desc: *const c_void) {
     pipe_census::note(key, describe_caller);
 }
 
+/// The six world/G-buffer pairs and the UI pass whose creation caller is
+/// backtraced once each.
+const PSO_BACKTRACE_PAIRS: [(usize, usize); 7] = [
+    (4941, 8925),
+    (6413, 6372),
+    (9230, 18273),
+    (6721, 20905),
+    (13207, 20335),
+    (6721, 7493),
+    (5441, 3032),
+];
+
+fn pso_backtrace_wanted(first: usize, ps: usize, seen: &mut HashSet<(usize, usize)>) -> bool {
+    PSO_BACKTRACE_PAIRS.contains(&(first, ps)) && seen.insert((first, ps))
+}
+
+/// One-shot five-frame backtrace for a gated PSO pair.
+fn pso_backtrace(first: usize, ps: usize) -> Option<[usize; 5]> {
+    static SEEN: OnceLock<Mutex<HashSet<(usize, usize)>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !pso_backtrace_wanted(first, ps, &mut seen) {
+        return None;
+    }
+    drop(seen);
+    let mut frames = [std::ptr::null_mut(); 5];
+    // SAFETY: the API writes at most five frames into the array.
+    let captured = unsafe {
+        windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    if captured == 0 {
+        return None;
+    }
+    Some(frames.map(|frame| frame as usize))
+}
+
 extern "system" fn create_graphics_pipeline_state_x(
     this: *mut DeviceObject,
     desc: *const c_void,
@@ -3829,9 +3872,22 @@ fn stream_pipeline(
                 });
             }
             eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?}",
-                rtv_formats[0].0, dsv_format.0, topology
+                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?} from={}",
+                rtv_formats[0].0,
+                dsv_format.0,
+                topology,
+                describe_caller()
             );
+            if let Some(frames) = pso_backtrace(first_len, ps_len) {
+                let described: Vec<String> = frames
+                    .iter()
+                    .filter(|frame| **frame != 0)
+                    .map(|frame| crate::boot::describe(*frame))
+                    .collect();
+                eprintln!(
+                    "D3D12-PSO backtrace first={first_len} ps={ps_len} frames={frames:x?} described={described:?}"
+                );
+            }
             S_OK
         }
         Err(error) => {
@@ -23866,6 +23922,16 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pso_backtrace_gate_logs_once_per_world_or_ui_pair() {
+        let mut seen = HashSet::new();
+        for (first, ps) in PSO_BACKTRACE_PAIRS {
+            assert!(pso_backtrace_wanted(first, ps, &mut seen));
+            assert!(!pso_backtrace_wanted(first, ps, &mut seen));
+        }
+        assert!(!pso_backtrace_wanted(1234, 5678, &mut seen));
+    }
 
     #[test]
     fn the_frame_bind_line_names_pipeline_stage_and_count() {
