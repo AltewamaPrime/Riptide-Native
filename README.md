@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 346** · **Closed issues: 602**
+**Merged PRs: 347** · **Closed issues: 604**
 
 **Merged PRs**
+- [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
 - [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
 - [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
 - [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
 - [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
 - [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
-- [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
-- _... and 336 more._
+- _... and 337 more._
 
 **Closed issues**
+- [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
+- [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
 - [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
 - [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
 - [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
 - [#1016 \[claim\] pin the 32-byte container signature row layout (#1013)](https://github.com/Nixitov/Riptide-Native/issues/1016)
 - [#1013 test(shader): pin the 32-byte container signature row layout](https://github.com/Nixitov/Riptide-Native/issues/1013)
-- [#1010 tools/docs: use the shared claim definition everywhere (#996 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1010)
-- [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
-- _... and 592 more._
+- _... and 594 more._
 <!-- dashboard:end -->
 
 ## The pipeline
