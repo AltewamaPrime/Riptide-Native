@@ -20,9 +20,6 @@ docs/evidence/2026-12-02/2026-12-02-dxil-writer-mapping.md
 docs/evidence/2026-12-02/2026-12-02-dxil-writer.md
 docs/evidence/2026-12-02/2026-12-02-exe-import-census.md
 docs/evidence/2026-12-02/2026-12-02-f16-fixtures.md
-docs/evidence/2026-12-02/2026-12-02-gpu-graphics-pso.md
-docs/evidence/2026-12-02/2026-12-02-gpu-pso.md
-docs/evidence/2026-12-02/2026-12-02-gpu-readback.md
 docs/evidence/2026-12-02/2026-12-02-gpu-repack-pso.md
 docs/evidence/2026-12-02/2026-12-02-hle-ordinals.md
 docs/evidence/2026-12-02/2026-12-02-host-submit.md
@@ -61,7 +58,6 @@ docs/evidence/2026-12-02/2026-12-02-loader-report-0.md
 docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md
 docs/evidence/2026-12-02/2026-12-02-loader-run5-blocked.md
 docs/evidence/2026-12-02/2026-12-02-loader-run6-blocked.md
-docs/evidence/2026-12-02/2026-12-02-mem-budget.md
 docs/evidence/2026-12-02/2026-12-02-missing-classification.md
 docs/evidence/2026-12-02/2026-12-02-n5-row.md
 docs/evidence/2026-12-02/2026-12-02-pack-build.md
@@ -98,15 +94,10 @@ docs/evidence/2026-12-03/2026-12-03-capture-report-psnr-flag.md
 docs/evidence/2026-12-03/2026-12-03-cbv-translation.md
 docs/evidence/2026-12-03/2026-12-03-ci-python-selftests.md
 docs/evidence/2026-12-03/2026-12-03-ci-run-wall-selftest.md
-docs/evidence/2026-12-03/2026-12-03-compute-dispatch.md
 docs/evidence/2026-12-03/2026-12-03-dashboard-offline-tests.md
-docs/evidence/2026-12-03/2026-12-03-detile-gpu-readback.md
 docs/evidence/2026-12-03/2026-12-03-dsp-control-path.md
 docs/evidence/2026-12-03/2026-12-03-dxil-block-targets.md
 docs/evidence/2026-12-03/2026-12-03-dxil-symtab-bound.md
-docs/evidence/2026-12-03/2026-12-03-gpu-draw.md
-docs/evidence/2026-12-03/2026-12-03-gpu-fence-handoff.md
-docs/evidence/2026-12-03/2026-12-03-gpu-indirect-dispatch.md
 docs/evidence/2026-12-03/2026-12-03-heap-assert-alloc2-title-pool.md
 docs/evidence/2026-12-03/2026-12-03-loader-title-pointer-guard.md
 docs/evidence/2026-12-03/2026-12-03-mesa3d-volume.md

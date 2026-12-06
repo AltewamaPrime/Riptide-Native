@@ -133,3 +133,34 @@ docs/evidence/INDEX.md is up to date
 
 No checker file, other tool, game data, glossary, README, CONTRIBUTING, AGENTS.md
 or .workspace file was changed.
+
+## Batch 2: remaining report candidates (#1007, claim #1023)
+
+`tools/evidence-backfill.py --report` listed ten files as completable by header
+only after the first pass. Nine gained the four-field header from the first
+candidate the report quotes for each missing field. Each `date:` value is from
+the file's dated path segment. The line numbers below are from before the
+header insertion; a leading `$ ` prompt is not part of the header value.
+
+| File | Quoted source lines |
+| --- | --- |
+| `2026-12-02-gpu-graphics-pso.md` | `command:` L60 `cargo test --locked -p riptide-render --test gpu_pso --target x86_64-pc-windows-gnu --no-run`<br>`host:` L18 `Linux, Wine 11.23, Xvfb, and GE-Proton11-15's vkd3d-proton and DXVK DLLs.`<br>`result:` L104 `test gpu_graphics_pso_from_pack ... ok` |
+| `2026-12-02-gpu-pso.md` | `command:` L30 `cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --lib --no-run`<br>`host:` L16 `Linux, Wine 11.23, Xvfb, and GE-Proton11-15's vkd3d-proton and DXVK DLLs.`<br>`result:` L94 `test gpu_compute_pso_from_pack ... ok` |
+| `2026-12-02-gpu-readback.md` | `command:` L6 `cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run`<br>`host:` L50 `Rust 1.98.1, Linux, and Wine 11.23. The GPU run uses the GE-Proton 11-15`<br>`result:` L40 `65x32 RGBA8; source pitch 260, GPU pitch 512, fence 1 passed` |
+| `2026-12-02-mem-budget.md` | `command:` L31 `$ cargo test -p riptide-mem --test budget`<br>`host:` L52 ``Linux x86_64, Rust 1.98.1; `CARGO_TARGET_DIR=/arboretum/riptide-membudget-target`.``<br>`result:` L60 `test result: ok. 3 passed; 0 failed` |
+| `2026-12-03-compute-dispatch.md` | `command:` L33 `cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run`<br>`host:` L23 `Linux x86-64, Wine 11.23, Xvfb, and GE-Proton11-15's vkd3d-proton and DXVK.`<br>`result:` L56 `fence 1 passed` |
+| `2026-12-03-detile-gpu-readback.md` | `command:` L24 `cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run`<br>`host:` L15 `Linux x86-64, Rust 1.98.1, Wine 11.23, GE-Proton 11-15 vkd3d-proton and DXVK.`<br>`result:` L44 `65x32 RGBA8; expected pitch 260, GPU pitch 512, fence 1 passed` |
+| `2026-12-03-gpu-draw.md` | `command:` L24 `cargo test --locked -p riptide-render --test gpu_draw --target x86_64-pc-windows-gnu --no-run` |
+| `2026-12-03-gpu-fence-handoff.md` | `command:` L38 `cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_fence_handoff --no-run`<br>`host:` L52 `Linux 7.3.6-3-cachyos x86_64`<br>`result:` L63 `test gpu_two_queue_fence_handoff ... ok` |
+| `2026-12-03-gpu-indirect-dispatch.md` | `command:` L46 `cargo test --locked -p riptide-render --test gpu_indirect --target x86_64-pc-windows-gnu --no-run`<br>`host:` L77 `Linux 7.3.6-3-cachyos x86_64`<br>`result:` L84 `fence 1 passed; copied 16384 bytes per image (64x64, pitch 256)` |
+
+`2026-12-02-n5-row.md` stays allowlisted. The first command candidate the
+report quotes is line 24, the first line of a two-line shell command, and it
+ends with `\`. That is a code fragment rather than a complete command, so it is
+not a header value. The later command candidates in that file are checker
+commands, not the fixture command, so they were not used.
+
+The regenerated allowlist has 172 entries (181 minus 9). The strict check
+passes. `docs/evidence/INDEX.md` changed in three rows because the new
+`command:` headers win over the first fence for the two 2026-12-02 GPU files and
+give `mem-budget` a command where it had none.
