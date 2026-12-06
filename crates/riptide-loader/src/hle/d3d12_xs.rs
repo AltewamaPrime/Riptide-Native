@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
@@ -36,7 +36,9 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+    AdjustWindowRect, CreateWindowExW, DestroyWindow, DispatchMessageW, GetClientRect, MSG,
+    PM_REMOVE, PeekMessageW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW,
 };
 
 use riptide_render::pso::{
@@ -10572,6 +10574,95 @@ fn create_hidden_window() -> HWND {
     }
 }
 
+/// `RIPTIDE_PRESENT_WINDOW`: show the present window and pump its messages so
+/// the title's frame is actually visible. Off by default.
+fn present_window_enabled_for(setting: Option<&str>) -> bool {
+    setting.is_some_and(|value| value != "0")
+}
+
+fn present_window_enabled() -> bool {
+    let setting = std::env::var("RIPTIDE_PRESENT_WINDOW").ok();
+    present_window_enabled_for(setting.as_deref())
+}
+
+/// Fit the swapchain aspect into a client area no larger than 1920x1080.
+fn present_window_client(swap_width: u32, swap_height: u32) -> (u32, u32) {
+    let width = swap_width.max(1);
+    let height = swap_height.max(1);
+    if width <= 1920 && height <= 1080 {
+        return (width, height);
+    }
+    let mut client_width = 1920u32;
+    let mut client_height = ((client_width as u64 * height as u64) / width as u64) as u32;
+    if client_height > 1080 {
+        client_height = 1080;
+        client_width = ((client_height as u64 * width as u64) / height as u64) as u32;
+    }
+    (client_width.max(1), client_height.max(1))
+}
+
+fn show_present_window(hwnd: HWND, swap_width: u32, swap_height: u32) {
+    if !present_window_enabled() {
+        return;
+    }
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    let (client_width, client_height) = present_window_client(swap_width, swap_height);
+    let mut actual = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: the window was created on this thread and lives in the present
+    // state; only the window frame is resized and shown.
+    unsafe {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: client_width as i32,
+            bottom: client_height as i32,
+        };
+        AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, 0);
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        GetClientRect(hwnd, &mut actual);
+    }
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "PRESENT-WINDOW shown hwnd={hwnd:p} client={}x{} requested={client_width}x{client_height} swap={swap_width}x{swap_height}",
+            actual.right, actual.bottom
+        );
+    }
+}
+
+/// Bounded per-present pump so the visible window keeps answering.
+fn pump_present_window() {
+    if !present_window_enabled() {
+        return;
+    }
+    // SAFETY: `MSG` is a plain struct and PeekMessageW fills it; the window
+    // belongs to this thread.
+    unsafe {
+        let mut message: MSG = std::mem::zeroed();
+        let mut pumped = 0;
+        while pumped < 64 && PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+            pumped += 1;
+        }
+    }
+}
+
 /// Diagnostic: walk every present plane, not only the first one. A plane list
 /// with more than one plane is how a console title presents a 3D scene and a
 /// separate UI layer; the harness reads the first plane.
@@ -10717,6 +10808,7 @@ extern "system" fn queue_present_x(
                     eprintln!(
                         "D3D12-PRESENT swapchain created width={swap_width} height={swap_height} format={swap_format} buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
                     );
+                    show_present_window(hwnd, swap_width, swap_height);
                     *slot = Some(PresentState {
                         window: hwnd,
                         swapchain: Some(swapchain),
@@ -10790,6 +10882,7 @@ extern "system" fn queue_present_x(
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
         let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
+        pump_present_window();
         match present_result {
             Ok(result) => {
                 eprintln!(
@@ -23502,6 +23595,143 @@ fn title_rva_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_MOVIE_LOOP=<frame>`: one read-only sample of the front-end movie
+/// job per frame from the target, and at the first frame where the player is
+/// in state 9 and the job's loop word is set, one write of 0 to
+/// `byte[job+0x78]`. That write is the only change; the next 20 frames log the
+/// same fields so the propagation is visible.
+fn movie_loop_due(target: Option<u64>, frame: u64) -> bool {
+    target.is_some_and(|target| frame >= target)
+}
+
+fn movie_loop_job_valid(vtable: usize, base: usize) -> bool {
+    vtable == base + 0x61bd3c0 || vtable == base + 0x61b42b0
+}
+
+fn movie_loop_clear_ready(state: u8, loop_flag: u8) -> bool {
+    state == 9 && loop_flag == 1
+}
+
+fn movie_loop_probe(frame: u64) {
+    static TARGET: OnceLock<Option<u64>> = OnceLock::new();
+    static NOJOB_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CLEAR_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    static LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_MOVIE_LOOP")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    });
+    if !movie_loop_due(target, frame) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the mapped title image; the job, manager and
+    // player pointers are the title's own globals and are null-checked.
+    let g1 = unsafe { std::ptr::read_volatile((base + 0x6863518) as *const usize) };
+    let g2 = unsafe { std::ptr::read_volatile((base + 0x68634e0) as *const usize) };
+    let (job, src) = if g1 != 0 {
+        (g1, "g6863518")
+    } else if g2 != 0 {
+        (g2, "g68634e0")
+    } else {
+        (0, "none")
+    };
+    let vtable = if job != 0 {
+        unsafe { std::ptr::read_volatile(job as *const usize) }
+    } else {
+        0
+    };
+    if job == 0 || !movie_loop_job_valid(vtable, base) {
+        if !NOJOB_LOGGED.swap(true, Ordering::Relaxed) {
+            // SAFETY: the manager global is null-checked; the table and count
+            // are then read only when the manager is nonzero and the scan is
+            // capped.
+            let manager = unsafe { std::ptr::read_volatile((base + 0x7528458) as *const usize) };
+            let count = if manager != 0 {
+                unsafe { std::ptr::read_volatile((manager + 8) as *const u32) }
+            } else {
+                0
+            };
+            let table = if manager != 0 {
+                unsafe { std::ptr::read_volatile((manager + 0x10) as *const usize) }
+            } else {
+                0
+            };
+            let mut player = 0usize;
+            if table != 0 {
+                for index in 0..count.min(64) {
+                    let entry = table + index as usize * 0x110;
+                    let candidate =
+                        unsafe { std::ptr::read_volatile((entry + 0x10) as *const usize) };
+                    if candidate != 0 {
+                        player = candidate;
+                        break;
+                    }
+                }
+            }
+            eprintln!(
+                "MOVIE-LOOP-NOJOB frame={frame} g6863518={g1:#x} g68634e0={g2:#x} vtable={vtable:#x} manager={manager:#x} count={count} table={table:#x} player={player:#x}"
+            );
+        }
+        return;
+    }
+
+    // SAFETY: `job` validated against the two movie-job vtables; `player` is
+    // read from the job and only dereferenced when non-null.
+    let (j60, loop_flag, j7d, j7e, player) = unsafe {
+        (
+            std::ptr::read_volatile((job + 0x60) as *const usize),
+            std::ptr::read_volatile((job + 0x78) as *const u8),
+            std::ptr::read_volatile((job + 0x7d) as *const u32),
+            std::ptr::read_volatile((job + 0x7e) as *const u32),
+            std::ptr::read_volatile((job + 0x68) as *const usize),
+        )
+    };
+    let (p1c0, state, p1c9, p1d0, p1e5) = if player != 0 {
+        // SAFETY: the player pointer is the job's own field; null-checked.
+        unsafe {
+            (
+                std::ptr::read_volatile((player + 0x1c0) as *const usize),
+                std::ptr::read_volatile((player + 0x1c4) as *const u8),
+                std::ptr::read_volatile((player + 0x1c9) as *const u8),
+                std::ptr::read_volatile((player + 0x1d0) as *const usize),
+                std::ptr::read_volatile((player + 0x1e5) as *const u8),
+            )
+        }
+    } else {
+        (0, 0, 0, 0, 0)
+    };
+
+    let cleared = CLEARED.load(Ordering::Relaxed);
+    let clear_frame = CLEAR_FRAME.load(Ordering::Relaxed);
+    let after_clear = cleared && clear_frame != u64::MAX && frame <= clear_frame + 20;
+    let line = LINES.fetch_add(1, Ordering::Relaxed);
+    if after_clear || (!cleared && line < 400) {
+        eprintln!(
+            "MOVIE-LOOP frame={frame} src={src} job={job:#x} vt={vtable:#x} j60={j60:#x} loop={loop_flag} j7d={j7d:#x} j7e={j7e:#x} p={player:#x} p1c0={p1c0:#x} state={state} p1c9={p1c9} p1d0={p1d0:#x} p1e5={p1e5}"
+        );
+    }
+
+    if !cleared
+        && player != 0
+        && movie_loop_clear_ready(state, loop_flag)
+        && CLEARED
+            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        CLEAR_FRAME.store(frame, Ordering::Relaxed);
+        // SAFETY: the only write in this probe; the job was validated
+        // against the movie-job vtables and the loop word is 0x101.
+        unsafe { std::ptr::write_volatile((job + 0x78) as *mut u8, 0) };
+        eprintln!("MOVIE-LOOP-CLEAR frame={frame} job={job:#x} pid={player:#x}");
+    }
+}
+
 /// The frame marker exists once `WaitFrameEventX` hands out an origin token.
 pub(crate) fn frame_count() -> u64 {
     FRAMES.load(Ordering::Relaxed)
@@ -23629,6 +23859,7 @@ extern "system" fn wait_frame_event(
         ia_sample_ranges(frame);
         super::failure::tick(frame);
         title_rva_probe(frame);
+        movie_loop_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -23997,6 +24228,40 @@ mod tests {
         assert!(title_rva_due(Some(900), 900, false));
         assert!(title_rva_due(Some(900), 901, false));
         assert!(!title_rva_due(Some(900), 901, true));
+    }
+
+    #[test]
+    fn the_movie_loop_probe_waits_for_state_nine_and_the_hardcoded_loop() {
+        assert!(!movie_loop_due(None, 60));
+        assert!(!movie_loop_due(Some(60), 59));
+        assert!(movie_loop_due(Some(60), 60));
+        assert!(movie_loop_job_valid(0x1000 + 0x61bd3c0, 0x1000));
+        assert!(movie_loop_job_valid(0x1000 + 0x61b42b0, 0x1000));
+        assert!(!movie_loop_job_valid(0, 0x1000));
+        assert!(!movie_loop_job_valid(0x1000 + 0x61bd3c0, 0x2000));
+        assert!(movie_loop_clear_ready(9, 1));
+        assert!(!movie_loop_clear_ready(9, 0));
+        assert!(!movie_loop_clear_ready(0xb, 1));
+        assert!(!movie_loop_clear_ready(0, 1));
+    }
+
+    #[test]
+    fn the_present_window_client_fits_16_by_9_within_1920_by_1080() {
+        assert_eq!(present_window_client(3840, 2160), (1920, 1080));
+        assert_eq!(present_window_client(1920, 1080), (1920, 1080));
+        assert_eq!(present_window_client(1280, 720), (1280, 720));
+        assert_eq!(present_window_client(5120, 1440), (1920, 540));
+        assert_eq!(present_window_client(4000, 1000), (1920, 480));
+        assert_eq!(present_window_client(1000, 2000), (540, 1080));
+        assert_eq!(present_window_client(0, 0), (1, 1));
+    }
+
+    #[test]
+    fn the_present_window_knob_is_off_when_unset_or_zero() {
+        assert!(present_window_enabled_for(Some("1")));
+        assert!(present_window_enabled_for(Some("yes")));
+        assert!(!present_window_enabled_for(Some("0")));
+        assert!(!present_window_enabled_for(None));
     }
 
     #[test]
