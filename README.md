@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 343** · **Closed issues: 595**
+**Merged PRs: 344** · **Closed issues: 598**
 
 **Merged PRs**
+- [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
 - [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
 - [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
 - [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
 - [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
-- [#994 feat(tools): report and backfill stated evidence headers (#986)](https://github.com/Nixitov/Riptide-Native/pull/994)
-- _... and 333 more._
+- _... and 334 more._
 
 **Closed issues**
+- [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
+- [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
+- [#1016 \[claim\] pin the 32-byte container signature row layout (#1013)](https://github.com/Nixitov/Riptide-Native/issues/1016)
 - [#1013 test(shader): pin the 32-byte container signature row layout](https://github.com/Nixitov/Riptide-Native/issues/1013)
 - [#1010 tools/docs: use the shared claim definition everywhere (#996 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/1010)
 - [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1008 \[claim\] ignore code fences and inline code in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/issues/1008)
 - [#1002 fix(tools): ignore fenced and inline code in stale-claims references](https://github.com/Nixitov/Riptide-Native/issues/1002)
 - [#1003 \[claim\] make claims.ps1 and claim-conflicts agree on a claim (#996)](https://github.com/Nixitov/Riptide-Native/issues/1003)
-- [#1001 \[claim\] tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/issues/1001)
-- [#996 tools: make claims.ps1 and claim-conflicts agree on what a claim is](https://github.com/Nixitov/Riptide-Native/issues/996)
-- [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
-- _... and 585 more._
+- _... and 588 more._
 <!-- dashboard:end -->
 
 ## The pipeline
