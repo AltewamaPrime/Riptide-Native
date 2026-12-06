@@ -1,0 +1,53 @@
+# Instruction spec index
+
+One row per GFX10 instruction that has a fixture or a per-instruction spec.
+The fixture is the executable part; the other columns say how far the
+instruction has been taken.
+
+| Column | Meaning |
+| --- | --- |
+| `spec` | A per-instruction note exists in this directory: encoding, operands, result and SCC. |
+| `fixture` | `crates/riptide-shader/tests/fixtures/instructions/<mnemonic>.txt` exists and runs in `cargo test --locked -p riptide-shader instruction_fixtures`. |
+| `lowering` | `crates/riptide-shader/src/emit/lower.rs` has a handler for the instruction. |
+| `native-verified` | The translated result was checked against the console's result in a title run, with evidence under `docs/evidence/`. |
+
+| Mnemonic | Spec | Fixture | Lowering | Native verified |
+| --- | --- | --- | --- | --- |
+| `s_mov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_mov_b32.txt) | yes, [`lower.rs:7071`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u32.txt) | yes, [`lower.rs:7153`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+
+The two rows above are the seed cases for the harness itself. `native-verified`
+stays `no` until a title run records the console and host results side by side;
+the existing handlers being used by translated programs is not that measurement.
+
+## Fixture format
+
+A fixture is named for the mnemonic and holds one or more cases:
+
+```text
+case
+words: be850385 bf810000
+text:  s_mov_b32 s5, 5
+value: 0x00000005
+scc:   untouched
+```
+
+- `words` are hand-assembled GFX10 dwords in hex, at most two per line. The
+  harness decodes them, asserts the last instruction before `s_endpgm` is the
+  file's mnemonic, and asserts its SP3 text.
+- `text` is the decoder's SP3 form of that instruction.
+- `value` is the constant its destination traces to at the IR, or `-` when the
+  operands are registers.
+- `scc` is `zero`, `nonzero` or `untouched`.
+
+Fixtures stay under 4 KiB, contain only `.txt`/`.md`, and must not contain
+`DXBC`, `DXIL`, `ACCC` or `XEX2` magic. `tools/payload-guard.py` enforces all
+four rules.
+
+## Adding a mnemonic
+
+1. Add `tests/fixtures/instructions/<mnemonic>.txt` with at least one case.
+2. Extend the constant tracer in
+   `crates/riptide-shader/src/emit/instruction_fixtures.rs` if the case has a
+   constant `value`; use `-` for a register-only case.
+3. Add a row here with the four statuses.

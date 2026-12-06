@@ -91,6 +91,9 @@ mod shader;
 mod threading;
 mod wave;
 
+#[cfg(test)]
+mod instruction_fixtures;
+
 use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
