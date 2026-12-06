@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 405** · **Closed issues: 715**
+**Merged PRs: 406** · **Closed issues: 715**
 
 **Merged PRs**
+- [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
 - [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
 - [#1199 fix(tools): refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/pull/1199)
 - [#1196 fix(tools): refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/pull/1196)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
 - [#1183 feat(tools): validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/pull/1183)
 - [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
-- [#1173 feat(tools): validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/pull/1173)
-- _... and 395 more._
+- _... and 396 more._
 
 **Closed issues**
 - [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
