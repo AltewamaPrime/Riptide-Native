@@ -141,7 +141,7 @@ pwsh -NoProfile -File tools/evidence-check.ps1 -WriteAllowlist
 The command rewrites `docs/evidence/header-allowlist.txt` from the current tree,
 so entries that gained all four fields drop out. Do not add new entries by hand.
 
-Rules:
+## Rules
 
 - Logs, counts, hashes and text dumps only. **No title memory, no extracted assets, no
   frame captures.** Those stay outside the repository.
