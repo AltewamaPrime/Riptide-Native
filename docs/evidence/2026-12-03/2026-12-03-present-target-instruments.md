@@ -12679,6 +12679,97 @@ and `node_mask`/`flags` changes.
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 519: the translated pack works for graphics (604 draws, 56,155 PSOs); the miss is compute-only (3,893 Cs), and the composite runs but samples zero
+
+### Offline self-consistency (current build, against the Run 518 dump)
+
+`native_pack_coverage` cannot read this dump: the `RIPTIDE_SHADER_DUMP` hook
+writes `<blake3[:16]>.bin` containers, while the coverage tool requires
+`<id>-stream.txt` and `<id>-vertex.bin`. The dump hook already derives the key
+with the same build, `native_pack_key(hw, bytes, 0, 0)`, and prints `key=<hex>`
+on every `SHADER-GRAPHICS` line, so the current-build derivation is taken from
+`slot57-dump-518-run/cache/stderr.log` and intersected with the new pack.
+
+| container set | distinct keys | present | missing |
+|---|---|---|---|
+| graphics Vs | 482 | 482 | 0 |
+| graphics Ps | 2,246 | 2,246 | 0 |
+| graphics Ms | 1,090 | 1,090 | 0 |
+| **graphics total** | **3,818** | **3,818** | **0** |
+
+111,842 `SHADER-GRAPHICS` lines collapse to 3,818 distinct graphics keys;
+**3,818/3,818 present** in `rebuild-518/slot57-pack-518.hsh` (1,014,441,400 B).
+The dump holds 6,552 blobs = 3,818 graphics + 2,734 compute (`D3D12-PSO compute`
+writes the raw Cs container at `d3d12_xs.rs:4519`). The builder merged
+6,518 / failed 34 / `mismatch=0 duplicate=0`; because every graphics key is
+present, the 34 rejects are compute containers the translator cannot lower
+(`no wave32 lowering`, `untracked high half`), reported separately. The first
+63 logged compute containers carry `node_mask` 0 (52) and 1 (11), flags 0, so
+the pack's compute entries (stored at 0,0) cannot satisfy the node_mask-1
+lookups; that is the predicted Cs miss below.
+
+### The one capture (120 s, default env, window on, new pack)
+
+`RIPTIDE_NATIVE_PACK=...\rebuild-518\slot57-pack-518.hsh`,
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`, runner
+`66C076B3305355627FBBACA443E4AF1EFABD6726D4AA45DFFBB1A040F6E90033`.
+
+- `NATIVE-PACK loaded 1014441400 bytes`; `has no translation` = **0**.
+- `is not in the translation pack` = **3,903 lines / 3,893 distinct keys, all Cs**;
+  **zero Vs/Ps/Ms**.
+- graphics PSOs created = **56,155** (`D3D12-PSO graphics object=`), 6,791
+  distinct pipeline identities.
+- draws = **604**, frames 203, dispatches 131, skipped_views 3,970,
+  skipped_draws 0; first draw at frame 2.
+
+| frame bucket | cumulative draws | added |
+|---|---|---|
+| [0,5) | 10 | 10 |
+| [5,20) | 55 | 45 |
+| [20,50) | 145 | 90 |
+| [50,100) | 295 | 150 |
+| [100,150) | 445 | 150 |
+| [150,203] | 604 | 159 |
+
+- presents: 202 `D3D12-PRESENT image`, all `nonzero=0 equal=true psnr_db=inf
+  hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`.
+- `Game State` = **0** (never printed); `MESH-BIND` = **0** (absent).
+- device removal = **0**; `crash_logs=0`; bounded `timeout=True` at 120 s with one
+  `--- ENTRY FAULT ---` teardown marker.
+- `DESC-TABLE-WINDOW` = **8** (`slot=0 window=0x1e82800 cells=4`, total 1..8);
+  `DESC-SHADOW-BOUNDS` = **0**.
+
+### Composite #10
+
+`UI-DRAW #10 vertices=3 first=0 target=0x142325ae2d0` runs. That target is the
+present plane (`D3D12-PRESENT plane wrapper=0x1424d098540 host=0x142325ae2d0`).
+The post-draw readback of that resource is all zero: `D3D12-POST-DRAW
+probe=false ... nonzero=0 rgb_nonzero=0 max_rgb=[0,0,0] first_rgba=None`, grid
+all 0, `hash=0x7f2c361deb0f2325`. So the composite **runs but samples and writes
+a zero texel**; the black present is the scene/content being zero, not a
+graphics pack miss. 16 `UI-DRAW`s run (#0..#15), all full-screen triangles
+alternating the two targets; #10 writes the present plane.
+
+### Acceptance and next iteration
+
+Draws > 0 with zero Vs/Ps/Ms misses: the translated pack path works, and the
+frame question is testable. The remaining 3,893 distinct misses are all compute
+(Cs); the dump's compute containers were stored at node_mask 0 and the runtime
+asks a node_mask-0/1 mix, and the 120 s verification phase reaches compute work
+the stale-pack dump phase did not. The next iteration is a dump -> rebuild of the
+compute set with each container's real `node_mask`/`flags` (read from the
+`D3D12-PSO compute ... node_mask=` lines) and a re-merge, one capture per turn.
+The `Game State`/`MESH-BIND` absence says the title is still in its load/early
+phase; that is the content gate, independent of the pack.
+
+### Design note (issue #1044, no code)
+
+A key from the console container plus stage/flags, with a pack-header translator
+fingerprint compared at load, is the stable design; this run changes nothing in
+`native_pack_key`/`native_pack_flags`.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676
