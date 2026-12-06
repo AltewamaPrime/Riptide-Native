@@ -1932,6 +1932,7 @@ fn writes_scc(encoding: gfx10::Encoding, name: &str) -> bool {
                         | "lshr"
                         | "ashr"
                         | "bfe"
+                        | "pack"
                         | "absdiff"
                         | "lshl1"
                         | "lshl2"
