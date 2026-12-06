@@ -85,6 +85,30 @@ node mask           0                           0
 ```
 """
 
+TEXT_FENCE_COMMAND = """\
+# Build transcript
+
+```text
+cargo test -p riptide-mem
+test result: ok. 1 passed; 0 failed
+```
+"""
+
+CODE_FENCE_FORMS = """\
+# Code fence forms
+
+   ````rust
+   test result: ok. 5 passed
+   ````
+
+```bash-session
+test result: ok. 6 passed
+```
+
+```rust
+test result: ok. 7 passed
+"""
+
 PROMPTED_TEXT_COMMAND = """\
 # Transcript
 
@@ -181,6 +205,22 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine WINEDEBUG=-all cargo test -p ript
         )
 
         self.assertNotIn("command", report.candidates)
+
+    def test_unprompted_command_in_a_text_fence_is_still_reported(self):
+        report = _mod.analyze_text(
+            TEXT_FENCE_COMMAND, "docs/evidence/2026-12-06/text-fence-command.md"
+        )
+
+        candidate = report.candidates["command"][0]
+        self.assertEqual(candidate.value, "cargo test -p riptide-mem")
+        self.assertEqual(candidate.line, 4)
+
+    def test_code_fence_variants_are_not_result_candidates(self):
+        report = _mod.analyze_text(
+            CODE_FENCE_FORMS, "docs/evidence/2026-12-06/code-fence-forms.md"
+        )
+
+        self.assertNotIn("result", report.candidates)
 
     def test_prompted_command_in_a_text_fence_is_still_reported(self):
         report = _mod.analyze_text(

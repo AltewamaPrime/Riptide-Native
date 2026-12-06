@@ -39,17 +39,19 @@ RESULT_HEADER_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?result\s*:")
 RESULT_HEADING_RE = re.compile(
     r"(?im)^\s*#{1,6}\s*(?:result|first failure|conclusion)\b"
 )
-FENCE_RE = re.compile(r"(?ms)^```([^\r\n]*)\r?\n(.*?)^```")
+FENCE_OPEN_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>[^\r\n]*)$"
+)
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})[ \t]*$")
 
-# Fences that hold code or shell commands, never program output. Result
-# detection skips them: an assignment or a status word in code is not a
-# stated outcome. A console transcript is output and stays eligible.
+# Fences that hold a shell command. A command in any other fence is accepted
+# only when it is prompted, or when the fence is output and the word is not
+# ambiguous.
 SHELL_FENCES = frozenset(
     {
         "bash",
         "bat",
         "cmd",
-        "console",
         "fish",
         "ksh",
         "powershell",
@@ -57,39 +59,28 @@ SHELL_FENCES = frozenset(
         "pwsh",
         "shell",
         "sh",
-        "terminal",
         "zsh",
     }
 )
-CODE_FENCES = (SHELL_FENCES - {"console", "terminal"}) | frozenset(
+
+# Fences whose lines are program output or data. Every other fence is treated
+# as code, so a result-looking line inside it is never a result candidate.
+OUTPUT_FENCES = frozenset(
     {
-        "c",
-        "c++",
-        "csharp",
-        "cs",
-        "go",
-        "hlsl",
-        "hpp",
-        "java",
-        "javascript",
-        "js",
-        "json",
-        "llvm",
-        "py",
-        "python",
-        "rs",
-        "rust",
-        "toml",
-        "ts",
-        "typescript",
-        "yaml",
-        "yml",
+        "",
+        "console",
+        "log",
+        "markdown",
+        "md",
+        "output",
+        "plaintext",
+        "terminal",
+        "text",
     }
 )
 
-# A text fence holds data, not a transcript. A line beginning with an
-# executable name is a command outside a shell fence only when it carries a
-# shell prompt.
+# Outside a shell fence, "node" is as often a host field label as a command.
+AMBIGUOUS_TEXT_COMMAND_RE = re.compile(r"(?i)^\s*node(?=\s|$)")
 PROMPT_RE = re.compile(r"(?i)^\s*(?:\$\s+|PS>)")
 
 # A fenced line that starts with an executable is a command, not output.
@@ -174,22 +165,50 @@ def _lines(text: str) -> list[str]:
     return text.splitlines()
 
 
-def _line_of(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset) + 1
+def _fences(text: str) -> list[tuple[int, str, list[str]]]:
+    """Return (first body line, language, body lines) for each fenced block.
+
+    An unclosed fence runs to the end of the file, as Markdown renders it.
+    """
+    lines = _lines(text)
+    found: list[tuple[int, str, list[str]]] = []
+    index = 0
+    while index < len(lines):
+        opening = FENCE_OPEN_RE.match(lines[index])
+        if not opening:
+            index += 1
+            continue
+        marker = opening.group("fence")
+        language = opening.group("info").strip().lower()
+        body: list[str] = []
+        index += 1
+        while index < len(lines):
+            closing = FENCE_CLOSE_RE.match(lines[index])
+            if closing:
+                closing_marker = closing.group("fence")
+                if (
+                    closing_marker[0] == marker[0]
+                    and len(closing_marker) >= len(marker)
+                ):
+                    break
+            body.append(lines[index])
+            index += 1
+        found.append((index - len(body) + 1, language, body))
+        index += 1
+    return found
 
 
 def _has_nonempty_fence(text: str) -> bool:
-    return any(match.group(2).strip() for match in FENCE_RE.finditer(text))
+    return any(line.strip() for _, _, body in _fences(text) for line in body)
 
 
 def _code_fence_lines(text: str) -> set[int]:
-    """Line numbers inside code or command fences, which are never results."""
+    """Line numbers inside code fences, which are never results."""
     lines: set[int] = set()
-    for match in FENCE_RE.finditer(text):
-        if match.group(1).strip().lower() not in CODE_FENCES:
+    for start, language, body in _fences(text):
+        if language in OUTPUT_FENCES:
             continue
-        start = _line_of(text, match.start(2))
-        lines.update(range(start, start + len(match.group(2).splitlines())))
+        lines.update(range(start, start + len(body)))
     return lines
 
 
@@ -202,15 +221,17 @@ def _first_heading(text: str) -> tuple[int, str]:
 
 def _fenced_commands(text: str) -> list[Candidate]:
     found: list[Candidate] = []
-    for match in FENCE_RE.finditer(text):
-        language = match.group(1).strip().lower()
-        start = _line_of(text, match.start(2))
-        for offset, line in enumerate(match.group(2).splitlines()):
+    for start, language, body in _fences(text):
+        for offset, line in enumerate(body):
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
-            if language not in SHELL_FENCES and not PROMPT_RE.match(stripped):
-                continue
+            prompted = PROMPT_RE.match(stripped)
+            if language not in SHELL_FENCES and not prompted:
+                if language not in OUTPUT_FENCES:
+                    continue
+                if AMBIGUOUS_TEXT_COMMAND_RE.match(stripped):
+                    continue
             if COMMAND_RE.match(stripped):
                 value = re.sub(r"^(?:\$\s+|PS>\s*)", "", stripped)
                 found.append(Candidate("command", value, start + offset))
