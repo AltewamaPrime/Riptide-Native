@@ -14481,6 +14481,25 @@ extern "system" fn list_draw(
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
         false,
     );
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    frame_graph_note_draw(
+        native,
+        "draw",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        native.binding.pipeline.rtv_format,
+        native.binding.pipeline.dsv_format,
+        srv,
+    );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if std::env::var_os("RIPTIDE_UI_STATE").is_some()
@@ -14557,6 +14576,9 @@ extern "system" fn list_draw(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        if n == 10 {
+            frame_graph_report_composite(this, native, target_resources[0]);
+        }
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -14807,6 +14829,25 @@ extern "system" fn list_draw_indexed(
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
         true,
     );
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    frame_graph_note_draw(
+        native,
+        "draw_indexed",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        native.binding.pipeline.rtv_format,
+        native.binding.pipeline.dsv_format,
+        srv,
+    );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
         if std::env::var_os("RIPTIDE_UI_STATE").is_some()
@@ -14883,6 +14924,9 @@ extern "system" fn list_draw_indexed(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        if n == 10 {
+            frame_graph_report_composite(this, native, target_resources[0]);
+        }
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -15108,6 +15152,14 @@ extern "system" fn list_dispatch(
     // SAFETY: a live host list, the bound compute PSO and the three counts.
     unsafe { call(host, x as u32, y as u32, z as u32) };
     PLANE_TWIN_WRITTEN.store(true, Ordering::Relaxed);
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    frame_graph_note_dispatch(native, srv, x, y, z);
     S_OK as u32 as u64
 }
 
@@ -15517,6 +15569,14 @@ extern "system" fn list_pipeline(
     } else {
         0
     };
+    frame_graph_note_bind(
+        std::sync::Arc::as_ptr(&native.binding.pipeline) as usize,
+        pso,
+        host_pso,
+        pipeline_stage,
+        vs_len,
+        ps_len,
+    );
     let pointer = Box::into_raw(Box::new(native));
     // SAFETY: checked non-null; the box is owned by the list now.
     unsafe { (*this).native = pointer };
@@ -16495,6 +16555,7 @@ extern "system" fn list_clear_rtv(
     let title = resource_by_host(resource)
         .map(|(title, _, _)| title)
         .unwrap_or(0);
+    frame_graph_note_clear(resource, color, title);
     if frame_probe_active() {
         eprintln!(
             "FRAME-PROBE clear frame={} rtv={handle:#x} resource={resource:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}] draws_in_frame={} rects={}",
@@ -21436,6 +21497,450 @@ fn next_frame_tick(kind: u32) -> (u64, Duration) {
     (tick, wait.saturating_add(offset))
 }
 
+/// `RIPTIDE_FRAME_GRAPH=1`: aggregate the steady-loop bind/draw/dispatch
+/// inventory per frame, and on the composite draw resolve the sampled
+/// descriptors and the pass that last wrote each one. Read-only: it only
+/// records what the title already bound, and every line goes to stderr.
+fn frame_graph_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RIPTIDE_FRAME_GRAPH").is_some())
+}
+
+fn frame_graph_bind_text(
+    frame: u64,
+    pso: usize,
+    host: usize,
+    stage: &str,
+    vs: usize,
+    ps: usize,
+    count: u64,
+) -> String {
+    format!(
+        "FRAME-BIND frame={frame} pso={pso:#x} host={host:#x} stage={stage} vs={vs} ps={ps} count={count}"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frame_graph_draw_text(
+    frame: u64,
+    kind: &str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv: usize,
+    rtv_fmt: u32,
+    res_fmt: u32,
+    dsv: u32,
+    srv: usize,
+    count: u64,
+) -> String {
+    format!(
+        "FRAME-DRAW frame={frame} kind={kind} pso={pso:#x} vs={vs} ps={ps} rtv={rtv:#x} rtv_fmt={rtv_fmt} res_fmt={res_fmt} dsv={dsv} srv={srv} count={count}"
+    )
+}
+
+#[derive(Clone, Copy)]
+struct FrameBind {
+    stage: &'static str,
+    vs: usize,
+    ps: usize,
+    count: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FrameDrawKey {
+    kind: &'static str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv: usize,
+    rtv_fmt: u32,
+    res_fmt: u32,
+    dsv: u32,
+    srv: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FrameDispatchKey {
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    srv: u8,
+}
+
+#[derive(Default)]
+struct FrameGraph {
+    binds: std::collections::BTreeMap<(usize, usize), FrameBind>,
+    draws: std::collections::BTreeMap<FrameDrawKey, u64>,
+    dispatches: std::collections::BTreeMap<FrameDispatchKey, u64>,
+    /// title VA, resource host, colour bits, count.
+    clears: std::collections::BTreeMap<(u64, usize, [u32; 4]), u64>,
+    binds_total: u64,
+    ms_binds: u64,
+    draws_total: u64,
+    dispatches_total: u64,
+}
+
+#[derive(Clone, Copy)]
+struct FrameWriter {
+    kind: &'static str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv_fmt: u32,
+    dsv: u32,
+    frame: u64,
+}
+
+static FRAME_GRAPH: OnceLock<Mutex<FrameGraph>> = OnceLock::new();
+static FRAME_PIPE_HANDLES: OnceLock<Mutex<HashMap<usize, (usize, usize)>>> = OnceLock::new();
+static FRAME_WRITERS: OnceLock<Mutex<HashMap<usize, FrameWriter>>> = OnceLock::new();
+
+fn frame_graph() -> &'static Mutex<FrameGraph> {
+    FRAME_GRAPH.get_or_init(|| Mutex::new(FrameGraph::default()))
+}
+
+fn frame_pipe_handles() -> &'static Mutex<HashMap<usize, (usize, usize)>> {
+    FRAME_PIPE_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_writers() -> &'static Mutex<HashMap<usize, FrameWriter>> {
+    FRAME_WRITERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_graph_note_bind(
+    pipe: usize,
+    pso: usize,
+    host: usize,
+    stage: &'static str,
+    vs: usize,
+    ps: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pipe, (pso, host));
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    graph.binds_total += 1;
+    if stage == "Ms" {
+        graph.ms_binds += 1;
+    }
+    let entry = graph.binds.entry((pso, host)).or_insert(FrameBind {
+        stage,
+        vs,
+        ps,
+        count: 0,
+    });
+    entry.count += 1;
+}
+
+fn frame_graph_note_draw(
+    native: &crate::hle::native_bind::ListNative,
+    kind: &'static str,
+    rtv: usize,
+    rtv_fmt: u32,
+    dsv: u32,
+    srv: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let res_fmt = resource_by_host(rtv)
+        .map(|(_, _, desc)| desc.format)
+        .unwrap_or(0);
+    let srv = srv.min(u8::MAX as usize) as u8;
+    {
+        let mut graph = frame_graph()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        graph.draws_total += 1;
+        *graph
+            .draws
+            .entry(FrameDrawKey {
+                kind,
+                pso,
+                vs,
+                ps,
+                rtv,
+                rtv_fmt,
+                res_fmt,
+                dsv,
+                srv,
+            })
+            .or_insert(0) += 1;
+    }
+    if rtv != 0 {
+        frame_writers()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                rtv,
+                FrameWriter {
+                    kind,
+                    pso,
+                    vs,
+                    ps,
+                    rtv_fmt,
+                    dsv,
+                    frame: frame_count(),
+                },
+            );
+    }
+}
+
+fn frame_graph_note_dispatch(
+    native: &crate::hle::native_bind::ListNative,
+    srv: usize,
+    x: usize,
+    y: usize,
+    z: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let cs = pipeline.host.dxil.len();
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    graph.dispatches_total += 1;
+    *graph
+        .dispatches
+        .entry(FrameDispatchKey {
+            pso,
+            vs: cs,
+            ps: 0,
+            srv: srv.min(u8::MAX as usize) as u8,
+        })
+        .or_insert(0) += 1;
+    let _ = (x, y, z);
+}
+
+fn frame_graph_note_clear(resource: usize, color: [f32; 4], title: u64) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let bits = color.map(f32::to_bits);
+    {
+        let mut graph = frame_graph()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *graph.clears.entry((title, resource, bits)).or_insert(0) += 1;
+    }
+    if resource != 0 {
+        frame_writers()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                resource,
+                FrameWriter {
+                    kind: "clear",
+                    pso: 0,
+                    vs: 0,
+                    ps: 0,
+                    rtv_fmt: 0,
+                    dsv: 0,
+                    frame: frame_count(),
+                },
+            );
+    }
+}
+
+fn frame_graph_writer_text(resource: usize) -> String {
+    let writer = frame_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&resource)
+        .copied();
+    match writer {
+        Some(writer) => format!(
+            "writer_kind={} writer_pso={:#x} writer_vs={} writer_ps={} writer_rtv_fmt={} writer_dsv={} writer_frame={}",
+            writer.kind, writer.pso, writer.vs, writer.ps, writer.rtv_fmt, writer.dsv, writer.frame
+        ),
+        None => "writer_kind=none".to_string(),
+    }
+}
+
+/// The composite draw (`UI-DRAW #10`): every sampled descriptor, with the
+/// resource it names and the pass that last wrote it. `bound_table_resource`
+/// resolves the host cell to the registered resource; the title cell is the
+/// fallback when the host heap cell has not been mirrored.
+fn frame_graph_report_composite(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    target: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = pipeline.host.dxil.len();
+    let (record, roots, root_views) = unsafe {
+        (
+            (*this).heap_record,
+            native.binding.roots().to_vec(),
+            (*this).root_views,
+        )
+    };
+    let stride = u64::from(record.stride.max(1));
+    eprintln!(
+        "FRAME-COMPOSITE target={target:#x} vs={vs} ps={ps} dsv={} rtv_fmt={} heap_start={:#x} host_start={:#x} stride={stride} {}",
+        pipeline.dsv_format,
+        pipeline.rtv_format,
+        record.start,
+        record.host_start,
+        frame_graph_writer_text(target)
+    );
+    for (slot, &address) in root_views.iter().enumerate() {
+        if address == 0 {
+            continue;
+        }
+        match resource_by_gpu(address) {
+            Some((host, title, offset, desc)) => eprintln!(
+                "FRAME-COMPOSITE srv slot={slot} via=root address={address:#x} host={host:#x} title_va={:#x} offset={offset:#x} dim={} {}x{}x{} format={} {}",
+                title.saturating_add(offset),
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.depth_or_array_size,
+                desc.format,
+                frame_graph_writer_text(host)
+            ),
+            None => eprintln!(
+                "FRAME-COMPOSITE srv slot={slot} via=root address={address:#x} no-resource"
+            ),
+        }
+    }
+    for (slot, root) in roots.iter().enumerate() {
+        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
+            continue;
+        };
+        for cell in 0..32u64 {
+            let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
+            match bound_table_resource(record, cell_offset) {
+                Some((title_va, host, desc, inner)) => eprintln!(
+                    "FRAME-COMPOSITE srv slot={slot} via=table cell={cell} host={host:p} title_va={title_va:#x} inner={inner:#x} dim={} {}x{}x{} format={} {}",
+                    desc.dimension,
+                    desc.width,
+                    desc.height,
+                    desc.depth_or_array_size,
+                    desc.format,
+                    frame_graph_writer_text(host as usize)
+                ),
+                None => {
+                    if cell == 0 {
+                        eprintln!(
+                            "FRAME-COMPOSITE srv slot={slot} via=table offset={offset:#x} no-resource"
+                        );
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Log and reset one frame's aggregate. Frames with no draw or dispatch are
+/// the precompile; they are cleared so the first steady frame starts empty.
+fn frame_graph_frame(frame: u64) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let active = graph.draws_total > 0 || graph.dispatches_total > 0 || !graph.clears.is_empty();
+    if !active {
+        graph.binds.clear();
+        graph.binds_total = 0;
+        graph.ms_binds = 0;
+        return;
+    }
+    eprintln!(
+        "FRAME-GRAPH frame={frame} bind_states={} bind_total={} ms_binds={} draws={} dispatches={} clears={}",
+        graph.binds.len(),
+        graph.binds_total,
+        graph.ms_binds,
+        graph.draws_total,
+        graph.dispatches_total,
+        graph.clears.values().sum::<u64>()
+    );
+    for (&(pso, host), bind) in &graph.binds {
+        eprintln!(
+            "{}",
+            frame_graph_bind_text(frame, pso, host, bind.stage, bind.vs, bind.ps, bind.count)
+        );
+    }
+    for (key, count) in &graph.draws {
+        eprintln!(
+            "{}",
+            frame_graph_draw_text(
+                frame,
+                key.kind,
+                key.pso,
+                key.vs,
+                key.ps,
+                key.rtv,
+                key.rtv_fmt,
+                key.res_fmt,
+                key.dsv,
+                key.srv as usize,
+                *count
+            )
+        );
+    }
+    for (key, count) in &graph.dispatches {
+        eprintln!(
+            "FRAME-DISPATCH frame={frame} pso={:#x} vs={} ps={} srv={} count={count}",
+            key.pso, key.vs, key.ps, key.srv
+        );
+    }
+    for ((title, resource, bits), count) in &graph.clears {
+        eprintln!(
+            "FRAME-CLEAR frame={frame} title={title:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] count={count}",
+            f32::from_bits(bits[0]),
+            f32::from_bits(bits[1]),
+            f32::from_bits(bits[2]),
+            f32::from_bits(bits[3])
+        );
+    }
+    graph.binds.clear();
+    graph.draws.clear();
+    graph.dispatches.clear();
+    graph.clears.clear();
+    graph.binds_total = 0;
+    graph.ms_binds = 0;
+    graph.draws_total = 0;
+    graph.dispatches_total = 0;
+}
+
 /// The per-frame deltas, so `lists_frame` means the lists created since the
 /// previous frame rather than the whole warm-up. `lists_per_frame` is the
 /// cumulative number, which includes the loading phase.
@@ -21585,6 +22090,7 @@ extern "system" fn wait_frame_event(
             unsafe { token.write(frame) };
         }
         log_frame_stream(frame);
+        frame_graph_frame(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -21977,6 +22483,22 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frame_bind_line_names_pipeline_stage_and_count() {
+        assert_eq!(
+            frame_graph_bind_text(7, 0x1234, 0x5678, "Ms", 12, 34, 3),
+            "FRAME-BIND frame=7 pso=0x1234 host=0x5678 stage=Ms vs=12 ps=34 count=3"
+        );
+    }
+
+    #[test]
+    fn the_frame_draw_line_names_kind_target_formats_and_srv_count() {
+        assert_eq!(
+            frame_graph_draw_text(9, "draw_indexed", 0x44, 100, 200, 0xabc, 28, 10, 20, 4, 2),
+            "FRAME-DRAW frame=9 kind=draw_indexed pso=0x44 vs=100 ps=200 rtv=0xabc rtv_fmt=28 res_fmt=10 dsv=20 srv=4 count=2"
+        );
+    }
 
     #[test]
     fn the_pipe_census_names_method_stage_shader_and_pairs() {

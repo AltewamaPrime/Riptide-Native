@@ -13387,6 +13387,89 @@ scope), so cell liveness is not re-measured here.
   supplies every dumped Vs/Ps/Ms container and 2,700 compute containers, and
   the offscreen is still written by the same constant pass. Stop here.
 
+## Run 529: the steady loop binds six pipelines and draws four colour passes, but the composite samples the cleared present plane, not the world pass output
+
+One 300 s capture with the merged pack (1,039,841,807 B) and only read-only
+instrumentation added (`RIPTIDE_FRAME_GRAPH=1`, aggregated per frame; no
+producer, UI, CPU-handle, shadow, pack, window or renderer change). Runner
+`3C269367.`. Draws 8,073, dispatches 1,022, presents 1,112; every present
+`nonzero=0`, `hash=0x7f2c361deb0f2325`. Misses 1,232 lines / 1,229 distinct,
+all Cs (unchanged). `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0, device
+removal 0. Graphics PSOs 58,011, compute PSOs 2,724.
+
+### Per-frame inventory (steady loop)
+
+1,093 frames carried draws or dispatches; 1,113 origin frames. Per frame
+(median): **5 distinct pipeline binds, 10 draws, 1 dispatch, 1 clear**. Over
+the run: 4,951 binds, 8,073 draws, 1,022 dispatches, 1,113 clears, **0 Ms
+binds**.
+
+| PSO | stage | vs | ps | binds |
+|---|---|---|---|---|
+| 0x1a3dc6b0130 | Vs | 3035 | 1983 | 1,112 |
+| 0x1a68c5e3550 | Vs | 2619 | 2873 | 1,111 |
+| 0x1a68c93bc70 | Vs | 4481 | 3237 | 1,111 |
+| 0x1a671cd9540 | Vs | 5441 | 3032 | 593 |
+| 0x1a6706c93d0 | Vs | 4305 | 3032 | 2 |
+| 0x1a6f755d4c0 | Cs | 0 | 0 | 1,022 |
+
+Draws (all first-RTV format 28, `R8G8B8A8_UNORM`):
+
+| count | kind | PSO | vs/ps | dsv | role |
+|---|---|---|---|---|---|
+| 4,737 | draw_indexed | 0x1a671cd9540 | 5441/3032 | 20 | world pass, colour+depth |
+| 1,112 | draw | 0x1a3dc6b0130 | 3035/1983 | 20 | the constant `TEXCOORD0` producer |
+| 1,111 | draw | 0x1a68c5e3550 | 2619/2873 | 20 | second colour+depth pass |
+| 1,111 | draw | 0x1a68c93bc70 | 4481/3237 | 0 | UI/composite to the present plane |
+| 2 | draw_indexed | 0x1a6706c93d0 | 4305/3032 | 20 | one-off world variant |
+
+The single dispatch is `Cs` 33,784 bytes, 1,022 calls. The 1,113 clears are
+the two 3840x2160 format-28 present planes `0x1a3bab0d9c0` and
+`0x1a3bab0e300`, alternating, each to `[0,0,0,0]`.
+
+So **yes**: colour-writing passes whose PS is not 1983 exist and run every
+frame - `ps=2873` (1,111 draws) and `ps=3032` (4,739 indexed draws), both
+colour format 28 with depth 20, plus the UI `ps=3237` (format 28, no depth).
+The main world pass is `0x1a671cd9540` (vs=5441, ps=3032), 4.3 indexed draws
+per frame.
+
+### The composite (`UI-DRAW #10`)
+
+`target=0x1a3bab0d9c0` - the `D3D12-PRESENT plane host=0x1a3bab0d9c0`, 3840x2160
+format 28 - with `vs=4481 ps=3237 dsv=0 rtv_fmt=28`. At the draw, that
+resource's last recorded writer is the UI pass
+(`writer_pso=0x1a68c93bc70 writer_vs=4481 writer_ps=3237 writer_frame=13`).
+
+Sampled descriptors:
+
+- root SRV slot 0: `address=0x1479ff80 host=0x1a3bab0d0b0 title_va=0x176bff80
+  dim=1 182,452,224x1x1 format=0` - **`writer_kind=none`** (no RTV draw or
+  clear ever wrote it; a compute/UAV write is not in this registry).
+- table slot 0, cells 0..31: every cell resolves to
+  `host=0x1a3bab0d9c0 dim=3 3840x2160x1 format=28`, i.e. the **present plane
+  the composite writes**, with `writer_kind=draw writer_ps=3237` - the
+  composite's own pass.
+
+No sampled descriptor names a resource whose writer is `ps=1983`, `ps=2873`
+or `ps=3032`. The world pass's first target is not the present plane: at the
+composite the present plane's last recorded writer is the UI pass
+(`writer_frame=13`), not the world pass of that frame. (The per-frame draw
+key aggregates by pipeline and format, so the world passes' first-target
+address itself was not emitted in this single capture; the writer record is
+what identifies it as a different resource.)
+
+### Acceptance
+
+Branch 2: **a second colour pass exists but the composite samples something
+else.** The steady loop draws the world (`0x1a671cd9540`, ps=3032) and a
+second colour+depth pass (`0x1a68c5e3550`, ps=2873) into colour format 28
+with depth; the final `ps=3237` UI draw writes and samples the present plane
+`0x1a3bab0d9c0`, which is cleared to transparent black every frame, plus a
+vertex/index buffer with no RTV writer. The binding mismatch is that the
+composite's texture descriptor resolves to the present plane it is writing,
+not to the world-colour target. No `Ms` pipeline is bound (0 of 4,951) and no
+`DrawMeshTasks` is issued. The present stays black and the hash is unchanged.
+
 ## Counters
 
 - pso=60676
