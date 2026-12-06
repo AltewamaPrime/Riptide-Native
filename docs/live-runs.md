@@ -61,9 +61,20 @@ exit 9), but a direct runner invocation or an older launcher does not.
 load, without starting the title. From the repository root, for a release pack:
 
 ```powershell
+# The expected value is the first 16 bytes of the fingerprint the pack was built with.
 cargo run --release -q -p riptide-render --bin native_pack_coverage -- `
-  --dump 'C:\path\to\shader-dump' 'C:\packs\riptide-native-release.hsh'
+  --dump 'C:\path\to\shader-dump' 'C:\packs\riptide-native-release.hsh' `
+  --expect-fingerprint '<hex>'
 ```
+
+The tool prints `fingerprint=<hex>` in the header, directly after the
+node-mask line. `--expect-fingerprint` takes the first 16 bytes of the
+fingerprint of the build that wrote the pack; the full fingerprint and the
+16-byte form are both accepted, in upper or lower case. A mismatch prints
+`fingerprint-mismatch expected=... current=...` and exits `2` before any
+container is audited, so no `present` or `missing` row is produced. The flag
+only refuses a run whose build does not match the expected fingerprint; it does
+not repair the pack or change its keys.
 
 The dump may be a directory of `<blake3[:16]>.bin` containers, a directory of
 legacy `<id>-stream.txt` pairs, or both. A legacy stream names its
@@ -80,8 +91,8 @@ every audited container has a key in the pack. `1` means a key is missing, a
 container has no known stage (`unknown-stage`), a stream declares a sibling
 that is absent (`missing-input`), or nothing was audited. The last case prints
 `empty-audit reason=no containers audited` before the totals: an empty
-directory is not `0 missing`, it is a failed gate. A malformed command line
-exits `2`.
+directory is not `0 missing`, it is a failed gate. A malformed command line or
+a mismatched `--expect-fingerprint` exits `2`.
 
 Leave `--node-mask` unset. Its default `0` is read per stage: compute (`Cs`)
 keys use the pack writer's console node mask `1`, while graphics (`Vs`, `Ps`,
@@ -90,13 +101,16 @@ compute line ends `stage=CS key=... mask=1`. A nonzero `--node-mask` overrides
 every stage, so it cannot repair one stage's miss without moving the others.
 The key also contains the translator fingerprint of the build running the
 audit, profile and features included; use the same build, profile and features
-that wrote the pack. A dump from another build can report fingerprint misses
-that are not missing shaders.
+that wrote the pack. A dump audited from another build can report fingerprint
+misses that are not missing shaders; `--expect-fingerprint` refuses that run
+before the audit instead of reporting those misses.
 
-For a report, paste the `totals` line and every `per-stage` line, then the pack
-size in bytes and the number of containers in the dump:
+For a report, paste the `fingerprint=` header line, the `totals` line and every
+`per-stage` line, then the pack size in bytes and the number of containers in
+the dump:
 
 ```text
+fingerprint=<hex>
 totals distinct=<n> present=<n> missing=<n> unknown-stage=<n> missing-input=<n>
 per-stage stage=<VS|PS|CS|MS> distinct=<n> present=<n> missing=<n> first-missing=<key>,...
 pack: <bytes> B
