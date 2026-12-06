@@ -1,0 +1,436 @@
+//! Single-instruction fixtures (issue #1026).
+//!
+//! Each file under `tests/fixtures/instructions/` is named for one mnemonic
+//! and holds one or more `case` blocks:
+//!
+//! ```text
+//! case
+//! words: be850385 bf810000
+//! text:  s_mov_b32 s5, 5
+//! value: 0x00000005
+//! scc:   untouched
+//! ```
+//!
+//! * `words` are hand-assembled GFX10 dwords, hex, at most two per line.
+//!   Repeating the key continues the same program.
+//! * `text` is the decoder's SP3 form of the instruction under test: the last
+//!   instruction before the trailing `s_endpgm`.
+//! * `value` is the constant its destination must trace to at the IR, or `-`
+//!   when the operands are registers. This is a semantic assertion: a wrong
+//!   expectation fails before the lowering's constant fold could hide it.
+//! * `scc` is `zero`, `nonzero`, or `untouched` for the instruction's SCC.
+//!
+//! The tracer below knows the integer operations of the seed instructions.
+//! A new fixture with a constant `value` extends it with that instruction's
+//! arithmetic; a register-only fixture uses `-`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::lower::{Parts, lower};
+use crate::gfx10::{self, Fields, Operand};
+use crate::ir::{self, Inst, Program, Reg, Value};
+use crate::native::{ComputeIo, HwStage, NativeProgram, StageIo};
+use crate::{io, resource, structure};
+
+const FIXTURE_DIR: &str = "tests/fixtures/instructions";
+const MAX_TRACE_DEPTH: u32 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scc {
+    Zero,
+    Nonzero,
+    Untouched,
+}
+
+struct Case {
+    line: usize,
+    words: Vec<u32>,
+    text: String,
+    value: Option<u32>,
+    scc: Scc,
+}
+
+#[test]
+fn instruction_fixtures_match_their_expected_values() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_DIR);
+    let mut files = fixture_files(&directory);
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "no instruction fixtures under {}",
+        directory.display()
+    );
+
+    for path in files {
+        let mnemonic = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_else(|| panic!("{}: file name is not UTF-8", path.display()));
+        let cases = parse_fixture(&path);
+        assert!(!cases.is_empty(), "{}: no cases", path.display());
+        for case in cases {
+            run_case(mnemonic, &path, &case);
+        }
+    }
+}
+
+fn fixture_files(directory: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory).unwrap_or_else(|error| {
+        panic!(
+            "cannot read instruction fixtures at {}: {error}",
+            directory.display()
+        )
+    });
+    entries
+        .map(|entry| entry.expect("fixture directory entry").path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("txt"))
+        .collect()
+}
+
+fn parse_fixture(path: &Path) -> Vec<Case> {
+    let text = fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("{}: cannot read: {error}", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    let mut cases = Vec::new();
+    let mut current: Option<CaseBuilder> = None;
+
+    for (index, raw) in lines.iter().enumerate() {
+        let number = index + 1;
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "case" {
+            if let Some(case) = current.take() {
+                cases.push(case.finish(path));
+            }
+            current = Some(CaseBuilder::new(number));
+            continue;
+        }
+        let Some(case) = current.as_mut() else {
+            panic!(
+                "{}:{number}: expected `case` before `{line}`",
+                path.display()
+            );
+        };
+        let Some((key, value)) = line.split_once(':') else {
+            panic!(
+                "{}:{number}: expected `key: value`, found `{line}`",
+                path.display()
+            );
+        };
+        case.set(path, number, key.trim(), value.trim());
+    }
+    if let Some(case) = current {
+        cases.push(case.finish(path));
+    }
+    cases
+}
+
+struct CaseBuilder {
+    line: usize,
+    words: Vec<u32>,
+    text: Option<String>,
+    value: Option<Option<u32>>,
+    scc: Option<Scc>,
+}
+
+impl CaseBuilder {
+    fn new(line: usize) -> Self {
+        Self {
+            line,
+            words: Vec::new(),
+            text: None,
+            value: None,
+            scc: None,
+        }
+    }
+
+    fn set(&mut self, path: &Path, line: usize, key: &str, value: &str) {
+        match key {
+            "words" => {
+                for word in value.split_whitespace() {
+                    let digits = word.trim_start_matches("0x");
+                    let word = u32::from_str_radix(digits, 16).unwrap_or_else(|_| {
+                        panic!("{}:{line}: `{word}` is not a hex dword", path.display())
+                    });
+                    self.words.push(word);
+                }
+            }
+            "text" => {
+                if self.text.is_some() {
+                    panic!("{}:{line}: duplicate `text:`", path.display());
+                }
+                self.text = Some(value.to_owned());
+            }
+            "value" => {
+                if self.value.is_some() {
+                    panic!("{}:{line}: duplicate `value:`", path.display());
+                }
+                self.value = Some(if value == "-" {
+                    None
+                } else {
+                    let digits = value.trim_start_matches("0x");
+                    Some(u32::from_str_radix(digits, 16).unwrap_or_else(|_| {
+                        panic!("{}:{line}: `{value}` is not a hex value", path.display())
+                    }))
+                });
+            }
+            "scc" => {
+                if self.scc.is_some() {
+                    panic!("{}:{line}: duplicate `scc:`", path.display());
+                }
+                self.scc = Some(match value {
+                    "zero" => Scc::Zero,
+                    "nonzero" => Scc::Nonzero,
+                    "untouched" => Scc::Untouched,
+                    _ => panic!(
+                        "{}:{line}: `scc:` must be zero, nonzero or untouched",
+                        path.display()
+                    ),
+                });
+            }
+            _ => panic!("{}:{line}: unknown key `{key}`", path.display()),
+        }
+    }
+
+    fn finish(self, path: &Path) -> Case {
+        let at = format!("{}:{}", path.display(), self.line);
+        assert!(!self.words.is_empty(), "{at}: case has no words");
+        let text = self
+            .text
+            .unwrap_or_else(|| panic!("{at}: case has no text"));
+        let value = self
+            .value
+            .unwrap_or_else(|| panic!("{at}: case has no value (`-` for registers)"));
+        let scc = self.scc.unwrap_or_else(|| panic!("{at}: case has no scc"));
+        Case {
+            line: self.line,
+            words: self.words,
+            text,
+            value,
+            scc,
+        }
+    }
+}
+
+fn run_case(mnemonic: &str, path: &Path, case: &Case) {
+    let at = format!("{}:{}", path.display(), case.line);
+    let code: Vec<u8> = case
+        .words
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+
+    let decoded = gfx10::decode(&code)
+        .unwrap_or_else(|error| panic!("{at}: decoder rejected the words: {error}"));
+    let target = decoded
+        .iter()
+        .rev()
+        .find(|instruction| {
+            !instruction
+                .name()
+                .is_some_and(|name| name.starts_with("s_endpgm"))
+        })
+        .unwrap_or_else(|| panic!("{at}: no instruction before s_endpgm"));
+    assert_eq!(
+        target.name(),
+        Some(mnemonic),
+        "{at}: the file must be named for the instruction under test"
+    );
+    assert_eq!(target.text(false), case.text, "{at}: decoder text differs");
+
+    let program = ir::build(&code, false, 256)
+        .unwrap_or_else(|error| panic!("{at}: IR build rejected the words: {error}"));
+    let instruction = program
+        .blocks
+        .iter()
+        .flat_map(|block| &block.insts)
+        .find(|instruction| instruction.machine.offset == target.offset)
+        .unwrap_or_else(|| panic!("{at}: the decoded instruction is not in the IR"));
+    assert_eq!(
+        instruction.name(),
+        mnemonic,
+        "{at}: the IR instruction changed name"
+    );
+
+    let destination = destination(instruction)
+        .unwrap_or_else(|| panic!("{at}: the harness cannot name the destination"));
+    let destination_value = instruction
+        .write(destination)
+        .unwrap_or_else(|| panic!("{at}: the IR does not write the destination"));
+    let traced = traced_constant(&program, destination_value);
+    match case.value {
+        Some(expected) => {
+            let actual = traced.unwrap_or_else(|| {
+                panic!("{at}: destination did not trace to a constant (expected {expected:#010x})")
+            });
+            assert_eq!(
+                actual, expected,
+                "{at}: destination traced to a different constant"
+            );
+        }
+        None => assert_eq!(
+            traced, None,
+            "{at}: `value: -` needs register operands, but the destination is constant"
+        ),
+    }
+
+    match case.scc {
+        Scc::Untouched => assert!(
+            instruction.write(Reg::Scc).is_none(),
+            "{at}: `scc: untouched`, but the instruction writes SCC"
+        ),
+        Scc::Zero | Scc::Nonzero => {
+            assert!(
+                instruction.write(Reg::Scc).is_some(),
+                "{at}: `scc:` names a result, but the instruction writes no SCC"
+            );
+            let nonzero = scc_nonzero(&program, instruction).unwrap_or_else(|| {
+                panic!("{at}: the harness cannot evaluate this instruction's SCC")
+            });
+            let expected = case.scc == Scc::Nonzero;
+            assert_eq!(nonzero, expected, "{at}: SCC differs");
+        }
+    }
+
+    let native = NativeProgram {
+        stage: HwStage::Cs,
+        wave64: false,
+        vgprs: 256,
+        layout: vec![],
+        used: vec![],
+        io: StageIo::Cs(ComputeIo {
+            rsrc2: 0,
+            threads: [1, 1, 1],
+        }),
+        code,
+    };
+    let structured = structure::structure(&program)
+        .unwrap_or_else(|error| panic!("{at}: structurisation failed: {error}"));
+    let resources = resource::track(&program, &native.layout, native.stage, Some(&structured))
+        .unwrap_or_else(|error| panic!("{at}: resource tracking failed: {error}"));
+    let raised = io::raise(&program, &native)
+        .unwrap_or_else(|error| panic!("{at}: io raising failed: {error}"));
+    lower(&Parts {
+        native: &native,
+        p: &program,
+        st: &structured,
+        io: &raised,
+        res: &resources,
+        inputs: vec![],
+        outputs: vec![],
+        prims: vec![],
+        mesh_stride: 0,
+    })
+    .unwrap_or_else(|error| panic!("{at}: lowering failed: {error}"));
+}
+
+fn destination(instruction: &Inst) -> Option<Reg> {
+    match &instruction.fields {
+        Fields::Sop {
+            dst: Some(Operand::Scalar { code, .. }),
+            ..
+        } => Some(Reg::S(*code)),
+        Fields::Valu(fields) => match fields.dst {
+            Some(Operand::Vector { reg, .. }) => Some(Reg::V(reg)),
+            Some(Operand::Scalar { code, .. }) => Some(Reg::S(code)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The constant a value comes from, through the integer operations the seed
+/// fixtures use. `None` means the value depends on a register or an operation
+/// the tracer does not evaluate.
+fn traced_constant(program: &Program, value: Value) -> Option<u32> {
+    trace(program, value, 0)
+}
+
+fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
+    if depth > MAX_TRACE_DEPTH {
+        return None;
+    }
+    let instruction = program
+        .blocks
+        .iter()
+        .flat_map(|block| &block.insts)
+        .find(|instruction| {
+            instruction
+                .writes
+                .iter()
+                .any(|(_, written)| *written == value)
+        })?;
+    match &instruction.fields {
+        Fields::Sop { src, imm, .. } => match instruction.name() {
+            "s_mov_b32" => operand_constant(program, instruction, src.first()?, depth),
+            "s_movk_i32" => Some(((*imm)? as i16) as u32),
+            "s_bfe_u32" | "s_bfe_i32" => {
+                let field = operand_constant(program, instruction, src.first()?, depth)?;
+                let control = operand_constant(program, instruction, src.get(1)?, depth)?;
+                Some(bfe(field, control, instruction.name() == "s_bfe_i32"))
+            }
+            _ => None,
+        },
+        Fields::Valu(fields) if instruction.name() == "v_mov_b32" => {
+            operand_constant(program, instruction, fields.src.first()?, depth)
+        }
+        _ => None,
+    }
+}
+
+fn operand_constant(
+    program: &Program,
+    instruction: &Inst,
+    operand: &Operand,
+    depth: u32,
+) -> Option<u32> {
+    match *operand {
+        Operand::Literal(value) => Some(value),
+        Operand::Const(code) => crate::resource::inline(code),
+        Operand::Scalar { code, .. } if code != gfx10::NULL => {
+            let value = instruction.read(Reg::S(code))?;
+            trace(program, value, depth + 1)
+        }
+        _ => None,
+    }
+}
+
+/// `s_bfe_u32` / `s_bfe_i32`: offset in bits 4:0, width in bits 22:16.
+fn bfe(field: u32, control: u32, signed: bool) -> u32 {
+    let offset = control & 31;
+    let width = (control >> 16) & 0x7F;
+    let shifted = if signed {
+        ((field as i32) >> offset) as u32
+    } else {
+        field >> offset
+    };
+    let value = if width >= 32 {
+        shifted
+    } else if width == 0 {
+        0
+    } else {
+        shifted & ((1u32 << width) - 1)
+    };
+    if signed && (1..32).contains(&width) {
+        let shift = 32 - width;
+        ((value << shift) as i32 >> shift) as u32
+    } else {
+        value
+    }
+}
+
+/// Whether the instruction's SCC is set, for the operations the seed
+/// fixtures use.
+fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
+    match instruction.name() {
+        "s_bfe_u32" | "s_bfe_i32" => {
+            let destination = destination(instruction)?;
+            let value = instruction.write(destination)?;
+            traced_constant(program, value).map(|constant| constant != 0)
+        }
+        _ => None,
+    }
+}
