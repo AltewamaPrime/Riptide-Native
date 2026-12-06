@@ -6946,6 +6946,20 @@ impl<'a> Lower<'a> {
             self.set(scc, Val::Bit(r));
             return Ok(());
         }
+        if name == "s_bitreplicate_b64_b32" {
+            // D.u64[2i + 1:2i] = S0.u32[i]. The low and high 16 source bits
+            // each spread into one destination dword. The destination is a
+            // pair even though the mnemonic ends in _b32; SCC is untouched.
+            let source = src32(self, 0)?;
+            let k16 = self.s.m.i32(16);
+            let high_source = self.s.m.bin(c, Bin::LShr, source, k16);
+            let low = self.bit_replicate16(source);
+            let high = self.bit_replicate16(high_source);
+            self.set(lo, Val::I32(low));
+            let hi = dst_code.and_then(|c| inst.write(Reg::S(c + 1)));
+            self.set(hi, Val::I32(high));
+            return Ok(());
+        }
         let wide = name.ends_with("_b64") || name.ends_with("_u64") || name.ends_with("_i64");
         if wide {
             let hi = dst_code.and_then(|c| inst.write(Reg::S(c + 1)));
@@ -7515,6 +7529,29 @@ impl<'a> Lower<'a> {
             mask = self.s.m.bin(c, Bin::And, combined, keep);
         }
         mask
+    }
+
+    /// Replicates each bit of the low 16 bits of `x` twice: bit i to 2i and
+    /// 2i + 1.
+    fn bit_replicate16(&mut self, x: V) -> V {
+        let c = self.cur;
+        let k16 = self.s.m.i32(0xFFFF);
+        let mut v = self.s.m.bin(c, Bin::And, x, k16);
+        for (distance, keep) in [
+            (8, 0x00FF_00FF),
+            (4, 0x0F0F_0F0F),
+            (2, 0x3333_3333),
+            (1, 0x5555_5555),
+        ] {
+            let distance = self.s.m.i32(distance);
+            let shifted = self.s.m.bin(c, Bin::Shl, v, distance);
+            let combined = self.s.m.bin(c, Bin::Or, v, shifted);
+            let keep = self.s.m.i32(keep);
+            v = self.s.m.bin(c, Bin::And, combined, keep);
+        }
+        let one = self.s.m.i32(1);
+        let shifted = self.s.m.bin(c, Bin::Shl, v, one);
+        self.s.m.bin(c, Bin::Or, v, shifted)
     }
 
     /// `a + b (+ cin)` or `a - b (- cin)` with the carry (borrow) out, as the
