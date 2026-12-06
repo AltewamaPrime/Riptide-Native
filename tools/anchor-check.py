@@ -12,11 +12,13 @@ checker collects the heading anchors GitHub would generate (lowercase, spaces
 to ``-``, punctuation dropped except ``-`` and ``_``, duplicate headings get
 ``-1``, ``-2`` ...) and requires every ``[text](#anchor)`` link in that file to
 name one of them. A relative ``[text](other.md#anchor)`` link whose target
-resolves under ``docs/`` is checked the same way: the target's headings are
-built from its own text and the fragment must name one of them. External URLs
-(``https:``, ``mailto:``), absolute site links (``/...``), links to files outside
-``docs/`` (including ``..`` paths that escape the tree), and non-Markdown
-targets stay out of scope and are counted as skipped, not failed.
+resolves anywhere inside the repository is checked the same way, whether the
+target is under ``docs/`` or a root file such as ``../CONTRIBUTING.md``: the
+target's headings are built from its own text and the fragment must name one of
+them. External URLs (``https:``, ``mailto:``), absolute site links (``/...``),
+links to files outside the repository (including ``..`` paths that escape the
+tree), and non-Markdown targets stay out of scope and are counted as skipped,
+not failed.
 
 A same-file problem is reported as ``file:line anchor=#x -> no heading``. A
 cross-file problem is reported as ``file:line -> target.md#anchor -> no heading``
@@ -240,15 +242,14 @@ def _cross_file_target(
     target: str,
     source_path: Path,
     root: Path,
-    docs_root: Path,
     anchor_cache: dict[Path, set[str] | None],
 ) -> tuple[str, set[str] | None] | None:
     """Resolve an in-scope cross-file fragment to its display name and anchors.
 
     Returns ``None`` when the link is out of scope: no path, a scheme, an
-    absolute site path, a target outside ``docs/``, or a non-Markdown target.
-    The anchors are ``None`` when the Markdown target does not exist. Results
-    are cached per resolved path for the duration of one run.
+    absolute site path, a target outside the repository, or a non-Markdown
+    target. The anchors are ``None`` when the Markdown target does not exist.
+    Results are cached per resolved path for the duration of one run.
     """
     path_part, separator, _fragment = target.partition("#")
     if not path_part or not separator:
@@ -257,7 +258,7 @@ def _cross_file_target(
         return None
 
     resolved = (source_path.parent / unquote(path_part)).resolve()
-    if not _within(resolved, docs_root) or resolved.suffix.lower() != ".md":
+    if not _within(resolved, root) or resolved.suffix.lower() != ".md":
         return None
 
     if resolved not in anchor_cache:
@@ -280,7 +281,6 @@ def scan_text(
     lines = text.splitlines()
     anchors = heading_anchors(lines)
     fenced = _fence_mask(lines)
-    docs_root = (root / DOCS_RELATIVE).resolve() if root is not None else None
     checked = 0
     skipped = 0
     problems: list[Problem] = []
@@ -307,12 +307,9 @@ def scan_text(
                 if (
                     path is not None
                     and root is not None
-                    and docs_root is not None
                     and anchor_cache is not None
                 ):
-                    cross_file = _cross_file_target(
-                        target, path, root, docs_root, anchor_cache
-                    )
+                    cross_file = _cross_file_target(target, path, root, anchor_cache)
                 if cross_file is None:
                     skipped += 1
                     continue
@@ -430,7 +427,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Check that Markdown #anchor links name a heading in the same file "
-            "or in a docs/ Markdown target."
+            "or in a Markdown target inside the repository."
         ),
     )
     parser.add_argument(
