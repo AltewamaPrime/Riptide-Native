@@ -1,7 +1,7 @@
 command: cargo test --locked -p riptide-render --bin native_pack_coverage
 date: 2026-12-06
 host: Windows 11 Pro 10.0.26200; Rust 1.98.1 (x86_64-pc-windows-msvc); no GPU workload and no title launch
-result: native_pack_coverage reads <blake3[:16]>.bin containers and legacy stream pairs, reports per-stage distinct/present/missing with the first three missing keys, derives compute keys at node mask 1, and exits 1 on a miss; 6 synthetic tests pass, fmt, clippy and docs are clean
+result: native_pack_coverage reads <blake3[:16]>.bin containers and legacy stream pairs, reports per-stage distinct/present/missing with the first three missing keys, derives compute keys at node mask 1, and exits 1 on a miss or an empty audit; 10 synthetic tests pass, fmt, clippy and docs are clean
 title: Read the current shader dump in native_pack_coverage (#1093, claim #1095)
 
 # Read the current shader dump in native_pack_coverage (#1093, claim #1095)
@@ -11,6 +11,12 @@ title: Read the current shader dump in native_pack_coverage (#1093, claim #1095)
 coverage tool only read legacy `<id>-stream.txt` plus `<id>-vertex.bin` and
 `<id>-pixel.bin` pairs, so Run 519's key check was done by hand from
 `SHADER-GRAPHICS ... key=` lines. This change makes the tool read both shapes.
+
+Follow-up #1103 (claim #1104) closes the remaining gate holes: an audit with
+zero distinct containers now prints `empty-audit reason=no containers audited`
+and exits 1, legacy streams audit CS and MS containers as well as VS/PS, and
+legacy keys use `key_node_mask(stage, node_mask)` so compute uses mask 1 at the
+default.
 
 ## Both dump shapes
 
@@ -23,7 +29,9 @@ coverage tool only read legacy `<id>-stream.txt` plus `<id>-vertex.bin` and
 
 A single `<hash>.bin` or `<id>-stream.txt` path also works. If both shapes are
 present, both are audited. A legacy stream still names its sibling container
-files; a missing sibling is reported as `missing-input`.
+files; a missing sibling is reported as `missing-input`. The legacy reader
+audits vertex, pixel, compute and mesh pairs, so `<id>-compute.bin` uses the
+same compute node mask 1 default as the current hook.
 
 ## Stage and key
 
@@ -59,12 +67,14 @@ per-stage stage=CS distinct=5 present=1 missing=4 first-missing=196610ebb53b4bc2
 totals distinct=6 present=1 missing=4 unknown-stage=1 missing-input=0
 ```
 
-The exit status is 0 only when every container is known and every key is
-present. It is 1 when a key is missing, a container has no known stage, or a
-legacy stream names an absent container, so a rebuild gate fails on incomplete
-coverage. It is 2 for malformed arguments. The test above calls the same `run`
-entry point and asserts exit 1 for the missing case; the fully covered test
-asserts exit 0.
+The exit status is 0 only when at least one container was audited and every
+audited key is present. It is 1 when no container was audited, a key is
+missing, a container has no known stage, or a legacy stream names an absent
+container, so a rebuild gate fails on incomplete coverage. An empty dump
+directory and an audit with zero distinct containers print `empty-audit
+reason=no containers audited` before the totals and exit 1. It is 2 for
+malformed arguments. The test above calls the same `run` entry point and
+asserts exit 1 for the missing case; the fully covered test asserts exit 0.
 
 ## Synthetic tests
 
@@ -79,8 +89,21 @@ directories and build containers from bytes:
 - `a_fully_covered_dump_exits_success` puts the only container's key in the pack
   and checks exit 0.
 - `legacy_stream_pairs_still_audit` keeps the old stream text shape, checks the
-  VS hit, PS miss and absent PS container, checks exit 1 through `--dump`, and
-  checks a single legacy stream path.
+  VS hit, PS miss, absent PS and compute containers, checks exit 1 through
+  `--dump`, and checks a single legacy stream path.
+- `legacy_compute_uses_the_console_node_mask` gives a legacy stream one
+  `<id>-compute.bin`, stores its key at mask 1 and checks the default audit
+  finds it and exits 0.
+- `legacy_mesh_uses_the_graphics_node_mask` gives a legacy stream one
+  `<id>-mesh.bin`, stores its key at mask 0 and checks the default audit finds
+  it and exits 0.
+- `a_stream_without_an_audited_container_fails_the_gate` keeps only an
+  unsupported legacy stage, checks the `empty-audit reason=no containers
+  audited` line and `totals distinct=0`, and checks exit 1 so an empty audit
+  cannot pass a rebuild gate.
+- `an_empty_dump_directory_fails_with_a_named_reason` audits a directory with
+  no dump files, checks the same named reason and exit 1 through `--dump`, so a
+  wrong path cannot report green.
 - `an_unknown_stage_alone_fails_the_gate` puts one unparseable container in an
   otherwise empty pack and checks the unknown-stage row and exit 1.
 - `explicit_node_mask_and_flags_select_the_pack_key` stores a compute key at
@@ -89,14 +112,18 @@ directories and build containers from bytes:
   legacy positional form and exit 2 for malformed arguments.
 
 ```text
-running 6 tests
+running 10 tests
 test tests::dump_and_key_options_parse ... ok
 test tests::a_fully_covered_dump_exits_success ... ok
+test tests::a_stream_without_an_audited_container_fails_the_gate ... ok
+test tests::an_empty_dump_directory_fails_with_a_named_reason ... ok
 test tests::an_unknown_stage_alone_fails_the_gate ... ok
 test tests::explicit_node_mask_and_flags_select_the_pack_key ... ok
+test tests::legacy_compute_uses_the_console_node_mask ... ok
+test tests::legacy_mesh_uses_the_graphics_node_mask ... ok
 test tests::legacy_stream_pairs_still_audit ... ok
 test tests::dump_containers_report_per_stage_hits_misses_and_gate ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 `cargo fmt --all -- --check` exits 0. `cargo clippy --locked -p riptide-render
