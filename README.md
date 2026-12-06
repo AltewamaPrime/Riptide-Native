@@ -36,33 +36,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 385** · **Closed issues: 678**
+**Merged PRs: 389** · **Closed issues: 683**
 
 **Merged PRs**
+- [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
+- [#1157 test(tools): pin a corrupt pack blob as an error (#1150)](https://github.com/Nixitov/Riptide-Native/pull/1157)
+- [#1156 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/pull/1156)
+- [#1153 docs(glossary): apply container-parts review fixes](https://github.com/Nixitov/Riptide-Native/pull/1153)
 - [#1149 docs(glossary): define psnr_db for the present readback](https://github.com/Nixitov/Riptide-Native/pull/1149)
 - [#1147 docs(glossary): define the native container parts](https://github.com/Nixitov/Riptide-Native/pull/1147)
 - [#1144 fix(tools): accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/pull/1144)
 - [#1134 feat(tools): read the pack fingerprint sidecar in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1134)
 - [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
 - [#1130 docs(live-runs): document the pack-coverage fingerprint flag (#1123)](https://github.com/Nixitov/Riptide-Native/pull/1130)
-- [#1128 docs(glossary): apply review fixes to clear and present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1128)
-- [#1125 docs(glossary): define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/pull/1125)
-- [#1121 feat(tools): require the translator fingerprint in pack coverage](https://github.com/Nixitov/Riptide-Native/pull/1121)
-- [#1120 docs(plans): mark #369/#371 harnesses as landed (#1118)](https://github.com/Nixitov/Riptide-Native/pull/1120)
-- _... and 375 more._
+- _... and 379 more._
 
 **Closed issues**
+- [#1150 test(tools): pin a corrupt pack entry as an error, not a missing key](https://github.com/Nixitov/Riptide-Native/issues/1150)
+- [#1146 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/issues/1146)
+- [#1152 \[claim\] apply the container-parts review fixes (#1151)](https://github.com/Nixitov/Riptide-Native/issues/1152)
+- [#1151 docs(glossary): apply the container-parts review fixes](https://github.com/Nixitov/Riptide-Native/issues/1151)
+- [#1148 \[claim\] define psnr_db for the present readback (#1143)](https://github.com/Nixitov/Riptide-Native/issues/1148)
 - [#1143 docs(glossary): define psnr_db for the present readback](https://github.com/Nixitov/Riptide-Native/issues/1143)
 - [#1145 \[claim\] define the native container parts in the glossary (#1140)](https://github.com/Nixitov/Riptide-Native/issues/1145)
 - [#1140 docs(glossary): define the native container parts (ACCC, FSPX, ISG1, OSG1)](https://github.com/Nixitov/Riptide-Native/issues/1140)
 - [#1138 \[claim\] accept different-length sidecar fingerprints in the coverage gate (#1137)](https://github.com/Nixitov/Riptide-Native/issues/1138)
 - [#1137 tools: accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1137)
-- [#1133 \[claim\] read the pack fingerprint sidecar in the coverage gate (#1127)](https://github.com/Nixitov/Riptide-Native/issues/1133)
-- [#1127 tools: read the pack's fingerprint sidecar in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1127)
-- [#1126 \[claim\] configure the host in native_pack_coverage (#1124)](https://github.com/Nixitov/Riptide-Native/issues/1126)
-- [#1124 tools: configure the host in native_pack_coverage before fingerprint and key audits](https://github.com/Nixitov/Riptide-Native/issues/1124)
-- [#1129 \[claim\] show the fingerprint flag in the pack-coverage docs (#1123)](https://github.com/Nixitov/Riptide-Native/issues/1129)
-- _... and 668 more._
+- _... and 673 more._
 <!-- dashboard:end -->
 
 ## The pipeline

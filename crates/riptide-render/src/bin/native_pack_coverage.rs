@@ -830,7 +830,9 @@ mod tests {
     fn pack_with_cs(container: &[u8]) -> (Vec<u8>, PipelineKey) {
         let flags = native_pack_flags(1, 0);
         let mut builder = PackBuilder::default();
-        let key = builder.add(Stage::Cs, container, &flags, vec![7]).unwrap();
+        let key = builder
+            .add(Stage::Cs, container, &flags, container.to_vec())
+            .unwrap();
         (builder.build().unwrap().0, key)
     }
 
@@ -929,6 +931,82 @@ mod tests {
             .into_iter(),),
             ExitCode::SUCCESS
         );
+    }
+
+    #[test]
+    fn a_corrupt_pack_blob_is_an_error_not_a_missing_key() {
+        let _host = HostGuard::new();
+        let scratch = Scratch::new();
+        let dir = &scratch.0;
+        let container = fspx_container();
+        fs::write(dir.join("0123456789abcdef.bin"), &container).unwrap();
+        let (pack_bytes, key) = pack_with_cs(&container);
+        let pack = dir.join("fixture.hsh");
+        fs::write(&pack, &pack_bytes).unwrap();
+
+        // Control: the unmodified pack still reports the entry present.
+        let mut output = Vec::new();
+        let coverage = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(coverage.passes(), "{output}");
+        assert!(
+            output.contains(&format!(
+                "present file=0123456789abcdef.bin stage=CS key={} mask=1",
+                hex(&key)
+            )),
+            "{output}"
+        );
+
+        // Locate the synthetic compute payload by its own bytes, then flip one
+        // byte inside the blob. The pack header and directory stay intact.
+        let container_at = pack_bytes
+            .windows(container.len())
+            .position(|window| window == container)
+            .expect("the synthetic compute container in the pack");
+        assert_eq!(
+            pack_bytes
+                .windows(container.len())
+                .filter(|window| *window == container)
+                .count(),
+            1,
+            "the container appears once, in the blob"
+        );
+        let mut corrupt = pack_bytes;
+        corrupt[container_at + container.len() - 1] ^= 1;
+        fs::write(&pack, &corrupt).unwrap();
+
+        let mut output = Vec::new();
+        let error = audit(dir, &pack, 0, 0, &current_fingerprint(), None, &mut output)
+            .expect_err("a corrupt blob is an error, not a miss")
+            .to_string();
+        assert!(
+            error.contains("file=0123456789abcdef.bin stage=CS"),
+            "{error}"
+        );
+        assert!(error.contains(&format!("key={}", hex(&key))), "{error}");
+        assert!(
+            error.contains("blob hash does not match the bytes at entry 0"),
+            "{error}"
+        );
+        assert!(!error.contains("is not in the pack"), "{error}");
+
+        // The CLI path exits 1 with the audit error and never prints a missing
+        // row for the corrupt entry.
+        let mut cli_output = Vec::new();
+        let code = run_with_fingerprint(
+            [
+                OsString::from("--dump"),
+                dir.clone().into_os_string(),
+                pack.into_os_string(),
+            ]
+            .into_iter(),
+            &mut cli_output,
+            &current_fingerprint(),
+        );
+        let cli_output = String::from_utf8(cli_output).unwrap();
+        assert_eq!(code, ExitCode::from(1), "{cli_output}");
+        assert!(!cli_output.contains("missing "), "{cli_output}");
+        assert!(!cli_output.contains("present "), "{cli_output}");
     }
 
     #[test]
