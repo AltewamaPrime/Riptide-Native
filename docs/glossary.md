@@ -1,6 +1,6 @@
 # Glossary
 
-The vocabulary used by the open backlog, the evidence files and the plan. Each entry has a one-sentence definition, the source that establishes it, and one issue, pull request or evidence file that uses it.
+The vocabulary used by the open backlog, the evidence files and the plan. Each entry has a one-sentence definition, the source that establishes it, and one issue, pull request, evidence file or source location that uses it.
 
 If the tree does not establish a meaning, the entry says **UNVERIFIED** instead of guessing.
 
@@ -156,7 +156,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** A descriptor heap is the D3D12 allocation that holds descriptor slots and yields the CPU and GPU handles a view is written through and a draw binds; the console heap here is virtual, with the title's placement as its CPU shadow.
 
-**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:9766-9799`; `docs/decisions/0017-descriptor-heap.md:1,27,62`.
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:9766-9799`; `docs/decisions/0017-descriptor-heap.md:1,27,62`. Microsoft, [Descriptor Heaps Overview](https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptor-heaps-overview), updated 2025-03-11, accessed 2026-12-06.
 
 **Example.** `docs/evidence/2026-12-02/2026-12-02-loader-live-29.md:1,19-33` records the title's 1,245,184-slot shader-visible heap and the 1,000,000-slot host cap.
 
@@ -164,7 +164,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** A directly indexed heap is the root-signature form in which a shader reads a descriptor from the CBV/SRV/UAV or sampler heap at an index it computes, so the layout carries the heap's 32-bit address instead of a table range.
 
-**Source.** `crates/riptide-shader/src/native.rs:363-366,377-378`; `crates/riptide-shader/src/emit/shader.rs:16-19`; `docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-created.md:29-31` (root-signature flags `0x0c00`).
+**Source.** `crates/riptide-shader/src/native.rs:363-366,377-378`; `crates/riptide-shader/src/emit/shader.rs:16-19`; `docs/evidence/2026-12-03/2026-12-03-native-graphics-pso-created.md:29-31` (root-signature flags `0x0c00`). Microsoft, [D3D12_ROOT_SIGNATURE_FLAGS](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_root_signature_flags), updated 2024-02-22, accessed 2026-12-06; [HLSL Dynamic Resources](https://github.com/microsoft/DirectX-Specs/blob/master/d3d/HLSL_SM_6_6_DynamicResources.md), v1.00, 2021-04-20 (change log 2024-07-31), accessed 2026-12-06.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-shader-bind-and-dispatch.md:58-60` binds both heaps directly indexed and has the shader index the same heap.
 
@@ -172,7 +172,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** Bindless is the heap-indexed access pattern of SM 6.6 dynamic resources, where a shader picks a view from a descriptor heap at an index it computes and the host readies the whole heap instead of binding one table range per draw.
 
-**Source.** `crates/riptide-shader/src/emit/shader.rs:16-30`; `crates/riptide-shader/src/resource.rs:2600-2630`.
+**Source.** `crates/riptide-shader/src/emit/shader.rs:16-30`; `crates/riptide-shader/src/resource.rs:2600-2630`. Microsoft, [HLSL Dynamic Resources](https://github.com/microsoft/DirectX-Specs/blob/master/d3d/HLSL_SM_6_6_DynamicResources.md), v1.00, 2021-04-20 (change log 2024-07-31), accessed 2026-12-06.
 
 **Example.** `crates/riptide-shader/src/emit/shader.rs:30` names the full bindless heap buffer sweep that a shader with computed heap indices asks the host to run.
 
@@ -230,9 +230,9 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### GFX10
 
-**Definition.** GFX10 is the AMD RDNA instruction-set generation of the console GPU (RDNA2, GFX10.3 in this tree), whose machine code FSSM wraps and `riptide-shader` decodes and translates.
+**Definition.** GFX10 is the instruction-set generation of the console GPU this tree targets (RDNA2, GFX10.3 in `riptide-texture`), whose machine code FSSM wraps and `riptide-shader` decodes and translates.
 
-**Source.** `crates/riptide-texture/src/lib.rs:1`; `crates/riptide-shader/src/native.rs:1-2,175`; `crates/riptide-shader/src/gfx10/mod.rs:1-15`.
+**Source.** `crates/riptide-texture/src/lib.rs:1`; `crates/riptide-shader/src/native.rs:1-2,12-14,175`; `crates/riptide-shader/src/gfx10/mod.rs:1-15`.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-shader-vertical-slice.md:31-32` decodes an FSSM/GFX10 program to IR and emits PC DXIL.
 
@@ -240,7 +240,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** An SGPR is a GFX10 scalar register, one value shared by the wave, and it carries root parameters, descriptor addresses, compute group ids and scalar-memory addresses.
 
-**Source.** `crates/riptide-shader/src/resource.rs:4-7`; `crates/riptide-shader/src/native.rs:22,153-160`; `crates/riptide-shader/src/io.rs:22-23`.
+**Source.** `crates/riptide-shader/src/resource.rs:4-7,1106-1129`; `crates/riptide-shader/src/native.rs:22,153-160`; `crates/riptide-shader/src/io.rs:22-23`; `crates/riptide-shader/src/ir.rs:259-267`.
 
 **Example.** `docs/evidence/2026-12-02/2026-12-02-translator-shader-compile.md:195-198` records that root parameters arrive in user SGPRs.
 
@@ -248,7 +248,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** A VGPR is a GFX10 vector register, one value per lane, and it holds shader data, per-lane addresses and the thread id within a compute group.
 
-**Source.** `crates/riptide-shader/src/native.rs:168-169,500-502`; `crates/riptide-shader/src/io.rs:4-5,63-66`; `crates/riptide-shader/src/emit/lower.rs:13471-13473`.
+**Source.** `crates/riptide-shader/src/native.rs:168-169,500-502`; `crates/riptide-shader/src/io.rs:4-5,63-66`; `crates/riptide-shader/src/emit/lower.rs:13471-13473`; `crates/riptide-shader/src/resource.rs:901-944`.
 
 **Example.** `docs/evidence/2026-12-02/2026-12-02-translator-shader-compile.md:53` lists the VGPR bound of a decoded native program.
 
@@ -262,11 +262,11 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### FLAT address
 
-**Definition.** A FLAT address is the 64-bit per-lane address a GFX10 `global_*` memory instruction builds from a VGPR pair, or from an SGPR base plus a VGPR offset, with an 11-bit immediate offset.
+**Definition.** A FLAT address is the 64-bit per-lane address a GFX10 `flat_*` or `global_*` memory instruction builds from a VGPR pair (for `flat_*` and for `global_*` without an SGPR base), or from an SGPR pair plus a VGPR offset (for `global_*` with an SGPR base), and an immediate offset that is 11-bit unsigned for `flat_*` and 12-bit signed for `global_*`.
 
 **Source.** `crates/riptide-shader/src/gfx10/fields.rs:408-438`; `crates/riptide-shader/src/resource.rs:901-944`.
 
-**Example.** `crates/riptide-shader/src/gfx10/mod.rs:410-422` shows a `flat_load_dword` whose 11-bit unsigned offset ignores bit 11.
+**Example.** `crates/riptide-shader/src/gfx10/mod.rs:410-422` checks the `flat_load_dword` 11-bit offset, and `crates/riptide-shader/src/gfx10/fields.rs:413-418,430-434` decodes the GLOBAL form's VGPR or SGPR-base address and its 12-bit signed offset.
 
 ### Export (`exp mrt<n>`, `exp pos0`, `exp param<n>`)
 
@@ -322,7 +322,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Source.** `crates/riptide-shader/src/emit/lower.rs:7153-7159`; `crates/riptide-shader/src/gfx10/opcodes.rs:66`.
 
-**Example.** `crates/riptide-shader/src/resource.rs:1528-1532` recognizes the upscaler's `s_bfe_u32` with literal `0x000e0010` (offset 16, width 14).
+**Example.** `crates/riptide-shader/src/resource.rs:1496-1532` recognizes the upscaler's buffer descriptor and its `s_bfe_u32` with literal `0x000e0010` (offset 16, width 14).
 
 ### PSO precompile
 
