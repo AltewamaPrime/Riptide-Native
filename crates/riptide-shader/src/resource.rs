@@ -2508,21 +2508,14 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     }
     // The 64-bit mask the same compiler makes for a sampler word
     // (`s_bfm_b64 s[76:77], 2, 54`): fold the word this copy asks for. The
-    // constants are what make an immediate sampler a `Source::Constant`;
-    // unfolded, the descriptor's low dword is read as an address base.
+    // source masks are 6 bits, unlike `s_bfm_b32`'s 5.
     if inst.name() == "s_bfm_b64"
         && k < 2
         && let [first, second] = &src[..]
+        && let (Some(w), Some(at)) = (scalar_constant(*first), scalar_constant(*second))
     {
-        let value = |op: &Operand| match *op {
-            Operand::Const(c) => inline(c),
-            Operand::Literal(x) => Some(x),
-            _ => None,
-        };
-        if let (Some(w), Some(at)) = (value(first), value(second)) {
-            let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
-            return Some(Moved::Const((mask >> (32 * k)) as u32));
-        }
+        let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
+        return Some(Moved::Const((mask >> (32 * k)) as u32));
     }
     let scalar_destination = matches!(
         dst,
@@ -3169,6 +3162,26 @@ pub(crate) mod tests {
             let mov = &p.blocks[0].insts[1];
             assert_eq!(t.origin(mov.writes[0].1), Term::Const(expected));
         }
+    }
+
+    /// `s_bfm_b64` folds with its two 6-bit source masks: eight bits from
+    /// bit 40 are the high dword `0x0000ff00`. A 32-bit mask puts the same
+    /// word in the low dword instead.
+    #[test]
+    fn a_64_bit_bit_mask_folds_with_six_bit_source_masks() {
+        let code: Vec<u8> = [
+            0x9282_A888, // s_bfm_b64 s[2:3], 8, 40
+            S_ENDPGM,
+        ]
+        .iter()
+        .flat_map(|w: &u32| w.to_le_bytes())
+        .collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+        let block = &p.blocks[0];
+        let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+        assert_eq!(value(0), Term::Const(0));
+        assert_eq!(value(1), Term::Const(0x0000_FF00));
     }
 
     #[test]

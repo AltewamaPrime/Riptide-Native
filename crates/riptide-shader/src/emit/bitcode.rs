@@ -326,6 +326,62 @@ impl Module {
         }
     }
 
+    /// What an integer `v` computes to when every operand it reads is a
+    /// constant: the lowering emits its arithmetic even for constant
+    /// operands, and a test needs the value the module will fold to. `None`
+    /// for a value this evaluator does not cover.
+    #[cfg(test)]
+    pub(crate) fn eval_int(&self, v: V) -> Option<(u32, u64)> {
+        fn mask(bits: u32) -> u64 {
+            if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            }
+        }
+        if let Some(k) = self.int_k(v) {
+            return Some(k);
+        }
+        let V::Inst(i) = v else { return None };
+        let inst = self.insts.get(i as usize)?;
+        let bits = match self.types.get(inst.ty.0 as usize)? {
+            TypeDef::Int(bits) => *bits,
+            _ => return None,
+        };
+        let value = match inst.op {
+            Op::Bin(op, a, b) => {
+                let (_, x) = self.eval_int(a)?;
+                let (_, y) = self.eval_int(b)?;
+                match op {
+                    Bin::Add => x.wrapping_add(y),
+                    Bin::Sub => x.wrapping_sub(y),
+                    Bin::Mul => x.wrapping_mul(y),
+                    Bin::UDiv if y != 0 => x / y,
+                    Bin::URem if y != 0 => x % y,
+                    Bin::Shl if y < 64 => x << y,
+                    Bin::LShr if y < 64 => x >> y,
+                    Bin::AShr if y < 64 => {
+                        let shift = 64 - bits;
+                        (((x << shift) as i64) >> shift >> y) as u64
+                    }
+                    Bin::And => x & y,
+                    Bin::Or => x | y,
+                    Bin::Xor => x ^ y,
+                    _ => return None,
+                }
+            }
+            Op::Cast(Cast::Trunc, a) => self.eval_int(a)?.1,
+            Op::Cast(Cast::ZExt, a) => self.eval_int(a)?.1,
+            Op::Cast(Cast::SExt, a) => {
+                let (from, x) = self.eval_int(a)?;
+                let shift = 64 - from;
+                (((x << shift) as i64) >> shift) as u64
+            }
+            _ => return None,
+        };
+        Some((bits, value & mask(bits)))
+    }
+
     /// Gives constant `old` the content of `new` (both stay valid).
     pub fn replace_const(&mut self, old: V, new: V) {
         if let (V::Const(o), V::Const(n)) = (old, new) {

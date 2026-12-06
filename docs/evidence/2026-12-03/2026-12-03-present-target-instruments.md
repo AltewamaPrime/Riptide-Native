@@ -12520,6 +12520,70 @@ The composite table/shadow question is untested this run: draw #10 never bound a
 table, so neither `DESC-SHADOW-BOUNDS` nor `DESC-TABLE-WINDOW` appeared. Do not
 infer the table's shadow position from this run.
 
+## Run 517: the pack rebuild is a negative - the same inputs cannot reproduce the 661 MB pack, and 0 of the 6,496 runtime keys are present
+
+### Rebuild (offline, into temp)
+
+Builder: `riptide-render`'s `native_pack` (`crates/riptide-render/src/bin/native_pack.rs`).
+
+```text
+cargo run --release -p riptide-render --bin native_pack -- --merge-manifest --allow-partial \
+  C:\Users\Nix\AppData\Local\Temp\opencode\rebuild-517\native-cs.hsh \
+  C:\Users\Nix\AppData\Local\Temp\opencode\riptide-native-wave32-gfx143-stream.hsh \
+  C:\Users\Nix\AppData\Local\Temp\opencode\stream-cs-294-manifest.tsv
+```
+
+Inputs: the base pack `riptide-native-wave32-gfx143-stream.hsh` (660,317,567 B) and
+the 18 containers recorded in `stream-cs-294.tsv`
+(`stream-vs-dump-291/*.bin`, `node_mask=0`, `flags=0x0`) - the inputs that
+produced the 661,000,726 B pack.
+
+Output: **660,317,567 B**, SHA256
+`25A7E775E5DC830CD35C07382A2EB3A5892A5D6692D93380700F0FC7D6AB2FED`,
+`merged=0 failed=18 mismatch=0 duplicate=0`. All 18 containers fail:
+`GFX10 code at 0x0: no wave32 lowering for this wave64 program is not
+supported`. The output is the base pack unchanged; it is **not** the 661 MB pack.
+
+### Offline key check (the gate the capture would ask)
+
+The 6,496 distinct graphics keys from Run 515's log were compared with the pack
+directory (44-byte header, `count * 81`-byte entries, key = first 32 bytes):
+
+| pack | entries | of the 6,496 runtime keys present |
+|---|---|---|
+| original `...gfx143-stream-cs.hsh` (661,000,726 B) | 11,280 | **0** |
+| rebuilt `native-cs.hsh` (660,317,567 B) | 11,243 | **0** |
+
+The rebuilt pack has 37 fewer entries (the 18 Cs plus duplicates it could not
+add), and still none of the runtime's keys.
+
+### The key derivation and which component differs
+
+The key is `native_pack_key(stage, container, flags)` =
+`PipelineKey::derive(stage, container, &native_pack_flags(node_mask, flags))`
+(`crates/riptide-render/src/roots.rs`). `node_mask` and `flags` are 0 in both
+the pack manifest and the runtime graphics binds, so they are not the
+difference. The stage is `Vs`/`Ps` in both. **The differing component is the
+container bytes**: the pack's inputs are the pre-509 `stream-vs-dump-291`
+containers, while the 6,496 runtime keys are derived from the current assembled
+slot-57 containers. Rebuilding from the same inputs keys the same old
+containers; it cannot add the runtime's keys. The 18 Cs also fail at the
+**stage/width** level (`wave64` program, no wave32 lowering), so the current
+translator cannot even reproduce the 661 MB pack's extra entries.
+
+### Decision (per the instruction: do not rebuild twice, stop)
+
+The rebuilt pack still misses, so there is **no second rebuild and no 120 s
+capture**. The pack variable is abandoned with the reason above. The next step
+is not a pack-builder run but a **re-dump of the current loader-assembled
+containers** (the containers the runtime actually keys) and a pack built from
+those - a content capture, not the offline builder, and out of this build's
+scope.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change. `master` is
+merged (the `resource.rs` `s_bfm_b64` fold takes master's `scalar_constant`
+form) so `#500` is mergeable again; this entry is part of that merge commit.
+
 ## Counters
 
 - pso=60676
