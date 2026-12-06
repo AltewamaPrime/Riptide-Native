@@ -31,11 +31,17 @@ the unreachable recorder slice.
 ## Stand-alone real-device harnesses
 
 [#363](https://github.com/Nixitov/Riptide-Native/issues/363) and
-[#366](https://github.com/Nixitov/Riptide-Native/issues/366) already specify the
-Windows-only, ignored, device-gated tests. Project agents are building them
-under claims [#369](https://github.com/Nixitov/Riptide-Native/issues/369) and
-[#371](https://github.com/Nixitov/Riptide-Native/issues/371), respectively. Use
-their issue scopes; this plan does not change them.
+[#366](https://github.com/Nixitov/Riptide-Native/issues/366) specified the
+Windows-only, ignored, device-gated tests. Claims
+[#369](https://github.com/Nixitov/Riptide-Native/issues/369) and
+[#371](https://github.com/Nixitov/Riptide-Native/issues/371) closed as
+completed on 2026-12-03, and both harnesses landed with recorded local GPU
+runs: the draw harness (`crates/riptide-render/tests/gpu_draw.rs`,
+`docs/evidence/2026-12-03/2026-12-03-gpu-draw.md`) and the present harness
+(`crates/riptide-render/tests/gpu_present.rs`,
+`docs/evidence/2026-12-03/2026-12-03-gpu-present-harness.md`), indexed at
+`docs/evidence/INDEX.md:117,120`. Their issue scopes remain the contract;
+this plan does not change them.
 
 - **Window, swapchain, clear, present (#363).** The existing smoke test creates
   a hidden-window swapchain, presents, waits on a fence, and checks resize
@@ -119,11 +125,15 @@ the existence of a separate swapchain.
 
 ## Order and owner
 
-1. **N4 draw and readback: #366 / claim #371.** Verify this first. It isolates
-   host list recording, barriers, submission, and output without a window or DXGI.
-2. **N5 clear and present: #363 / claim #369.** Verify this next. This adds
-   window, back-buffer, DXGI status, and accepted-present timing coverage. The
-   agents can build both tests in parallel; neither test depends on the other.
+1. **N4 draw and readback: #366 / claim #371.** Landed on 2026-12-03; the
+   recorded local GPU run passed. The harness isolates host list recording,
+   barriers, submission, and output without a window or DXGI
+   (`docs/evidence/2026-12-03/2026-12-03-gpu-draw.md:57-82`).
+2. **N5 clear and present: #363 / claim #369.** Landed on 2026-12-03; the
+   recorded local GPU run passed. The harness adds window, back-buffer, DXGI
+   status, and accepted-present timing coverage
+   (`docs/evidence/2026-12-03/2026-12-03-gpu-present-harness.md:23-58`). Both
+   tests were built in parallel; neither depends on the other.
 3. Use the harness results to isolate host failures from live wiring failures.
    Keep `PresentX` title integration gated on the packet, resource, and timing
    evidence above. The harness results alone do not complete either milestone.
