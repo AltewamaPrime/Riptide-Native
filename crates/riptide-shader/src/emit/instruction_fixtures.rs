@@ -359,31 +359,36 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
     })
     .unwrap_or_else(|error| panic!("{at}: lowering failed: {error}"));
 
-    // An unused scalar result is allowed to stay `Missing`, so the arm is
-    // proven here: its destination must lower to the same constant the IR
-    // traced. A missing or wrong arm fails the case even though nothing
-    // consumes the value.
-    if let (Some(expected), Reg::S(code)) = (case.value, destination) {
-        let lowered_value = |reg: u8| {
-            let written = instruction
-                .write(Reg::S(reg))
-                .unwrap_or_else(|| panic!("{at}: the lowering does not write s{reg}"));
-            lowered
-                .scalar_values
-                .get(&written)
-                .copied()
-                .flatten()
-                .unwrap_or_else(|| panic!("{at}: the lowering left the destination uncomputed"))
-        };
+    // An unused result is allowed to stay `Missing`, so the arm is proven
+    // here: its destination must lower to the same constant the IR traced.
+    // A missing or wrong arm fails the case even though nothing consumes the
+    // value. The destination can be a VGPR (a VOP3 mad) or an SGPR.
+    if let Some(expected) = case.value {
+        let lowered_value = lowered
+            .scalar_values
+            .get(&destination_value)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| panic!("{at}: the lowering left the destination uncomputed"));
         assert_eq!(
-            lowered_value(code),
-            expected,
+            lowered_value, expected,
             "{at}: lowering evaluated a different constant"
         );
         if let Some(expected) = case.value_hi {
+            let Reg::S(code) = destination else {
+                panic!("{at}: `value_hi:` needs a scalar destination pair");
+            };
+            let high = instruction
+                .write(Reg::S(code + 1))
+                .unwrap_or_else(|| panic!("{at}: the IR does not write the high dword"));
+            let lowered_high = lowered
+                .scalar_values
+                .get(&high)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| panic!("{at}: the lowering left the high dword uncomputed"));
             assert_eq!(
-                lowered_value(code + 1),
-                expected,
+                lowered_high, expected,
                 "{at}: lowering evaluated a different high dword"
             );
         }
@@ -445,6 +450,11 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                     .iter()
                     .position(|(_, written)| *written == value)?;
                 (half < 2).then(|| (extracted >> (32 * half)) as u32)
+            }
+            "s_absdiff_i32" => {
+                let a = operand_constant(program, instruction, src.first()?, depth)?;
+                let b = operand_constant(program, instruction, src.get(1)?, depth)?;
+                Some((a as i32).wrapping_sub(b as i32).wrapping_abs() as u32)
             }
             "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
                 let a = operand_constant(program, instruction, src.first()?, depth)?;
@@ -520,9 +530,23 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
             }
             _ => None,
         },
-        Fields::Valu(fields) if instruction.name() == "v_mov_b32" => {
-            operand_constant(program, instruction, fields.src.first()?, depth)
-        }
+        Fields::Valu(fields) => match instruction.name() {
+            "v_mov_b32" => operand_constant(program, instruction, fields.src.first()?, depth),
+            "v_mad_u32_u16" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                let c = operand_constant(program, instruction, fields.src.get(2)?, depth)?;
+                Some((a & 0xFFFF).wrapping_mul(b & 0xFFFF).wrapping_add(c))
+            }
+            "v_mad_i32_i16" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                let c = operand_constant(program, instruction, fields.src.get(2)?, depth)?;
+                let product = (a as u16 as i16 as i32).wrapping_mul(b as u16 as i16 as i32);
+                Some(product.wrapping_add(c as i32) as u32)
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -654,7 +678,7 @@ fn bfe64(field: u64, control: u32, signed: bool) -> u64 {
 fn scc_nonzero(program: &Program, instruction: &Inst) -> Option<bool> {
     match instruction.name() {
         "s_bfe_u32" | "s_bfe_i32" | "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16"
-        | "s_pack_hh_b32_b16" | "s_bcnt0_i32_b32" | "s_bcnt0_i32_b64" => {
+        | "s_pack_hh_b32_b16" | "s_bcnt0_i32_b32" | "s_bcnt0_i32_b64" | "s_absdiff_i32" => {
             let destination = destination(instruction)?;
             let value = instruction.write(destination)?;
             traced_constant(program, value).map(|constant| constant != 0)
