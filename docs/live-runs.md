@@ -217,6 +217,29 @@ Set `RIPTIDE_DEVICE_REMOVED_PROBE=1` to log `DEVICE-REMOVED` and
 only when `RIPTIDE_DEVICE_REMOVED_PROBE` or `RIPTIDE_FENCE_ORACLE` was on;
 without one of them, the lines cannot appear.
 
+## Log prefixes
+
+A run report quotes a raw log line, so this table maps the prefixes that exist
+on `master` to the code that emits them. The examples are excerpts from the
+evidence under `docs/evidence/`; `...` elides a field for width, and `<key>` is
+a redaction the evidence itself uses.
+
+| prefix | what it reports | first file:line | one real example |
+| --- | --- | --- | --- |
+| `NATIVE-PACK` | Loader pack load and parse, including the fingerprint-sidecar check and its refusal | `crates/riptide-loader/src/hle/native_pack.rs:85` | `NATIVE-PACK loaded 2915 bytes from ...\riptide-native-53-release.hsh` |
+| `NATIVE-BIND` | Console wrapper, root and descriptor-table binding, and refusals that return `E_NOTIMPL` | `crates/riptide-loader/src/hle/d3d12_xs.rs:8139` | `NATIVE-BIND heap host_gpu_start=0x5678a01000000` |
+| `D3D12-STREAM` | Per-interval list, draw, dispatch and copy counters, with skipped views and draws | `crates/riptide-loader/src/hle/d3d12_xs.rs:7685` | `D3D12-STREAM after close: lists=581 ... calls=591 draws=0 dispatches=0 copies=0` |
+| `D3D12-PRESENT` | Swapchain copy and present, with the image readback fields | `crates/riptide-loader/src/hle/d3d12_xs.rs:5769` | `D3D12-PRESENT image width=3840 height=2160 bytes=33177600 nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325` |
+| `D3D12-PSO` | Graphics and compute pipeline creation, including failures | `crates/riptide-loader/src/hle/d3d12_xs.rs:2683` | `D3D12-PSO graphics object=0x299fbbe5ef0 root=0x2995cb1ab70 vs=3532 ps=3829 rtv=87 targets=1 topology=Triangle` |
+| `D3D12-LIST` | Command-list calls, first-call names, and clear and barrier lines | `crates/riptide-loader/src/hle/d3d12_xs.rs:7713` | `D3D12-LIST first-list call 1 Unknown from game_scarlett_master.exe+0x2478ba4` |
+| `D3D12-VIEW` | View creation on a descriptor heap, including skips and rejections | `crates/riptide-loader/src/hle/d3d12_xs.rs:3136` | `D3D12-VIEW Device.CreateShaderResourceView n=1 ... handle=0x1ec20000 d0=0x2a d1=0x2 d2=0x1688` |
+| `D3D12-RESOURCE` | Resource creation, refusals and the backing map | `crates/riptide-loader/src/hle/d3d12_xs.rs:1546` | `D3D12-RESOURCE CreateCommittedResource3 heap_flags=0x8 layout=0x3 castable=0 dim=3 width=3840 height=2160 format=28 flags=0x300005 ... hr=0x0` |
+| `SHADER-PREPARE` | Shader translation refusal, with the reason and the container that could not be translated | `crates/riptide-loader/src/hle/d3d12_xs.rs:3047` | `SHADER-PREPARE native console shader: native container <key> is not in the translation pack: pipeline <key> (Cs) is not in the pack` |
+
+`D3D12-DESC` placement lines and the `FRAME-PROBE` frame probes exist only on
+`research/483-pso-gap`; they are out of scope for this table until that branch
+merges, so every row above is true for `master`.
+
 ## What to record
 
 Record the run header and the fields below. The header needs the exact command,
