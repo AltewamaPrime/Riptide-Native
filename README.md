@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 421** · **Closed issues: 719**
+**Merged PRs: 422** · **Closed issues: 721**
 
 **Merged PRs**
+- [#1270 feat(gameinput): RIPTIDE_VINPUT_KEYS=sweep 13-key sweep; Run 561 reads every key during the loop and ignores them](https://github.com/Nixitov/Riptide-Native/pull/1270)
 - [#1221 feat(gameinput): RIPTIDE_VINPUT_DEVICE=gamepad gate; Run 560 the title ignores the pad](https://github.com/Nixitov/Riptide-Native/pull/1221)
 - [#1220 docs(evidence): Run 559 - no non-benign refused call; the six late PSOs are the world/G-buffer set, not UI](https://github.com/Nixitov/Riptide-Native/pull/1220)
 - [#1219 fix(xnetwork): online preferred UDP port (3074); Run 558 has no failing runtime provider call](https://github.com/Nixitov/Riptide-Native/pull/1219)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1214 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/pull/1214)
 - [#1215 docs(evidence): Run 554 - the frame-966 container header is LUT data from the 256x1 texture at 0xdcb788000](https://github.com/Nixitov/Riptide-Native/pull/1215)
 - [#1213 docs(evidence): Run 553 - XGameSave serves; the unimplemented providers stay boot-only; the loop continues and a new INSERT-FAULT ends the run at frame 966](https://github.com/Nixitov/Riptide-Native/pull/1213)
-- [#1211 fix(ia): refuse an unbacked IA view before the copy (IA-VIEW-INVALID); Run 552 survives the new pass](https://github.com/Nixitov/Riptide-Native/pull/1211)
-- _... and 411 more._
+- _... and 412 more._
 
 **Closed issues**
+- [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
+- [#1139 \[claim\] define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/issues/1139)
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
 - [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
 - [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
 - [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
 - [#1192 tools: refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/issues/1192)
-- [#1195 tools: align the runner cwd with the in-repo path guards](https://github.com/Nixitov/Riptide-Native/issues/1195)
-- [#1194 \[claim\] refuse an in-repo native pack path in both runners (#1193)](https://github.com/Nixitov/Riptide-Native/issues/1194)
-- _... and 709 more._
+- _... and 711 more._
 <!-- dashboard:end -->
 
 ## The pipeline
