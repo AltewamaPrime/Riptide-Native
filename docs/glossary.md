@@ -90,15 +90,15 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### PipelineKey
 
-**Definition.** `PipelineKey` is the 32-byte BLAKE3 hash and stage that address one pack entry; `PipelineKey::derive` hashes the ASCII domain `riptide-pack-key`, the format version, the stage byte, the source bytes and the caller-canonical flags bytes, each length-prefixed, and keeps the stage so a miss can name it. In the native pack the source is the console container and the flags are the pack flags below.
+**Definition.** `PipelineKey` is the 32-byte BLAKE3 hash and stage that address one pack entry; `PipelineKey::derive` hashes the ASCII domain `riptide-pack-key` and the format version, then length-prefixes and hashes the stage byte, the source bytes and the caller-canonical flags bytes, and keeps the stage so a miss can name it. In the native pack the source is the console container and the flags are the pack flags below.
 
 **Source.** `crates/riptide-pack/src/lib.rs:106-128`; the wire entry at `:17-27`.
 
-**Example.** `crates/riptide-render/src/roots.rs:328-339` derives the same console container at `(Cs, 1, 0)` twice, then at `(Cs, 2, 0)` and `(Cs, 1, 1)`, and asserts that both changes alter the key and that the stage is kept.
+**Example.** `crates/riptide-render/src/roots.rs:328-339` derives the same console container at `(Cs, 1, 0)` twice, then at `(Cs, 2, 0)` and `(Cs, 1, 1)`, and asserts that both changes alter the key and that the derived stage is not `Ps` (`:335`).
 
 ### native_pack_key
 
-**Definition.** `native_pack_key` maps a translated `HwStage` to a pack `Stage` and derives its `PipelineKey` from the stage, the console container and `native_pack_flags(node_mask, flags)`; the offline builder and the runtime both call it, so a translator, pipeline-state or node-mask change produces a different key and a miss instead of serving an old translation.
+**Definition.** `native_pack_key` maps a translated `HwStage` to a pack `Stage` and derives its `PipelineKey` from the stage, the console container and `native_pack_flags(node_mask, flags)`; the runtime calls it, while the offline builder imports `native_pack_stage` and `native_pack_flags` and passes their output to `PackBuilder::add`, which derives the same key, so a translator, pipeline-state or node-mask change produces a different key and a miss instead of serving an old translation.
 
 **Source.** `crates/riptide-render/src/roots.rs:25-50`.
 
@@ -106,7 +106,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ### node_mask
 
-**Definition.** A node mask is the console D3D12 adapter-node bitmask that selects which GPU node runs a pipeline; on this single-GPU title node 0 is bit `1` and `0` names no node, and the loader passes the compute PSO's descriptor mask into `native_pack::translated` unchanged.
+**Definition.** A node mask is the console D3D12 adapter-node bitmask that selects which GPU node runs a pipeline; on this single-GPU title node 0 is bit 0, so its mask value is `1` and `0` names no node, while the loader passes the compute PSO's descriptor mask into `native_pack::translated` unchanged.
 
 **Source.** `crates/riptide-render/src/roots.rs:17-23` (the mask joins the pack flags); `crates/riptide-loader/src/hle/native_pack.rs:187-192` (the mask joins the key); `crates/riptide-loader/src/hle/shader.rs:208-221` (the value reaches `translated` unchanged); `crates/riptide-loader/src/hle/d3d12_xs.rs:1901-1912,2957-2962,3007` (the compute descriptor and its call); `crates/riptide-render/src/bin/native_pack.rs:65-83` (the builder default).
 
