@@ -15,9 +15,11 @@ Grammar
 A citation is ``path:line`` or ``path:line-line``, optionally followed by
 comma-separated lines and ranges (``path:4,10-12``). A path is checked when it
 is rooted at this repository (``crates/``, ``docs/``, ``tools/``,
-``.github/``) or names one of the repository's top-level files. A bare file
-name such as ``gameinput.rs:12`` is a continuation, not a path, and is skipped.
-A path into a quoted external tree (``victory-gpu/src/...``) is skipped too.
+``.github/``) or names one of the repository's top-level Markdown or TOML
+files. A bare file name such as ``gameinput.rs:12`` is a continuation, not a
+path, and is skipped. A path into a quoted external tree
+(``victory-gpu/src/...``) is skipped too; a relative path that escapes the
+repository is a ``CITATION_CHECK_OUTSIDE`` failure.
 
 A Markdown link whose label is a bare ``name:line`` and whose target resolves
 to a file with that name is a citation of the target. This is how the
@@ -32,16 +34,19 @@ Allowlist
 ``docs/citation-allowlist.txt`` grandfathers known broken citations. Each line
 is ``<source>:<line>: <reference>`` exactly as a problem row starts. A listed
 problem is suppressed; a listed entry that no longer matches a problem is a
-``CITATION_CHECK_STALE_ALLOWLIST`` failure, so the file can only shrink.
-``--write-allowlist`` regenerates the file from the current problems. It is
-UTF-8 without BOM, LF line endings, one entry per line, sorted ordinal, and
-ends with a newline.
+``CITATION_CHECK_STALE_ALLOWLIST`` failure, so a repaired reference must have
+its line removed. ``--write-allowlist`` regenerates the file from the current
+problems. It is UTF-8 without BOM, LF line endings, one entry per line, sorted
+ordinal, and ends with a newline when it has entries. With ``--path``, only
+entries whose source is one of the checked files are applied and stale-checked;
+entries for other docs are left alone.
 
 Errors
 ------
 ``CITATION_CHECK_MISSING``           the path does not exist;
 ``CITATION_CHECK_RANGE``             a line is outside the file, or a range is invalid;
 ``CITATION_CHECK_BLANK``             a single-line citation lands on a blank line;
+``CITATION_CHECK_OUTSIDE``           a relative path escapes the repository;
 ``CITATION_CHECK_STALE_ALLOWLIST``   a listed entry no longer has a problem.
 
 Exit status is 0 when every citation resolves, 1 when at least one fails or a
@@ -61,12 +66,9 @@ import sys
 TOP_LEVEL_DIRS = frozenset({"crates", "docs", "tools", ".github"})
 ROOT_FILES = frozenset(
     {
-        "Cargo.lock",
         "Cargo.toml",
         "CONTRIBUTING.md",
-        "LICENSE",
         "NEXT.md",
-        "NOTICE",
         "PROCESS.md",
         "README.md",
         "rust-toolchain.toml",
@@ -95,6 +97,7 @@ ALLOWLIST_RELATIVE = "docs/citation-allowlist.txt"
 MISSING_ERROR = "CITATION_CHECK_MISSING"
 RANGE_ERROR = "CITATION_CHECK_RANGE"
 BLANK_ERROR = "CITATION_CHECK_BLANK"
+OUTSIDE_ERROR = "CITATION_CHECK_OUTSIDE"
 STALE_ERROR = "CITATION_CHECK_STALE_ALLOWLIST"
 ALLOWLIST_ERROR = "CITATION_CHECK_ALLOWLIST"
 INPUT_ERROR = "CITATION_CHECK_INPUT"
@@ -114,6 +117,7 @@ class Citation:
     reference: str
     path: Path
     parts: tuple[LinePart, ...]
+    outside: bool = False
 
 
 @dataclass(frozen=True)
@@ -160,19 +164,20 @@ def _link_reference(target: str, match: re.Match[str]) -> str:
     return reference
 
 
-def _resolve_text_path(raw: str, doc: Path, root: Path) -> Path | None:
+def _resolve_text_path(raw: str, doc: Path, root: Path) -> tuple[Path | None, bool]:
+    """Return the resolved path and whether a relative path escapes the root."""
     path = Path(raw)
     if path.is_absolute():
-        return None
+        return None, False
     if raw.startswith("./") or raw.startswith("../"):
         candidate = (doc.parent / path).resolve()
     elif path.parts[0] in TOP_LEVEL_DIRS:
         candidate = (root / path).resolve()
     elif len(path.parts) == 1 and path.name in ROOT_FILES:
-        candidate = root / path
+        candidate = (root / path).resolve()
     else:
-        return None
-    return candidate if _within(candidate, root) else None
+        return None, False
+    return candidate, not _within(candidate, root)
 
 
 def _source_line(text: str, offset: int) -> int:
@@ -190,7 +195,7 @@ def scan_text(text: str, doc: Path, root: Path) -> list[Citation]:
             citations.append(citation)
 
     for match in CITATION_RE.finditer(text):
-        resolved = _resolve_text_path(match.group(1), doc, root)
+        resolved, outside = _resolve_text_path(match.group(1), doc, root)
         if resolved is None:
             continue
         add(
@@ -200,6 +205,7 @@ def scan_text(text: str, doc: Path, root: Path) -> list[Citation]:
                 reference=match.group(0),
                 path=resolved,
                 parts=_line_parts(match),
+                outside=outside,
             )
         )
     for match in LINK_RE.finditer(text):
@@ -213,7 +219,7 @@ def scan_text(text: str, doc: Path, root: Path) -> list[Citation]:
         if label_match is None or "/" in label_match.group(1):
             continue
         resolved = (doc.parent / target).resolve()
-        if not _within(resolved, root) or resolved.name != label_match.group(1):
+        if resolved.name != label_match.group(1):
             continue
         add(
             Citation(
@@ -222,6 +228,7 @@ def scan_text(text: str, doc: Path, root: Path) -> list[Citation]:
                 reference=_link_reference(target, label_match),
                 path=resolved,
                 parts=_line_parts(label_match),
+                outside=not _within(resolved, root),
             )
         )
     return citations
@@ -270,6 +277,15 @@ def scan_file(doc: Path, root: Path, cache: dict[Path, list[str]]) -> tuple[int,
     citations = scan_text(text, doc, root)
     problems = []
     for citation in citations:
+        if citation.outside:
+            problems.append(
+                Problem(
+                    citation,
+                    OUTSIDE_ERROR,
+                    "path resolves outside the repository",
+                )
+            )
+            continue
         if not citation.path.is_file():
             problems.append(Problem(citation, MISSING_ERROR, "no such file"))
             continue
@@ -282,8 +298,8 @@ def scan_file(doc: Path, root: Path, cache: dict[Path, list[str]]) -> tuple[int,
 
 
 def _default_targets(root: Path) -> list[Path]:
-    targets = [root / relative for relative in DEFAULT_PATHS]
-    targets.extend(sorted(root.glob(DEFAULT_GLOB)))
+    targets = [(root / relative).resolve() for relative in DEFAULT_PATHS]
+    targets.extend(sorted(path.resolve() for path in root.glob(DEFAULT_GLOB)))
     return targets
 
 
@@ -315,7 +331,7 @@ def _read_allowlist(
         return set(), False
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise AllowlistError(f"cannot read {ALLOWLIST_RELATIVE}: {exc}") from exc
 
     entries = set()
@@ -329,6 +345,10 @@ def _read_allowlist(
         if source is None:
             raise AllowlistError(
                 f"{ALLOWLIST_RELATIVE}:{number}: malformed entry: {raw.strip()}"
+            )
+        if entry in entries:
+            raise AllowlistError(
+                f"{ALLOWLIST_RELATIVE}:{number}: duplicate entry: {entry}"
             )
         if full_scope or source in checked_sources:
             entries.add(entry)
@@ -415,6 +435,13 @@ def main(argv: list[str] | None = None) -> int:
             targets.append(target)
     else:
         targets = _default_targets(root)
+        for target in targets:
+            if not _within(target, root):
+                print(
+                    f"{INPUT_ERROR}: {target} resolves outside the root",
+                    file=sys.stderr,
+                )
+                return 2
         missing = [
             target.relative_to(root).as_posix()
             for target in targets

@@ -456,6 +456,15 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let b = operand_constant(program, instruction, src.get(1)?, depth)?;
                 Some((a as i32).wrapping_sub(b as i32).wrapping_abs() as u32)
             }
+            "s_bitreplicate_b64_b32" => {
+                let source = operand_constant(program, instruction, src.first()?, depth)?;
+                let replicated = bitreplicate(source);
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (replicated >> (32 * half)) as u32)
+            }
             "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
                 let a = operand_constant(program, instruction, src.first()?, depth)?;
                 let b = operand_constant(program, instruction, src.get(1)?, depth)?;
@@ -607,6 +616,16 @@ fn constant64(
         }),
         _ => None,
     }
+}
+
+/// `s_bitreplicate_b64_b32`: each source bit twice, bit i at 2i and 2i + 1.
+fn bitreplicate(source: u32) -> u64 {
+    let mut replicated = 0u64;
+    for i in 0..32 {
+        let bit = u64::from(source >> i & 1);
+        replicated |= bit << (2 * i) | bit << (2 * i + 1);
+    }
+    replicated
 }
 
 /// `s_pack_*_b16`: the low 16 bits of the first source (its high 16 bits for

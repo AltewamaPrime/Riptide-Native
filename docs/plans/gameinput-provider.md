@@ -191,8 +191,8 @@ u64, u32, u32)` (`gameinput.rs:257`):
 The test declares a six-argument `test_callback`, calls `deliver_device`,
 and reads the token and device (`gameinput.rs:782-802`). The sixth
 argument is the reference ABI; a five-argument callback leaves the last
-status outside the call
-(`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:9216`).
+status outside the call (historical Run 470 evidence on
+`research/483-pso-gap`; not in the master evidence file).
 
 ### `RegisterDeviceCallback`: seven arguments
 
@@ -213,8 +213,8 @@ The fourth argument is `enumerationKind`, not `context`. Omitting it
 shifts every later argument by one slot: `context` lands in
 `callbackFunc`, and `callbackToken` receives the callback's code address.
 The token write `*token = 1` then writes to code and faults with
-0xC0000005
-(`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:9179-9216`).
+0xC0000005 (historical Run 470 evidence on `research/483-pso-gap`; not in
+the master evidence file).
 That is why the signature must keep all seven arguments even though this
 provider ignores the input, status and enumeration filters. No unit test
 calls slot 9; the live Run 470 crash and its fix pin the shape, and the
@@ -303,7 +303,7 @@ that asserts the fact and the code it checks.
 | Enter+Space only in [2.00 s, 2.05 s) | `the_scripted_keys_press_enter_and_space_after_two_seconds` (`gameinput.rs:842-857`) | `gameinput.rs:228-235` |
 | the reading returns the keyboard kind, the connected status and non-null info | `the_virtual_reading_and_device_are_wired` (`gameinput.rs:761-777`) | `gameinput.rs:397-400, 471-516` |
 | the export has a claim | `the_export_has_a_claim` (`gameinput.rs:742-751`) | `gameinput.rs:691-699` |
-| the seven-argument `RegisterDeviceCallback` keeps `enumerationKind` fourth | no unit test calls slot 9; Run 470 live evidence | `gameinput.rs:611-620, 651`; `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:9179-9216` |
+| the seven-argument `RegisterDeviceCallback` keeps `enumerationKind` fourth | no unit test calls slot 9; Run 470 live evidence (historical, `research/483-pso-gap`; not in the master evidence file) | `gameinput.rs:611-620, 651` |
 | `RIPTIDE_VINPUT` is off by default and the device is enumerated only when set | no unit test sets the variable; the gate is the code | `gameinput.rs:151-153, 531-637` |
 
 ## Verification
@@ -314,15 +314,16 @@ that asserts the fact and the code it checks.
   fact. The two rows marked "no unit test" are the known gaps: slot 9 and
   the env gate.
 
-## Findings (Run 476)
+## Findings (Run 476, historical)
+
+The Run 476 evidence is on the `research/483-pso-gap` branch, not in the
+master evidence file; these findings are historical.
 
 The 12-byte key state is observed at runtime: `scan=0x28 code=0xd vk=0xd`
 for Enter, `scan=0x2c code=0x20 vk=0x20` for Space, `size=12`, and
-`GetKeyCount` goes 0 to 2 at 2000 ms and back to 0 at 2050 ms
-(`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:9537-9575`).
+`GetKeyCount` goes 0 to 2 at 2000 ms and back to 0 at 2050 ms.
 The title consumes the keyboard reading (`GetKeyCount`/`GetKeyState`) and
-never calls `GetGamepadState` or `GetUiNavigationState` in that run
-(`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:9593-9604`).
+never calls `GetGamepadState` or `GetUiNavigationState` in that run.
 It reads the keys but does not advance to `Game State` in that run. This
 contract documents the ABI and the gate as they are, and does not change
 the timeline.
@@ -349,7 +350,9 @@ the timeline.
 
 - `crates/riptide-loader/src/hle/gameinput.rs` at 39ab52f (the provider).
 - `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`
-  (Runs 470 and 476: the callback shift and the 12-byte key state).
+  (Runs 470 and 476: the callback shift and the 12-byte key state). The
+  master copy ends at Run 142; those runs are historical and are on the
+  `research/483-pso-gap` branch.
 - `docs/decisions/0009-input-object-boot-instrument.md` (the boot
   instrument).
 - `docs/plans/xuser-provider.md` on `research/483-pso-gap` (the plan

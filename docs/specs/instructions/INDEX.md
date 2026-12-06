@@ -13,24 +13,25 @@ instruction has been taken.
 
 | Mnemonic | Spec | Fixture | Lowering | Native verified |
 | --- | --- | --- | --- | --- |
-| `s_mov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_mov_b32.txt) | yes, [`lower.rs:7251`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bfe_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u32.txt) | yes, [`lower.rs:7344`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bfe_u64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u64.txt) | yes, [`lower.rs:7092`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bfe_i64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_i64.txt) | yes, [`lower.rs:7092`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_pack_ll_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_ll_b32_b16.txt) | yes, [`lower.rs:7352`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_pack_lh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_lh_b32_b16.txt) | yes, [`lower.rs:7352`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_pack_hh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_hh_b32_b16.txt) | yes, [`lower.rs:7352`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bfm_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfm_b64.txt) | yes, [`lower.rs:7154`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bcnt0_i32_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bcnt0_i32_b32.txt) | yes, [`lower.rs:7324`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bcnt0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bcnt0_i32_b64.txt) | yes, [`lower.rs:6972`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_ff0_i32_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b32.txt) | yes, [`lower.rs:7324`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_ff0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b64.txt) | yes, [`lower.rs:6995`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bitset0_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset0_b64.txt) | yes, [`lower.rs:7180`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_bitset1_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset1_b64.txt) | yes, [`lower.rs:7180`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_brev_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_brev_b64.txt) | yes, [`lower.rs:7020`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `s_absdiff_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_absdiff_i32.txt) | yes, [`lower.rs:7427`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11508`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11508`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_mov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_mov_b32.txt) | yes, [`lower.rs:7265`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u32.txt) | yes, [`lower.rs:7358`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_u64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_u64.txt) | yes, [`lower.rs:7106`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfe_i64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfe_i64.txt) | yes, [`lower.rs:7106`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_ll_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_ll_b32_b16.txt) | yes, [`lower.rs:7366`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_lh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_lh_b32_b16.txt) | yes, [`lower.rs:7366`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_pack_hh_b32_b16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_pack_hh_b32_b16.txt) | yes, [`lower.rs:7366`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bfm_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bfm_b64.txt) | yes, [`lower.rs:7168`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bcnt0_i32_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bcnt0_i32_b32.txt) | yes, [`lower.rs:7338`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bcnt0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bcnt0_i32_b64.txt) | yes, [`lower.rs:6986`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_ff0_i32_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b32.txt) | yes, [`lower.rs:7338`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_ff0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b64.txt) | yes, [`lower.rs:7009`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bitset0_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset0_b64.txt) | yes, [`lower.rs:7194`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bitset1_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset1_b64.txt) | yes, [`lower.rs:7194`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_brev_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_brev_b64.txt) | yes, [`lower.rs:7034`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_bitreplicate_b64_b32` | [yes](s_bitreplicate_b64_b32.md) | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitreplicate_b64_b32.txt) | yes, [`lower.rs:6949`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_absdiff_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_absdiff_i32.txt) | yes, [`lower.rs:7441`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 
 The `s_mov_b32` and `s_bfe_u32` rows are the seed cases for the harness itself.
 `native-verified` stays `no` until a title run records the console and host
