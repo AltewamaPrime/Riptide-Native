@@ -140,6 +140,8 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** A pack miss is a lookup whose `PipelineKey` is absent from the pack; `Pack::lookup` returns a `PackLookupError::Miss` carrying a `PackMiss` and counts one miss for the stage, and the loader reports `native container <key> is not in the translation pack`, with no translation or fallback at runtime.
 
+**Consequence.** The miss is per stage. A compute (`Cs`) miss makes `shader::prepare_with_state` return `PrepareError::Native`, so `CreateComputePipelineStateX` logs `SHADER-PREPARE ... -> E_FAIL` and creates no compute PSO for that key; every `Dispatch` that would use the missing pipeline then finds no bound host pipeline and returns `E_NOTIMPL`. A GPU-driven title that builds its draw arguments in compute therefore issues no draws at all, which reads as a black frame with healthy presents. Run 526 measured the difference: compute misses fell from 3,903 to 41 and `Dispatch without a bound host pipeline` from 166 to 0, with 95 compute PSOs created (commit `5f13a6d`, "Run 526" section of `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md` on `research/483-pso-gap`); the 41 residual misses are dump-coverage gaps. That 120 s capture stopped inside the PSO precompile, so it recorded 1 frame and 0 executed dispatches: the refusals are gone, but the world pass drawing is not yet observed.
+
 **Source.** `crates/riptide-pack/src/lib.rs:159-165,382-390,419-422`; `crates/riptide-loader/src/hle/native_pack.rs:219-229`.
 
 **Example.** `crates/riptide-pack/tests/pack_runtime.rs:72-87` looks up a key in an empty pack, gets the named `Miss` and counts one compute miss.
@@ -161,6 +163,70 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 **Source.** Microsoft, [Managing Graphics Pipeline State in Direct3D 12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/managing-graphics-pipeline-state-in-direct3d-12), updated 2025-03-11, accessed 2026-12-06; `crates/riptide-render/src/pso.rs:1-6`.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md:46-53` creates a compute PSO from a pack entry.
+
+### Dispatch
+
+**Definition.** `Dispatch(x, y, z)` is the console command-list call, list slot 14, that runs the currently bound compute PSO over `x` by `y` by `z` thread groups; the loader increments `DISPATCH_CALLS`, calls the host `Dispatch` only when a registered compute pipeline is bound, and otherwise returns `E_NOTIMPL` without a host call, logging `Dispatch without a bound host pipeline` when no pipeline is bound.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:614` (the slot), `:8041-8080` (the handler and both refusals), `:9534` (the vtable entry), `:7630` and `:7685` (the counter and the `D3D12-STREAM` field).
+
+**Example.** Run 480 records `dispatches=1764` in `docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,34`.
+
+### Dispatch (indirect)
+
+**Definition.** A Dispatch (indirect) is a `Dispatch` record read from an indirect argument buffer: D3D12 argument type 2, or console single-pass type 105, with three 32-bit thread-group counts and a 12-byte record; `ExecuteIndirect` executes up to `MaxCommandCount` such records, while this tree decodes and validates them in `riptide-render` and does not yet submit indirect work from the loader.
+
+**Source.** `crates/riptide-render/src/indirect.rs:9-14,22-29,43-47,74-78,188-192`; `crates/riptide-render/src/indirect_exec.rs:17-27,59-109`.
+
+**Example.** `crates/riptide-render/src/indirect/tests.rs:63-89` decodes types 2 and 105 as `Dispatch` with counts `(3, 8, 13)`.
+
+### Command signature
+
+**Definition.** A command signature is the D3D12 object that says which argument type an `ExecuteIndirect` call reads and the byte stride between records; the loader decodes the console `0x18`-byte descriptor, accepts one root-free argument of type DRAW, DRAW_INDEXED, DISPATCH (including console `0x69`) or DISPATCH_MESH (`0xa`) with its required stride, and creates the host signature at device slot 41, refusing any other count, type, stride or root signature by name.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:7176-7194` (the descriptor shape), `:7204-7247` (the decode, types and strides), `:7271-7341` (the host create and named refusals).
+
+**Example.** `crates/riptide-render/tests/gpu_indirect.rs:96-124` builds the same `0x18`-byte descriptor for a stride-20 DRAW_INDEXED argument and creates a real host command signature through device slot 41.
+
+### Indirect argument buffer
+
+**Definition.** An indirect argument buffer is the GPU buffer, plus the optional count buffer, that an `ExecuteIndirect` call reads command records from: the signature fixes the record stride, `MaxCommandCount` bounds the command count, a count buffer clamps it, and the argument offset selects the first record; `riptide-render` validates the stride, alignment, span and count against a CPU copy before it hands the call to a host list.
+
+**Source.** `crates/riptide-render/src/indirect.rs:32-55,100-161`; `crates/riptide-render/src/indirect_exec.rs:17-27,59-109`.
+
+**Example.** `crates/riptide-render/tests/indirect_exec.rs:80-108` executes an indexed draw from a 20-byte argument buffer with a count buffer at offset 4, and the captured host call carries the clamped count 2.
+
+### DispatchMesh / DrawMeshTasks
+
+**Definition.** `DispatchMesh(x, y, z)` launches a grid of mesh-shader thread groups; the run evidence also tracks the `DrawMeshTasks` spelling for a mesh dispatch, and the indirect form is argument type 10 with the same three 32-bit counts and a 12-byte record. This tree decodes and counts `DispatchMesh` records in `riptide-render`, but the loader has no mesh-dispatch list handler and no `ExecuteIndirect` submission, so neither contributes to `dispatches`.
+
+**Source.** `crates/riptide-render/src/indirect.rs:13,26,46,79-83,193-197,216`; `crates/riptide-shader/src/emit/mod.rs:73` (a mesh program's single group counts as `DispatchMesh(x, 1, 1)`).
+
+**Example.** `crates/riptide-render/src/indirect/tests.rs:63-89` decodes type 10 with counts `(3, 8, 13)`; Run 142 creates 2,921 `Ms` PSOs but records `DrawMeshTasks=0`, `DispatchMesh=0` and `ExecuteIndirect=0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1734-1738`).
+
+### Compute PSO
+
+**Definition.** A compute PSO is the `D3D12_COMPUTE_PIPELINE_STATE_DESC` pipeline with one CS shader, a root signature, a node mask and flags; `CreateComputePipelineStateX` prepares the CS container with `shader::prepare_with_state`, which for a native FSSM/XBCH container resolves the pre-translated shader from the native pack (it never translates at runtime), registers the translated pipeline for `SetPipelineState`, and logs `D3D12-PSO compute object=` on success or a named failure otherwise.
+
+**Source.** `crates/riptide-render/src/pso.rs:42-49,67-70`; `crates/riptide-loader/src/hle/d3d12_xs.rs:2914-2921` (the slot-62 entry), `:3007-3055` (the pack prepare and its failures), `:3085-3119` (the host create, registration and log).
+
+**Example.** `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md:46-54` loads a one-entry CS pack, registers the translated pipeline and records `D3D12-PSO compute object=` with `node_mask=1`.
+
+### SHADER-PREPARE
+
+**Definition.** `SHADER-PREPARE` is the loader log line for a failed `shader::prepare_with_state`: it names the `PrepareError` reason, root signature, container address, byte length, magic and BLAKE3, then returns `E_FAIL`; for a native console shader the reason is `native console shader: native container <key> is not in the translation pack`, so the line marks a shader that produced no host pipeline.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:3045-3053`; `crates/riptide-loader/src/hle/shader.rs:136-165,208-221`.
+
+**Example.** `docs/evidence/2026-12-03/2026-12-03-native-pagebatch-graphics.md:92-95` quotes `SHADER-PREPARE native console shader: native container <key> is not in the translation pack: pipeline <key> (Cs) is not in the pack`.
+
+### Slot-67 console pipeline
+
+**Definition.** The slot-67 console pipeline is the console-only pipeline creation at device vtable slot 67 (byte offset `0x218`), whose description is the same class as slot 57: a root signature word followed by `{address, length}` pairs carrying console register state and shader machine code, not the written subobject stream of slot 86. Master leaves slot 67 at `device_missing_unknown`; `research/483-pso-gap` maps it to `create_console_pipeline`, which assembles the packets into a container, looks it up in the pack with node mask 1, creates a compute PSO on a hit, and names a miss instead of fabricating one.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:12290` (the table default) and `:12315-12320` (slots 57, 86 and 62 are mapped, slot 67 is not); `docs/evidence/2026-12-06/2026-12-06-compute-node-mask.md:31-36` (the research-branch slot-67 compute path and its `translated(container, 1, 0)` call); `docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md:29,34-39` (the reference's `unknown_pipeline` description).
+
+**Example.** Run 159-160 decodes 42 calls to device slot 67 as the retried/other console pipeline, while the reference documents slots 57 and 67 as `unknown_pipeline` (`docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md:24-39`).
 
 ### RTV
 
