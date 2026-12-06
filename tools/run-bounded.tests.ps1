@@ -9,7 +9,10 @@
   path, a relative -LockPath resolves against the repository root, the default
   lock path holds in a repos-nested maintainer layout, a cache parent that is a
   file is refused, and a complete validation exits 0 without creating the cache
-  or leaving the lock behind.
+  or leaving the lock behind. A -RealDevice validation without
+  RIPTIDE_NATIVE_PACK, or with a path that does not exist, is refused before
+  the lock because a run without a pack makes zero draws; with an existing pack
+  file, the same validation passes.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/run-bounded.tests.ps1
@@ -28,14 +31,24 @@ function Invoke-RunBounded {
     param(
         [string[]]$Arguments,
         [string]$ScriptPath = $script,
-        [string]$WorkingDirectory = $root
+        [string]$WorkingDirectory = $root,
+        [hashtable]$Environment = @{}
     )
+
+    $saved = @{}
+    foreach ($name in $Environment.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $Environment[$name], 'Process')
+    }
 
     Push-Location -LiteralPath $WorkingDirectory
     try {
         $output = & $hostExe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments 2>&1 | Out-String
     } finally {
         Pop-Location
+        foreach ($name in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+        }
     }
     [pscustomobject]@{
         ExitCode = $LASTEXITCODE
@@ -166,6 +179,68 @@ try {
     Assert-RunBounded $result 2 'EXE MISSING'
     if (Test-Path -LiteralPath $validLock) {
         throw 'Missing-executable check took the lock.'
+    }
+
+    # 9. A -RealDevice validation without RIPTIDE_NATIVE_PACK is refused before
+    #    the lock: the title would run with no shader pack and make zero draws.
+    $packDir = Join-Path $root 'pack'
+    New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+    $packMissingLock = Join-Path $packDir 'missing-pack.lock'
+    $packMissingCache = Join-Path $root 'cache-f'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packMissingCache, '-LockPath', $packMissingLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $null }
+    Assert-RunBounded $result 9 'RIPTIDE_NATIVE_PACK MISSING' @('VALIDATE OK')
+    if (-not $result.Output.Contains('-RealDevice requires RIPTIDE_NATIVE_PACK')) {
+        throw "Missing-pack refusal did not name the required variable: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('zero draws')) {
+        throw "Missing-pack refusal did not name the zero-draw outcome: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $packMissingLock) {
+        throw 'Missing-pack refusal created the lock.'
+    }
+    if (Test-Path -LiteralPath $packMissingCache) {
+        throw 'Missing-pack refusal created the cache.'
+    }
+
+    # 10. A set -RealDevice pack path that is not a file is refused before the
+    #     lock: a moved or mistyped pack would otherwise repeat the zero-draw run.
+    $packGoneLock = Join-Path $packDir 'gone-pack.lock'
+    $packGoneCache = Join-Path $root 'cache-g'
+    $packGonePath = Join-Path $root 'missing-pack.hsh'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packGoneCache, '-LockPath', $packGoneLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $packGonePath }
+    Assert-RunBounded $result 9 'RIPTIDE_NATIVE_PACK not found' @('VALIDATE OK')
+    if (-not $result.Output.Contains($packGonePath)) {
+        throw "Missing-pack-file refusal did not name the path: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $packGoneLock) {
+        throw 'Missing-pack-file refusal created the lock.'
+    }
+    if (Test-Path -LiteralPath $packGoneCache) {
+        throw 'Missing-pack-file refusal created the cache.'
+    }
+
+    # 11. With an existing RIPTIDE_NATIVE_PACK, -RealDevice validation passes
+    #     and releases the lock.
+    $packSetLock = Join-Path $packDir 'set-pack.lock'
+    $packSetCache = Join-Path $root 'cache-h'
+    $packPath = Join-Path $root 'test-pack.hsh'
+    Set-Content -LiteralPath $packPath -Value 'synthetic pack placeholder' -Encoding ascii
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packSetCache, '-LockPath', $packSetLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $packPath }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK MISSING', 'RIPTIDE_NATIVE_PACK not found')
+    if (Test-Path -LiteralPath $packSetLock) {
+        throw 'Real-device validation left the lock behind.'
+    }
+    if (Test-Path -LiteralPath $packSetCache) {
+        throw 'Real-device validation created the cache.'
+    }
+
+    # 12. -ValidateOnly without -RealDevice keeps its current behavior when the
+    #     pack is unset: it validates the paths and lock and launches nothing.
+    $plainLock = Join-Path $packDir 'plain.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-i'), '-LockPath', $plainLock, '-ValidateOnly') -Environment @{ RIPTIDE_NATIVE_PACK = $null }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK MISSING', 'RIPTIDE_NATIVE_PACK not found')
+    if (Test-Path -LiteralPath $plainLock) {
+        throw 'Plain ValidateOnly left the lock behind.'
     }
 
     Write-Output 'PASS run-bounded self-test'
