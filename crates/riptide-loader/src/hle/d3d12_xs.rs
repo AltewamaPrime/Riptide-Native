@@ -9884,8 +9884,7 @@ fn present_copy_and_readback(
                                 pixels[start + 3],
                             ]
                         });
-                        let source =
-                            POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
+                        let source = POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
                         let source_format = POST_DRAW_FORMAT.load(Ordering::Relaxed);
                         let sample_uv = |u: f32, v: f32| -> [u8; 4] {
                             let w = (width as usize).max(1);
@@ -12963,6 +12962,122 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
     dump_draw_binding(this, native, kind);
 }
 
+/// Diagnostic: on the first depth-enabled (producer) draw, name its pipeline
+/// state, the bound table cells (title vs host eight dwords) and the root SRVs
+/// with the title bytes' nonzero count. The host texture is a GPU-local
+/// committed resource with no upload, so a nonzero title here with a zero host
+/// is the upload gap.
+fn probe_producer_bindings(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if std::env::var_os("RIPTIDE_PRODUCER_SRV").is_none() {
+        return;
+    }
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs_len = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps_len = pipeline.host.dxil.len();
+    let (target_count, target, record, root_views) = unsafe {
+        (
+            (*this).target_count,
+            if (*this).target_count > 0 {
+                (*this).target_resources[0]
+            } else {
+                0usize
+            },
+            (*this).heap_record,
+            (*this).root_views,
+        )
+    };
+    let title = resource_by_host(target)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    let b0 = native.binding.dwords().unwrap_or_default();
+    eprintln!(
+        "PRODUCER-PROBE rtv={} dsv={} vs={vs_len} ps={ps_len} blend={} src={} dst={} op={} src_a={} dst_a={} op_a={} write_mask={} targets={target_count} target={target:#x} title={title:#x} b0={b0:08x?} ps_srvs={:?} vs_srvs={:?}",
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.blend_op,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.blend_op_alpha,
+        pipeline.write_mask,
+        pipeline.host.root_srvs,
+        pipeline
+            .vs
+            .as_ref()
+            .map(|vs| vs.root_srvs.clone())
+            .unwrap_or_default(),
+    );
+    let stride = u64::from(record.stride.max(1));
+    for (slot, root) in native.binding.roots().iter().enumerate() {
+        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
+            continue;
+        };
+        let offset = *offset;
+        for cell in 0..4u64 {
+            let title_at = record
+                .start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let mut title_words = [0u32; 8];
+            let mut host_words = [0u32; 8];
+            let title_readable = title_at != 0 && desc_readable(title_at as usize, 32);
+            if title_readable {
+                // SAFETY: desc_readable checked the 32-byte title cell.
+                title_words = unsafe { std::ptr::read_unaligned(title_at as *const [u32; 8]) };
+            }
+            if host_at != 0 && desc_readable(host_at as usize, 32) {
+                // SAFETY: desc_readable checked the 32-byte host cell.
+                host_words = unsafe { std::ptr::read_unaligned(host_at as *const [u32; 8]) };
+            }
+            let gpu = u64::from(host_words[0]) | (u64::from(host_words[1]) << 32);
+            let title_gpu = u64::from(title_words[0]) | (u64::from(title_words[1]) << 32);
+            eprintln!(
+                "PRODUCER-TABLE slot={slot} cell={cell} title={title_at:#x} title_readable={title_readable} title_words={title_words:08x?} host={host_at:#x} host_words={host_words:08x?} same={} gpu={gpu:#x} title_gpu={title_gpu:#x}",
+                title_words == host_words
+            );
+        }
+    }
+    for (index, &address) in root_views.iter().enumerate() {
+        if address == 0 {
+            continue;
+        }
+        match resource_by_gpu(address) {
+            Some((host, title, offset, desc)) => {
+                let at = title.saturating_add(offset);
+                let len = usize::try_from(desc.width.min(128)).unwrap_or(0);
+                let readable = title != 0 && desc_readable(at as usize, len);
+                let mut bytes = vec![0u8; len];
+                if readable {
+                    // SAFETY: desc_readable checked the title range.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), len)
+                    };
+                }
+                let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+                eprintln!(
+                    "PRODUCER-ROOT slot={index} address={address:#x} host={host:#x} title={title:#x} offset={offset:#x} at={at:#x} dimension={} width={} height={} format={} readable={readable} title_nonzero={nonzero} hash={:#x}",
+                    desc.dimension,
+                    desc.width,
+                    desc.height,
+                    desc.format,
+                    fnv1a(&bytes)
+                );
+            }
+            None => eprintln!("PRODUCER-ROOT slot={index} address={address:#x} no-resource"),
+        }
+    }
+}
+
 /// Dump every distinct depth-enabled (offscreen) pipeline's VS/PS DXIL once,
 /// with its bound target, so the pass that rewrites the offscreen is visible.
 fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
@@ -12970,6 +13085,7 @@ fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_b
     {
         return;
     }
+    probe_producer_bindings(this, native);
     let Ok(dir) = std::env::var("RIPTIDE_OFFSCREEN_PSO_DUMP") else {
         return;
     };

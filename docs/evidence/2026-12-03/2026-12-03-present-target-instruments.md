@@ -12865,6 +12865,100 @@ node_mask, shadow, or key change.
 
 No corpus/wave64/instruction-handler/renderer/shadow/window change.
 
+## Run 521: the producer does not sample a texture; the full-screen pass stores a constant vertex attribute (0,0,0,1), and the composite's table cell 1 is null in the title shadow
+
+One 120 s capture with the same pack and three diagnostic gates
+(`RIPTIDE_READBACK_PRODUCER=1`, `RIPTIDE_OFFSCREEN_PSO_DUMP=<temp>\psos-521`,
+`RIPTIDE_PRODUCER_SRV=1`). Runner
+`A06574331B06FFDC5EABA750B635E801CECCC5FF67F4C366FC672304A934607A`.
+The run is unchanged: draws 703, graphics PSOs 56,155, misses 3,903 lines /
+3,893 distinct (all Cs), present `nonzero=0` hash `0x7f2c361deb0f2325`, and the
+producer readback is the same opaque black (`nonzero=8294400 rgb_nonzero=0
+max_rgb=[0,0,0] uv00=uv01=uv11=[0,0,0,255] hash=0xfe9ce3c77ab8a325`).
+
+### The picked producer draw (first `dsv != 0`)
+
+`D3D12-PSO graphics object=0x1f3dbdec6a0 root=0x1f47ae84f30 stage=Vs
+first=3035 ps=1983 rtv=28 dsv=20 targets=1 topology=Triangle`.
+The translated PS DXIL is `ps-1983.dxil` (1983 bytes), SHA-256
+`0067A1CF70AA72551E92E46430C2046ED1F6F249DC24BA57054884F4B64CEE41`; the pack key
+and container hash were not dumped (`RIPTIDE_SHADER_DUMP` off), so this is the
+PS DXIL identity.
+
+`PRODUCER-PROBE rtv=28 dsv=20 vs=3035 ps=1983 blend=false src=2 dst=1 op=1
+src_a=2 dst_a=1 op_a=1 write_mask=15 targets=1 target=0x1f656a192d0
+title=0xd5cd70000 b0=[] ps_srvs=[] vs_srvs=[0]`.
+
+The PS assemblies (from `dxc -dumpbin`):
+
+- `ps-1983`: inputs `SV_Position`, `TEXCOORD0` (`nointerpolation`); output
+  `SV_Target0 float4`. `main()` loads input 1 (`TEXCOORD0`) col 0..3 and stores
+  it to `SV_Target0` col 0..3. It **does emit an `SV_Target` store** (the OSG1
+  path), target `SV_Target0`, format 28, float4. It has **no texture sample, no
+  CBV, no root constant**.
+- `vs-3035`: inputs `SV_VertexID`/`SV_InstanceID`; reads a ByteAddressBuffer
+  (root SRV) with `rawBufferLoad` and writes `SV_Position` (w = 1.0) and
+  `TEXCOORD0` from that buffer.
+
+The only bound resource is the VS root SRV (no table):
+`PRODUCER-ROOT slot=0 address=0x1463ff80 host=0x1f3b82ee0d0 title=0x2f640000
+offset=0x3ff80 at=0x2f67ff80 dimension=1 width=182452224 height=1 format=0
+readable=true title_nonzero=28`. At this draw it holds the full-screen triangle
+`ROOT-SRV-VERT offset=0x3ff80 positions=[[-1,1,0],[-1,-3,0],[3,1,0]]
+second=[[0,0,0,1],[0,0,0,1],[0,0,0,1]]`.
+
+So the colour the PS stores is the **vertex attribute `TEXCOORD0 = (0,0,0,1)`**,
+constant across all three full-screen vertices. RGB 0 and alpha 1 both come from
+that title attribute. The `SV_Position.w = 1.0` literal in the VS is clip-space
+only, not the colour alpha. This is the "PS writes a constant colour" branch:
+source = the title's full-screen vertex/rectangle buffer, not root constants and
+not a texture.
+
+### Blend and format
+
+`blend=false`, `src=2` (ONE), `dst=1` (ZERO), `write_mask=15`; `rtv=28` equals
+the offscreen format 28, so the store is unbended and the format matches. The
+same PS also appears with `rtv=29` and `rtv=26` (and `dsv=20`), so the 28 variant
+is the offscreen one.
+
+### The scene-geometry pass (second offscreen pipeline)
+
+`ps-2873` (with `vs-2619`, input `POSITION`/`COLOR`/`TEXCOORD`) loads `COLOR0`,
+a 48-byte `CBuffer` at bind 0 (`cbufferLoadLegacy` reg 2) to get a heap index,
+then a 65536-byte `CBuffer` from `createHandleFromHeap` at reg 2, and computes
+`SV_Target0` from the COLOR input and that constant buffer. It **sampling no
+texture** either; it is the COLOR x CBV (tint) form. So both offscreen producers
+are constant/vertex-colour passes at this phase.
+
+### Acceptance
+
+Neither offscreen producer samples a texture, so the #576/#577
+`create_gpu_local_resource` upload gap is **not** the cause of this pass's zero.
+The PS writes a constant colour: the full-screen pass's `TEXCOORD0` vertex
+attribute is `(0,0,0,1)` on every vertex. The next variable is that title
+attribute value (and the scene pass's COLOR x CBV), i.e. the title's own
+constant/geometry content at this phase, observable by reading the vertex buffer
+at `0x3ff80` (title) and the scene CBV at its heap index. No fix here.
+
+### Why cell 1 is null in a table reporting mirrored=4
+
+The producer draw has no table. The composite's graphics table (in-range,
+`0xb3ef00`) reports `DESC-TABLE-MIRROR offset=0xb3ef00 cells=4 mirrored=4
+total=4 skipped=[]` and `DESC-TABLE-SRV offset=0xb3ef20 gpu=0x0`. The mirror is
+verbatim (title cells copied as-is) and skipped none, so the **title shadow cell
+1 itself has first qword 0**; the loader did not fail to mirror it. Cell 0 is a
+live buffer (`0x1fc73000`), cells 1/2 are 0, cell 3 is floats
+(`[3f800000,bf800000,...]`). The title either never wrote a host-form resource
+address at cell 1 or wrote a console-form descriptor whose resource field is 0.
+
+Diagnostics added: `PRODUCER-PROBE` (pipeline/blend/rtv/b0/SRVs), `PRODUCER-TABLE`
+(title vs host eight dwords per bound table cell), `PRODUCER-ROOT` (root SRV
+resource/format/dimensions and title nonzero), `PRODUCER-SRV` gate, and the
+offscreen PS DXIL dump. Diagnostics only. No upload-path, shadow, window, or pack
+change; `cargo fmt` applied.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
 ## Counters
 
 - pso=60676
