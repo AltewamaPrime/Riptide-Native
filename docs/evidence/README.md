@@ -3,6 +3,14 @@
 Everything here is produced by a command we can name. One directory per date,
 `YYYY-MM-DD/`.
 
+## Contents
+
+- [Required header](#required-header)
+- [Failed or reverted attempts](#failed-or-reverted-attempts)
+- [Where the README headline comes from](#where-the-readme-headline-comes-from)
+- [Header allowlist](#header-allowlist)
+- [Rules](#rules)
+
 ## Required header
 
 Every evidence entry must carry all four fields:
@@ -26,6 +34,36 @@ result: all 42 tests pass
 `tools/evidence-check.ps1 -Check -Strict` enforces the four fields.
 `tools/evidence-check.ps1 -Changed <rev> -Strict` checks only entries added or
 modified since `<rev>`, so untouched legacy notes are left alone.
+
+## Failed or reverted attempts
+
+A failed or reverted attempt is evidence when it was measured. Record it in its
+own dated file with the same four-field header as any other entry. Put the
+negative outcome in `result:` plainly, for example:
+
+```text
+result: rejected by the validator: Container part Program Output Signature does not match expected for module
+```
+
+Keep the entry to these points:
+
+1. **What was tried.** Name the exact fields, values and flags, and the input or
+   container. If a value was not recorded, write **UNVERIFIED**; do not
+   reconstruct it from memory.
+2. **The measurement that rejected it.** Give the command and the line that
+   rejected the attempt, not only the conclusion.
+3. **What was learned.** Name the field or assumption that mattered and the
+   class that replaced it. This is the part later work reuses.
+4. **What would make it succeed.** Name the missing input or the unimplemented
+   instruction, or say that no code change is missing.
+5. **A later contradiction is a correction, not an edit.** Never rewrite the old
+   entry. Append a new dated entry, or a correction section that cites the
+   earlier one and the run that contradicts it. This is the append-only rule in
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#evidence-discipline).
+
+Worked example: [Run 507's OSG1 rejection](2026-12-06/2026-12-06-osg1-rejection.md).
+It covers the 192 row variants, the accepted name/index form, and the conclusion
+that the writer was right and the caller embedded the index in the name.
 
 ## Where the README headline comes from
 
