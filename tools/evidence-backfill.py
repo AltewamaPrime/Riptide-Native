@@ -39,7 +39,49 @@ RESULT_HEADER_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?result\s*:")
 RESULT_HEADING_RE = re.compile(
     r"(?im)^\s*#{1,6}\s*(?:result|first failure|conclusion)\b"
 )
-FENCE_RE = re.compile(r"(?ms)^```[^\r\n]*\r?\n(.*?)^```")
+FENCE_OPEN_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>[^\r\n]*)$"
+)
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})[ \t]*$")
+
+# Fences that hold a shell command. A command in any other fence is accepted
+# only when it is prompted, or when the fence is output and the word is not
+# ambiguous.
+SHELL_FENCES = frozenset(
+    {
+        "bash",
+        "bat",
+        "cmd",
+        "fish",
+        "ksh",
+        "powershell",
+        "ps1",
+        "pwsh",
+        "shell",
+        "sh",
+        "zsh",
+    }
+)
+
+# Fences whose lines are program output or data. Every other fence is treated
+# as code, so a result-looking line inside it is never a result candidate.
+OUTPUT_FENCES = frozenset(
+    {
+        "",
+        "console",
+        "log",
+        "markdown",
+        "md",
+        "output",
+        "plaintext",
+        "terminal",
+        "text",
+    }
+)
+
+# Outside a shell fence, "node" is as often a host field label as a command.
+AMBIGUOUS_TEXT_COMMAND_RE = re.compile(r"(?i)^\s*node(?=\s|$)")
+PROMPT_RE = re.compile(r"(?i)^\s*(?:\$\s+|PS>)")
 
 # A fenced line that starts with an executable is a command, not output.
 COMMAND_RE = re.compile(
@@ -72,16 +114,20 @@ HOST_EXCLUDE_RE = re.compile(
 RESULT_RE = re.compile(
     r"(?i)(?:"
     r"test result:\s*(?:ok|FAILED)"
+    r"|^\s*test\s+\S+.*\.\.\.\s*ok\b"
+    r"|\bboth tests? passed\b"
     r"|\b\d+ passed\b"
     r"|\b\d+ tests?\b.{0,40}\bpass(?:ed|es)?\b"
     r"|\bpass(?:ed|es)?\b.{0,40}\b\d+ tests?\b"
     r"|\bexit(?:ed)? (?:status )?0\b"
     r"|\bexit 0\b"
-    r"|^\s*(?:[-*]\s*)?result\s*[:=]"
+    r"|^\s*(?:[-*]\s*)?result\s*:"
     r"|^\s*#{1,6}\s*(?:result|first failure|conclusion)\b"
     r")"
 )
-RESULT_LINE_RE = re.compile(r"(?i)^\s*(?:[-*]\s*)?(?:GREEN|PASS(?:ED)?)\b")
+RESULT_LINE_RE = re.compile(
+    r"(?i)^\s*(?:[-*]\s*)?(?:GREEN|PASS(?:ED)?)(?:\s*\([^)]*\))?\s*(?::|$)"
+)
 
 
 @dataclass(frozen=True)
@@ -119,12 +165,51 @@ def _lines(text: str) -> list[str]:
     return text.splitlines()
 
 
-def _line_of(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset) + 1
+def _fences(text: str) -> list[tuple[int, str, list[str]]]:
+    """Return (first body line, language, body lines) for each fenced block.
+
+    An unclosed fence runs to the end of the file, as Markdown renders it.
+    """
+    lines = _lines(text)
+    found: list[tuple[int, str, list[str]]] = []
+    index = 0
+    while index < len(lines):
+        opening = FENCE_OPEN_RE.match(lines[index])
+        if not opening:
+            index += 1
+            continue
+        marker = opening.group("fence")
+        language = opening.group("info").strip().lower()
+        body: list[str] = []
+        index += 1
+        while index < len(lines):
+            closing = FENCE_CLOSE_RE.match(lines[index])
+            if closing:
+                closing_marker = closing.group("fence")
+                if (
+                    closing_marker[0] == marker[0]
+                    and len(closing_marker) >= len(marker)
+                ):
+                    break
+            body.append(lines[index])
+            index += 1
+        found.append((index - len(body) + 1, language, body))
+        index += 1
+    return found
 
 
 def _has_nonempty_fence(text: str) -> bool:
-    return any(match.group(1).strip() for match in FENCE_RE.finditer(text))
+    return any(line.strip() for _, _, body in _fences(text) for line in body)
+
+
+def _code_fence_lines(text: str) -> set[int]:
+    """Line numbers inside code fences, which are never results."""
+    lines: set[int] = set()
+    for start, language, body in _fences(text):
+        if language in OUTPUT_FENCES:
+            continue
+        lines.update(range(start, start + len(body)))
+    return lines
 
 
 def _first_heading(text: str) -> tuple[int, str]:
@@ -136,12 +221,17 @@ def _first_heading(text: str) -> tuple[int, str]:
 
 def _fenced_commands(text: str) -> list[Candidate]:
     found: list[Candidate] = []
-    for match in FENCE_RE.finditer(text):
-        start = _line_of(text, match.start(1))
-        for offset, line in enumerate(match.group(1).splitlines()):
+    for start, language, body in _fences(text):
+        for offset, line in enumerate(body):
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
+            prompted = PROMPT_RE.match(stripped)
+            if language not in SHELL_FENCES and not prompted:
+                if language not in OUTPUT_FENCES:
+                    continue
+                if AMBIGUOUS_TEXT_COMMAND_RE.match(stripped):
+                    continue
             if COMMAND_RE.match(stripped):
                 value = re.sub(r"^(?:\$\s+|PS>\s*)", "", stripped)
                 found.append(Candidate("command", value, start + offset))
@@ -163,9 +253,12 @@ def _host_candidates(text: str) -> list[Candidate]:
 
 def _result_candidates(text: str) -> list[Candidate]:
     found: list[Candidate] = []
+    code_lines = _code_fence_lines(text)
     for index, line in enumerate(_lines(text), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith(("```", "|")):
+            continue
+        if index in code_lines:
             continue
         if COMMAND_RE.match(stripped) and not RESULT_RE.search(stripped):
             continue
