@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 400** · **Closed issues: 705**
+**Merged PRs: 401** · **Closed issues: 707**
 
 **Merged PRs**
+- [#1191 fix(tools): refuse an in-repo shader dump path (#1189)](https://github.com/Nixitov/Riptide-Native/pull/1191)
 - [#1188 docs(glossary): define model shadow and host mapping](https://github.com/Nixitov/Riptide-Native/pull/1188)
 - [#1186 fix(tools): parse emphasized headings and parenthesized anchors](https://github.com/Nixitov/Riptide-Native/pull/1186)
 - [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1171 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/pull/1171)
 - [#1142 docs(glossary): define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/pull/1142)
 - [#1168 feat(tools): check intra-document anchors](https://github.com/Nixitov/Riptide-Native/pull/1168)
-- [#1167 test(tools): harden native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/pull/1167)
-- _... and 390 more._
+- _... and 391 more._
 
 **Closed issues**
+- [#1189 tools: refuse a shader-dump path inside the repository](https://github.com/Nixitov/Riptide-Native/issues/1189)
+- [#1187 \[claim\] define the model shadow and host mapping (#1182)](https://github.com/Nixitov/Riptide-Native/issues/1187)
 - [#1182 docs(glossary): define the model shadow and host mapping, and the read rule](https://github.com/Nixitov/Riptide-Native/issues/1182)
 - [#1184 \[claim\] handle emphasized headings and parenthesized targets (#1180)](https://github.com/Nixitov/Riptide-Native/issues/1184)
 - [#1180 tools: handle emphasized headings and parenthesized link targets in anchor-check](https://github.com/Nixitov/Riptide-Native/issues/1180)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1177 \[claim\] validate anchors for repo files linked from docs (#1175)](https://github.com/Nixitov/Riptide-Native/issues/1177)
 - [#1175 tools: validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/issues/1175)
 - [#1176 \[claim\] document pack-fingerprint in the coverage gate (#1174)](https://github.com/Nixitov/Riptide-Native/issues/1176)
-- [#1174 docs(live-runs): document pack-fingerprint in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1174)
-- [#1172 \[claim\] validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/issues/1172)
-- _... and 695 more._
+- _... and 697 more._
 <!-- dashboard:end -->
 
 ## The pipeline

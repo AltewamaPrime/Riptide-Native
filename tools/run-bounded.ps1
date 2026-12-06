@@ -66,6 +66,22 @@ if ($cacheFull.StartsWith($repoFull, [StringComparison]::OrdinalIgnoreCase)) {
     exit 8
 }
 
+# The shader dump holds game-derived containers. Refuse a path inside the
+# checkout before the lock so a later `git add -A` cannot capture the dump.
+if (-not [string]::IsNullOrWhiteSpace($env:RIPTIDE_SHADER_DUMP)) {
+    if ([IO.Path]::IsPathRooted($env:RIPTIDE_SHADER_DUMP)) {
+        $dumpFull = [IO.Path]::GetFullPath($env:RIPTIDE_SHADER_DUMP)
+    } else {
+        $dumpFull = [IO.Path]::GetFullPath((Join-Path $repoFull $env:RIPTIDE_SHADER_DUMP))
+    }
+    $repoPrefix = $repoFull.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
+    if ($dumpFull.Equals($repoFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $dumpFull.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Output "RIPTIDE_SHADER_DUMP INSIDE REPO: choose a path outside $repoFull; dumped containers are game-derived"
+        exit 8
+    }
+}
+
 # The caller supplies the shader pack. A real-device run without it, or with a
 # path that does not exist, starts the title with no pack, creates zero graphics
 # PSOs and makes zero draws while the presents and dispatches still look healthy.

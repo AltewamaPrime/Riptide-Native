@@ -12,7 +12,9 @@
   or leaving the lock behind. A -RealDevice validation without
   RIPTIDE_NATIVE_PACK, or with a path that does not exist, is refused before
   the lock because a run without a pack makes zero draws; with an existing pack
-  file, the same validation passes.
+  file, the same validation passes. A RIPTIDE_SHADER_DUMP path inside the
+  repository is refused before the lock, while an outside path and an unset
+  variable keep the existing behavior.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/run-bounded.tests.ps1
@@ -241,6 +243,64 @@ try {
     Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK MISSING', 'RIPTIDE_NATIVE_PACK not found')
     if (Test-Path -LiteralPath $plainLock) {
         throw 'Plain ValidateOnly left the lock behind.'
+    }
+
+    # 13. A relative shader-dump path inside the repository resolves against the
+    #     repository root and is refused by name before the lock: the dumped
+    #     containers are game-derived and must not land in the tree.
+    $dumpLockDir = Join-Path $root 'dump-lock'
+    New-Item -ItemType Directory -Path $dumpLockDir -Force | Out-Null
+    $insideDumpRelative = 'target\run-bounded-dump-' + [guid]::NewGuid().ToString('N')
+    $insideDumpFull = Join-Path $repo $insideDumpRelative
+    $insideLock = Join-Path $dumpLockDir 'inside.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-j'), '-LockPath', $insideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $insideDumpRelative }
+    Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+    if (-not $result.Output.Contains($repo)) {
+        throw "Inside-repo dump refusal did not name the repository: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('game-derived')) {
+        throw "Inside-repo dump refusal did not say why: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $insideLock) {
+        throw 'Inside-repo dump refusal took the lock.'
+    }
+    if (Test-Path -LiteralPath $insideDumpFull) {
+        throw 'Inside-repo dump refusal created the dump directory.'
+    }
+
+    # 14. An absolute shader-dump path inside the repository is refused the
+    #     same way, before the lock.
+    $insideAbsolute = Join-Path $repo ('target\run-bounded-dump-' + [guid]::NewGuid().ToString('N'))
+    $insideAbsoluteLock = Join-Path $dumpLockDir 'inside-absolute.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-k'), '-LockPath', $insideAbsoluteLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $insideAbsolute }
+    Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $insideAbsoluteLock) {
+        throw 'Absolute inside-repo dump refusal took the lock.'
+    }
+    if (Test-Path -LiteralPath $insideAbsolute) {
+        throw 'Absolute inside-repo dump refusal created the dump directory.'
+    }
+
+    # 15. A shader-dump path outside the repository is accepted without a
+    #     refusal. The path shares the repository's prefix but is a sibling,
+    #     so a plain prefix check must not refuse it.
+    $outsideDump = $repo + '-dump-' + [guid]::NewGuid().ToString('N')
+    $outsideLock = Join-Path $dumpLockDir 'outside.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-l'), '-LockPath', $outsideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $outsideDump }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (Test-Path -LiteralPath $outsideLock) {
+        throw 'Outside dump validation left the lock behind.'
+    }
+    if (Test-Path -LiteralPath $outsideDump) {
+        throw 'Outside dump validation created the dump directory.'
+    }
+
+    # 16. With RIPTIDE_SHADER_DUMP unset, validation is unchanged.
+    $unsetLock = Join-Path $dumpLockDir 'unset.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-m'), '-LockPath', $unsetLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $null }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (Test-Path -LiteralPath $unsetLock) {
+        throw 'Unset dump validation left the lock behind.'
     }
 
     Write-Output 'PASS run-bounded self-test'
