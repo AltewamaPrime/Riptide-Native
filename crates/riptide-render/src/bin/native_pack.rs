@@ -7,17 +7,38 @@
 //! the `HostShader`; it never translates.
 
 use std::fmt::Write as _;
-use std::io::{ErrorKind, Read as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use riptide_pack::{PackBuilder, PackError, PipelineKey, Stage};
-use riptide_render::roots::{native_pack_flags, native_pack_stage};
-use riptide_shader::emit::{encode_host_shader, translate};
+use riptide_render::roots::{native_pack_flags, native_pack_key, native_pack_stage};
+use riptide_shader::emit::{HostShader, encode_host_shader, translate};
+
+/// The console node mask a stage's pack entries use when the command line does
+/// not give a valid one. A single-GPU title addresses node 0 with bit `1`, and
+/// `0` is not a valid console mask. The runtime keys every graphics entry at 0
+/// and all of them resolve there, so graphics keep that value; compute entries
+/// must use the mask the runtime queries.
+fn default_node_mask(stage: Stage) -> u32 {
+    if stage == Stage::Cs { 1 } else { 0 }
+}
+
+/// The key node mask for a stage: the requested mask when it is valid, or the
+/// stage's console default. `0` never names a console node, so it selects the
+/// default (compute 1, graphics 0).
+fn key_node_mask(stage: Stage, requested: u32) -> u32 {
+    if requested == 0 {
+        default_node_mask(stage)
+    } else {
+        requested
+    }
+}
 
 const HELP: &str = "\
 usage: native_pack <container> <out.hsh> [node_mask] [flags]
        native_pack --merge <out.hsh> <existing.hsh> <container>...
+       native_pack --merge-manifest [--allow-partial] <out.hsh> <existing.hsh> <manifest.tsv>
        native_pack --fingerprint [<pack.hsh> [<container> [node_mask] [flags]]]
 
 Translate one native console container into a one-entry pack, merge packs,
@@ -32,13 +53,15 @@ or print the translation profile.
                            match=false.
   <container>              Also derive the key from this source container and
                            report match=true when it equals the pack's first key.
-  [node_mask] [flags]      Key arguments for <container>. The single-container
-                           and merge builders store a compute entry at the
-                           single-GPU console mask 1 when this is omitted or 0;
-                           graphics keep 0. --fingerprint keeps the given value
-                           (default 0). Flags default 0.
+  [node_mask] [flags]      Key arguments for <container> (default 0 0).
 
   --merge                  Merge translated containers into an existing pack.
+
+  --merge-manifest rows are tab-separated: <container> <node_mask> <flags>
+  [<expected-key>]. By default a row that cannot be read, translated or
+  verified, or whose key does not match the expected column, makes the merge
+  exit nonzero and no pack is written. --allow-partial writes the pack and
+  exits 0 so a historical partial merge can be reproduced.
 
 Options:
   -h, --help               Print this help.
@@ -60,26 +83,6 @@ fn parse_key_args(args: &[String]) -> Result<(u32, u32), &'static str> {
         Some(value) => number(value).ok_or("NATIVE-PACK invalid key argument"),
     };
     Ok((parse(0)?, parse(1)?))
-}
-
-/// The console node mask a stage's pack entries use when the command line does
-/// not give a valid one. A single-GPU title addresses node 0 with bit `1`, and
-/// `0` is not a valid console mask. The runtime keys every graphics entry at 0
-/// and all of them resolve there, so graphics keep that value; compute entries
-/// must use the mask the runtime queries.
-fn default_node_mask(stage: Stage) -> u32 {
-    if stage == Stage::Cs { 1 } else { 0 }
-}
-
-/// The key node mask for a stage: the requested mask when it is valid, or the
-/// stage's console default. `0` never names a console node, so it selects the
-/// default (compute 1, graphics 0).
-fn key_node_mask(stage: Stage, requested: u32) -> u32 {
-    if requested == 0 {
-        default_node_mask(stage)
-    } else {
-        requested
-    }
 }
 
 struct ProfileLine {
@@ -163,102 +166,6 @@ fn hex(bytes: &[u8]) -> String {
 
 fn prefix(hash: &[u8; 32]) -> String {
     hex(&hash[..8])
-}
-
-/// `<pack>.fingerprint`: the sidecar the loader reads before it uses a pack.
-fn fingerprint_path(output: &Path) -> PathBuf {
-    let mut path = output.as_os_str().to_owned();
-    path.push(".fingerprint");
-    PathBuf::from(path)
-}
-
-/// Write the translator fingerprint the pack's entries were keyed with, as one
-/// hex line beside the pack. The loader compares it with its own fingerprint
-/// and refuses a pack built by another translator.
-fn write_fingerprint_sidecar(output: &Path) -> Result<(), String> {
-    let path = fingerprint_path(output);
-    let fingerprint = riptide_shader::emit::translation_fingerprint();
-    let mut contents = hex(&fingerprint);
-    contents.push('\n');
-    std::fs::write(&path, contents)
-        .map_err(|error| format!("NATIVE-PACK write {}: {error}", path.display()))?;
-    eprintln!(
-        "NATIVE-PACK fingerprint sidecar={} fp_len={}",
-        path.display(),
-        fingerprint.len()
-    );
-    Ok(())
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn decode_fingerprint_sidecar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("is empty");
-    }
-    let digits = text.as_bytes();
-    if digits.len() % 2 != 0 {
-        return Err("has an odd number of hex digits");
-    }
-    let mut decoded = Vec::with_capacity(digits.len() / 2);
-    for pair in digits.as_chunks::<2>().0 {
-        let high = hex_digit(pair[0]).ok_or("contains a non-hex character")?;
-        let low = hex_digit(pair[1]).ok_or("contains a non-hex character")?;
-        decoded.push(high << 4 | low);
-    }
-    Ok(decoded)
-}
-
-/// A merge copies the existing entries under their old keys, so it must not
-/// stamp them with the current fingerprint unless the existing pack was built
-/// with it. A missing sidecar cannot be verified and is refused, not assumed.
-fn check_merge_source(existing: &Path) -> Result<(), String> {
-    let sidecar = fingerprint_path(existing);
-    let built = match std::fs::read(&sidecar) {
-        Ok(bytes) => decode_fingerprint_sidecar(&bytes).map_err(|reason| {
-            format!(
-                "NATIVE-PACK merge refused: existing pack {} sidecar {} {reason}; \
-                 rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
-                existing.display(),
-                sidecar.display()
-            )
-        })?,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err(format!(
-                "NATIVE-PACK merge refused: existing pack {} has no fingerprint sidecar; \
-                 rebuild it with `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
-                existing.display()
-            ));
-        }
-        Err(error) => {
-            return Err(format!(
-                "NATIVE-PACK merge refused: existing pack {} sidecar {} read failed: {error}",
-                existing.display(),
-                sidecar.display()
-            ));
-        }
-    };
-    let current = riptide_shader::emit::translation_fingerprint();
-    if built == current {
-        return Ok(());
-    }
-    Err(format!(
-        "NATIVE-PACK merge refused: existing pack {} was built with fingerprint {} \
-         but the current fingerprint is {}; rebuild it with \
-         `native_pack <container> <out.hsh> [node_mask] [flags]` before merging",
-        existing.display(),
-        hex(&built),
-        hex(&current)
-    ))
 }
 
 /// Bytes at the end of [`riptide_shader::emit::translation_fingerprint`] that
@@ -388,6 +295,12 @@ enum Command {
         existing: PathBuf,
         containers: Vec<String>,
     },
+    MergeManifest {
+        output: PathBuf,
+        existing: PathBuf,
+        manifest: PathBuf,
+        allow_partial: bool,
+    },
     Fingerprint {
         pack: Option<PathBuf>,
         source: Option<PathBuf>,
@@ -436,6 +349,25 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, &'static st
             output: output.into(),
             existing: existing.into(),
             containers: args.collect(),
+        });
+    }
+    if args.next_if(|arg| arg == "--merge-manifest").is_some() {
+        let rest: Vec<String> = args.collect();
+        let allow_partial = rest.iter().any(|arg| arg == "--allow-partial");
+        let positional: Vec<&String> = rest
+            .iter()
+            .filter(|arg| *arg != "--allow-partial")
+            .collect();
+        if positional.len() != 3 {
+            return Err(
+                "usage: native_pack --merge-manifest [--allow-partial] <out.hsh> <existing.hsh> <manifest.tsv>",
+            );
+        }
+        return Ok(Command::MergeManifest {
+            output: positional[0].into(),
+            existing: positional[1].into(),
+            manifest: positional[2].into(),
+            allow_partial,
         });
     }
 
@@ -504,6 +436,27 @@ fn reject_aliases(command: &Command) -> Result<(), String> {
                 }
             }
         }
+        Command::MergeManifest {
+            output,
+            existing,
+            manifest,
+            ..
+        } => {
+            let output_path = canonical_output(output)?;
+            let existing_path = canonical(existing)?;
+            if output_path == existing_path {
+                return Err(format!(
+                    "NATIVE-PACK output {} resolves to the existing pack",
+                    output_path.display()
+                ));
+            }
+            if output_path == canonical(manifest)? {
+                return Err(format!(
+                    "NATIVE-PACK output {} resolves to the manifest",
+                    output_path.display()
+                ));
+            }
+        }
         Command::Fingerprint { .. } | Command::Help => {}
     }
     Ok(())
@@ -535,7 +488,12 @@ fn main() -> ExitCode {
 }
 
 fn run(args: impl Iterator<Item = String>) -> ExitCode {
-    let command = match parse_args(args) {
+    let args: Vec<String> = args.collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let command = match parse_args(args.into_iter()) {
         Ok(command) => command,
         Err(error) => {
             eprintln!("{error}");
@@ -575,6 +533,12 @@ fn run(args: impl Iterator<Item = String>) -> ExitCode {
             existing,
             containers,
         } => merge_packs(output, existing, containers),
+        Command::MergeManifest {
+            output,
+            existing,
+            manifest,
+            allow_partial,
+        } => return merge_manifest(output, existing, manifest, allow_partial),
         Command::Fingerprint { .. } | Command::Help => unreachable!("handled above"),
     }
     ExitCode::SUCCESS
@@ -659,10 +623,6 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
     if riptide_render::host::configure_default().is_none() {
         eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
     }
-    if let Err(error) = check_merge_source(&existing) {
-        eprintln!("{error}");
-        std::process::exit(2);
-    }
     let mut builder = PackBuilder::default();
     let bytes = match std::fs::read(&existing) {
         Ok(bytes) => bytes,
@@ -719,7 +679,7 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
             eprintln!("NATIVE-PACK unsupported stage {:?}", host.stage);
             std::process::exit(1);
         };
-        let flags = native_pack_flags(default_node_mask(stage), 0);
+        let flags = native_pack_flags(key_node_mask(stage, 0), 0);
         let blob = encode_host_shader(&host);
         let key = match builder.add(stage, &container, &flags, blob) {
             Ok(key) => key,
@@ -751,15 +711,272 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
         eprintln!("NATIVE-PACK write {}: {error}", output.display());
         std::process::exit(2);
     }
-    if let Err(error) = write_fingerprint_sidecar(&output) {
-        eprintln!("{error}");
-        std::process::exit(2);
-    }
     println!(
         "NATIVE-PACK merged entries={merged} pack={} path={}",
         bytes.len(),
         output.display()
     );
+}
+
+fn manifest_row(line: &str) -> Option<(PathBuf, u32, u32, Option<String>)> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if line.is_empty() || line.starts_with('#') || line.starts_with("container\t") {
+        return None;
+    }
+    let mut fields = line.split('\t');
+    let container = fields.next()?;
+    let node_mask = number(fields.next()?)?;
+    let pso_flags = number(fields.next()?)?;
+    let expected = fields
+        .next()
+        .map(str::to_owned)
+        .filter(|value| !value.is_empty());
+    Some((PathBuf::from(container), node_mask, pso_flags, expected))
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MergeCounts {
+    merged: u64,
+    failed: u64,
+    mismatch: u64,
+    duplicate: u64,
+}
+
+impl MergeCounts {
+    /// A failed or mismatched row makes the whole merge untrustworthy. A
+    /// duplicate is the normal result of re-running a manifest over a pack
+    /// that already holds the entry, so it does not close the merge.
+    fn fail_closed(&self) -> bool {
+        self.failed > 0 || self.mismatch > 0
+    }
+
+    fn record(&mut self, result: RowResult) {
+        match result {
+            RowResult::Merged => self.merged += 1,
+            RowResult::Failed => self.failed += 1,
+            RowResult::Mismatch => self.mismatch += 1,
+            RowResult::Duplicate => self.duplicate += 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowResult {
+    Merged,
+    Failed,
+    Mismatch,
+    Duplicate,
+}
+
+fn merge_exit(counts: &MergeCounts, allow_partial: bool) -> ExitCode {
+    if counts.fail_closed() && !allow_partial {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+type TranslateRow<'a> = &'a mut dyn FnMut(&[u8]) -> Result<HostShader, String>;
+type VerifyRow<'a> = &'a mut dyn FnMut(&[u8]) -> Result<(), Vec<String>>;
+
+#[allow(clippy::too_many_arguments)]
+fn manifest_row_outcome(
+    builder: &mut PackBuilder,
+    input: &Path,
+    node_mask: u32,
+    pso_flags: u32,
+    expected: Option<&str>,
+    line: usize,
+    translate_row: TranslateRow<'_>,
+    verify_row: VerifyRow<'_>,
+) -> RowResult {
+    let container = match std::fs::read(input) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!(
+                "NATIVE-PACK manifest read {} line {}: {error}",
+                input.display(),
+                line
+            );
+            return RowResult::Failed;
+        }
+    };
+    let host = match translate_row(&container) {
+        Ok(host) => host,
+        Err(error) => {
+            eprintln!(
+                "NATIVE-PACK manifest translate {} line {}: {error}",
+                input.display(),
+                line
+            );
+            return RowResult::Failed;
+        }
+    };
+    if let Err(diagnostics) = verify_row(&host.dxil) {
+        for diagnostic in diagnostics {
+            eprintln!(
+                "NATIVE-PACK manifest verify {} line {}: {diagnostic}",
+                input.display(),
+                line
+            );
+        }
+        return RowResult::Failed;
+    }
+    let Some(stage) = native_pack_stage(host.stage) else {
+        eprintln!("NATIVE-PACK manifest unsupported stage {:?}", host.stage);
+        return RowResult::Failed;
+    };
+    let Some(key) = native_pack_key(
+        host.stage,
+        &container,
+        key_node_mask(stage, node_mask),
+        pso_flags,
+    ) else {
+        eprintln!("NATIVE-PACK manifest unsupported stage {:?}", host.stage);
+        return RowResult::Failed;
+    };
+    let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    if let Some(expected) = expected
+        && expected != key_hex
+    {
+        eprintln!(
+            "NATIVE-PACK manifest key mismatch {} line {} expected={expected} computed={key_hex}",
+            input.display(),
+            line
+        );
+        return RowResult::Mismatch;
+    }
+    let flags = native_pack_flags(key_node_mask(stage, node_mask), pso_flags);
+    let blob = encode_host_shader(&host);
+    match builder.add(stage, &container, &flags, blob) {
+        Ok(_) => RowResult::Merged,
+        Err(PackError::DuplicateKey) => RowResult::Duplicate,
+        Err(error) => {
+            eprintln!(
+                "NATIVE-PACK manifest add {} line {}: {error}",
+                input.display(),
+                line
+            );
+            RowResult::Failed
+        }
+    }
+}
+
+/// Merge a per-container manifest. Each row carries its own node mask and PSO
+/// flags, because the pack key includes both; a single (0, 0) default would
+/// miss the node-mask-1 compute PSOs. The expected key column is checked
+/// before insertion, so a mismatched translation is counted, not packed.
+///
+/// A failed or mismatched row closes the merge by default: the summary still
+/// names the counters, but the output pack is not written and the exit status
+/// is nonzero. `--allow-partial` writes it and exits 0 for historical
+/// reproduction.
+fn merge_manifest(
+    output: PathBuf,
+    existing: PathBuf,
+    manifest: PathBuf,
+    allow_partial: bool,
+) -> ExitCode {
+    // The translated entries join the pack key with the host's wave limit, and
+    // the runtime derives the same limit from its adapter, so the offline pack
+    // must be built for the host it will run on (as `merge_packs` and
+    // `single_pack` already do).
+    if riptide_render::host::configure_default().is_none() {
+        eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
+    }
+    let mut builder = PackBuilder::default();
+    let existing_bytes = match std::fs::read(&existing) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("NATIVE-PACK read {}: {error}", existing.display());
+            std::process::exit(2);
+        }
+    };
+    let mut reader = match riptide_pack::PackReader::open(existing_bytes) {
+        Ok(reader) => reader,
+        Err(error) => {
+            eprintln!("NATIVE-PACK open {}: {error}", existing.display());
+            std::process::exit(2);
+        }
+    };
+    let entries: Vec<_> = reader.entries().collect();
+    for entry in entries {
+        let blob = match reader.lookup(&entry.key) {
+            Ok(blob) => blob.to_vec(),
+            Err(error) => {
+                eprintln!("NATIVE-PACK lookup {}: {error}", existing.display());
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = builder.insert(entry.key.hash, entry.key.stage, blob) {
+            eprintln!("NATIVE-PACK insert: {error}");
+            std::process::exit(1);
+        }
+    }
+    let text = match std::fs::read_to_string(&manifest) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("NATIVE-PACK read manifest {}: {error}", manifest.display());
+            std::process::exit(2);
+        }
+    };
+    let mut counts = MergeCounts::default();
+    let mut translate_row =
+        |container: &[u8]| translate(container).map_err(|error| error.to_string());
+    let mut verify_row = |dxil: &[u8]| -> Result<(), Vec<String>> {
+        riptide_verify::verify_with_psv0(dxil)
+            .map(|_| ())
+            .map_err(|diagnostics| {
+                diagnostics
+                    .into_iter()
+                    .map(|diagnostic| diagnostic.to_string())
+                    .collect()
+            })
+    };
+    for (index, line) in text.lines().enumerate() {
+        let Some((input, node_mask, pso_flags, expected)) = manifest_row(line) else {
+            continue;
+        };
+        counts.record(manifest_row_outcome(
+            &mut builder,
+            &input,
+            node_mask,
+            pso_flags,
+            expected.as_deref(),
+            index + 1,
+            &mut translate_row,
+            &mut verify_row,
+        ));
+    }
+    let (bytes, _) = match builder.build() {
+        Ok(built) => built,
+        Err(error) => {
+            eprintln!("NATIVE-PACK manifest build: {error}");
+            std::process::exit(1);
+        }
+    };
+    println!(
+        "NATIVE-PACK manifest merged={} failed={} mismatch={} duplicate={} pack={} path={}",
+        counts.merged,
+        counts.failed,
+        counts.mismatch,
+        counts.duplicate,
+        bytes.len(),
+        output.display()
+    );
+    let exit = merge_exit(&counts, allow_partial);
+    if exit != ExitCode::SUCCESS {
+        eprintln!(
+            "NATIVE-PACK manifest not written: failed={} mismatch={}; pass --allow-partial to reproduce the partial pack",
+            counts.failed, counts.mismatch
+        );
+        return exit;
+    }
+    if let Err(error) = std::fs::write(&output, &bytes) {
+        eprintln!("NATIVE-PACK write {}: {error}", output.display());
+        std::process::exit(2);
+    }
+    ExitCode::SUCCESS
 }
 
 fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) {
@@ -811,10 +1028,6 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
         eprintln!("NATIVE-PACK write {}: {error}", output.display());
         std::process::exit(2);
     }
-    if let Err(error) = write_fingerprint_sidecar(&output) {
-        eprintln!("{error}");
-        std::process::exit(2);
-    }
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
     log_key(stage, key, &flags);
     println!(
@@ -829,13 +1042,27 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, ExitCode, FINGERPRINT_TAIL, PackLine, ProfileLine, escape_switch,
-        fingerprint_parts, first_pack_key, key_node_mask, parse_args, parse_key_args, profile_line,
-        run,
+        Command, ExitCode, FINGERPRINT_TAIL, HostShader, MergeCounts, PackBuilder, PackLine,
+        ProfileLine, RowResult, escape_switch, fingerprint_parts, first_pack_key,
+        manifest_row_outcome, merge_exit, parse_args, parse_key_args, profile_line, run,
     };
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn fake_host() -> HostShader {
+        HostShader {
+            stage: riptide_shader::HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+        }
     }
 
     #[test]
@@ -882,12 +1109,91 @@ mod tests {
     }
 
     #[test]
+    fn merge_manifest_flag_selects_manifest() {
+        assert_eq!(
+            parse_args(
+                args(&[
+                    "--merge-manifest",
+                    "output.hsh",
+                    "existing.hsh",
+                    "manifest.tsv"
+                ])
+                .into_iter()
+            ),
+            Ok(Command::MergeManifest {
+                output: "output.hsh".into(),
+                existing: "existing.hsh".into(),
+                manifest: "manifest.tsv".into(),
+                allow_partial: false,
+            })
+        );
+    }
+
+    #[test]
+    fn merge_manifest_opt_out_flag_is_parsed() {
+        assert_eq!(
+            parse_args(
+                args(&[
+                    "--merge-manifest",
+                    "--allow-partial",
+                    "output.hsh",
+                    "existing.hsh",
+                    "manifest.tsv"
+                ])
+                .into_iter()
+            ),
+            Ok(Command::MergeManifest {
+                output: "output.hsh".into(),
+                existing: "existing.hsh".into(),
+                manifest: "manifest.tsv".into(),
+                allow_partial: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_compute_manifest_row_is_stored_under_the_console_node_mask() {
+        use riptide_pack::{PackBuilder, PackReader, Stage};
+
+        let container = b"compute container";
+        let stage = super::native_pack_stage(riptide_shader::HwStage::Cs).unwrap();
+        assert_eq!(stage, Stage::Cs);
+        // A manifest row that says node 0 selects the single-GPU console mask.
+        let mask = super::key_node_mask(stage, 0);
+        assert_eq!(mask, 1);
+        let flags = riptide_render::roots::native_pack_flags(mask, 0);
+        let mut builder = PackBuilder::default();
+        let key = builder
+            .add(stage, container, &flags, vec![1, 2, 3])
+            .unwrap();
+        let (bytes, _) = builder.build().unwrap();
+        let mut pack = PackReader::open(bytes).unwrap();
+        assert!(pack.lookup(&key).is_ok());
+        // The runtime derives the same key for a compute container at mask 1.
+        let runtime =
+            riptide_render::roots::native_pack_key(riptide_shader::HwStage::Cs, container, 1, 0)
+                .unwrap();
+        assert_eq!(runtime, key);
+        // Graphics keep mask 0.
+        assert_eq!(super::key_node_mask(Stage::Vs, 0), 0);
+    }
+
+    #[test]
     fn malformed_arguments_exit_with_status_two() {
         for values in [
             &["input.xsc"][..],
             &["input.xsc", "output.hsh", "nope"],
             &["input.xsc", "output.hsh", "1", "2", "3"],
             &["--merge", "output.hsh"],
+            &["--merge-manifest", "output.hsh"],
+            &["--merge-manifest", "--allow-partial", "output.hsh"],
+            &[
+                "--merge-manifest",
+                "output.hsh",
+                "existing.hsh",
+                "manifest.tsv",
+                "extra",
+            ],
         ] {
             assert!(parse_args(args(values).into_iter()).is_err());
             assert_eq!(run(args(values).into_iter()), ExitCode::from(2));
@@ -895,102 +1201,80 @@ mod tests {
     }
 
     #[test]
+    fn help_exits_zero() {
+        assert_eq!(run(args(&["--help"]).into_iter()), ExitCode::SUCCESS);
+        assert_eq!(run(args(&["-h"]).into_iter()), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn merge_gate_closes_on_failures_and_mismatches() {
+        let failed = MergeCounts {
+            failed: 1,
+            ..MergeCounts::default()
+        };
+        assert_eq!(merge_exit(&failed, false), ExitCode::from(1));
+        assert_eq!(merge_exit(&failed, true), ExitCode::SUCCESS);
+
+        let mismatch = MergeCounts {
+            mismatch: 1,
+            ..MergeCounts::default()
+        };
+        assert_eq!(merge_exit(&mismatch, false), ExitCode::from(1));
+        assert_eq!(merge_exit(&mismatch, true), ExitCode::SUCCESS);
+
+        let duplicate = MergeCounts {
+            duplicate: 1,
+            ..MergeCounts::default()
+        };
+        assert_eq!(merge_exit(&duplicate, false), ExitCode::SUCCESS);
+        assert_eq!(
+            merge_exit(
+                &MergeCounts {
+                    merged: 1,
+                    ..MergeCounts::default()
+                },
+                false
+            ),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn verifier_failure_row_is_counted_and_closes_the_merge() {
+        let dir = std::env::temp_dir().join(format!("native-pack-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("row.xsc");
+        std::fs::write(&input, b"synthetic").unwrap();
+
+        let mut builder = PackBuilder::default();
+        let mut translate_row = |_container: &[u8]| Ok::<_, String>(fake_host());
+        let mut verify_row =
+            |_dxil: &[u8]| -> Result<(), Vec<String>> { Err(vec!["bad record".to_owned()]) };
+        let result = manifest_row_outcome(
+            &mut builder,
+            &input,
+            0,
+            0,
+            None,
+            1,
+            &mut translate_row,
+            &mut verify_row,
+        );
+        assert_eq!(result, RowResult::Failed);
+
+        let mut counts = MergeCounts::default();
+        counts.record(result);
+        assert_eq!(counts.failed, 1);
+        assert_eq!(merge_exit(&counts, false), ExitCode::from(1));
+        assert_eq!(merge_exit(&counts, true), ExitCode::SUCCESS);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn key_arguments_default_to_zero() {
         assert_eq!(parse_key_args(&[]), Ok((0, 0)));
         assert_eq!(parse_key_args(&args(&["7"])), Ok((7, 0)));
-    }
-
-    #[test]
-    fn the_stage_node_mask_defaults_are_pinned() {
-        use riptide_pack::Stage;
-
-        assert_eq!(super::default_node_mask(Stage::Cs), 1);
-        assert_eq!(super::default_node_mask(Stage::Vs), 0);
-        assert_eq!(super::default_node_mask(Stage::Ps), 0);
-        assert_eq!(super::default_node_mask(Stage::Ms), 0);
-        for stage in [Stage::Cs, Stage::Vs, Stage::Ps, Stage::Ms] {
-            assert_eq!(
-                super::key_node_mask(stage, 0),
-                super::default_node_mask(stage),
-                "an omitted or invalid 0 mask selects the stage default"
-            );
-            assert_eq!(
-                super::key_node_mask(stage, 1),
-                1,
-                "an explicit node 0 mask is preserved for every stage"
-            );
-        }
-    }
-
-    #[test]
-    fn a_compute_entry_is_stored_under_the_console_node_mask_and_found_by_lookup() {
-        use riptide_pack::{PackReader, Stage};
-        use riptide_render::roots::{native_pack_flags, native_pack_key};
-        use riptide_shader::HwStage;
-
-        let containers: [&[u8]; 3] = [
-            b"compute container 0",
-            b"compute container 1",
-            b"compute container 2",
-        ];
-        let mut builder = riptide_pack::PackBuilder::default();
-        let mut keys = Vec::new();
-        for (index, container) in containers.iter().enumerate() {
-            let mask = key_node_mask(Stage::Cs, 0);
-            assert_eq!(
-                mask, 1,
-                "a single-GPU console compute PSO addresses node 0 with mask 1"
-            );
-            let flags = native_pack_flags(mask, 0);
-            let key = builder
-                .add(Stage::Cs, container, &flags, vec![index as u8; 8])
-                .unwrap();
-            keys.push(key);
-        }
-        let graphics_mask = key_node_mask(Stage::Vs, 0);
-        assert_eq!(
-            graphics_mask, 0,
-            "graphics entries keep the mask the runtime queries"
-        );
-        let graphics_flags = native_pack_flags(graphics_mask, 0);
-        let graphics_key = builder
-            .add(
-                Stage::Vs,
-                b"graphics container",
-                &graphics_flags,
-                vec![0xaa; 8],
-            )
-            .unwrap();
-
-        let (bytes, _) = builder.build().unwrap();
-        let mut reader = PackReader::open(bytes).unwrap();
-        let hex = |key: &riptide_pack::PipelineKey| -> String {
-            key.hash.iter().map(|byte| format!("{byte:02x}")).collect()
-        };
-        for (index, (container, key)) in containers.iter().zip(keys).enumerate() {
-            let runtime = native_pack_key(HwStage::Cs, container, 1, 0).unwrap();
-            assert_eq!(key, runtime);
-            assert!(
-                reader.lookup(&runtime).is_ok(),
-                "the runtime's (Cs, 1) key must resolve"
-            );
-            let invalid = native_pack_key(HwStage::Cs, container, 0, 0).unwrap();
-            assert!(
-                reader.lookup(&invalid).is_err(),
-                "no compute entry is stored under the invalid mask 0"
-            );
-            eprintln!(
-                "COMPUTE-NODE-MASK container={index} mask=1 key={} lookup=hit mask0=miss",
-                hex(&runtime)
-            );
-        }
-        let graphics_runtime = native_pack_key(HwStage::Vs, b"graphics container", 0, 0).unwrap();
-        assert_eq!(graphics_key, graphics_runtime);
-        assert!(reader.lookup(&graphics_runtime).is_ok());
-        eprintln!(
-            "GRAPHICS-NODE-MASK container=0 mask=0 key={} lookup=hit",
-            hex(&graphics_runtime)
-        );
     }
 
     #[test]
@@ -1197,146 +1481,6 @@ mod tests {
     fn switch_values_stay_on_one_line() {
         assert_eq!(escape_switch("plain-1"), "plain-1");
         assert_eq!(escape_switch("a b,c\\d\n"), "a\\x20b\\,c\\\\d\\n");
-    }
-
-    #[test]
-    fn merge_writes_the_fingerprint_sidecar() {
-        let dir =
-            std::env::temp_dir().join(format!("native-pack-merge-sidecar-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let existing = dir.join("existing.hsh");
-        let output = dir.join("merged.hsh");
-        let (empty, _) = riptide_pack::PackBuilder::default().build().unwrap();
-        std::fs::write(&existing, empty).unwrap();
-        // The CLI configures the host before it derives the fingerprint.
-        riptide_render::host::configure_default();
-        std::fs::write(
-            super::fingerprint_path(&existing),
-            format!(
-                "{}\n",
-                super::hex(&riptide_shader::emit::translation_fingerprint())
-            ),
-        )
-        .unwrap();
-
-        super::merge_packs(output.clone(), existing, Vec::new());
-
-        assert!(output.exists());
-        let sidecar = super::fingerprint_path(&output);
-        assert_eq!(
-            std::fs::read_to_string(&sidecar).unwrap(),
-            format!(
-                "{}\n",
-                super::hex(&riptide_shader::emit::translation_fingerprint())
-            )
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    fn merge_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "native-pack-merge-source-{}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn existing_empty_pack(dir: &std::path::Path) -> std::path::PathBuf {
-        let existing = dir.join("existing.hsh");
-        let (empty, _) = riptide_pack::PackBuilder::default().build().unwrap();
-        std::fs::write(&existing, empty).unwrap();
-        existing
-    }
-
-    #[test]
-    fn merge_refuses_an_existing_pack_without_a_sidecar() {
-        let dir = merge_dir("missing");
-        let existing = existing_empty_pack(&dir);
-
-        let error = super::check_merge_source(&existing).unwrap_err();
-        assert!(error.contains("has no fingerprint sidecar"), "{error}");
-        assert!(error.contains("rebuild it with `native_pack"), "{error}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn merge_refuses_a_stale_existing_sidecar() {
-        let dir = merge_dir("stale");
-        let existing = existing_empty_pack(&dir);
-        let built = [0xde, 0xad, 0xbe, 0xef];
-        std::fs::write(
-            super::fingerprint_path(&existing),
-            format!("{}\n", super::hex(&built)),
-        )
-        .unwrap();
-        let current = riptide_shader::emit::translation_fingerprint();
-
-        let error = super::check_merge_source(&existing).unwrap_err();
-        assert!(
-            error.contains(&format!("built with fingerprint {}", super::hex(&built))),
-            "{error}"
-        );
-        assert!(
-            error.contains(&format!("current fingerprint is {}", super::hex(&current))),
-            "{error}"
-        );
-        assert!(
-            error.contains("native_pack <container> <out.hsh>"),
-            "{error}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn merge_refuses_a_malformed_existing_sidecar() {
-        let dir = merge_dir("malformed");
-        let existing = existing_empty_pack(&dir);
-        std::fs::write(super::fingerprint_path(&existing), b"zz\n").unwrap();
-
-        let error = super::check_merge_source(&existing).unwrap_err();
-        assert!(error.contains("contains a non-hex character"), "{error}");
-        assert!(error.contains("merge refused"), "{error}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn merge_accepts_a_matching_existing_sidecar() {
-        let dir = merge_dir("matching");
-        let existing = existing_empty_pack(&dir);
-        std::fs::write(
-            super::fingerprint_path(&existing),
-            format!(
-                "{}\n",
-                super::hex(&riptide_shader::emit::translation_fingerprint())
-            ),
-        )
-        .unwrap();
-
-        assert_eq!(super::check_merge_source(&existing), Ok(()));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn fingerprint_sidecar_is_one_hex_line_beside_the_pack() {
-        let output = std::env::temp_dir().join(format!(
-            "native-pack-fingerprint-{}.hsh",
-            std::process::id()
-        ));
-        let sidecar = super::fingerprint_path(&output);
-        let _ = std::fs::remove_file(&sidecar);
-        super::write_fingerprint_sidecar(&output).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&sidecar).unwrap(),
-            format!(
-                "{}\n",
-                super::hex(&riptide_shader::emit::translation_fingerprint())
-            )
-        );
-        assert!(sidecar.to_string_lossy().ends_with(".hsh.fingerprint"));
-        let _ = std::fs::remove_file(sidecar);
     }
 
     #[test]

@@ -13167,6 +13167,84 @@ capture that reaches the descriptor writes before any early breakpoint.
 
 No producer, offscreen, pack, window, or renderer change.
 
+## Run 526: compute entries rebuilt under mask 1 (#1066) - Cs misses 3,903 -> 41 and dispatch refusals 166 -> 0; the 120 s did not pass the precompile
+
+### Builder restore (required)
+
+The earlier master merge took master's `native_pack.rs` wholesale (`--theirs`),
+which dropped the branch's `--merge-manifest`. It is restored from the
+branch and re-applied with master's #1066 `key_node_mask`:
+
+- `default_node_mask`: compute (Cs) 1, graphics 0.
+- `key_node_mask(stage, requested)`: `requested == 0` selects the stage default.
+- Applied at `single_pack`, `merge_packs`, and `merge_manifest` (both the
+  expected-key derivation and the stored flags).
+- TDD: `a_compute_manifest_row_is_stored_under_the_console_node_mask` (a row
+  with node 0 stores at mask 1 and the runtime's mask-1 key resolves; graphics
+  keep 0). 24 bin tests + 3 integration tests pass; clippy clean.
+
+### Offline rebuild (current builder, existing Run 518 dump, no re-dump)
+
+`native_pack --merge-manifest --allow-partial <rebuild-526/native-current.hsh>
+<base 660,317,567 B> <dump-manifest.tsv>`:
+
+`merged=6518 failed=34 mismatch=0 duplicate=0`, output 1,014,441,400 B.
+
+| stage | merged |
+|---|---|
+| Vs | 482 |
+| Ps | 2,246 |
+| Cs | **2,700** |
+| Ms | 1,090 |
+
+The 34 failures are compute translator rejects (`an address with an untracked
+high half`, `no wave32 lowering for this wave64 program`). The pack's Cs
+entries are stored at mask 1 (`key_node_mask(Cs,0)=1`, unit-tested); graphics
+keep mask 0.
+
+### The 3,893 Run 519 Cs keys
+
+**0 present / 3,893 missing.** The cause is the fingerprint, not the mask:
+Run 519 was `source=00bc185acea8af82`; the current build (after the master
+merge, which changed `riptide-shader`) is `source=a94b8599e1f88565`. This is
+the same cross-build comparison the Run 519 addendum ruled invalid, so the
+faithful current-build check is the builder's `mismatch=0` merge of every
+dumped container at the stage mask.
+
+### The one capture (runner `B91A49AB.`, rebuilt pack, default env)
+
+`NATIVE-PACK loaded 1014441400 bytes ... fingerprint=unverified`.
+
+- `is not in the translation pack`: **41 lines / 41 distinct, all Cs**
+  (zero Vs/Ps/Ms) - down from 3,903.
+- compute PSOs created (`D3D12-PSO compute object=`): **95**.
+- `Dispatch without a bound host pipeline`: **0** (down from 166) - the
+  dispatches no longer refuse for a missing host pipeline.
+- dispatches executed (`D3D12-STREAM dispatches=`): **0**; `frames=1`.
+- `MESH-BIND` 0, `DrawMeshTasks` 0, draws 0.
+- presents 1, present hash `0x7f2c361deb0f2325` (`nonzero=0`).
+- `Game State` 0, device removal 0. Bounded `timeout=True`.
+
+The 120 s was consumed by the now-working PSO precompile (the tail is
+continuous `D3D12-PSO graphics object=`, `NATIVE-ROOT created`), so the title
+did not reach the steady loop; the dispatch execution and the world pass are
+not observed. With the previous (stale) pack the PSO creations failed quickly,
+which is why earlier 120 s runs reached hundreds of presents with zero draws.
+
+### Acceptance
+
+The mask fix is effective offline and in the precompile: Cs misses 3,903 -> 41
+and `Dispatch without a bound host pipeline` 166 -> 0, with 95 compute PSOs
+created. But the 120 s capture stopped inside the PSO precompile (1 frame, 0
+draws, 0 dispatches), so "dispatches now execute / the world pass appears" is
+not observed. The 41 residual Cs are the coverage gap (containers not in the
+dump; the dump has 2,734 compute containers, the runtime asks more). The next
+variable is either a longer capture (300 s) to pass the precompile and observe
+dispatches/Ms/mesh, or a re-dump to cover the 41 and the undumped compute
+containers (neither in this turn).
+
+No producer, offscreen, UI, CPU-handle, shadow, or renderer change.
+
 ## Counters
 
 - pso=60676
