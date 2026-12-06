@@ -542,6 +542,106 @@ The DXBC part table, its parts, and the signature-row fields this tree writes or
 
 **Example.** Issue #580 ties accepted PresentX frames to the shared present statistics.
 
+## Run counters
+
+These are the fields `docs/live-runs.md` asks a contributor to record. `MESH-BIND` and `Game State` already have entries under [Runs and evidence](#runs-and-evidence); the `MESH-BIND` gate is emitted only on `research/483-pso-gap`, not on `master`, so on `master` it produces no line.
+
+### presents
+
+**Definition.** `presents` is the count of `Queue.PresentX` calls the loader has attempted, printed as `presents=N` on the last `D3D12-PRESENT` line: `accepted presents=N` when that call succeeded, `presents=N failed hr=0x...` when it failed. `N` is cumulative, so it includes earlier failed calls. It is not `frames`: `frames` is `FRAMES`, advanced only by an origin `WaitFrameEventX` tick (`D3D12-STREAM ... frames=N`), while `presents` advances on every present call, so the two are independent and `frames=0` is normal before a frame token exists.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5976` (the `PRESENTS` counter), `:6157-6163` (increment and log), `:12123-12125` and `:12234-12241` (`frames`), `:7685` (`D3D12-STREAM` fields).
+
+**Example.** Run 480 records `presents=1837` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,30-33`).
+
+### draws
+
+**Definition.** `draws` is the total of the draw-call handlers the loader maps, `DrawInstanced` and `DrawIndexedInstanced`, counted in `DRAW_CALLS` and printed as `draws=N` in `D3D12-STREAM`. The three draw forms are the non-indexed `DrawInstanced`, the indexed `DrawIndexedInstanced` and an `ExecuteIndirect` draw; on this tree only the first two handlers exist, so an indirect draw contributes only if it reaches one of them, while `Dispatch` is not a draw and is counted separately as `dispatches`. The counter advances when the call reaches the handler, not when the host GPU executes it, so it counts submitted draw calls.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:7629` (`DRAW_CALLS`), `:8020-8023` and `:8035-8038` (the two handlers), `:9532-9533` (the two vtable slots), `:7685` (`D3D12-STREAM` field).
+
+**Example.** Run 480 records `draws=19499` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,30-34`).
+
+### dispatches
+
+**Definition.** `dispatches` is the count of `Dispatch` calls recorded by the loader, printed as `dispatches=N` in `D3D12-STREAM`. The counter is incremented before the host call and before the bound-pipeline checks, so it counts dispatch calls the title submitted, including a dispatch that returns `E_NOTIMPL` because no compute pipeline is bound; it is not a count of GPU dispatch work that completed.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:7630` (`DISPATCH_CALLS`), `:8041-8080` (`list_dispatch`), `:7685`.
+
+**Example.** Run 480 records `dispatches=1764` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,30-34`).
+
+### skipped_views
+
+**Definition.** `skipped_views` is the count of view creations the loader replaced with a null descriptor, printed as `skipped_views=N` in `D3D12-STREAM`. A view is skipped when the console format has no host-compatible view (for example depth format 53 as an SRV, DSV or UAV) or the console view description cannot be widened to a host description; the counter records the named skip, not a draw or a present.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:3128` (`VIEWS_SKIPPED`), increments at `:3698`, `:3764`, `:4111`, `:4193`; `:7685`.
+
+**Example.** Run 124 records `skipped_views=4282` alongside `draws=217` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1004-1006`).
+
+### D3D12-PSO object= (pso)
+
+**Definition.** `D3D12-PSO ... object=` is the success line for a pipeline creation: graphics prints `D3D12-PSO graphics object=...` after `CreateGraphicsPipelineState` returns `S_OK`, and compute prints `D3D12-PSO compute object=...` after `CreateComputePipelineState` returns `S_OK`. `pso=` in the wall report is the number of those `object=` lines. An attempt that fails prints a `graphics failed hr=`, `graphics VS/PS ...`, `compute failed hr=`, or unreadable/refused line and adds no object; therefore `pso=absent` or `pso=0` means no pipeline was created, and a run with 0 draws and many attempts but no `object=` line has no pipeline to draw with, so the 0 draws is not evidence that the title chose not to draw.
+
+**Source.** graphics `crates/riptide-loader/src/hle/d3d12_xs.rs:2683`, `:2690`, `:2698`, `:2725-2739`; compute `:2929`, `:2938`, `:3089-3109`; `tools/run-wall.py:29` (`PSO_OBJECT_RE`), `:135-137` (count), `:225-227` (report line).
+
+**Example.** Run 480 records `pso=60735` with `draws=19499` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,30-34`); runs 73-74 record 0 graphics PSOs (53 compute) and `draws=0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:280-288`), the case where no graphics pipeline was created.
+
+### stage=
+
+**Definition.** `stage=` is a field in a `FENCE-ORACLE` line that names the host stage the oracle had just probed, not a shader stage: Device/Queue, RootSignature, PSOs, CBV, Queue or ResourcesHeaps. `completed=` is the oracle fence value (`0xffffffffffffffff` means the device is gone), and `removed=true` marks removal at that stage. The last line names the last stage that completed; the gate is off by default and only emits with `RIPTIDE_FENCE_ORACLE=1`.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:6868-6886` (`fence_oracle`), `:6827` (init), `:3087` and `:6045` (PSOs and Queue calls), `docs/live-runs.md:142-146`.
+
+**Example.** `FENCE-ORACLE stage=CBV completed=0x1 removed=false first=false` (`docs/evidence/2026-12-03/2026-12-03-cbv-translation.md:67`).
+
+### present hash
+
+**Definition.** `hash=` on a `D3D12-PRESENT image` line is the 64-bit FNV-1a of the presented readback, taken from the swapchain back buffer after the copy. It is a content fingerprint, not a cryptographic hash; two lines with the same `hash=` are byte-identical. The all-zero 3840x2160 image hashes to `0x7f2c361deb0f2325`.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5629-5636` (`fnv1a`), `:5947-5966` (read presented and plane, then log `hash=` and `plane_hash=`).
+
+**Example.** Run 480 records `hash=0x7f2c361deb0f2325` with `nonzero=0` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:25-26`).
+
+### nonzero / plane_nonzero
+
+**Definition.** `nonzero=` is the number of bytes that are not zero in the presented readback, printed on `D3D12-PRESENT image`; it is a byte count, not a pixel count. `plane_nonzero` would be the same count for the title's plane readback, but the current tree does not emit it: the plane is read for `equal` and `plane_hash` only. A recorded `nonzero=0` says the presented copy is all-zero bytes; it does not by itself say no draw ran, and a plane non-zero count must not be inferred from it.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5948-5949` (plane pixels and presented nonzero), `:5963` (the emitted fields); the same line has no `plane_nonzero` field.
+
+**Example.** Run 480 records `nonzero=0` for 1,837 presents (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,25-26`); run 139 records the same `nonzero=0` with `plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1413-1415`).
+
+### equal
+
+**Definition.** `equal=` is a boolean on `D3D12-PRESENT image`: `true` when the presented readback bytes equal the title's plane readback bytes, so the present copy reproduced the plane (or both are the same clear). It is not a check against a reference frame and does not mean the image is correct; in the black runs `equal=true` with `nonzero=0` only says both images are the same black bytes.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5948-5950` (plane and presented readbacks compared), `:5963` (log).
+
+**Example.** Run 139 records `equal=true` for 73 of 73 presents, all with `nonzero=0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1413-1415`); Run 480 records 1,837 presents with `nonzero=0` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,25-26`).
+
+### plane_hash
+
+**Definition.** `plane_hash=` is the FNV-1a of the title's plane readback, printed beside `hash=`; when `equal=true` the two hashes match. It lets a run show whether the present copy changed the plane's bytes without dumping the image.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5948` (plane readback), `:5962-5967` (both hashes logged).
+
+**Example.** Run 139 records `plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1413-1415`).
+
+### Device removal (0x887A0005)
+
+**Definition.** `0x887A0005` is `DXGI_ERROR_DEVICE_REMOVED`, the HRESULT that says the host device is gone. The loader's probes emit `DEVICE-REMOVED first=... label=... reason=0x...` on the first observation with `RIPTIDE_DEVICE_REMOVED_PROBE=1`, `DEVICE-REMOVED-TRANSITION ... before=0x0 after=0x...` when a bracketed call turns `S_OK` into a failure, and `FENCE-ORACLE ... removed=true` when the oracle fence reads `0xffffffffffffffff`; `tools/run-wall.py` reports `removed=` as the number of transition lines, or observations if no transition. The `reason=` is the device's removed reason and can differ from the HRESULT that surfaced it: run 193 records `removal 0x887A0005, reason 0x887A0001` (`DXGI_ERROR_INVALID_CALL`). Record `absent` only when a probe or the oracle was on.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:6550-6560` (the reason names), `:6719-6723` (transition line), `:6745-6748` (observation line), `:6885` (oracle `removed=`); `tools/run-wall.py:30-31` and `:139-142` (`removed` count); `docs/live-runs.md:148-151`.
+
+**Example.** Run 193 records `presents=67 removed=1` and `removal 0x887A0005, reason 0x887A0001` (`docs/evidence/2026-12-03/2026-12-03-native-format-86-zero-clear-and-dispatch.md:24-27`); Run 480 records `removed=0` over 1,837 presents (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5`).
+
+### timeout=
+
+**Definition.** `timeout=` is the launcher's wall result from `tools/run-bounded.ps1`: `true` when `WaitForExit` reached `-TimeoutSeconds` and the launcher killed the process, `false` when the title exited before the wall. `true` is the normal end of a bounded capture and is not a failure; `false` means the process ended on its own (crash, exit or breakpoint), so the recorded wall is shorter than the requested timeout.
+
+**Source.** `tools/run-bounded.ps1:217-221`; `docs/live-runs.md:81-82` and `:170-171`.
+
+**Example.** Run 87 records `timeout=False` (`docs/evidence/2026-12-02/2026-12-02-cpp-throw.md:8`).
+
 ## Project vocabulary
 
 ### N0-N6
