@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 337** · **Closed issues: 587**
+**Merged PRs: 338** · **Closed issues: 587**
 
 **Merged PRs**
+- [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
 - [#1005 fix(claims): share one claim rule across both claim tools (#996)](https://github.com/Nixitov/Riptide-Native/pull/1005)
 - [#1004 fix(tools): tighten evidence-backfill candidate detection (#998)](https://github.com/Nixitov/Riptide-Native/pull/1004)
 - [#1000 docs(evidence): correct the backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/pull/1000)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#985 ci: run each Python tool self-test in one job (#976)](https://github.com/Nixitov/Riptide-Native/pull/985)
 - [#984 docs(plans): add the GameInput provider contract (#975)](https://github.com/Nixitov/Riptide-Native/pull/984)
 - [#981 ci(evidence): gate new evidence headers with a shrinking allowlist (#978)](https://github.com/Nixitov/Riptide-Native/pull/981)
-- [#977 feat(render): add native_pack --fingerprint (#737)](https://github.com/Nixitov/Riptide-Native/pull/977)
-- _... and 327 more._
+- _... and 328 more._
 
 **Closed issues**
 - [#996 tools: make claims.ps1 and claim-conflicts agree on what a claim is](https://github.com/Nixitov/Riptide-Native/issues/996)
