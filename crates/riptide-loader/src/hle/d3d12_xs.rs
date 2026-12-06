@@ -4470,6 +4470,8 @@ type HostCreateUav =
 static VIEWS_CREATED: AtomicU64 = AtomicU64::new(0);
 static VIEWS_SKIPPED: AtomicU64 = AtomicU64::new(0);
 static DRAWS_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static IA_BIND_FAILS: AtomicU64 = AtomicU64::new(0);
+static RTV_BIND_FAILS: AtomicU64 = AtomicU64::new(0);
 static VIEW_LOGGED: AtomicU64 = AtomicU64::new(0);
 
 fn log_view_function(fp: usize, slot: usize, device: *mut c_void) {
@@ -5190,6 +5192,13 @@ fn bound_table_resource(
     // SAFETY: checked above.
     let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
     let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    // A cell with no VA names no resource. Without this guard `gpu == 0` matches
+    // the first registry resource whose host VA is also zero (a texture has
+    // none), and a null cell is reported as a 3840x2160 texture carrying the
+    // backbuffer's dimensions.
+    if gpu == 0 {
+        return None;
+    }
     resource_registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -5202,10 +5211,11 @@ fn bound_table_resource(
             } else {
                 0
             };
-            let inside = resource.gpu_address == gpu
-                || (size != 0
-                    && gpu >= resource.gpu_address
-                    && gpu < resource.gpu_address.saturating_add(size));
+            let inside = resource.gpu_address != 0
+                && (resource.gpu_address == gpu
+                    || (size != 0
+                        && gpu >= resource.gpu_address
+                        && gpu < resource.gpu_address.saturating_add(size)));
             inside.then_some((
                 resource.title_address,
                 resource.host,
@@ -12557,6 +12567,11 @@ fn log_stream_totals(context: &str) {
     eprintln!(
         "D3D12-STREAM {context}: lists={lists} lists_per_frame={per_frame} frames={frames} calls={calls} draws={draws} skipped_views={views_skipped} skipped_draws={draws_skipped} dispatches={dispatches} copies={copies}"
     );
+    eprintln!(
+        "BIND-FAIL ia={} rtv={}",
+        IA_BIND_FAILS.load(Ordering::Relaxed),
+        RTV_BIND_FAILS.load(Ordering::Relaxed)
+    );
 }
 
 /// Decode the console list flags instead of forwarding them: the host
@@ -12893,6 +12908,14 @@ extern "system" fn list_reset(
             (*this).closed = 0;
             (*this).writes.clear();
             (*this).waits.clear();
+            // A reset list has no render targets until it sets them again. Keep
+            // the bookkeeping honest: the per-draw RTV probe and `PLANE-PAIR`
+            // both read this, and stale handles made `same=true` a false
+            // positive on frames that never bound a target.
+            (*this).target_handles = [0; 8];
+            (*this).target_resources = [0; 8];
+            (*this).target_count = 0;
+            LAST_UI_TARGET.store(0, Ordering::Relaxed);
         }
         // SAFETY: checked non-null; keep the allocator the list now uses.
         unsafe {
@@ -13206,6 +13229,7 @@ extern "system" fn list_vertex_buffers(
         let Some(location) = host_buffer_address("IASetVertexBuffers", view.address)
             .or_else(|| upload_committed_ia(this, "IASetVertexBuffers", view.address, view.size))
         else {
+            IA_BIND_FAILS.fetch_add(1, Ordering::Relaxed);
             return E_INVALIDARG as u32 as u64;
         };
         ia_view_keys.push(note_vb_view(view.stride, view.address, view.size));
@@ -13331,10 +13355,12 @@ extern "system" fn list_targets(
         }
         for (index, title) in titles.into_iter().enumerate() {
             if title == 0 {
+                RTV_BIND_FAILS.fetch_add(1, Ordering::Relaxed);
                 eprintln!("D3D12-LIST OMSetRenderTargets handle {index} is null -> E_INVALIDARG");
                 return E_INVALIDARG as u32 as u64;
             }
             let Some((host_handle, _record)) = view_handle("OMSetRenderTargets", title) else {
+                RTV_BIND_FAILS.fetch_add(1, Ordering::Relaxed);
                 return E_INVALIDARG as u32 as u64;
             };
             converted[index] = HostCpuDescriptorHandle { ptr: host_handle };
@@ -15352,7 +15378,10 @@ extern "system" fn list_draw(
             vertices as u32,
             instances as u32,
             first as u32,
-            first_instance as u32,
+            // The console call carries no start-instance argument: the register a
+            // fifth parameter would read holds unrelated data (it is logged
+            // above, and it is garbage). Passing it through invalidates draws.
+            0u32,
         )
     };
     if native.binding.pipeline.dsv_format == 0
@@ -15362,7 +15391,12 @@ extern "system" fn list_draw(
     }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
-    if logged < 8 {
+    let cap = if std::env::var_os("RIPTIDE_DRAW_LOG").is_some() {
+        u64::MAX
+    } else {
+        8
+    };
+    if logged < cap {
         eprintln!(
             "D3D12-LIST DrawInstanced vertices={vertices} instances={instances} first={first} first_instance={first_instance} host={host:p} root={:#x} stage={:?} from={}",
             native.binding.pipeline.root,
@@ -15710,17 +15744,25 @@ extern "system" fn list_draw_indexed(
             instances as u32,
             first as u32,
             base as i32,
-            first_instance as u32,
+            // As above: the console indexed call has no start-instance argument
+            // and the fifth parameter reads unrelated data.
+            0u32,
         )
     };
     if native.binding.pipeline.dsv_format == 0
         || std::env::var_os("RIPTIDE_READBACK_PRODUCER").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_INDEXED").is_some()
     {
         arm_post_draw_readback(this, native);
     }
     static LOGGED: AtomicU64 = AtomicU64::new(0);
     let logged = LOGGED.fetch_add(1, Ordering::Relaxed);
-    if logged < 8 {
+    let cap = if std::env::var_os("RIPTIDE_DRAW_LOG").is_some() {
+        u64::MAX
+    } else {
+        8
+    };
+    if logged < cap {
         eprintln!(
             "D3D12-LIST DrawIndexedInstanced indices={indices} instances={instances} first={first} base={} first_instance={first_instance} host={host:p} from={}",
             base as i32,
@@ -23595,6 +23637,57 @@ fn title_rva_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_DEV_STATE=<frame>`: one read-only sample of the title's draw
+/// submission state. The draw emitters return without drawing when the
+/// render-state block pointer (`dev+0x32148`) is null, so this separates "the
+/// title dropped the draw" from "the chunk is full and took its overflow".
+fn dev_state_probe(frame: u64) {
+    static TARGET: OnceLock<Option<u64>> = OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_DEV_STATE")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    });
+    if !title_rva_due(target, frame, DONE.load(Ordering::Relaxed)) {
+        return;
+    }
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(target) = target else {
+        return;
+    };
+    let Some(base) = crate::boot::main_base() else {
+        eprintln!("DEV-STATE base=missing target={target} frame={frame}");
+        return;
+    };
+    // SAFETY: read-only reads of live title memory. The device pointer comes
+    // from the title's own global; a null or implausible value returns before
+    // any further dereference.
+    unsafe {
+        let dev = std::ptr::read_volatile((base + 0x8759d00) as *const usize);
+        if !(0x1_0000..0x7fff_ffff_ffff).contains(&dev) {
+            eprintln!("DEV-STATE base={base:#x} dev={dev:#x} frame={frame} target={target}");
+            return;
+        }
+        let state = std::ptr::read_volatile((dev + 0x32148) as *const usize);
+        let chunk = std::ptr::read_volatile((dev + 0x127c8) as *const usize);
+        let pass = std::ptr::read_volatile((dev + 0x12748) as *const usize);
+        let (cursor, limit) = if (0x1_0000..0x7fff_ffff_ffff).contains(&chunk) {
+            (
+                std::ptr::read_volatile((chunk + 0x18) as *const usize),
+                std::ptr::read_volatile((chunk + 0x28) as *const usize),
+            )
+        } else {
+            (0, 0)
+        };
+        eprintln!(
+            "DEV-STATE dev={dev:#x} state={state:#x} chunk={chunk:#x} cursor={cursor:#x} limit={limit:#x} pass={pass:#x} frame={frame} target={target}"
+        );
+    }
+}
+
 /// `RIPTIDE_MOVIE_LOOP=<frame>`: one read-only sample of the front-end movie
 /// job per frame from the target, and at the first frame where the player is
 /// in state 9 and the job's loop word is set, one write of 0 to
@@ -23859,6 +23952,7 @@ extern "system" fn wait_frame_event(
         ia_sample_ranges(frame);
         super::failure::tick(frame);
         title_rva_probe(frame);
+        dev_state_probe(frame);
         movie_loop_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;

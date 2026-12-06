@@ -173,6 +173,16 @@ pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostSh
     let stage = native_stage(container).ok_or_else(|| {
         "FSSM/XBCH native program has no vertex, pixel, compute or mesh stage".to_owned()
     })?;
+    let requested_mask = node_mask;
+    // The builder keys a zero mask at the stage's console default (compute 1,
+    // graphics 0) - see the builder's `key_node_mask`. A zero mask never names
+    // a console node, so the runtime must ask with the same default or a packed
+    // entry is unreachable.
+    let node_mask = if node_mask == 0 {
+        if stage == riptide_shader::native::HwStage::Cs { 1 } else { 0 }
+    } else {
+        node_mask
+    };
     let key = native_pack_key(stage, container, node_mask, flags)
         .ok_or_else(|| format!("native stage {stage:?} has no pack key"))?;
     let key_hex: String = key.hash.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -207,7 +217,7 @@ pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostSh
             Ok(blob) => blob.to_vec(),
             Err(error) => {
                 return Err(format!(
-                    "native container {key_hex} is not in the translation pack: {error}"
+                    "native container {key_hex} is not in the translation pack: {error} (requested_mask={requested_mask} keyed_mask={node_mask} flags={flags:#x})"
                 ));
             }
         }
