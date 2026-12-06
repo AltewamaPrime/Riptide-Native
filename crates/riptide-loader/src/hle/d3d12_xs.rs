@@ -21914,6 +21914,173 @@ fn frame_graph_note_draw(
                 },
             );
     }
+    coverage_note_draw(native);
+}
+
+#[derive(Default)]
+struct CoveragePipe {
+    draws: u64,
+    zero_viewport: u64,
+    zero_scissor: u64,
+    first_frame: u64,
+    last_frame: u64,
+    viewports: std::collections::BTreeMap<[u32; 4], u64>,
+    scissors: std::collections::BTreeMap<[i32; 4], u64>,
+    blend: bool,
+    write_mask: u8,
+    src_blend: u32,
+    dest_blend: u32,
+    dsv: u32,
+}
+
+#[derive(Default)]
+struct CoverageState {
+    pipelines: std::collections::BTreeMap<(usize, usize, usize), CoveragePipe>,
+    clears: std::collections::BTreeMap<usize, (u64, [u32; 4])>,
+}
+
+static COVERAGE: OnceLock<Mutex<CoverageState>> = OnceLock::new();
+
+fn coverage() -> &'static Mutex<CoverageState> {
+    COVERAGE.get_or_init(|| Mutex::new(CoverageState::default()))
+}
+
+fn coverage_zero_area(viewport: [f32; 6], scissor: [i32; 4]) -> (bool, bool) {
+    (
+        !viewport[2].is_finite()
+            || !viewport[3].is_finite()
+            || viewport[2] <= 0.0
+            || viewport[3] <= 0.0,
+        scissor[2] <= scissor[0] || scissor[3] <= scissor[1],
+    )
+}
+
+/// Record one draw's bound viewport/scissor and the pipeline's blend/write
+/// state. Aggregated per pipeline: distinct viewport/scissor values with
+/// counts, plus zero-area counts.
+fn coverage_note_draw(native: &crate::hle::native_bind::ListNative) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (zero_viewport, zero_scissor) = coverage_zero_area(viewport, scissor);
+    let frame = frame_count();
+    let mut state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    let entry = state
+        .pipelines
+        .entry((pso, vs, ps))
+        .or_insert_with(|| CoveragePipe {
+            first_frame: frame,
+            blend: pipeline.blend_enable,
+            write_mask: pipeline.write_mask,
+            src_blend: pipeline.src_blend,
+            dest_blend: pipeline.dest_blend,
+            dsv: pipeline.dsv_format,
+            ..CoveragePipe::default()
+        });
+    entry.draws += 1;
+    if zero_viewport {
+        entry.zero_viewport += 1;
+    }
+    if zero_scissor {
+        entry.zero_scissor += 1;
+    }
+    entry.last_frame = frame;
+    let viewport_key = [
+        viewport[0].to_bits(),
+        viewport[1].to_bits(),
+        viewport[2].to_bits(),
+        viewport[3].to_bits(),
+    ];
+    *entry.viewports.entry(viewport_key).or_insert(0) += 1;
+    *entry.scissors.entry(scissor).or_insert(0) += 1;
+}
+
+fn coverage_note_clear(target: usize, color: [f32; 4]) {
+    if !frame_graph_enabled() || target == 0 {
+        return;
+    }
+    let bits = color.map(f32::to_bits);
+    let mut state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    let entry = state.clears.entry(target).or_insert((0, bits));
+    entry.0 += 1;
+    entry.1 = bits;
+}
+
+fn coverage_summary(frame: u64) {
+    if !frame_graph_enabled() || frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    if state.pipelines.is_empty() {
+        return;
+    }
+    eprintln!(
+        "COVERAGE frame={frame} pipelines={} clears={}",
+        state.pipelines.len(),
+        state.clears.len()
+    );
+    for (&(pso, vs, ps), pipeline) in &state.pipelines {
+        let viewports: Vec<String> = pipeline
+            .viewports
+            .iter()
+            .map(|(key, count)| {
+                format!(
+                    "[{},{},{},{}]:{count}",
+                    f32::from_bits(key[0]),
+                    f32::from_bits(key[1]),
+                    f32::from_bits(key[2]),
+                    f32::from_bits(key[3])
+                )
+            })
+            .collect();
+        let scissors: Vec<String> = pipeline
+            .scissors
+            .iter()
+            .map(|(key, count)| format!("[{},{},{},{}]:{count}", key[0], key[1], key[2], key[3]))
+            .collect();
+        eprintln!(
+            "COVERAGE-PIPELINE frame={frame} pso={pso:#x} vs={vs} ps={ps} draws={} zero_viewport={} zero_scissor={} first={} last={} blend={} mask={} src={} dst={} dsv={} viewports={viewports:?} scissors={scissors:?}",
+            pipeline.draws,
+            pipeline.zero_viewport,
+            pipeline.zero_scissor,
+            pipeline.first_frame,
+            pipeline.last_frame,
+            pipeline.blend,
+            pipeline.write_mask,
+            pipeline.src_blend,
+            pipeline.dest_blend,
+            pipeline.dsv
+        );
+    }
+    for (&target, &(count, bits)) in &state.clears {
+        eprintln!(
+            "COVERAGE-CLEAR frame={frame} target={target:#x} color=[{:.3},{:.3},{:.3},{:.3}] count={count}",
+            f32::from_bits(bits[0]),
+            f32::from_bits(bits[1]),
+            f32::from_bits(bits[2]),
+            f32::from_bits(bits[3])
+        );
+    }
 }
 
 fn frame_graph_note_dispatch(
@@ -21956,6 +22123,7 @@ fn frame_graph_note_clear(resource: usize, color: [f32; 4], title: u64) {
         return;
     }
     let bits = color.map(f32::to_bits);
+    coverage_note_clear(resource, color);
     {
         let mut graph = frame_graph()
             .lock()
@@ -22449,6 +22617,7 @@ extern "system" fn wait_frame_event(
         }
         log_frame_stream(frame);
         frame_graph_frame(frame);
+        coverage_summary(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -23910,6 +24079,22 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_coverage_zero_area_flags_an_empty_viewport_or_scissor() {
+        assert_eq!(
+            coverage_zero_area([0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [0, 0, 3840, 2160]),
+            (true, false)
+        );
+        assert_eq!(
+            coverage_zero_area([0.0, 0.0, 3840.0, 2160.0, 0.0, 1.0], [0, 0, 0, 2160]),
+            (false, true)
+        );
+        assert_eq!(
+            coverage_zero_area([10.0, 20.0, 3840.0, 2160.0, 0.0, 1.0], [10, 20, 3850, 2180]),
+            (false, false)
+        );
     }
 
     #[test]

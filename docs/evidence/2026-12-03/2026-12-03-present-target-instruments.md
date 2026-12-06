@@ -13694,6 +13694,58 @@ this phase (four RTV pipelines, no clear, no copy, no resolve). The composite
 samples A. No implementation was made; the only change is the read-only slot-19
 counter.
 
+## Run 533: every steady-loop pipeline covers the full 3840x2160 target; A and B are never cleared, and the sampled A is fully overwritten by ps=1983/2873
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `32692DD0.`,
+`RIPTIDE_FRAME_GRAPH=1` for the read-only aggregate). 1,199 presents, all
+`nonzero=0 equal=true hash=0x7f2c361deb0f2325`; draws 9,142; misses 1,232 lines
+/ 1,229 distinct all Cs; `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0,
+device removal 0, no Breakpad, no access violation. The aggregate is
+`COVERAGE-PIPELINE` / `COVERAGE-CLEAR` every 60 frames (19 summaries); the
+values below are cumulative at frame 1140 and do not change between summaries.
+
+### Per-pipeline viewport, scissor and write state
+
+| PSO | vs | ps | draws | viewport | scissor | zero vp / sc | blend | mask | dsv |
+|---|---|---|---|---|---|---|---|---|---|
+| 0x1e5dca4c6e0 | 3035 | 1983 | 1,140 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | false | 15 | 20 |
+| 0x1e88beac080 | 2619 | 2873 | 1,139 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | false | 15 | 20 |
+| 0x1e8710236c0 | 5441 | 3032 | 5,073 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (5?6) | 15 | 20 |
+| 0x1e86fc2e1d0 | 4305 | 3032 | 2 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (5?6) | 15 | 20 |
+| 0x1e88bebd5d0 | 4481 | 3237 | 1,139 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (2?6) | 15 | 0 |
+
+Every pipeline draws with one distinct full-target rect; **no draw has a
+zero-area or never-set viewport/scissor**. Each pipeline's first frame (2, 3,
+504, 506) already carries the full rect. The write mask is 15 for all; the two
+early passes are blend-off, the world pass blends 5?6, the composite blends
+2?6.
+
+### Targets and clears
+
+| resource | title | written by | clear count |
+|---|---|---|---|
+| A `0x1e85869c450` | `0xd5cd70000` | ps=1983 (493 draws), ps=2873 (492) | **0** |
+| B `0x1e9c6cf5ff0` | `0x1062120000` | ps=3032 (5,536), ps=1983 (705), ps=2873 (705), one-off ps=3032 (2) | **0** |
+| present `0x1e5dccac6e0` | - | ps=3237 (598) | 571 x `[0,0,0,0]` |
+| present `0x1e5a332e4c0` | - | ps=3237 (598) | 570 x `[0,0,0,0]` |
+
+The composite samples A (`DESC-SRV-TEXTURE cell=1
+host_resource=0x1e85869c450 title=0xd5cd70000`). A and B are never cleared;
+only the two present planes are, alternating, to transparent black.
+
+### Answer
+
+Branch 3: **A is sampled but never cleared.** Coverage is not the gate: every
+pipeline uses the full target rect and there are zero zero-area draws, so
+branch 1 does not apply. A's clear count is 0 and B's is 0; the present planes
+are cleared 571/570 times to `[0,0,0,0]`.
+
+A is nevertheless fully overwritten every frame by ps=1983 (493 draws) and
+ps=2873 (492), both full-screen, blend-off, write-mask 15 - so the missing
+clear is not a coverage hole. The clear path is named; the remaining question
+is what those two passes write into A (and why the composite samples A rather
+than the world target B).
+
 ## Counters
 
 - pso=60676
