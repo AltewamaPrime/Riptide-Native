@@ -159,7 +159,7 @@ extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut Connectivi
         *hint = ConnectivityHint {
             connectivity_level: level,
             connectivity_cost: 0,
-            iana_interface_type: 0,
+            iana_interface_type: iface_type(),
             network_initialized: 1,
             approaching_data_limit: 0,
             over_data_limit: 0,
@@ -176,6 +176,20 @@ fn level_for(spec: Option<&str>) -> u32 {
         Some("local") => 2,
         _ => 1,
     }
+}
+
+/// `RIPTIDE_XNETWORK_IFACE=ethernet`: IANA ifType 6 (ethernetCsmacd).
+fn iface_type_for(setting: Option<&str>) -> u32 {
+    if setting.is_some_and(|value| value.eq_ignore_ascii_case("ethernet")) {
+        6
+    } else {
+        0
+    }
+}
+
+fn iface_type() -> u32 {
+    let setting = std::env::var("RIPTIDE_XNETWORK_IFACE").ok();
+    iface_type_for(setting.as_deref())
 }
 
 /// `RIPTIDE_XNETWORK_LEVEL=internet|local`; absent keeps the default None.
@@ -314,5 +328,12 @@ mod tests {
             net_query_port_result(std::ptr::null(), std::ptr::null_mut(), &mut port),
             E_POINTER
         );
+    }
+
+    #[test]
+    fn the_ethernet_interface_knob_is_mapped() {
+        assert_eq!(iface_type_for(Some("ethernet")), 6);
+        assert_eq!(iface_type_for(Some("wifi")), 0);
+        assert_eq!(iface_type_for(None), 0);
     }
 }
