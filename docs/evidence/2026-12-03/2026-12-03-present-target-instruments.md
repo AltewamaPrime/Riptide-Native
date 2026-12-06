@@ -11777,6 +11777,70 @@ not in it.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 506: the compressed pixel export is one local form (two f16 per dword), but its output signature is missing - diagnosed, not implemented
+
+**Run 505 first (restated).** Opaque 5,821 (`s_wqm_b64` 3,755 / `s_mov_b64`
+1,146; 83 % branch conditions), not implemented; a 64-lane EXEC cannot be
+faked on a 32-lane host.
+
+### Diagnosis from the whole corpus
+
+Replayed with a diagnostic at the `export()` refusal. **760 shaders, all Ps,
+one form**: `exp Color(0) compr`.
+
+| field | count |
+|---|---|
+| target `Color(0)` | 760 |
+| channels `1111` | 702 |
+| channels `1100` | 48 |
+| channels `0011` | 10 |
+| `done` true / false | 610 / 150 |
+
+The `Export.compressed` doc and the `exp` decode agree: `compr` packs **two
+f16 values per source dword** (`slot = i / 2`), not R11G11B10. The split is a
+local instruction rewrite (the low/high 16-bit halves of each source dword).
+
+### Why it is not implemented
+
+The split is local, but the **pixel output signature is the field we do not
+have**: every slot-57 Ps container has no `OSG1` part, so `self.s.outputs` is
+empty at `export()`. Even the 468 non-compressed Ps that translate push no
+stores; their color output is dropped today. The `exp Color(0) compr` target
+names the MRT and `compr` gives f16, and the channel mask gives 2 or 4
+components, but the **output row and RTV format** (the PSO's render-target
+format, e.g. R16G16_FLOAT vs R16G16B16A16_FLOAT) are not in the six packets.
+A decompressed store therefore has no proven target; implementing it would be
+a no-op or a guess. Field: the pixel output signature (`OSG1`) / MRT RTV
+format. The named class stays.
+
+### Corpus (unchanged; no code change)
+
+| stage | Run 505 | Run 506 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | 1,006/11,331 (8.88 %) |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+| class | Run 505 | Run 506 |
+|---|---|---|
+| `an opaque lane mask` | 5,821 | 5,821 |
+| `an address in an SGPR that is no root parameter` | 1,137 | 1,137 |
+| `a lane mask read as data` | 929 | 929 |
+| `a compressed export` | 760 | 760 |
+| `an input the signature lacks` | 386 | 386 |
+| `a typed root view` | 383 | 383 |
+
+The wave64 scoping document is `docs/plans/slot57-wave64-exec.md` (Run 505
+numbers): the exact two-host-wave transform, the unsound paths (`lower.rs`
+`Atom::Opaque` and the console `lane_bit`, the `wave_base`/`halves`/`pairs`
+pair mode being compute-only), the minimal per-half subset (WQM of EXEC used
+as a branch, 1,012/5,821 = 17.4 %, numerator measured), the no-GPU test and
+the runtime observation.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676
