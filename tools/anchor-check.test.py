@@ -100,14 +100,69 @@ class AnchorCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_summary(result, 3, 1, 0, 0)
 
-    def test_a_cross_file_anchor_is_skipped(self):
+    def test_a_valid_cross_file_anchor_passes(self):
+        self.write("docs/other.md", "## Target Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[other](other.md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 1, 1, 0, 0)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_broken_cross_file_anchor_is_named(self):
+        self.write("docs/other.md", "## Target Heading\n")
         result = self.check_doc(
             "## Local\n\n[other](other.md#missing-heading)\n",
         )
 
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> docs/other.md#missing-heading -> no heading",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_a_missing_cross_file_target_is_named(self):
+        result = self.check_doc(
+            "## Local\n\n[other](missing.md#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "docs/check.md:3 -> docs/missing.md#target-heading -> no such file",
+            result.stderr,
+        )
+        self.assert_summary(result, 1, 1, 1, 0)
+
+    def test_an_escaping_cross_file_anchor_is_skipped(self):
+        self.write("outside.md", "## Outside Heading\n")
+        result = self.check_doc(
+            "## Local\n\n[outside](../outside.md#outside-heading)\n",
+        )
+
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_summary(result, 0, 1, 0, 1)
-        self.assertNotIn("anchor=#", result.stderr)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_a_non_markdown_cross_file_anchor_is_skipped(self):
+        self.write("docs/image.png", "not a heading\n")
+        result = self.check_doc(
+            "## Local\n\n[image](image.png#target-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 0, 1, 0, 1)
+        self.assertNotIn(" -> ", result.stderr)
+
+    def test_an_absolute_site_link_fragment_is_skipped(self):
+        result = self.check_doc(
+            "[site](/docs/other.md#missing-heading)\n",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(result, 0, 1, 0, 1)
+        self.assertNotIn(" -> ", result.stderr)
 
     def test_an_external_url_fragment_is_skipped(self):
         result = self.check_doc(
@@ -152,6 +207,24 @@ class AnchorCheckTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_summary(result, 0, 1, 0, 0)
+
+    def test_a_cross_file_problem_can_be_allowlisted(self):
+        self.write("docs/other.md", "## Target Heading\n")
+        self.write("docs/check.md", "## Local\n\n[other](other.md#missing-heading)\n")
+        self.write(
+            "docs/anchor-allowlist.txt",
+            "docs/check.md:3 -> docs/other.md#missing-heading\n",
+        )
+
+        result = self.run_check(
+            "--path", "docs/check.md", "--allowlist", "docs/anchor-allowlist.txt"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_summary(
+            result, 1, 1, 0, 0, "; allowlist 1 entries, 0 stale"
+        )
+        self.assertNotIn(" -> ", result.stderr)
 
     def test_an_allowlisted_problem_passes(self):
         self.write("docs/check.md", "## Local\n\n[bad](#missing-heading)\n")

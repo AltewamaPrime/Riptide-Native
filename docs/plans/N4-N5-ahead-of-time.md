@@ -3,7 +3,7 @@
 This is the research plan for [#362](https://github.com/Nixitov/Riptide-Native/issues/362).
 It separates host D3D12 and DXGI work from title integration. The two harnesses
 below are not evidence of N4 frame replay or N5 live gameplay. See the separate
-acceptance criteria in [`docs/PLAN.md:159-209`](../PLAN.md#L159-L209).
+acceptance criteria in [`docs/PLAN.md:161-193`](../PLAN.md#n4---offline-native-pc-dx12-3d-renderer-zero-error-replay) for N4 and [`docs/PLAN.md:194-210`](../PLAN.md#n5---live-native-swapchain-into-a-running-game) for N5.
 
 ## Component inventory
 
@@ -75,7 +75,7 @@ consumer threads or proves their ordering or pacing.
 
 [#356](https://github.com/Nixitov/Riptide-Native/issues/356) records the behavior
 of the pinned `c795faecc` snapshot in
-[`docs/evidence/2026-12-03/2026-12-03-presentx-note.md:3-28`](../evidence/2026-12-03/2026-12-03-presentx-note.md#L3-L28).
+[`docs/evidence/2026-12-03/2026-12-03-presentx-note.md:3-28`](../evidence/2026-12-03/2026-12-03-presentx-note.md#presentx-reference-translator-contract).
 The call-level names and types below are also recorded in
 `docs/evidence/2026-12-02/2026-12-02-host-submit.md:20-26`. The queue is the
 receiver, not a plane entry.
