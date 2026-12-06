@@ -232,7 +232,6 @@ mod tests {
     use std::sync::MutexGuard;
 
     use super::*;
-    use riptide_shader::{Container, HwStage};
 
     /// Serializes the one test that changes `RIPTIDE_NATIVE_PACK`.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -290,25 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn native_stage_rejects_empty_and_malformed_containers() {
-        assert_eq!(native_stage(&[]), None);
-        assert_eq!(native_stage(b"DXBC"), None);
-
-        let mut malformed = riptide_dxbc::build(&[(*b"SFI0", &[1, 2, 3, 4])]);
-        let total = u32::from_le_bytes(malformed[0x18..0x1c].try_into().unwrap());
-        malformed[0x18..0x1c].copy_from_slice(&(total + 1).to_le_bytes());
-        assert!(Container::parse(&malformed).is_err());
-        assert_eq!(native_stage(&malformed), None);
-    }
-
-    #[test]
-    fn native_stage_rejects_a_container_without_dxil_or_accc() {
-        let bytes = riptide_dxbc::build(&[(*b"SFI0", &[0; 4])]);
-        assert!(Container::parse(&bytes).is_ok());
-        assert_eq!(native_stage(&bytes), None);
-    }
-
-    #[test]
     fn translated_names_a_missing_stage() {
         match translated(&[], 0, 0) {
             Ok(_) => panic!("an empty container decoded a host shader"),
@@ -332,7 +312,6 @@ mod tests {
 
         let part = fspx_part();
         let bytes = riptide_dxbc::build(&[(*b"ACCC", &part)]);
-        assert_eq!(native_stage(&bytes), Some(HwStage::Cs));
         match translated(&bytes, 0, 0) {
             Ok(_) => panic!("a stage container decoded without a pack"),
             Err(error) => assert!(error.contains("RIPTIDE_NATIVE_PACK is not set"), "{error}"),

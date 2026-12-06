@@ -134,7 +134,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Source.** `crates/riptide-render/src/bin/native_pack.rs:168-191`; `crates/riptide-loader/src/hle/native_pack.rs:46-126`; the merge check at `crates/riptide-render/src/bin/native_pack.rs:221-259`.
 
-**Example.** `crates/riptide-loader/src/hle/native_pack.rs:375-452` tests a matching sidecar (`verified`), a mismatched one (refused with both fingerprints named) and a missing one (`unverified`).
+**Example.** `crates/riptide-loader/src/hle/native_pack.rs:334-411` tests a matching sidecar (`verified`), a mismatched one (refused with both fingerprints named) and a missing one (`unverified`).
 
 ### Pack miss
 

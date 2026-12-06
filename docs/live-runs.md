@@ -55,6 +55,59 @@ draws, while presents and dispatches still look healthy. The launcher now
 refuses that mistake before taking the lock (`RIPTIDE_NATIVE_PACK MISSING`,
 exit 9), but a direct runner invocation or an older launcher does not.
 
+### Pack coverage
+
+`native_pack_coverage` audits a shader dump against the pack the runner will
+load, without starting the title. From the repository root, for a release pack:
+
+```powershell
+cargo run --release -q -p riptide-render --bin native_pack_coverage -- `
+  --dump 'C:\path\to\shader-dump' 'C:\packs\riptide-native-release.hsh'
+```
+
+The dump may be a directory of `<blake3[:16]>.bin` containers, a directory of
+legacy `<id>-stream.txt` pairs, or both. A legacy stream names its
+`<id>-vertex.bin`, `<id>-pixel.bin`, `<id>-compute.bin` or `<id>-mesh.bin`
+siblings for the stages it records with a nonzero byte count; a named sibling
+the dump does not hold is a `missing-input`. `--dump` is optional: the first positional argument takes the
+same directory, or one `<id>-stream.txt` or `<hash>.bin` file to audit a single
+input. Only `.bin` files whose stem is 16 hex digits and `<id>-stream.txt` files
+whose `<id>` is numeric are read; any other file is ignored, so an empty audit
+means the path holds no audited inputs.
+
+The exit status is the gate. `0` means at least one container was audited and
+every audited container has a key in the pack. `1` means a key is missing, a
+container has no known stage (`unknown-stage`), a stream declares a sibling
+that is absent (`missing-input`), or nothing was audited. The last case prints
+`empty-audit reason=no containers audited` before the totals: an empty
+directory is not `0 missing`, it is a failed gate. A malformed command line
+exits `2`.
+
+Leave `--node-mask` unset. Its default `0` is read per stage: compute (`Cs`)
+keys use the pack writer's console node mask `1`, while graphics (`Vs`, `Ps`,
+`Ms`) use `0`. The header prints `node mask=0 [compute 1]`, and a `<hash>.bin`
+compute line ends `stage=CS key=... mask=1`. A nonzero `--node-mask` overrides
+every stage, so it cannot repair one stage's miss without moving the others.
+The key also contains the translator fingerprint of the build running the
+audit, profile and features included; use the same build, profile and features
+that wrote the pack. A dump from another build can report fingerprint misses
+that are not missing shaders.
+
+For a report, paste the `totals` line and every `per-stage` line, then the pack
+size in bytes and the number of containers in the dump:
+
+```text
+totals distinct=<n> present=<n> missing=<n> unknown-stage=<n> missing-input=<n>
+per-stage stage=<VS|PS|CS|MS> distinct=<n> present=<n> missing=<n> first-missing=<key>,...
+pack: <bytes> B
+dump: <n> containers
+```
+
+A 0-miss audit only proves the dumped containers resolve: Run 528 (historical;
+`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md` on
+`research/483-pso-gap` at `dbc0f30`) still missed 1,229 compute keys that were
+never dumped, so keep the dump and the audit together.
+
 ## Run one bounded instance
 
 From a PowerShell prompt in the repository root:
