@@ -54,6 +54,15 @@ jobs:
         shell: pwsh
         run: ./tools/run-bounded.tests.ps1
 
+      - name: Self-test citation-check
+        run: python tools/citation-check.test.py
+
+      # docs/citation-allowlist.txt holds the seven branch-relative references
+      # from research/483-pso-gap; a repaired reference must have its line
+      # removed or the stale-entry check fails (#1062, #500).
+      - name: Check the documentation citations
+        run: python tools/citation-check.py
+
       # New and modified entries meet the strict contract; unchanged legacy notes
       # are not rewritten (#566).
       - name: Check changed evidence entries
@@ -67,8 +76,10 @@ jobs:
         shell: pwsh
         run: ./tools/evidence-check.ps1 -Check -Strict
 
-      # The Python tool self-tests run on Linux only (#976). The payload guard's
-      # PR check stays here: it is a gate, not a self-test.
+      # The Python tool self-tests run on Linux only (#976), with one exception:
+      # the citation checker's self-test also runs here because #1062 asks for
+      # its step beside the PowerShell tool self-tests. The payload guard's PR
+      # check stays here: it is a gate, not a self-test.
 
       # The guard rejects game/derived extensions, files over 5 MB and
       # renamed PE/archive blobs in the changed paths (#942).
