@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 383** · **Closed issues: 674**
+**Merged PRs: 384** · **Closed issues: 676**
 
 **Merged PRs**
+- [#1147 docs(glossary): define the native container parts](https://github.com/Nixitov/Riptide-Native/pull/1147)
 - [#1144 fix(tools): accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/pull/1144)
 - [#1134 feat(tools): read the pack fingerprint sidecar in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1134)
 - [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1121 feat(tools): require the translator fingerprint in pack coverage](https://github.com/Nixitov/Riptide-Native/pull/1121)
 - [#1120 docs(plans): mark #369/#371 harnesses as landed (#1118)](https://github.com/Nixitov/Riptide-Native/pull/1120)
 - [#1114 docs(live-runs): document the pack-coverage gate (#1107)](https://github.com/Nixitov/Riptide-Native/pull/1114)
-- [#1113 test(pack): cover native_stage where it now lives](https://github.com/Nixitov/Riptide-Native/pull/1113)
-- _... and 373 more._
+- _... and 374 more._
 
 **Closed issues**
+- [#1140 docs(glossary): define the native container parts (ACCC, FSPX, ISG1, OSG1)](https://github.com/Nixitov/Riptide-Native/issues/1140)
+- [#1138 \[claim\] accept different-length sidecar fingerprints in the coverage gate (#1137)](https://github.com/Nixitov/Riptide-Native/issues/1138)
 - [#1137 tools: accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1137)
 - [#1133 \[claim\] read the pack fingerprint sidecar in the coverage gate (#1127)](https://github.com/Nixitov/Riptide-Native/issues/1133)
 - [#1127 tools: read the pack's fingerprint sidecar in the coverage gate](https://github.com/Nixitov/Riptide-Native/issues/1127)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1129 \[claim\] show the fingerprint flag in the pack-coverage docs (#1123)](https://github.com/Nixitov/Riptide-Native/issues/1129)
 - [#1123 docs(live-runs): show the fingerprint flag in the pack-coverage section](https://github.com/Nixitov/Riptide-Native/issues/1123)
 - [#1122 \[claim\] define clear and the present plane (#1116)](https://github.com/Nixitov/Riptide-Native/issues/1122)
-- [#1116 docs(glossary): define clear and the present plane](https://github.com/Nixitov/Riptide-Native/issues/1116)
-- [#1117 \[claim\] report and require the translator fingerprint in pack-coverage (#1115)](https://github.com/Nixitov/Riptide-Native/issues/1117)
-- _... and 664 more._
+- _... and 666 more._
 <!-- dashboard:end -->
 
 ## The pipeline
