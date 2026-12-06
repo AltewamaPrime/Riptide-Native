@@ -606,3 +606,97 @@ fn verify_blob(
         Err(PackLookupError::BlobHashMismatch { entry: index })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A DXBC header and part table around the given parts, in order. The
+    /// parser does not verify the digest, so the builder leaves it zero.
+    fn dxbc(parts: &[([u8; 4], &[u8])]) -> Vec<u8> {
+        let table = 0x20 + 4 * parts.len();
+        let total = table + parts.iter().map(|(_, data)| 8 + data.len()).sum::<usize>();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"DXBC");
+        out.extend_from_slice(&[0; 16]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(total as u32).to_le_bytes());
+        out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+        let mut offset = table;
+        for (_, data) in parts {
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += 8 + data.len();
+        }
+        for (fourcc, data) in parts {
+            out.extend_from_slice(fourcc);
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// An `ACCC` part holding one FSPX compute program: enough of the native
+    /// format for `native_programs` to name its stage, with no code.
+    fn fspx_part() -> Vec<u8> {
+        const PACKET_LEN: usize = 0x1c;
+        const RECORDS: usize = 0x18;
+        let packet_at = 0x10 + 3 * 16;
+        let code_at = packet_at + PACKET_LEN;
+        let metadata_at = code_at;
+        let mut metadata = vec![0u8; RECORDS + 32];
+        let metadata_size = metadata.len() - 0x14;
+        metadata[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+        metadata[4..8].copy_from_slice(&(metadata_size as u32).to_le_bytes());
+        metadata[0x14] = 0x40;
+        metadata[RECORDS] = 0x43; // the shader-hash record ends the list
+
+        let mut part = Vec::new();
+        part.extend_from_slice(b"FSPX");
+        part.extend_from_slice(&1u32.to_le_bytes());
+        part.extend_from_slice(&3u32.to_le_bytes());
+        part.extend_from_slice(&0u32.to_le_bytes());
+        for (kind, offset, size) in [
+            (0u32, packet_at, PACKET_LEN),
+            (6, code_at, 0),
+            (7, metadata_at, metadata.len()),
+        ] {
+            part.extend_from_slice(&kind.to_le_bytes());
+            part.extend_from_slice(&(offset as u32).to_le_bytes());
+            part.extend_from_slice(&(size as u32).to_le_bytes());
+            part.extend_from_slice(&0u32.to_le_bytes());
+        }
+        part.extend_from_slice(&[0u8; PACKET_LEN]);
+        part.extend_from_slice(&metadata);
+        part
+    }
+
+    #[test]
+    fn native_stage_rejects_empty_and_four_byte_dxbc() {
+        assert_eq!(native_stage(&[]), None);
+        assert_eq!(native_stage(b"DXBC"), None);
+    }
+
+    #[test]
+    fn native_stage_rejects_a_malformed_container() {
+        let mut malformed = dxbc(&[(*b"SFI0", &[1, 2, 3, 4])]);
+        let total = u32::from_le_bytes(malformed[0x18..0x1c].try_into().unwrap());
+        malformed[0x18..0x1c].copy_from_slice(&(total + 1).to_le_bytes());
+        assert!(Container::parse(&malformed).is_err());
+        assert_eq!(native_stage(&malformed), None);
+    }
+
+    #[test]
+    fn native_stage_rejects_a_container_without_dxil_or_accc() {
+        let bytes = dxbc(&[(*b"SFI0", &[0; 4])]);
+        assert!(Container::parse(&bytes).is_ok());
+        assert_eq!(native_stage(&bytes), None);
+    }
+
+    #[test]
+    fn native_stage_names_a_compute_program() {
+        let part = fspx_part();
+        let bytes = dxbc(&[(*b"ACCC", &part)]);
+        assert_eq!(native_stage(&bytes), Some(HwStage::Cs));
+    }
+}
