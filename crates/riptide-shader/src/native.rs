@@ -711,6 +711,10 @@ pub struct Slot57AssembleOptions {
     pub ps_wave32: bool,
     /// FSSM record +0x50 bits 0-9: VGPRs the program uses.
     pub vgprs: u16,
+    /// The pixel output's bound RTV formats, console enums from the PSO.
+    pub rtv_formats: [u32; 8],
+    /// Bound render targets; 0 leaves the pixel output signature absent.
+    pub num_render_targets: u32,
 }
 
 impl Default for Slot57AssembleOptions {
@@ -719,6 +723,8 @@ impl Default for Slot57AssembleOptions {
             vs_wave32: false,
             ps_wave32: true,
             vgprs: 28,
+            rtv_formats: [0; 8],
+            num_render_targets: 0,
         }
     }
 }
@@ -758,6 +764,7 @@ impl std::error::Error for Slot57Unknown {}
 struct Slot57Exports {
     params: Vec<u8>,
     attrs: Vec<u8>,
+    colors: Vec<(u8, u8)>,
     bary_vgprs: Vec<u16>,
 }
 
@@ -768,9 +775,14 @@ fn slot57_exports(code: &[u8]) -> Slot57Exports {
     };
     for instruction in instructions {
         match instruction.fields(true) {
-            crate::gfx10::Fields::Exp { target, .. } => {
+            crate::gfx10::Fields::Exp { target, src, .. } => {
                 if (32..=63).contains(&target) {
                     exports.params.push(target - 32);
+                } else {
+                    let mask = src.iter().enumerate().fold(0u8, |mask, (ch, op)| {
+                        if op.is_some() { mask | 1 << ch } else { mask }
+                    });
+                    exports.colors.push((target, mask));
                 }
             }
             crate::gfx10::Fields::Vintrp { src, attr, .. } => {
@@ -1139,11 +1151,36 @@ pub fn assemble_slot57_with_signature(
     fssm.extend_from_slice(&payload);
     let blob = slot57_xbch(&fssm);
     let part = slot57_part(&blob);
-    Ok(slot57_container(&[
+    let isg1 = if stage == Slot57Stage::Pixel {
+        crate::emit::ps_input_signature(&exports.attrs)
+    } else {
+        Vec::new()
+    };
+    let osg1 = if stage == Slot57Stage::Pixel && options.num_render_targets > 0 {
+        let count = (options.num_render_targets as usize).min(options.rtv_formats.len());
+        crate::emit::pixel_output_signature(&options.rtv_formats[..count], &exports.colors)
+            .map_err(|(format, target)| Slot57Unknown {
+                record: record.clone(),
+                field: format!("pixel output RTV format {format} at target {target}"),
+                offset: 0,
+                size: 0,
+                in_packet: 0,
+            })?
+    } else {
+        Vec::new()
+    };
+    let mut parts: Vec<(crate::dxbc::FourCC, &[u8])> = vec![
         (crate::dxbc::FourCC::DXIL, &part),
         (crate::dxbc::FourCC::HASH, &meta.hash[..]),
         (crate::dxbc::FourCC(*b"SP57"), metadata),
-    ]))
+    ];
+    if !isg1.is_empty() {
+        parts.push((crate::dxbc::FourCC(*b"ISG1"), &isg1));
+    }
+    if !osg1.is_empty() {
+        parts.push((crate::dxbc::FourCC(*b"OSG1"), &osg1));
+    }
+    Ok(slot57_container(&parts))
 }
 
 fn u16_at(data: &[u8], at: usize) -> Result<u16, ShaderError> {

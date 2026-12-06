@@ -11959,6 +11959,78 @@ signature can be live for them; the non-interp Ps reach a store but their
 container OSG1 is not yet the validator's form. No runtime translation/path;
 no pack change; dumps in temp; #500 draft.
 
+## Run 509: the OSG1 field that mattered was the name - `SV_Target` with the index separate, not `SV_Target0`
+
+**Run 508 first (restated).** The slot-57 output already goes through
+`Shader::container`; the disagreement is a field the hand-built input OSG1
+primed; no host PS reference exists offline.
+
+### The differential harness
+
+`0009cb617bc76511` was assembled with the recorded state (`rtv=29 targets=6`)
+and the input OSG1 was swept over
+
+- `mask` 0x0f / 0xff / 0x01 / 0x00
+- `rw` 0x0f / 0x00 / 0x0e / 0x01
+- `component type` 3 (float32) / 1 (uint32) / 2 (sint32)
+- `system value` 64 (SV_Target) / 0 (none)
+- `index` 0 / 1
+
+= **192 variants**, each re-translated to the output `HostShader::dxil` (the
+container the validator reads) and run through `tools/dxil-validate.ps1`. All
+192 failed with the same error, so the row fields were not the discriminator.
+The generated row was
+`00 00 00 00 28 00 00 00 00 00 00 00 40 00 00 00 03 00 00 00 00 00 00 00 0f 0e 00 00 00 00 00 00`
+with the name block `SV_Target0\0`.
+
+### The accepted form
+
+The **name** was the field: the semantic is `SV_Target` and the target number
+is the separate `index`; embedding it (`SV_Target0`) makes the container part
+disagree with the module. Change the caller to `name: "SV_Target"`,
+`index: target`:
+
+- `0009cb617bc76511` -> `dxil-validate` **exit 0**
+- `01857b9a04d3c58b` (a second, different Ps) -> **exit 0**
+
+Accepted 32-byte row (name offset 0x28):
+`00 00 00 00 28 00 00 00 00 00 00 00 40 00 00 00 03 00 00 00 00 00 00 00 0f 0e 00 00 00 00 00 00`,
+names block `SV_Target\0` (10 bytes). The accepted `mask` 0x0f, `rw` 0x0e
+(the writer's `!written` for one written channel), `component type` 3 (float),
+`system value` 0x40 (SV_Target), `index` 0. This is **consistent** with
+`emit/container.rs:67-108`: the writer stores `e.name` and `e.index`
+separately; the caller was passing `SV_Target0` as the name. The fix is in the
+caller (the shared slot-57 signature builder), not the writer.
+
+### Full corpus
+
+Ps with the output signature:
+
+| outcome | Ps |
+|---|---|
+| translate + colour store | **253** |
+| fall back to no signature (no store) | 215 (211 of them `s_pack_ll_b32_b16`) |
+| both fail (refused as before) | 9,523 |
+
+Ps translated = 253 + 215 = **468**, exactly as before; VS 538/1,340. Full
+corpus **1,006/11,331 = 8.88 %** (Ps 468/9,991 = 4.68 %, Vs 538/1,340 =
+40.15 %), pipelines 261/10,276 = 2.54 %. **No regression**: the 215 that the
+output signature makes live but unsupported fall back to the no-signature
+translation instead of failing. Colour stores before: 0; now **253**.
+
+### `s_pack_ll_b32_b16`
+
+Not touched. Once outputs are live, **211 Ps** reach `0x13c s_pack_ll_b32_b16`
+and are blocked (they fall back and store nothing). That is the next Ps class.
+
+### Caveat
+
+The format is mapped 29 = `R8G8B8A8_UNORM_SRGB` (f32×4) via `pc_format` and
+the small DXGI table; a wrong enum would show as a channel-order/precision
+error, a missing store as black. The fallback is a caller policy; the pack
+must apply it so the 211 `s_pack_ll` Ps keep translating without a store.
+Dumps in temp; #500 draft.
+
 ## Counters
 
 - pso=60676
