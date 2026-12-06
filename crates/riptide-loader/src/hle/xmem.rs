@@ -1345,7 +1345,7 @@ pub fn inside_placement(address: u64, size: u64) -> Option<(u64, u64)> {
 /// collision and left alone (the caller must not widen the shadow over it).
 pub fn reserve_placement(address: u64, size: u64) -> PlacementReserve {
     let mut result = PlacementReserve::default();
-    if address == 0 || size == 0 || address >= MAX_ADDRESS as u64 {
+    if address == 0 || size == 0 || address >= MAX_ADDRESS {
         result.collision = Some(format!(
             "invalid placement address={address:#x} size={size}"
         ));
