@@ -11,6 +11,10 @@
   A stale `run.exe` cannot masquerade as a result: the build is part of the launch,
   and the hash of the exact file launched is written beside the logs.
 
+  A real-device run refuses to start unless `RIPTIDE_NATIVE_PACK` names an
+  existing shader pack file, because a run without the pack makes zero draws;
+  the value is forwarded to the runner.
+
 .EXAMPLE
   powershell -File tools\run-bounded.ps1 `
     -Exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe `
@@ -33,7 +37,9 @@ param(
     # the lock, without building or launching anything.
     [switch]$ValidateOnly,
     # Run the real host device/queue path (`RIPTIDE_D3D12_REAL=1`). The boot
-    # instrument stays the default so runs remain comparable.
+    # instrument stays the default so runs remain comparable. Requires
+    # RIPTIDE_NATIVE_PACK to name an existing pack file; the value is forwarded
+    # to the runner.
     [switch]$RealDevice,
     # Keep the breakpad minidump for offline analysis. Default: delete it after
     # the run; the crash handler writes ~21.8 MB per fatal throw and uploads it.
@@ -59,6 +65,20 @@ if ($cacheFull.StartsWith($repoFull, [StringComparison]::OrdinalIgnoreCase)) {
     Write-Output 'CACHE INSIDE REPO: refusing to write derived data there'
     exit 8
 }
+
+# The caller supplies the shader pack. A real-device run without it, or with a
+# path that does not exist, starts the title with no pack, creates zero graphics
+# PSOs and makes zero draws while the presents and dispatches still look healthy.
+# Refuse before the lock; never invent a default path.
+if ($RealDevice -and [string]::IsNullOrWhiteSpace($env:RIPTIDE_NATIVE_PACK)) {
+    Write-Output 'RIPTIDE_NATIVE_PACK MISSING: -RealDevice requires RIPTIDE_NATIVE_PACK; a run without it starts the title with no shader pack and makes zero draws'
+    exit 9
+}
+if ($RealDevice -and -not (Test-Path -LiteralPath $env:RIPTIDE_NATIVE_PACK -PathType Leaf)) {
+    Write-Output "RIPTIDE_NATIVE_PACK not found: $($env:RIPTIDE_NATIVE_PACK)"
+    exit 9
+}
+$nativePack = $env:RIPTIDE_NATIVE_PACK
 
 function New-RunBoundedLock {
     param([string]$Path)
@@ -176,7 +196,14 @@ try {
     }
 
     $realWas = $env:RIPTIDE_D3D12_REAL
-    if ($RealDevice) { $env:RIPTIDE_D3D12_REAL = '1' } else { Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue }
+    if ($RealDevice) {
+        $env:RIPTIDE_D3D12_REAL = '1'
+        # Start-Process inherits this process's environment. Re-assert the pack
+        # captured before the build so an env tweak cannot drop it from the child.
+        $env:RIPTIDE_NATIVE_PACK = $nativePack
+    } else {
+        Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue
+    }
     Write-Output "real-device=$([bool]$RealDevice)"
 
     $process = Start-Process -FilePath $runner -ArgumentList @(
