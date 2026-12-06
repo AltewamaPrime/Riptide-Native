@@ -806,6 +806,14 @@ These are the fields `docs/live-runs.md` asks a contributor to record. `MESH-BIN
 
 **Example.** Run 139 records `plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1413-1415`).
 
+### psnr_db
+
+**Definition.** `psnr_db` is the peak signal-to-noise ratio, in decibels, between the presented readback (the image in the swapchain) and the plane readback (the title's present plane), computed as `10 * log10(255^2 / MSE)` from their mean squared error over 33,177,600 bytes (3840x2160 RGBA8). It is `inf` when the MSE is at or below `f64::EPSILON`, which means the two images are identical: `psnr_db=inf` is the good case, not a missing value. A finite value means they differ, and a lower value is more different. The [hash](#present-hash), [plane_hash](#plane_hash), [equal](#equal) and [nonzero](#nonzero--plane_nonzero) entries define the other fields on the same `D3D12-PRESENT image` line.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:5947-5967` (both readbacks, `equal`, the squared-error loop and the `psnr` selection, and the `D3D12-PRESENT image` line at `:5963`).
+
+**Example.** Run 157 records `nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325` (`docs/evidence/2026-12-03/2026-12-03-native-present-image-copy.md:56`); the offline frame comparison's differing pair records `psnr_db=12.041200 differing_pixels=1` (`docs/evidence/2026-12-02/2026-12-02-frame-compare.md:36`).
+
 ### Device removal (0x887A0005)
 
 **Definition.** `0x887A0005` is `DXGI_ERROR_DEVICE_REMOVED`, the HRESULT that says the host device is gone. The loader's probes emit `DEVICE-REMOVED first=... label=... reason=0x...` on the first observation with `RIPTIDE_DEVICE_REMOVED_PROBE=1`, `DEVICE-REMOVED-TRANSITION ... before=0x0 after=0x...` when a bracketed call turns `S_OK` into a failure, and `FENCE-ORACLE ... removed=true` when the oracle fence reads `0xffffffffffffffff`; `tools/run-wall.py` reports `removed=` as the number of transition lines, or observations if no transition. The `reason=` is the device's removed reason and can differ from the HRESULT that surfaced it: run 193 records `removal 0x887A0005, reason 0x887A0001` (`DXGI_ERROR_INVALID_CALL`). Record `absent` only when a probe or the oracle was on.
