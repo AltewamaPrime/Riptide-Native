@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 368** · **Closed issues: 647**
+**Merged PRs: 369** · **Closed issues: 648**
 
 **Merged PRs**
+- [#1098 docs(glossary): correct the CPU/GPU handle entry (#1096)](https://github.com/Nixitov/Riptide-Native/pull/1098)
 - [#1099 test(shader): make the bitreplicate fixture reject bit reversal](https://github.com/Nixitov/Riptide-Native/pull/1099)
 - [#1091 docs(glossary): add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/pull/1091)
 - [#1092 feat(shader): implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/pull/1092)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1077 docs(glossary): correct four native-pack sentences](https://github.com/Nixitov/Riptide-Native/pull/1077)
 - [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
 - [#1070 docs(glossary): add the native-pack key vocabulary (#1058)](https://github.com/Nixitov/Riptide-Native/pull/1070)
-- [#1068 feat(tools): add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/pull/1068)
-- _... and 358 more._
+- _... and 359 more._
 
 **Closed issues**
+- [#1096 docs(glossary): correct the CPU/GPU handle entry after #1091](https://github.com/Nixitov/Riptide-Native/issues/1096)
 - [#1090 \[claim\] add the descriptor placement and handle vocabulary (#1087)](https://github.com/Nixitov/Riptide-Native/issues/1090)
 - [#1087 docs(glossary): add the descriptor placement and handle vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1087)
 - [#1089 \[claim\] establish and implement s_bitreplicate_b64_b32 (#1083)](https://github.com/Nixitov/Riptide-Native/issues/1089)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1080 \[claim\] define the run counters in the glossary (#1072)](https://github.com/Nixitov/Riptide-Native/issues/1080)
 - [#1072 docs(glossary): define the run counters the live-run guide asks for](https://github.com/Nixitov/Riptide-Native/issues/1072)
 - [#1082 \[claim\] take the citation-check post-merge hardening (#1081)](https://github.com/Nixitov/Riptide-Native/issues/1082)
-- [#1081 tools: take the citation-check post-merge hardening (34706f4)](https://github.com/Nixitov/Riptide-Native/issues/1081)
-- _... and 637 more._
+- _... and 638 more._
 <!-- dashboard:end -->
 
 ## The pipeline
