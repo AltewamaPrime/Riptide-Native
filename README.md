@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 426** · **Closed issues: 721**
+**Merged PRs: 427** · **Closed issues: 721**
 
 **Merged PRs**
+- [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
 - [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
 - [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
 - [#1272 feat(census): frame-range and value-sampling census; Run 563 finds no pending/0 success poll, the loop is title-side](https://github.com/Nixitov/Riptide-Native/pull/1272)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1220 docs(evidence): Run 559 - no non-benign refused call; the six late PSOs are the world/G-buffer set, not UI](https://github.com/Nixitov/Riptide-Native/pull/1220)
 - [#1219 fix(xnetwork): online preferred UDP port (3074); Run 558 has no failing runtime provider call](https://github.com/Nixitov/Riptide-Native/pull/1219)
 - [#1218 docs(evidence): Run 557 - Internet hint (level 3), but the preferred-UDP-port async still returns E_NETWORK_UNREACHABLE](https://github.com/Nixitov/Riptide-Native/pull/1218)
-- [#1217 fix(uma): page-aligned 4 KB Map shadow; the frame-966 INSERT-FAULT is gone (Run 556)](https://github.com/Nixitov/Riptide-Native/pull/1217)
-- _... and 416 more._
+- _... and 417 more._
 
 **Closed issues**
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
