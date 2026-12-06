@@ -14362,6 +14362,40 @@ mod tests {
         lower_wave(words, layout, used, false)
     }
 
+    /// [`lower_wave`] as a pixel program (the slot-57 Ps stage).
+    fn lower_ps(words: &[u32], wave64: bool) -> Result<Lowered, crate::ShaderError> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Ps,
+            wave64,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Ps {
+                inputs: vec![],
+                input_addr: 0,
+                db_shader_control: 0,
+                patches: vec![],
+            },
+            code,
+        };
+        let p = ir::build(&native.code, wave64, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
+        let io = io::raise(&p, &native).unwrap();
+        lower(&Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: vec![],
+            outputs: vec![],
+            prims: vec![],
+            mesh_stride: 0,
+        })
+    }
+
     /// [`lower_with`] in wave64 if `wave64`.
     fn lower_wave(
         words: &[u32],
@@ -14570,6 +14604,22 @@ mod tests {
             let word = op << 25 | 2 << 9 | 0x101;
             lowers_valu(&[word]).unwrap_or_else(|e| panic!("VOP2 {op:#x}: {e}"));
         }
+    }
+
+    #[test]
+    fn wqm_of_the_current_exec_lowers_on_a_32_lane_wave() {
+        // The slot-57 Ps shape: `s_wqm_b64 exec, exec` in a program the record
+        // marks wave32. The 64-bit scalar op writes the console's EXEC pair;
+        // on the host's 32 lane wave only the low half is the mask. The
+        // closing `s_cbranch_execz` tests whether a lane is still active.
+        let words = [
+            0xBEFE_0A7E, // s_wqm_b64 exec, exec
+            0x7E02_0280, // v_mov_b32 v1, 0 (guarded by EXEC)
+            0xBF88_0001, // s_cbranch_execz -> end
+            0x7E04_0280, // v_mov_b32 v2, 0
+            S_ENDPGM,
+        ];
+        lower_ps(&words, false).unwrap_or_else(|e| panic!("s_wqm_b64 exec, exec: {e}"));
     }
 
     #[test]

@@ -104,7 +104,7 @@ record offset and the record hash; no default is filled.
 | the root descriptor the `0x41` records omit | **resolved (Run 496/497)**: it is not a root parameter. Signature `178be3dd624a4978` (160 B), flags `0x801` = IA input layout + `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`; parameters are a descriptor table (SRV reg 2 space 1, CBV reg 0 space 1) and root constants (reg 500, count 2), so `s[0:1]` is the driver-supplied directly indexed CBV/SRV/UAV heap base. The assembler adds a `ResourceHeap` entry at user 0 (two SGPRs); the tracer now accepts a `s_bfe_u32` of the expected high half as the same address. | the remaining refusals are the missing stage tables: the vertex output parameters (`exp param*`, 157/250 Vs) and the pixel input interpolation (`9/100 Ps`), not the address |
 | addresses with two computed terms | **supported (Run 500)**: `Address` carries a second register-derived term (`dynamic2`); the tracer accepts a base plus two tracked terms (`base + scaled index`), and the lowering adds both to the byte offset. The sample's 12 Vs and 61 Ps two-term refusals are gone | the next named class: the address base itself is a root-constants dword (`s_mov_b32 s10, s11; s_mov_b32 s11, 0`, then `s_load_dwordx4 ..., s[10:11], s9` with `s9 = index << 4`); the tracer only takes a base from a parameter's first dword, so these stop at `an address in an SGPR that is no root parameter` (Vs 28, Ps 80 of the sample) |
 | address bases outside the FSSM resource table | **partly supported (Run 503)**: an input SGPR the resource table does not list is a root-constants dword when the code uses it as a scalar-load base (`emit::extend_root_constants`), and an `s_bfm_b64` mask of constants is folded so a bit-mask sampler word is `Source::Constant`. Full corpus: #2 2,157 -> **1,137**, #3 2,068 -> **12**; translated share unchanged (1,006/11,331) because the moved records stop at the interpolated attribute (3,808), the opaque lane mask (3,264) or the compressed export (718) | the remaining #2 1,137 (bases not in `Smem`/`Flat`, or also used as offsets), #3 12 (XOR-built buffer descriptors), and the three later classes. The accepted root-constants base is a title value not verified offline |
-| lane masks read as values (opaque) | **diagnosed, not implemented (Run 505)**: the full-corpus opaque class is execution masks - `s_wqm_b64` 3,755, `s_mov_b64` 1,146, `s_and_b64` 330, `s_andn2` 244, `s_and_saveexec` 194, loaded 22 - used 83 % as branch/exec conditions (`s_cbranch_execz` 3,954, `s_cbranch_vccz` 741, `s_endpgm` 867) and ~1 % as data. Not a lane-id value (no `v_mbcnt`/`s_mbcnt`/`s_ff1`) | a correct lowering must model the console's 64-lane EXEC/WQM/ballot per 32-lane host wave (the `console_lanes` path does it only when the host wave equals the console wave); faking it is unsound, so the named class stays |
+| lane masks read as values (opaque) | **Run 511 implemented the minimal `s_wqm_b64 exec, exec` subset** (wave32 record, a direct `s_cbranch_execz` takes the EXEC before the wqm): the class falls **1,818 -> 1,471 (-347)** but **0 shaders convert and 0 regress** - no shader branches directly on the wqm result (the scan found 0); every one is narrowed by a compare (`v_cmpx`/`v_cmp`) first and then hits a saved-mask restore or a mask-as-data wall. Saved-mask WQM, ballots and `s_pack_ll` were not touched | the narrowed forms are not covered by the emptiness identity (they stay under the documented `Atom::Quad` approximation); the next single variable is the saved-mask restore class |
 | compressed pixel exports (`exp mrt<n> compr`) | **diagnosed, not implemented (Run 506)**: all 760 are one form, `exp Color(0) compr` (two f16 values per source dword, not R11G11B10) - channels 1111 702, 1100 48, 0011 10; `done` 610, not 150 | the split is local, but the pixel output signature is the missing field: every slot-57 Ps has an empty `OSG1` (`self.s.outputs == []`), so even the 468 translated non-compressed Ps exports are no-ops; the MRT row and RTV format are the PSO's, not in the six packets. `compr` gives f16 and the channel mask 2/4, but not the row/RTV format, so a decompressed store has no proven target. Stop; keep the named class |
 | pixel output signature (OSG1) | **attempted, reverted (Run 507)**: an OSG1 built from the recorded RTVs (one `SV_Target` per written `exp Color<n>`, the bound format at that index via `pc_format`; 29 = `R8G8B8A8_UNORM_SRGB`) plus an `ISG1` per interpolated attr; the non-interp `0009cb617bc76511` emits a store (DXIL 1268 -> 1515) | `dxil-validate` rejects the synthesized OSG1 (`Program Output Signature does not match expected for module`); the interp Ps then stop at `s_pack_ll_b32_b16` (100 shaders). Needs the validator's exact OSG1 form and the interp code; the option default (`num_render_targets = 0`) keeps the corpus unchanged; Run 508 identified the host builder (`shader.rs:970-998` / `container.rs:68`) and confirmed the slot-57 output already goes through it, so the disagreement is the element fields, but no working host PS OSG1 exists offline to diff (all dumps empty/compute); **Run 509 fixed it**: the OSG1 name must be `SV_Target` with the index separate (not `SV_Target0`) - `0009cb617bc76511` and `01857b9a04d3c58b` validate, 253 Ps emit colour stores, 215 fall back (211 `s_pack_ll_b32_b16`), no regression |
 | VS outputs, PS inputs | **guessed (synthesised, Run 499)**: vertex outputs from `exp param<n>`, pixel inputs from `v_interp attr<n>` including the fp16 `v_interp_p1ll_f16`/`v_interp_p2_f16` VALU forms (Run 504), index-linked, names `TEXCOORD<n>`; VM inputs (IA layout) still unused | the console links by index; a title keying on semantics would get the right register flow and the wrong name; the DXIL validator cannot detect it |
@@ -138,7 +138,7 @@ them translates yet, so no two-term shader is validated. The three records
 that translated before Run 500 (`0009cb617bc76511`, `0140fcfe769a8159`,
 `014fe1a50868cf4a`) still translate and validate.
 
-### Full corpus (Runs 502-510)
+### Full corpus (Runs 502-511)
 
 The bounded sample above was superseded by the whole corpus: 25,208 records,
 11,331 unique shaders (Ps 9,991, Vs 1,340), 10,277 `(vs,ps)` keys (10,276 with
@@ -220,6 +220,19 @@ select on an untracked mask. An AOT pack over the complete pairs would be 4
 entries; the root signature is available per record, but the per-record RTV
 formats are not captured (the one recorded UI state is `rtv=29 dsv=20
 targets=6`). The pack is not the shortest path to a bindable scene pipeline.
+
+Run 511 implemented the minimal `s_wqm_b64 exec, exec` subset (a wave32 record;
+a direct `s_cbranch_execz` takes the EXEC before the wqm). Corpus: **1,003/11,331
+both before and after, 0 gained / 0 lost**; the opaque class falls
+1,818 -> 1,471 (-347), and the 347 records land on the next wall (lane mask read
+as data +158, 16-bit input read +113, descriptor outside the heaps +60,
+`s_pack_hh` +6, compressed export +4, `s_pack_ll` +2, select +4). No shader
+branches directly on the wqm result (0 found); every one is narrowed by a
+compare first and then hits a saved-mask restore or a mask-as-data use. The
+handled shape is sound per half (whole-quad emptiness is the mask's emptiness;
+no cross-half OR since an empty half is a no-op); the narrowed forms are not
+covered by that identity and stay under the documented `Atom::Quad`
+approximation. Saved-mask WQM, ballots and `s_pack_ll` were not touched.
 
 ### Synthesised stage signatures — **GUESSED** (Run 499)
 

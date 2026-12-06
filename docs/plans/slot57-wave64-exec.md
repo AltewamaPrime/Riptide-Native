@@ -165,3 +165,25 @@ module is well formed; the lane mask's width is not in it.
   64-lane console model (section 6).
 - If the host GPU does not support wave64 for the stage, the cross-half
   branch cannot be reproduced and the class must stay a named refusal.
+
+## 9. Run 511: the minimal subset was implemented, and it converts 0
+
+The subset in section 5 was implemented as the `s_wqm_b64 exec, exec` shape on
+a record the assembler marks wave32 (`sop`, `branch` in `structure.rs`): a
+direct `s_cbranch_execz` on the written EXEC takes the EXEC before the wqm,
+which has the same emptiness. Saved-mask WQM, ballots and a non-EXEC
+destination or source keep the refusal.
+
+Result: **0 shaders convert, 0 regress**, and the opaque class falls
+1,818 -> 1,471 (-347). The reason is that no shader in the corpus branches
+**directly** on the wqm result (the scan found 0); every `s_wqm_b64 exec, exec`
+is followed by a compare that narrows EXEC/VCC, and the same shader later hits a
+saved-mask restore or a mask-as-data use. The 347 records move to the next wall
+(lane mask read as data +158, 16-bit input read +113, descriptor outside the
+heaps +60, `s_pack_hh` +6, compressed export +4, ...). The narrowed forms are
+not covered by the emptiness identity and stay under the documented
+`Atom::Quad` approximation; they convert nothing. The next single variable is
+the saved-mask restore class, not a wider wqm.
+
+Full numbers: `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md`
+(Run 511).

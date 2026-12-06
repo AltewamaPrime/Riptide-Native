@@ -460,6 +460,21 @@ impl Structured {
     }
 }
 
+/// Whether a scalar op writes EXEC and reads EXEC: `s_wqm_b64 exec, exec`, the
+/// whole-quad mask of the current execution mask.
+fn self_wqm_of_exec(dst: &Option<Operand>, src: &[Operand]) -> bool {
+    let exec = |o: &Operand| matches!(o, Operand::Scalar { code, .. } if *code == EXEC);
+    dst.as_ref().is_some_and(exec) && src.iter().any(exec)
+}
+
+/// `s_wqm_b64 exec, exec`: the whole-quad mask of the current EXEC.
+fn is_exec_wqm(inst: &Inst) -> bool {
+    let Fields::Sop { dst, src, .. } = &inst.fields else {
+        return false;
+    };
+    inst.name() == "s_wqm_b64" && self_wqm_of_exec(dst, src)
+}
+
 /// Builds the per-lane form of `program`.
 pub fn structure(program: &Program) -> Result<Structured, ShaderError> {
     structure_wide(program, &HashSet::new())
@@ -558,6 +573,10 @@ struct Lanes<'a> {
     scc_every: HashSet<Value>,
     /// See [`Structured::wave_any`].
     wave_any: Vec<Option<bool>>,
+    /// `s_wqm_b64 exec, exec`: the EXEC written, by its low dword, to the
+    /// EXEC before the whole-quad mask. The mask is non-empty exactly where
+    /// the one before it is, so a branch on it is that branch (Run 511).
+    exec_wqm: Map<Value, Bool>,
 }
 
 /// A mask join taken as `value` in every lane that reaches `block`: each
@@ -639,6 +658,7 @@ impl<'a> Lanes<'a> {
             host: HashSet::new(),
             scc_every: HashSet::new(),
             wave_any: vec![None; blocks.len()],
+            exec_wqm: Map::default(),
         })
     }
 
@@ -1083,7 +1103,17 @@ impl<'a> Lanes<'a> {
             return None;
         };
         let width = if self.p.wave64 { "_b64" } else { "_b32" };
-        let op = inst.name().strip_prefix("s_")?.strip_suffix(width)?;
+        let raw = inst.name().strip_prefix("s_")?;
+        let op = match raw.strip_suffix(width) {
+            Some(op) => op,
+            // A console `s_wqm_b64 exec, exec` in a program the record marks
+            // wave32: only the low 32 bits are the host wave's mask, and the
+            // whole-quad mask of the current EXEC has the same lanes empty as
+            // EXEC (Run 511). Any other `_b64` mask op on a wave32 program
+            // (a saved mask, a ballot) keeps the opaque refusal.
+            None if !self.p.wave64 && raw == "wqm_b64" && self_wqm_of_exec(dst, src) => "wqm",
+            None => return None,
+        };
         let dst = match dst {
             Some(Operand::Scalar { code, .. }) if *code != NULL => {
                 self.key(|r| inst.write(r), *code)
@@ -1237,6 +1267,14 @@ impl<'a> Lanes<'a> {
                 if (takes_mask || touches_exec)
                     && let Some(r) = self.sop(inst).filter(|r| r.derived)
                 {
+                    if !self.p.wave64
+                        && is_exec_wqm(inst)
+                        && let Some(k) = self.key(|r| inst.write(r), EXEC)
+                    {
+                        // The whole-quad mask of the current EXEC: a branch on
+                        // it is empty exactly where the EXEC before it is.
+                        self.exec_wqm.insert(k.0, exec.unwrap_or(Bool::TRUE));
+                    }
                     for (k, m) in r.dst.into_iter().chain(r.exec) {
                         self.masks.insert(k, m);
                         // EXEC itself holds the lanes that run here.
@@ -1368,7 +1406,17 @@ impl<'a> Lanes<'a> {
     fn branch(&mut self, inst: &Inst) -> Bool {
         let exec = self.exec(inst);
         match inst.name() {
-            "s_cbranch_execz" => self.b.not(exec),
+            "s_cbranch_execz" => {
+                // A branch on `s_wqm_b64 exec, exec`: the whole-quad mask is
+                // empty exactly where the EXEC before it is, and each host
+                // wave half can ask that alone (Run 511).
+                if let Some(k) = self.key(|r| inst.read(r), EXEC)
+                    && let Some(&pre) = self.exec_wqm.get(&k.0)
+                {
+                    return self.b.not(pre);
+                }
+                self.b.not(exec)
+            }
             "s_cbranch_execnz" => exec,
             n @ ("s_cbranch_vccz" | "s_cbranch_vccnz") => {
                 let vcc = match self.key(|r| inst.read(r), VCC) {
@@ -1569,6 +1617,37 @@ mod tests {
             "{none} {some} {gave_up}"
         );
         assert!(seen.none.len() > 100);
+    }
+
+    #[test]
+    fn a_wqm_of_exec_branch_is_the_exec_before_it() {
+        // A console `s_wqm_b64 exec, exec` on a wave32 record: the whole-quad
+        // mask has a lane exactly where the EXEC before it has one, so the
+        // closing `s_cbranch_execz` is the branch on that EXEC, with no
+        // whole-quad atom (whose host form is an approximation).
+        let p = build(
+            &[
+                0x7DA4_0080, // v_cmpx_eq_u32 exec, 0, v0
+                0xBEFE_0A7E, // s_wqm_b64 exec, exec
+                0xBF88_0001, // s_cbranch_execz -> end
+                0x7E02_0280, // v_mov_b32 v1, 0
+                S_ENDPGM,
+            ],
+            false,
+        );
+        let s = structure(&p).unwrap();
+        let LaneExit::Branch { when, .. } = s.exits[0] else {
+            panic!("{:?}", s.exits)
+        };
+        assert!(
+            !s.bools
+                .support(when)
+                .iter()
+                .any(|a| matches!(a, Atom::Quad(_))),
+            "{when:?} still reads the whole-quad atom"
+        );
+        let cmp = p.blocks[0].insts[0].write(Reg::S(EXEC)).unwrap();
+        assert!(s.bools.support(when).contains(&Atom::Lane(cmp)));
     }
 
     #[test]

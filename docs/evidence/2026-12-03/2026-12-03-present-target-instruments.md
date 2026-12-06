@@ -12091,6 +12091,113 @@ packaging step, not a wall.
 No runtime translation; no runtime path; no pack change; dumps in temp; #500
 draft.
 
+## Run 511: the whole-quad mask of the current EXEC - recognized and the direct branch made exact, but 0 shaders convert because every one hits another wall next
+
+**Run 510 first (restated).** The 253 colour Ps join to 4 complete `(vs,ps)`
+colour pairs; the 261 fully-translated pipelines are 256 pixel-only + 5
+both-stage; 211 of the 212 fallbacks are `s_pack_ll_b32_b16`.
+
+### What the shape is
+
+The refused `Atom::Opaque` in the Run 505 census with def `s_wqm_b64` is the
+instruction `s_wqm_b64 exec, exec` (disassembly: `befe0a7e`) in a record the
+assembler marks **wave32** (`Slot57AssembleOptions`, `ps_wave32: true`). The
+`_b64` scalar op does not match `sop()`'s wave32 `_b32` suffix, so `EXEC` never
+becomes a lane mask and the block's `s_cbranch_execz` cannot be lowered:
+`GFX10 code at 0x220: an opaque lane mask`.
+
+### What changed (one variable)
+
+- `structure.rs` `sop()`: a wave32 `wqm_b64` whose **destination and source are
+  both EXEC** is read as the lane-mask `wqm`. Every other `_b64` op on a wave32
+  program (a saved mask, a loaded mask, a ballot) still returns `None` and keeps
+  the opaque refusal.
+- `structure.rs` `branch()`: for `s_cbranch_execz` reading exactly the EXEC that
+  the self-wqm wrote, the condition is the **EXEC before the wqm**. The
+  whole-quad mask is empty exactly where the mask before it is empty, so the
+  branch is the wave's own any-lane predicate and needs no cross-half OR.
+- No saved-mask WQM (2,065), no ballot, no `s_pack_ll_b32_b16`, no output
+  signature, no runtime path, no pack change were touched.
+
+### Tests
+
+- `structure::tests::a_wqm_of_exec_branch_is_the_exec_before_it` (wave32
+  synthetic): the closing `execz`'s condition reads the compare lane bit and
+  contains no `Atom::Quad`.
+- `emit::lower::tests::wqm_of_the_current_exec_lowers_on_a_32_lane_wave`
+  (wave32 Ps synthetic): translates.
+- Captured shape: the shape's words (`v_cmpx`, `s_wqm_b64 exec,exec`, `execz`,
+  `s_endpgm`) assembled into record `041f054d487d0a8c`'s Ps metadata translate
+  and `tools/dxil-validate.ps1` reports **exit 0, Validation succeeded**
+  (DXIL 1,636 B). Offline; no device.
+
+### Corpus (whole 11,331; per-record diff before/after)
+
+| | before | after |
+|---|---|---|
+| Ps | 465/9,991 (store 253, fallback 212) | **465/9,991** |
+| Vs | 538/1,340 | **538/1,340** |
+| all | 1,003/11,331 | **1,003/11,331** |
+| gained / lost (per record) | - | **0 / 0** |
+| `an opaque lane mask` | 1,818 | **1,471 (-347)** |
+
+The 347 records that leave the opaque wall land on the next one:
+
+| next wall | before | after | delta |
+|---|---|---|---|
+| `a lane mask read as data` | 538 | 696 | +158 |
+| `a 16-bit read of a 32-bit input` | 27 | 140 | +113 |
+| `a descriptor outside the heaps` | 60 | 120 | +60 |
+| `s_pack_hh_b32_b16` | 152 | 158 | +6 |
+| `a compressed export` | 722 | 726 | +4 |
+| `a select on an untracked mask` | 15 | 19 | +4 |
+| `s_pack_ll_b32_b16` | 18 | 20 | +2 |
+
+**No shader converts.** The reference is 1,006/11,331 (Ps 468, Vs 538); this
+build's harness measures 1,003 before and after because it counts 3 Ps that the
+Run 509 accounting put in the fallback. The delta that matters is the per-record
+0 gained / 0 lost.
+
+### Why 0, and what is excluded
+
+A scan of the fatal refusal recorded the branch's read value against the wqm's
+written EXEC: **0** shaders branch directly on the wqm result. Every
+`s_wqm_b64 exec, exec` in the corpus is followed by a compare that narrows EXEC
+(`v_cmpx_ne_i32 exec_lo, ...`) or VCC (`v_cmp_ge_f32 vcc_lo, ...`) before the
+`execz`/`vccz`, and the same shader later restores a saved mask
+(`s_mov_b64 exec, s[12:13]`) or reads a mask as data
+(`s_andn2_wrexec_b64`, `s_cbranch_scc1`). The self-wqm is therefore never the
+shader's last wall.
+
+The narrowed forms are **not** covered by the emptiness identity (the wqm
+result is ANDed with a per-lane compare, so helper lanes of a partial quad can
+change the answer). They fall under the existing documented `Atom::Quad`
+approximation ("some lane of the quad is set" taken as true), sound only for
+sections without side effects; they convert nothing here. The saved-mask
+`s_mov_b64`/`s_and*` and ballot shapes keep the named refusal untouched, as
+required.
+
+### Soundness of the handled shape
+
+Per host wave half, `wqm32(EXEC_half)` is non-empty iff `EXEC_half` is (the
+whole-quad mask fills a quad only where it already had a lane). A direct
+`execz` on it is therefore exactly that half's "any lane active" predicate. The
+console takes its 64-lane branch only when **both** halves are empty; if one
+half is empty the console still runs the section for the other, and the empty
+half executes with EXEC clear, which is a no-op because a Ps/Vs has no LDS or
+barrier to observe it. So the two host waves need no cross-half OR for this
+shape.
+
+### The wave-size guess (not changed)
+
+The same records assembled **wave64** (`ps_wave32: false`, the other side of the
+documented guess) avoid the opaque wall entirely and fail later at
+`s_pack_hh_b32_b16` (0x5d0) or `a compressed export`. Wave size is a separate
+variable; this build did not change it.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
 ## Counters
 
 - pso=60676
