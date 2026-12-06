@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 340** · **Closed issues: 592**
+**Merged PRs: 341** · **Closed issues: 593**
 
 **Merged PRs**
+- [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
 - [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
 - [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
 - [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#994 feat(tools): report and backfill stated evidence headers (#986)](https://github.com/Nixitov/Riptide-Native/pull/994)
 - [#993 docs: add HLE, PSO and milestone glossary (#990)](https://github.com/Nixitov/Riptide-Native/pull/993)
 - [#989 docs(evidence): document how the README headline is sourced (#982)](https://github.com/Nixitov/Riptide-Native/pull/989)
-- [#985 ci: run each Python tool self-test in one job (#976)](https://github.com/Nixitov/Riptide-Native/pull/985)
-- _... and 330 more._
+- _... and 331 more._
 
 **Closed issues**
+- [#1011 \[claim\] add the shader-corpus glossary (#995)](https://github.com/Nixitov/Riptide-Native/issues/1011)
 - [#995 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/issues/995)
 - [#1008 \[claim\] ignore code fences and inline code in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/issues/1008)
 - [#1002 fix(tools): ignore fenced and inline code in stale-claims references](https://github.com/Nixitov/Riptide-Native/issues/1002)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#998 tools: tighten evidence-backfill candidate detection (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/998)
 - [#999 \[claim\] correct the evidence-backfill provenance wording (#997)](https://github.com/Nixitov/Riptide-Native/issues/999)
 - [#997 docs(evidence): correct the backfill provenance wording (#986 follow-up)](https://github.com/Nixitov/Riptide-Native/issues/997)
-- [#992 \[claim\] backfill the evidence headers already stated in the file (#986)](https://github.com/Nixitov/Riptide-Native/issues/992)
-- _... and 582 more._
+- _... and 583 more._
 <!-- dashboard:end -->
 
 ## The pipeline
