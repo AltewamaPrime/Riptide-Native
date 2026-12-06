@@ -5,6 +5,8 @@
 //! console bytes, the pipeline state and the translator fingerprint. The
 //! runtime only looks the entry up and decodes it; it never translates here.
 
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use riptide_pack::Pack;
@@ -18,36 +20,147 @@ static PACK: OnceLock<Option<Mutex<Pack<'static>>>> = OnceLock::new();
 fn pack() -> Option<&'static Mutex<Pack<'static>>> {
     PACK.get_or_init(|| {
         let path = std::env::var_os("RIPTIDE_NATIVE_PACK")?;
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                eprintln!(
-                    "NATIVE-PACK read {} failed: {error}",
-                    std::path::Path::new(&path).display()
-                );
-                return None;
-            }
-        };
-        let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-        match Pack::parse(bytes) {
-            Ok(pack) => {
-                eprintln!(
-                    "NATIVE-PACK loaded {} bytes from {}",
-                    bytes.len(),
-                    std::path::Path::new(&path).display()
-                );
-                Some(Mutex::new(pack))
-            }
-            Err(error) => {
-                eprintln!(
-                    "NATIVE-PACK parse {} failed: {error}",
-                    std::path::Path::new(&path).display()
-                );
-                None
-            }
-        }
+        load_pack(Path::new(&path))
     })
     .as_ref()
+}
+
+/// Whether the pack's sidecar matches the running translator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FingerprintCheck {
+    /// The sidecar names the same fingerprint the running translator has.
+    Verified,
+    /// The pack has no sidecar, so it was built before the check existed.
+    Unverified,
+}
+
+impl FingerprintCheck {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
+/// `<pack>.fingerprint`: the sidecar the builder writes beside the pack.
+fn fingerprint_path(pack: &Path) -> PathBuf {
+    let mut path = pack.as_os_str().to_owned();
+    path.push(".fingerprint");
+    PathBuf::from(path)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_sidecar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("is empty");
+    }
+    let digits = text.as_bytes();
+    if digits.len() % 2 != 0 {
+        return Err("has an odd number of hex digits");
+    }
+    let mut decoded = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        let high = hex_digit(pair[0]).ok_or("contains a non-hex character")?;
+        let low = hex_digit(pair[1]).ok_or("contains a non-hex character")?;
+        decoded.push(high << 4 | low);
+    }
+    Ok(decoded)
+}
+
+fn stale_fingerprint_line(pack: &Path, sidecar: &Path, built: &[u8], current: &[u8]) -> String {
+    format!(
+        "NATIVE-PACK STALE FINGERPRINT pack={} sidecar={} built={} current={}; \
+         rebuild with `native_pack <container> <out.hsh> [node_mask] [flags]`",
+        pack.display(),
+        sidecar.display(),
+        hex(built),
+        hex(current)
+    )
+}
+
+/// Reads `<pack>.fingerprint` when it exists and compares it with the
+/// translator's current fingerprint. A missing sidecar is unverified, not an
+/// error; an empty, malformed or stale one refuses the pack.
+fn check_fingerprint(pack: &Path) -> Result<FingerprintCheck, String> {
+    let sidecar = fingerprint_path(pack);
+    let bytes = match std::fs::read(&sidecar) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(FingerprintCheck::Unverified);
+        }
+        Err(error) => {
+            return Err(format!(
+                "NATIVE-PACK sidecar {} read failed: {error}; refusing pack {}",
+                sidecar.display(),
+                pack.display()
+            ));
+        }
+    };
+    let built = decode_sidecar(&bytes).map_err(|reason| {
+        format!(
+            "NATIVE-PACK sidecar {} {reason}; refusing pack {}",
+            sidecar.display(),
+            pack.display()
+        )
+    })?;
+    let current = riptide_shader::emit::translation_fingerprint();
+    if built == current {
+        return Ok(FingerprintCheck::Verified);
+    }
+    Err(stale_fingerprint_line(pack, &sidecar, &built, &current))
+}
+
+fn loaded_line(path: &Path, bytes: usize, fingerprint: FingerprintCheck) -> String {
+    format!(
+        "NATIVE-PACK loaded {bytes} bytes from {} fingerprint={}",
+        path.display(),
+        fingerprint.name()
+    )
+}
+
+fn load_pack(path: &Path) -> Option<Mutex<Pack<'static>>> {
+    // A stale sidecar refuses the pack before the (possibly large) read; a
+    // missing sidecar is unverified and leaves the load unchanged.
+    let fingerprint = match check_fingerprint(path) {
+        Ok(check) => check,
+        Err(error) => {
+            eprintln!("{error}");
+            return None;
+        }
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("NATIVE-PACK read {} failed: {error}", path.display());
+            return None;
+        }
+    };
+    let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    match Pack::parse(bytes) {
+        Ok(pack) => {
+            eprintln!("{}", loaded_line(path, bytes.len(), fingerprint));
+            Some(Mutex::new(pack))
+        }
+        Err(error) => {
+            eprintln!("NATIVE-PACK parse {} failed: {error}", path.display());
+            None
+        }
+    }
 }
 
 /// The translated stage of a native container, or `None` when it has no
@@ -244,5 +357,129 @@ mod tests {
             Ok(_) => panic!("a stage container decoded without a pack"),
             Err(error) => assert!(error.contains("RIPTIDE_NATIVE_PACK is not set"), "{error}"),
         }
+    }
+
+    fn temp_pack(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "riptide-native-pack-{}-{name}.hsh",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(fingerprint_path(&path));
+        path
+    }
+
+    fn empty_pack() -> Vec<u8> {
+        riptide_pack::PackBuilder::default().build().unwrap().0
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        let _ = std::fs::remove_file(fingerprint_path(path));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn matching_sidecar_loads_the_pack() {
+        let path = temp_pack("matching");
+        let pack = empty_pack();
+        std::fs::write(&path, &pack).unwrap();
+        let fingerprint = riptide_shader::emit::translation_fingerprint();
+        std::fs::write(fingerprint_path(&path), format!("{}\n", hex(&fingerprint))).unwrap();
+
+        assert_eq!(check_fingerprint(&path), Ok(FingerprintCheck::Verified));
+        assert!(load_pack(&path).is_some());
+        assert_eq!(
+            loaded_line(&path, pack.len(), FingerprintCheck::Verified),
+            format!(
+                "NATIVE-PACK loaded {} bytes from {} fingerprint=verified",
+                pack.len(),
+                path.display()
+            )
+        );
+        cleanup(&path);
+    }
+
+    #[test]
+    fn mismatched_sidecar_refuses_and_names_both_fingerprints() {
+        let path = temp_pack("mismatch");
+        std::fs::write(&path, empty_pack()).unwrap();
+        let sidecar = fingerprint_path(&path);
+        let built = [0xde, 0xad, 0xbe, 0xef];
+        std::fs::write(&sidecar, format!("{}\n", hex(&built))).unwrap();
+        let current = riptide_shader::emit::translation_fingerprint();
+
+        let error = check_fingerprint(&path).unwrap_err();
+        assert!(
+            error.starts_with("NATIVE-PACK STALE FINGERPRINT "),
+            "{error}"
+        );
+        assert!(error.contains(&format!("built={}", hex(&built))), "{error}");
+        assert!(
+            error.contains(&format!("current={}", hex(&current))),
+            "{error}"
+        );
+        assert!(
+            error.contains("rebuild with `native_pack <container> <out.hsh> [node_mask] [flags]`"),
+            "{error}"
+        );
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert!(load_pack(&path).is_none());
+        assert_eq!(
+            stale_fingerprint_line(
+                std::path::Path::new("pack.hsh"),
+                std::path::Path::new("pack.hsh.fingerprint"),
+                &built,
+                &[0xbe, 0xef],
+            ),
+            "NATIVE-PACK STALE FINGERPRINT pack=pack.hsh sidecar=pack.hsh.fingerprint \
+             built=deadbeef current=beef; rebuild with \
+             `native_pack <container> <out.hsh> [node_mask] [flags]`"
+        );
+        cleanup(&path);
+    }
+
+    #[test]
+    fn missing_sidecar_loads_as_unverified() {
+        let path = temp_pack("missing");
+        let pack = empty_pack();
+        std::fs::write(&path, &pack).unwrap();
+
+        assert_eq!(check_fingerprint(&path), Ok(FingerprintCheck::Unverified));
+        assert!(load_pack(&path).is_some());
+        assert_eq!(
+            loaded_line(&path, pack.len(), FingerprintCheck::Unverified),
+            format!(
+                "NATIVE-PACK loaded {} bytes from {} fingerprint=unverified",
+                pack.len(),
+                path.display()
+            )
+        );
+        cleanup(&path);
+    }
+
+    #[test]
+    fn empty_sidecar_is_a_named_failure() {
+        let path = temp_pack("empty-sidecar");
+        std::fs::write(&path, empty_pack()).unwrap();
+        std::fs::write(fingerprint_path(&path), b"").unwrap();
+
+        let error = check_fingerprint(&path).unwrap_err();
+        assert!(error.contains("is empty"), "{error}");
+        assert!(error.contains("refusing pack"), "{error}");
+        assert!(load_pack(&path).is_none());
+        cleanup(&path);
+    }
+
+    #[test]
+    fn malformed_sidecar_is_a_named_failure() {
+        let path = temp_pack("malformed-sidecar");
+        std::fs::write(&path, empty_pack()).unwrap();
+        std::fs::write(fingerprint_path(&path), b"zz\n").unwrap();
+
+        let error = check_fingerprint(&path).unwrap_err();
+        assert!(error.contains("contains a non-hex character"), "{error}");
+        assert!(error.contains("refusing pack"), "{error}");
+        assert!(load_pack(&path).is_none());
+        cleanup(&path);
     }
 }

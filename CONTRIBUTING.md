@@ -115,7 +115,8 @@ Issues labelled `needs-live` and `evidence` are open to you. They were written a
 this machine's single instance, but nothing about them is maintainer-only: the build in
 [Build](#build) runs the title you supply, and `tools/run-bounded.ps1` bounds the run.
 What stays central is the review: your run proves the mechanism, and the maintainer
-re-runs the acceptance before merge.
+re-runs the acceptance before merge. The launcher, lock, gate and counter details are
+in [the live-run guide](docs/live-runs.md).
 
 The rules that do not change:
 

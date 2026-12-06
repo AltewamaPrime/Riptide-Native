@@ -36,33 +36,33 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 349** · **Closed issues: 608**
+**Merged PRs: 358** · **Closed issues: 626**
 
 **Merged PRs**
+- [#1066 fix(pack): store compute entries under the console node mask](https://github.com/Nixitov/Riptide-Native/pull/1066)
+- [#1065 test(shader): pin literal s_bfe_i64, width-0 fold and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/pull/1065)
+- [#1059 docs(specs): fix stale instruction index links and bfe evidence width (#1055)](https://github.com/Nixitov/Riptide-Native/pull/1059)
+- [#1053 fix(loader): refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/pull/1053)
+- [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
+- [#1049 docs(contributing): add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/pull/1049)
+- [#1046 fix(tools): refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/pull/1046)
+- [#1047 fix(tools): harden payload-guard fixture paths and parsing](https://github.com/Nixitov/Riptide-Native/pull/1047)
+- [#1041 feat(shader): implement the SOP1 bit-scan and bit-set family (#1029)](https://github.com/Nixitov/Riptide-Native/pull/1041)
 - [#1037 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/pull/1037)
-- [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
-- [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
-- [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
-- [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
-- [#1021 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1021)
-- [#1018 test(shader): pin the 32-byte signature row layout](https://github.com/Nixitov/Riptide-Native/pull/1018)
-- [#1017 fix(tools): use the shared claim rule in stale-claims (#1010)](https://github.com/Nixitov/Riptide-Native/pull/1017)
-- [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
-- [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
-- _... and 339 more._
+- _... and 348 more._
 
 **Closed issues**
-- [#1028 feat(shader): implement s_bfm_b64 for register operands](https://github.com/Nixitov/Riptide-Native/issues/1028)
-- [#1033 \[claim\] implement the s_pack b16 trio (#1027)](https://github.com/Nixitov/Riptide-Native/issues/1033)
-- [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
-- [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
-- [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
-- [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
-- [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
-- [#1023 \[claim\] complete the ten evidence headers the report can fill (#1007)](https://github.com/Nixitov/Riptide-Native/issues/1023)
-- [#1007 tools: complete the ten evidence headers the report can fill from their own text](https://github.com/Nixitov/Riptide-Native/issues/1007)
-- [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
-- _... and 598 more._
+- [#1060 fix(pack): store compute entries under the node mask the runtime queries](https://github.com/Nixitov/Riptide-Native/issues/1060)
+- [#1061 \[claim\] pin literal s_bfe_i64, fold width-0 and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/issues/1061)
+- [#1054 test(shader): pin literal s_bfe_i64, fold width-0 and lowered SCC after #1042](https://github.com/Nixitov/Riptide-Native/issues/1054)
+- [#1056 \[claim\] fix the spec-index links and bfe evidence wording (#1055)](https://github.com/Nixitov/Riptide-Native/issues/1056)
+- [#1055 docs: fix the spec-index links and bfe evidence wording after #1042](https://github.com/Nixitov/Riptide-Native/issues/1055)
+- [#1051 \[claim\] refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/issues/1051)
+- [#1044 fix(loader): refuse a pack whose translator fingerprint is stale](https://github.com/Nixitov/Riptide-Native/issues/1044)
+- [#1050 \[claim\] implement s_bfe_u64 and s_bfe_i64 (#1042)](https://github.com/Nixitov/Riptide-Native/issues/1050)
+- [#1042 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/issues/1042)
+- [#1048 \[claim\] add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/issues/1048)
+- _... and 616 more._
 <!-- dashboard:end -->
 
 ## The pipeline

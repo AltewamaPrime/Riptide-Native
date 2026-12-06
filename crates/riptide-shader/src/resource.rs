@@ -2492,6 +2492,26 @@ fn scalar_constant(op: Operand) -> Option<u32> {
     }
 }
 
+/// The constant a 64-bit scalar pair operand is, if the instruction encodes
+/// one. Inline integers sign-extend; a literal's high dword is its sign when
+/// `signed` and zero when not, as the lowering reads it.
+fn pair_constant(op: Operand, signed: bool) -> Option<u64> {
+    match op {
+        Operand::Scalar { code: NULL, .. } => Some(0),
+        Operand::Const(c @ 128..=208) => {
+            let value = inline(c)?;
+            Some(if c >= 193 {
+                ((value as i32) as i64) as u64
+            } else {
+                u64::from(value)
+            })
+        }
+        Operand::Literal(x) if signed => Some(((x as i32) as i64) as u64),
+        Operand::Literal(x) => Some(u64::from(x)),
+        _ => None,
+    }
+}
+
 /// What dword `k` of a move's result copies.
 fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     let Fields::Sop { dst, src, imm } = &inst.fields else {
@@ -2516,6 +2536,39 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     {
         let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
         return Some(Moved::Const((mask >> (32 * k)) as u32));
+    }
+    // `s_bfe_u64` / `s_bfe_i64` with an encoded constant pair: offset in
+    // bits 5:0, width in 22:16, and the same mask and sign extension as the
+    // lowering. The pair is two dwords, so only an encoded constant (null,
+    // inline or literal) can fold here.
+    if matches!(inst.name(), "s_bfe_u64" | "s_bfe_i64")
+        && k < 2
+        && let [field, control] = &src[..]
+        && let Some(field) = pair_constant(*field, inst.name() == "s_bfe_i64")
+        && let Some(control) = scalar_constant(*control)
+    {
+        let offset = control & 63;
+        let width = (control >> 16) & 0x7F;
+        let signed = inst.name() == "s_bfe_i64";
+        let shifted = if signed {
+            ((field as i64) >> offset) as u64
+        } else {
+            field >> offset
+        };
+        let value = if width >= 64 {
+            shifted
+        } else if width == 0 {
+            0
+        } else {
+            shifted & ((1u64 << width) - 1)
+        };
+        let value = if signed && (1..64).contains(&width) {
+            let shift = 64 - width;
+            (((value << shift) as i64) >> shift) as u64
+        } else {
+            value
+        };
+        return Some(Moved::Const((value >> (32 * k)) as u32));
     }
     let scalar_destination = matches!(
         dst,
@@ -3182,6 +3235,33 @@ pub(crate) mod tests {
         let value = |k: usize| t.origin(block.insts[0].writes[k].1);
         assert_eq!(value(0), Term::Const(0));
         assert_eq!(value(1), Term::Const(0x0000_FF00));
+    }
+
+    /// `s_bfe_u64` / `s_bfe_i64` fold with the 64-bit forms' 6-bit offset.
+    /// All ones from bit 40, eight bits wide, is `0xff` in the low dword and
+    /// the signed form sign-extends that field; `-16` shifted by 63 is `1`,
+    /// where a 5-bit offset (31) would leave `0xffff_ffff`.
+    #[test]
+    fn a_64_bit_field_extract_folds_with_a_six_bit_offset() {
+        let cases: [(&[u32], u32, u32); 4] = [
+            (&[0x9482_C1D0, S_ENDPGM], 1, 0),
+            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0),
+            (
+                &[0x9502_FFC1, 0x0008_0028, S_ENDPGM],
+                0xFFFF_FFFF,
+                0xFFFF_FFFF,
+            ),
+            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF),
+        ];
+        for (words, low, high) in cases {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let p = crate::ir::build(&code, false, 256).unwrap();
+            let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+            let block = &p.blocks[0];
+            let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+            assert_eq!(value(0), Term::Const(low), "{:#010x} low", words[0]);
+            assert_eq!(value(1), Term::Const(high), "{:#010x} high", words[0]);
+        }
     }
 
     #[test]
