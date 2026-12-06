@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 416** · **Closed issues: 719**
+**Merged PRs: 417** · **Closed issues: 719**
 
 **Merged PRs**
+- [#1218 docs(evidence): Run 557 - Internet hint (level 3), but the preferred-UDP-port async still returns E_NETWORK_UNREACHABLE](https://github.com/Nixitov/Riptide-Native/pull/1218)
 - [#1217 fix(uma): page-aligned 4 KB Map shadow; the frame-966 INSERT-FAULT is gone (Run 556)](https://github.com/Nixitov/Riptide-Native/pull/1217)
 - [#1216 docs(evidence): Run 555 - 0x241d8dc7000 is the process heap; the shadow (1,024 B) ends 0x3B0 before the title container](https://github.com/Nixitov/Riptide-Native/pull/1216)
 - [#1214 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/pull/1214)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1210 docs(evidence): Run 551 - XUser/XNetworking succeed; the title reaches the transition and then a new heap-corruption crash at frame 503](https://github.com/Nixitov/Riptide-Native/pull/1210)
 - [#1209 docs(evidence): Run 550 - the frame-488 transition is title-driven; only the benign IA fallback fails](https://github.com/Nixitov/Riptide-Native/pull/1209)
 - [#1208 fix(render): restore the pack fingerprint sidecar writer (#1201)](https://github.com/Nixitov/Riptide-Native/pull/1208)
-- [#1206 docs(contributing): explain first-time contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/pull/1206)
-- _... and 406 more._
+- _... and 407 more._
 
 **Closed issues**
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
