@@ -15273,6 +15273,78 @@ The next signal the logs show is the **`INSERT-FAULT` at frame 966**, after the
 new pass's `IASetVertexBuffers 0xd04a02580`, with the six late PSOs still
 unbound and no `Game State`.
 
+## Run 554: the frame-966 container header is LUT data - the faulting pointer sits +0x7B0 inside the UMA-shadow page of the 256x1 texture at 0xdcb788000 (1.0f/0.1515151f), bound by the new 5441/3032 pass; the fault is in title code but the bytes are the loader's mapped resource
+
+Read-only analysis of the surviving Run 553 log
+(`slot57-run-553b/cache/stderr.log`, runner `C8F3F425.`). No code change and no
+capture; the log answers the question.
+
+### The full container-fault line and its call site
+
+```text
+EXCEPTION first code=0xc0000005 rip=0x7ff6e74f4d78 0x7ff6e74f4d78 info0=0x0 info1=0xffffffffffffffff
+EXCEPTION regs rax=0x3e0ba2e83f800000 rbx=0x241d8dc7d00 rcx=0x241c8880000 rdx=0x0 rsi=0x0 rdi=0x241d8d882f0 rbp=0xe2e5bff780 rsp=0xe2e5bff700 r8=0x241c8795840 r9=0x0 r10=0x241c8780000 r11=0x246 r12=0x0 r13=0x0 r14=0x7ff6e76d28d8 r15=0x0
+INSERT-FAULT node=0x0 node0=0x0 node8=0x0 node10=0x0 begin=0x3e1b26c83f800000 end=0x3f8000003f800000 bucket=0x3f8000003f800000 table=0x7ff6e76d28d8 foreign=true stack_b8=0x7ff6e7689383 c0=0x241d8dc7c80 c8=0x241d9501fe0 d0=0x241d8d882f0 d8=0x0 e0=0x0
+AV-CONTAINER container=0x7ff6e76d28c0 vtable=0x28 0x28 vtable_m1=0x0 c8=0x8 c10=0x7ff6e74f4ab0 c18=0x7ff6e74e58b0 c20=0x28 wrapper_slot=0xffffffffffffffff
+```
+
+The emitter reads `node=Rsi=0`, `out=Rbx=0x241d8dc7d00` and `table=R14=0x7ff6e76d28d8`; the `INSERT-FAULT` line itself does not name a module, but the
+exception stack does. The fault RIP `0x7ff6e74f4d78` is frame 4, the return
+`0x7ff6e7689383` is frame 5, and the container/table `0x7ff6e76d28c0`/
+`0x7ff6e76d28d8` are in the same module - the 120 MB title runtime image
+(`riptide-image-b99f876b74d4a77f.dll`; the `DUMP-WRITE` frames name it). The
+loader's container-fault path validated the same bytes at `out` and reported
+them; it did not hand a container pointer to a shader/prepare path. The
+`AV-CONTAINER` vtable is `0x28/0x28`, not a function table, and no slot reaches
+the `0x538d330` wrapper.
+
+### Calls immediately before the fault (frames 960-966)
+
+- Last SHADER-PREPARE is line 122,616, early preload - nothing near the fault.
+- The last graphics bind is the new pass:
+  `NATIVE-BIND pipeline pso=0x2457370b8a0 ... translated graphics=true
+  root=0x2437b40b9a0 stage=Vs vs=5441 ps=3032`,
+  `NATIVE-BIND graphics root title=0x2437b404980 translated=0x2437b40b9a0`,
+  `DESC-TABLE-RANGE graphics table slot=0 declared=2 cells=4 ...`, and
+  `NATIVE-BIND graphics constants b0=[0,0,0,0,0,0,0,0, 0x017ddbe0,0,0,0]`
+  immediately before the exception. The b0 cells are descriptor handles, not
+  the fault floats.
+- The faulting `out` is owned by the **256x1 format-2 (R32) texture at title VA
+  `0xdcb788000`**, created at frame 471 by `game_scarlett_master.exe+0x193e2db`:
+  `D3D12-RESOURCE request ... width=256 height=1 ... format=2 ...`,
+  `D3D12-RESOURCE backing ... host=0x246d54bba10 ... size=0x8000`,
+  `XG-TEXTURE create width=256 height=1 format=2 ... size=4096`,
+  `D3D12-RESOURCE map UMA shadow subresource=0 title=0xdcb788000
+  ptr=0x241d8dc7550` and `unmap ... bytes=1024 (retained)`.
+- The fault pointer `out=0x241d8dc7d00` is `0x7B0` after that map pointer, in
+  the same 4 KB host page (`0x241d8dc7000`: map at +0x550, container at
+  +0xD00).
+
+### What the title read
+
+The three header words at `out+0x10`, `out+0x18`, `out+0x20` are
+`0x3f8000003f800000` (1.0f, 1.0f), `0x3e1b26c83f800000` (1.0f, 0.1515151f) and
+`0x3f8000003f800000` (1.0f, 1.0f). Those are the LUT/colour values of the
+256x1 texture, not a hash-table bucket/begin/end. The new `5441/3032` UI pass
+is the binding that uses this LUT; the loader's `Map`/UMA-shadow of the LUT at
+frame 471 put its host page at `0x241d8dc7550`, and the title's container
+object at `0x241d8dc7d00` is inside that same page. The last successful call
+before the fault is the `NATIVE-BIND graphics constants b0=[.]` / graphics-root
+bind for `vs=5441 ps=3032`; the fault immediately follows the
+`IASetVertexBuffers 0xd04a02580` line.
+
+### Answer (branch 2)
+
+The title read a container pointer from a resource we filled with floats. The
+resource is the 256x1 R32 LUT at title VA `0xdcb788000` (host backing
+`0x246d54bba10`; UMA shadow `0x241d8dc7550`); the binding is the new
+`vs=5441/ps=3032` graphics root/table/constants path
+(`DESC-TABLE-RANGE ... declared=2 cells=4`, `NATIVE-BIND graphics table b0=[.
+0x017ddbe0 .]`); the value is the LUT/colour data `1.0f` and `0.1515151f`.
+The loader's UMA-shadow mapping of the LUT and the title's container share the
+host page `0x241d8dc7000`, so the LUT bytes at the container's header are what
+the fault handler read; `foreign=true` and `node=0` follow from that.
+
 ## Counters
 
 - pso=60676
