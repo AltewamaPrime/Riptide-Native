@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 407** · **Closed issues: 717**
+**Merged PRs: 408** · **Closed issues: 718**
 
 **Merged PRs**
+- [#1208 fix(render): restore the pack fingerprint sidecar writer (#1201)](https://github.com/Nixitov/Riptide-Native/pull/1208)
 - [#1206 docs(contributing): explain first-time contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/pull/1206)
 - [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
 - [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1188 docs(glossary): define model shadow and host mapping](https://github.com/Nixitov/Riptide-Native/pull/1188)
 - [#1186 fix(tools): parse emphasized headings and parenthesized anchors](https://github.com/Nixitov/Riptide-Native/pull/1186)
 - [#1185 feat(tools): include live-runs in citation-check scope](https://github.com/Nixitov/Riptide-Native/pull/1185)
-- [#1183 feat(tools): validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/pull/1183)
-- _... and 397 more._
+- _... and 398 more._
 
 **Closed issues**
+- [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
 - [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
 - [#1200 docs(contributing): explain first-time-contributor CI approval](https://github.com/Nixitov/Riptide-Native/issues/1200)
 - [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1195 tools: align the runner cwd with the in-repo path guards](https://github.com/Nixitov/Riptide-Native/issues/1195)
 - [#1194 \[claim\] refuse an in-repo native pack path in both runners (#1193)](https://github.com/Nixitov/Riptide-Native/issues/1194)
 - [#1193 tools: refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/issues/1193)
-- [#1190 \[claim\] refuse a shader-dump path inside the repository (#1189)](https://github.com/Nixitov/Riptide-Native/issues/1190)
-- _... and 707 more._
+- _... and 708 more._
 <!-- dashboard:end -->
 
 ## The pipeline
