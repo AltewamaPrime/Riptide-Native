@@ -14427,6 +14427,90 @@ own background attribute; the next question is game state/content, not the
 loader's pipeline creation or the tint CBV. No fix, shader change, rebind or
 ordering change was made.
 
+## Run 544: the title's only input path is GameInput; it registers a device callback twice at boot, the loader returns E_NOTIMPL, and it never polls a pad
+
+Read-only static and runtime review; no fix, no capture (the existing Run 540
+failure census and Run 543h/543g logs answer the cadence).
+
+### Input paths in the tree
+
+There is no `XInput*`, `XGamepad*` or XInput thunk/HLE provider in the tree; the
+title has no `xinput` import in the runs (0 occurrences). The only input path is
+`gameinput.dll` (`GameInputCreate`, ordinal 1), resolved at
+`crates/riptide-loader/src/boot.rs:169-173`.
+
+| path | implementation | current return |
+|---|---|---|
+| `GameInputCreate` | HLE `crates/riptide-loader/src/hle/gameinput.rs:842`, module `:864-870` | `S_OK` and a static 22-slot `IGameInput` object |
+| `IGameInput::RegisterDeviceCallback` (vtable slot 9) | `virt_register_device` `gameinput.rs:784` | `E_NOTIMPL` unless `RIPTIDE_VINPUT` (`:789-792`); with VINPUT `S_OK` + connected callback/token (`:794-810`) |
+| `IGameInput::GetCurrentReading` (slot 4) | `virt_current_reading` `gameinput.rs:673` | `E_NOTIMPL` unless VINPUT (`:679-681`); with VINPUT `S_OK`/reading |
+| `IGameInput::GetNextReading` / `GetPreviousReading` (slots 5/6) | `gameinput.rs:706` / `:744` | `E_NOTIMPL` unless VINPUT |
+| `IGameInputReading::GetGamepadState` | `reading_gamepad` `gameinput.rs:615` | returns 1 with the reading's buttons (0 without VINPUT; Start+A after 2 s with VINPUT), triggers/sticks 0 |
+| `IGameInputReading::GetUiNavigationState` | `reading_ui_nav` `gameinput.rs:639` | returns 1 with 0 |
+| `IGameInputDevice::GetDeviceStatus` | `device_get_status` `gameinput.rs:656` | `DEVICE_CONNECTED` (1), if called |
+
+`RIPTIDE_VINPUT` is the existing diagnostic path (`gameinput.rs:148` comment:
+"its only input path is GameInput: GameInputCreate, RegisterDeviceCallback, then
+GetCurrentReading/GetNextReading and the reading's GetGamepadState. Off by
+default; nothing is injected otherwise.").
+
+### Runtime cadence (Run 540 census + Run 543h/543g logs)
+
+- `GameInputCreate`: implemented, `S_OK`; it does not log.
+- `RegisterDeviceCallback`: **2 calls at boot**, both `E_NOTIMPL`
+  (`0x80004001`), callers `game_scarlett_master.exe+0x592586e` (frame 0) and
+  `+0x43a10a3` (frame 2); `FAILURE-CENSUS-RANK` count 1 each at frames
+  100/500/900/t=280 s.
+- `GetCurrentReading`, `GetNextReading`, `GetGamepadState`: **0 calls** across
+  1,132 frames (Run 543h) and 510 frames (Run 543g). No pad state is read, no
+  triggers/sticks, no "user present/any button" signal; `GetDeviceStatus` is not
+  called either.
+- XInput/Gamepad hosts: 0 log occurrences; no host forwarding is exercised.
+
+So the title does **not** poll a pad every frame: it attempts the GameInput
+device registration at boot, the loader refuses it, and the title never reaches
+the reading path. The registration failure is the input gate.
+
+### Exact missing state
+
+The gate is `IGameInput::RegisterDeviceCallback` (vtable slot 9, not an export
+symbol; reached through `GameInputCreate`):
+
+```c
+HRESULT RegisterDeviceCallback(
+    IGameInputDevice *device,          // null = any
+    GameInputKind inputKind,           // GameInputKindGamepad = 0x00040000
+    GameInputDeviceStatus statusFilter,// GameInputDeviceConnected = 0x1
+    GameInputEnumerationKind enumerationKind,
+    void *context,
+    GameInputDeviceCallback callback,
+    GameInputCallbackToken *token);
+```
+
+The loader's callback is
+`extern "system" fn(u64 token, *mut c_void context, *mut c_void device,
+u64 timestamp, u32 status, u32 extra)` and `deliver_device` already calls it
+with `status = DEVICE_CONNECTED (0x1)` (`gameinput.rs:769-777`). The minimal
+neutral-but-connected state a fix would return is exactly the existing VINPUT
+path minus the button script:
+
+- `RegisterDeviceCallback` -> `S_OK`, token 1, callback with a connected
+  `IGameInputDevice` (`status = 0x1`);
+- `GetCurrentReading(GameInputKindGamepad, device, &reading)` -> `S_OK`;
+- `IGameInputReading::GetGamepadState` -> 1 with `buttons = 0`,
+  `left/right_trigger = 0`, `left/right sticks = 0`;
+- `GetDeviceStatus` -> `DEVICE_CONNECTED`;
+- no button press required: the "user is present" signal is the connected
+  callback/status, not a Start/A edge.
+
+### Answer
+
+The title's only input path is GameInput, and it attempts the device
+registration twice at boot; the loader returns `E_NOTIMPL`, so the title never
+polls a pad. That is a plausible input gate for the title/menu state, not a
+per-frame poll. The exact missing value and the minimal neutral-but-connected
+state are above; implementation is a separate build. No fix, no code change.
+
 ## Counters
 
 - pso=60676
