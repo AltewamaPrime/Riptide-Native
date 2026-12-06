@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 360** · **Closed issues: 629**
+**Merged PRs: 361** · **Closed issues: 632**
 
 **Merged PRs**
+- [#1071 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair (#1057)](https://github.com/Nixitov/Riptide-Native/pull/1071)
 - [#1070 docs(glossary): add the native-pack key vocabulary (#1058)](https://github.com/Nixitov/Riptide-Native/pull/1070)
 - [#1068 feat(tools): add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/pull/1068)
 - [#1066 fix(pack): store compute entries under the console node mask](https://github.com/Nixitov/Riptide-Native/pull/1066)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1052 feat(shader): implement s_bfe_u64 and s_bfe_i64](https://github.com/Nixitov/Riptide-Native/pull/1052)
 - [#1049 docs(contributing): add the live-run guide (#1039)](https://github.com/Nixitov/Riptide-Native/pull/1049)
 - [#1046 fix(tools): refuse a real-device run without the shader pack (#1038)](https://github.com/Nixitov/Riptide-Native/pull/1046)
-- [#1047 fix(tools): harden payload-guard fixture paths and parsing](https://github.com/Nixitov/Riptide-Native/pull/1047)
-- _... and 350 more._
+- _... and 351 more._
 
 **Closed issues**
+- [#1057 feat(shader): implement s_absdiff_i32 and the v_mad u16 pair](https://github.com/Nixitov/Riptide-Native/issues/1057)
+- [#1069 \[claim\] add the native-pack key glossary (#1058)](https://github.com/Nixitov/Riptide-Native/issues/1069)
+- [#1064 \[claim\] add a docs citation checker (#1062)](https://github.com/Nixitov/Riptide-Native/issues/1064)
 - [#1058 docs(glossary): add the native-pack key vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1058)
 - [#1062 tools: check that every file:line reference in the docs points at a real line](https://github.com/Nixitov/Riptide-Native/issues/1062)
 - [#1063 \[claim\] store compute entries under the queried node mask (#1060)](https://github.com/Nixitov/Riptide-Native/issues/1063)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1061 \[claim\] pin literal s_bfe_i64, fold width-0 and lowered SCC (#1054)](https://github.com/Nixitov/Riptide-Native/issues/1061)
 - [#1054 test(shader): pin literal s_bfe_i64, fold width-0 and lowered SCC after #1042](https://github.com/Nixitov/Riptide-Native/issues/1054)
 - [#1056 \[claim\] fix the spec-index links and bfe evidence wording (#1055)](https://github.com/Nixitov/Riptide-Native/issues/1056)
-- [#1055 docs: fix the spec-index links and bfe evidence wording after #1042](https://github.com/Nixitov/Riptide-Native/issues/1055)
-- [#1051 \[claim\] refuse a pack with a stale translator fingerprint (#1044)](https://github.com/Nixitov/Riptide-Native/issues/1051)
-- [#1044 fix(loader): refuse a pack whose translator fingerprint is stale](https://github.com/Nixitov/Riptide-Native/issues/1044)
-- _... and 619 more._
+- _... and 622 more._
 <!-- dashboard:end -->
 
 ## The pipeline
