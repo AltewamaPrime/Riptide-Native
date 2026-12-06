@@ -15585,6 +15585,97 @@ cycle. What it does each frame instead is title-side: it binds and draws
 pipeline, polls the successful connectivity hint (~17/frame) and its input, and
 never binds the six late PSOs or prints `Game State`.
 
+## Run 559: the steady-loop census has no non-benign refused call; the six never-bound PSOs are the deferred world/G-buffer set, not UI, and the title binds only the flat UI pass each frame
+
+Read-only: no code change, no capture. Source log: `slot57-run-558/cache/stderr.log`
+(Run 558, runner `A76B6B9E622064D3B9D62D391B0028391934E6BAE202BF85B0ECFB777D6C766B`,
+940 frames).
+
+### 1) All-export failure census, frame 500+
+
+`RIPTIDE_FAILURE_CENSUS=1` records every call site that reports a failing HRESULT,
+keyed by export + HRESULT + caller with the first and last frame. Snapshots:
+frame=500 `distinct=6 total=30644`; frame=900 `distinct=8 total=36445`;
+t=280s `distinct=8 total=35737`. The frame=900 top eight (all that exist):
+
+| count | export | HRESULT | caller | first..last | verdict |
+|---|---|---|---|---|---|
+| 25,450 | `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0..52 | boot-only PSO probing; the used pipelines are created `S_OK` later |
+| 2,689 | `Device.ConsolePipeline` (console machine code) | `0x80004001` | `+0x24800db` | 0..21 | boot-only console pipeline |
+| 3,035 | `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 519..900 | benign; the fallback uploads the ten known buffers |
+| 2,700 | `List.Probe` | `0x80004001` | `+0x33396` | 2..900 | benign slot-70 probe |
+| 900 | `List.Probe` | `0x80004001` | `+0x3263e` | 2..900 | benign slot probe |
+| 900 | `List.Probe` | `0x80004001` | `+0x32820` | 2..900 | benign slot probe |
+| 761 | `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 519..900 | benign; the fallback uploads |
+| 10 | `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0..88 | boot-only; the five `NOT_SUPPORTED` providers |
+
+The only change from frame=500 (6 rows) to frame=900 (8 rows) is the two IA
+first-stage rows, which begin at 519 with the new pass. No new failure kind
+appears after frame 500; every row that reaches the loop (IA first-stage and the
+three `List.Probe` slots) is a known-benign fallback/probe.
+
+An independent scan of every failure-HRESULT text line in the run finds 31 lines:
+the 28 census rows plus three `D3D12-RESOURCE map UMA shadow ... (host
+hr=0x80070057)` lines (the loader's own host-map fallback at frame 1, twice, and
+the 1,024-byte LUT shadow at frame 522; the data is retained and uploaded, so it
+is not a title-facing call). `MISSING-D3D12` is 4, all boot; `MISSING-QAPI` is 10
+(five providers, last frame ~88); the 1,232 `slot67 ... (Cs) is not in the
+translation pack` lines (1,214 `slot67-pso` + 18 `native-container`) all sit by
+frame 20. The only per-frame diagnostic refusal is `D3D12-LIST probe slot=70
+arg=b=0x1 refused: title pointer is outside the user range` (939 lines, frame
+~1..938): the loader declines to dereference the small integer `0x1`; the call
+itself is the benign `List.Probe` `E_NOTIMPL` above. No audio, storage, display,
+fence, file, or async refusal repeats after frame 500.
+
+### 2) The six late PSOs, from the pack's translated DXIL
+
+Method: parse `native-merged.hsh` (`HSH\0` header, 81-byte directory, blobs are
+`RTHS` + version + stage + `dxil_len` + the DXBC container), select the entries
+whose `dxil_len` equals the six pairs' `first=`/`ps=` (those two log fields are
+the translated DXIL lengths), write each DXBC container to a temp directory, and
+disassemble it with `dxc -dumpbin` (Vulkan SDK 1.4.363.0). All eleven distinct
+shaders extracted and disassembled with exit 0. No game bytes are in the repo;
+the sha256 prefixes below identify the containers.
+
+The translated DXIL names are stripped (`!2 = !{i32 0, %UserData* undef, !"", ...}`;
+resources are heap-indexed through `createHandleFromHeap`), so the exact texture
+identities are not recoverable. The classification below is from the signatures,
+the render-target layout, and the op mix.
+
+| PSO (VS/PS length) | VS | PS inputs and targets | PS sampling / stores | classification |
+|---|---|---|---|---|
+| `4941/8925` (`Vs-4941-426fa7b9d33b`, `Ps-8925-05eb0e3b8f65`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD2` uint, `TEXCOORD3` xyz, `TEXCOORD4` xy; 1 RT | 5 `sampleLevel` + 2 `textureLoad` + 6 `textureStore` (four write 1.0 to rectangle corners, one copies a loaded texel), typed UAV load, 38 `rawBufferLoad`, `waveReadLaneFirst`/`isHelperLane`, `discard` | procedural fullscreen scene/volume pass writing a 6-slice texture; not UI |
+| `6413/6372` (`Vs-6413-6a2624f5214e`, `Ps-6372-5acc1024fe67`) | `POSITION`/`NORMAL`/`TANGENT`/`TEXCOORD`, `SV_CullDistance` | `TEXCOORD0` + `SV_CullDistance`; 1 RT | 5 `sampleLevel` + 2 `textureLoad` + 6 `textureStore`; samples with `TEXCOORD0` | world geometry with cull distance (vegetation/terrain) writing 1 color + 6 auxiliary slices |
+| `9230/18273` (`Vs-9230-38412314dc0a`, `Ps-18273-f5a09f88fc32`) | `POSITION`/`NORMAL`/`TANGENT`/`TEXCOORD` | `TEXCOORD0..7`, 10-12; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 6 `textureLoad` | deferred G-buffer world material |
+| `6721/20905` (`Vs-6721-c3e29651de7a`, `Ps-20905-83a8ab47913a`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`, 10, 15; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 8 `textureLoad` | fullscreen sky/atmosphere into the G-buffer |
+| `13207/20335` (`Vs-13207-b80eead494c8`, `Ps-20335-d410b50ea570`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 7 `textureLoad` + 7 `quadReadLaneAt` | fullscreen sky/volumetric variant into the G-buffer |
+| `6721/7493` (`Vs-6721-c3e29651de7a`, `Ps-7493-45768b2793aa`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`, 10, 15; 1 RT + depth | 2 `sample` + 3 `textureLoad` (integer `SV_Position` loads plus an interpolated sample) | fullscreen sky/fog color composite |
+
+For contrast, the pass the title does bind (`5441/3032`, drawn from frame 522 in
+this run) has vertex inputs `COLOR0`/`COLOR1`/`POSITION`/`SV_VertexID` and a PS
+with `COLOR0`/`COLOR1`/`TEXCOORD0`/`TEXCOORD1` and **no sample op** (only
+`loadInput`/`binary`/`tertiary`/`storeOutput`); it is the flat vertex-color 2D/UI
+pass. `4305/3032` is the two-frame transition variant. `6413` also exists as a
+PS-stage container unrelated to this PSO; the PSO's first stage is
+`Vs-6413-6a2624f5214e`, which matches.
+
+### 3) Answer
+
+Neither a non-benign refused call nor an unclassified shader. The census leaves
+no failing runtime provider call after frame 500, and the six never-bound PSOs
+are world/G-buffer/sky scene passes, not UI/menu passes. The situation is the
+second branch with the classification corrected: the title prepares the world
+render set at the frame-507/508 boundary (the six `D3D12-PSO graphics` lines are
+created in one batch, with three `NATIVE-ROOT`s, between frame 507's stream
+submit and its present) and never binds any of them through frame 940. Each
+frame it instead binds and draws the flat UI pairs (`5441/3032` plus
+`4481/3237`, `3035/1983`, `2619/2873`), runs its compute dispatch, polls the
+successful XNetworking hint about 17 times and its input, and presents black 60
+/ tint 156. The remaining trigger is title-side: its menu/loading state does not
+advance to binding the world pipelines it built. The loader has no refused call
+left to fix in this loop.
+
+
 ## Counters
 
 - pso=60676
