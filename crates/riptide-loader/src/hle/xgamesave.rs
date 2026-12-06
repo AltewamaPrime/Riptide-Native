@@ -298,6 +298,8 @@ extern "system" fn save_init_result(
         out.cast(),
         std::ptr::null_mut(),
     );
+    crate::hle::census::note("XGameSave.InitResult");
+    crate::hle::census::sample("XGameSave.InitResult", hr as u32 as u64);
     // SAFETY: checked non-null.
     let handle = unsafe { *out };
     eprintln!("XGAMESAVE init-result hr={hr:#x} handle={handle:#x}");
@@ -317,6 +319,8 @@ extern "system" fn save_quota(_: *const Object, provider: usize, out: *mut u64) 
     }
     // SAFETY: caller passes room for the quota.
     unsafe { *out = QUOTA_BYTES };
+    crate::hle::census::note("XGameSave.Quota");
+    crate::hle::census::sample("XGameSave.Quota", QUOTA_BYTES);
     S_OK
 }
 

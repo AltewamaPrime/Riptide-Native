@@ -781,6 +781,8 @@ extern "system" fn reading_count0(_: *const Object, _a: u32, _b: *mut c_void) ->
 extern "system" fn reading_key_count(this: *const Object) -> u32 {
     // SAFETY: `this` is a live reading.
     let reading = unsafe { as_reading(this) };
+    crate::hle::census::note("VINPUT.GetKeyCount");
+    crate::hle::census::sample("VINPUT.GetKeyCount", reading.key_count as u64);
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -967,6 +969,8 @@ extern "system" fn device_get_info(_: *const Object) -> *const u8 {
 }
 extern "system" fn device_get_status(_: *const Object) -> u32 {
     note_device_method("GetDeviceStatus");
+    crate::hle::census::note("GameInput.GetDeviceStatus");
+    crate::hle::census::sample("GameInput.GetDeviceStatus", DEVICE_CONNECTED as u64);
     DEVICE_CONNECTED
 }
 extern "system" fn device_battery(_: *const Object, out: *mut BatteryState) {
@@ -1000,6 +1004,8 @@ extern "system" fn virt_current_reading(
     let mut state = stream().lock().unwrap_or_else(|error| error.into_inner());
     state.pump(elapsed_ms());
     let current = state.current_ptr();
+    crate::hle::census::note("VINPUT.GetCurrentReading");
+    crate::hle::census::sample("VINPUT.GetCurrentReading", state.current_seq());
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if n <= 4 || n.is_multiple_of(1000) {

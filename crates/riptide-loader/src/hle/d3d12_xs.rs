@@ -10920,6 +10920,7 @@ extern "system" fn fence_completed(this: *mut FenceObject) -> u64 {
     // SAFETY: checked non-null; mirror the host value for direct reads.
     unsafe { (*this).value.store(value, Ordering::Release) };
     crate::hle::census::note("Fence.GetCompletedValue");
+    crate::hle::census::sample("Fence.GetCompletedValue", value);
     crate::hle::census::first_after_read(
         "Fence.GetCompletedValue",
         "fence",
