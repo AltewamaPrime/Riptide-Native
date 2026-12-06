@@ -36,7 +36,7 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 403** · **Closed issues: 712**
+**Merged PRs: 404** · **Closed issues: 713**
 
 **Merged PRs**
 - [#1199 fix(tools): refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/pull/1199)
@@ -49,9 +49,10 @@ starts from zero at N0.
 - [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
 - [#1173 feat(tools): validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/pull/1173)
 - [#1171 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/pull/1171)
-- _... and 393 more._
+- _... and 394 more._
 
 **Closed issues**
+- [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
 - [#1192 tools: refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/issues/1192)
 - [#1195 tools: align the runner cwd with the in-repo path guards](https://github.com/Nixitov/Riptide-Native/issues/1195)
 - [#1194 \[claim\] refuse an in-repo native pack path in both runners (#1193)](https://github.com/Nixitov/Riptide-Native/issues/1194)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1187 \[claim\] define the model shadow and host mapping (#1182)](https://github.com/Nixitov/Riptide-Native/issues/1187)
 - [#1182 docs(glossary): define the model shadow and host mapping, and the read rule](https://github.com/Nixitov/Riptide-Native/issues/1182)
 - [#1184 \[claim\] handle emphasized headings and parenthesized targets (#1180)](https://github.com/Nixitov/Riptide-Native/issues/1184)
-- [#1180 tools: handle emphasized headings and parenthesized link targets in anchor-check](https://github.com/Nixitov/Riptide-Native/issues/1180)
-- _... and 702 more._
+- _... and 703 more._
 <!-- dashboard:end -->
 
 ## The pipeline
