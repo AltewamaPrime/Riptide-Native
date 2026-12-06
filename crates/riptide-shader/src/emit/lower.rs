@@ -14729,21 +14729,24 @@ mod tests {
     /// `s_bfe_u64` / `s_bfe_i64` with constant operands: the 64-bit forms'
     /// 6-bit offset. All ones from bit 40, eight bits wide, is `0xff` in the
     /// low dword and the signed form sign-extends it; `-16` shifted by 63 is
-    /// `1`, where a 5-bit offset (31) leaves `0xffff_ffff`. These are the
-    /// cases `resource.rs` folds.
+    /// `1`, where a 5-bit offset (31) leaves `0xffff_ffff`; width 0 is zero
+    /// with SCC clear. The fold in `resource.rs` uses the same formula, and
+    /// each case asserts the SCC bit the lowering computes.
     #[test]
     fn bfe_64_constant_operands_fold_to_the_same_field() {
-        let cases: [(&[u32], u32, u32); 4] = [
-            (&[0x9482_C1D0, S_ENDPGM], 1, 0),
-            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0),
+        let cases: [(&[u32], u32, u32, bool); 5] = [
+            (&[0x9482_C1D0, S_ENDPGM], 1, 0, true),
+            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0, true),
             (
                 &[0x9502_FFC1, 0x0008_0028, S_ENDPGM],
                 0xFFFF_FFFF,
                 0xFFFF_FFFF,
+                true,
             ),
-            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF),
+            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF, true),
+            (&[0x9502_80D0, S_ENDPGM], 0, 0, false),
         ];
-        for (words, low, high) in cases {
+        for (words, low, high, scc_nonzero) in cases {
             let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             let native = NativeProgram {
                 stage: HwStage::Cs,
@@ -14794,10 +14797,15 @@ mod tests {
                 words[0]
             );
             assert_ne!(l.s.flags & super::flags::INT64, 0);
-            assert!(matches!(
-                l.vals[&bfe.write(ir::Reg::Scc).unwrap()],
-                super::Val::Bit(_)
-            ));
+            let super::Val::Bit(bit) = l.vals[&bfe.write(ir::Reg::Scc).unwrap()] else {
+                panic!("s_bfe {:#010x} SCC is not a bit", words[0]);
+            };
+            assert_eq!(
+                l.s.m.eval_int(bit),
+                Some((1, u64::from(scc_nonzero))),
+                "{:#010x} SCC",
+                words[0]
+            );
         }
     }
 
