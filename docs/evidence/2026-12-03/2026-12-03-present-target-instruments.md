@@ -15838,6 +15838,98 @@ next work is title-state analysis - why the menu/loading state never advances -
 not another input source.
 
 
+## Run 562: the 17 tracked DStorage status arrays all complete; the last enqueue/completion is ~frame 670 (22 enqueues and 6 completions after 550), just before the menu transition at 672-674, so content streaming is not a stuck request
+
+### 1) The read-only DStorage instrumentation
+
+`crates/riptide-loader/src/hle/dstorage.rs`:
+
+- `is_complete` already counts `S_OK`/`E_PENDING`/error. On `E_PENDING` it now
+  calls `note_pending`, which records the first 32 distinct
+  `(status array, index)` keys in `PendingBook` and logs one
+  `CONTENT-PENDING index=... offset=... source_size=... dest_size=...
+  batch_reads=... enqueue_frame=... first_frame=... mapped=...` line per key.
+  Repeats only update the last-pending frame, so there is no per-poll flood.
+- `enqueue_status` records the request a status marker fences: the last
+  `Command::Read(Ok)` already queued ahead of it, its offset/source/dest and
+  the number of reads in the batch (`batch_reads`), plus the enqueue frame.
+- A one-shot 270 s timer prints `CONTENT-PENDING-SET at_s=270 tracked=...
+  suppressed=... still_pending=...`, then one line for each key whose status
+  entry is still `E_PENDING` at that moment.
+- TDD: two tests were written first and failed to compile on the missing
+  `PendingBook`/`EnqueueInfo`, then passed: the first 32 distinct keys log and
+  the rest are suppressed, a repeat logs once and updates the last frame, and
+  the snapshot reports only entries still `E_PENDING`. Loader **370 tests**,
+  clippy clean.
+
+### 2) Run 562
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1 RIPTIDE_XNETWORK_LEVEL=internet RIPTIDE_CONTENT_TRACE=1`,
+same pack, runner
+`9E3DEF644C645A6AE6180FC449636198282348FBAF76343C9A02BB29F34EF79E`. Full wall
+(`timeout=True`), 1,192 presents/1,192 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- **CONTENT-AGG final:** `enqueues=9767 enqueue_err=0 source_bytes=407595832
+  dest_bytes=682015691 largest=18412913
+  off=[shader=434/2686968B small=989/27994315B mid=1163/54628316B
+  other=7181/322286233B] submits=345 max_batch=3677
+  complete=[ok=345 pending=4372965 err=0]`.
+- **CONTENT-PENDING:** 17 lines, all `index=0` because the title uses 17
+  different status arrays, each at index 0. First sightings at frames 0-22:
+  - `index=0 offset=275025120 source=23277 dest=65536 batch_reads=42
+    enqueue_frame=0 first_frame=0`
+  - `index=0 offset=28452000 source=288 dest=1120 batch_reads=26
+    enqueue_frame=6 first_frame=6`
+  - `index=0 offset=10727010304 source=1404688 dest=1404688 batch_reads=4
+    enqueue_frame=7 first_frame=7`
+  - `index=0 offset=10732679168 source=1287104 dest=1287104 batch_reads=4
+    enqueue_frame=7 first_frame=7`
+  - `index=0 offset=10743689216 source=20816 dest=20816 batch_reads=4
+    enqueue_frame=8 first_frame=8`
+  - frames 20-22 add the twelve small requests (`offset=151808` size 16,
+    `151824` size 83,552, `235376` size 41,776, `269568` size 16, `444560`
+    size 87,488, `264960` size 16, `264976` size 173,472, `438448` size
+    86,736, `264192` size 16, `264208` size 172,736, `436944` size 86,368,
+    `276736` size 16), each `batch_reads=1`, `enqueue_frame` 20-22.
+  All 17 are `mapped=true`; no line has a zero mapping.
+- **CONTENT complete:** the 256 logged `S_OK` completions are all `index=0`
+  (the first at frame ~0, the 256th at frame ~19); the aggregate `ok` reaches
+  345 by frame ~670. Every submitted status (345 submits) completed.
+- **t=270 s:** `CONTENT-PENDING-SET at_s=270 tracked=17 suppressed=0
+  still_pending=0` at frame ~1,069. No tracked key is still `E_PENDING`.
+- **Enqueues after frame 550:** 9,745 at frame ~549, 9,764 at frame ~662, and
+  9,767 at frame ~670 - **22 enqueues after 550**; `ok` rises 339 -> 344 -> 345
+  (+6 completions). The last enqueue and last status completion are ~frame 670.
+- **Loop:** black `0x7f2c361deb0f2325` 1-671, transition
+  `0x325caac23e4fd25` 672-674, tint `0x808d939b55123e38` 675-804, then the
+  60-black/156-tint cycle through 1,192. The six world PSOs still have **0
+  binds and 0 draws**; the same draw pairs; `Game State` absent.
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 45, `ConsolePipeline` last 23,
+  `QueryApiImpl` 9 last 2; IA first-stage from 671; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`. XGameSave
+  serves (MISSING-QAPI 8 rather than 10); XNetworking remains level 3 / port
+  3074.
+
+### 3) Answer (content streaming is not the stuck gate)
+
+No tracked index is still `E_PENDING` at 270 s: all 17 status arrays complete,
+the last enqueue and last status completion at ~frame 670 (22 enqueues and 6
+completions after frame 550), immediately before the menu transition at
+672-674. The 4.37M `E_PENDING` polls are transient spins while the single worker
+drains large batches (`max_batch=3677`), not a request that never completes.
+The last completion is after the frame-600 line but before the loop transition;
+the selecting fact is that nothing is stuck. Content streaming is therefore not
+the gate. The next title-side signal to inspect is the post-load menu state:
+what the title waits on after the last content batch completes, since the
+60-black/156-tint cycle starts immediately after it and persists while every
+provider call succeeds. The one identity field not printed is the status-array
+pointer (the log shows `index=0` 17 times); each line's offset/source/dest
+already distinguishes the request.
+
+
 ## Counters
 
 - pso=60676
