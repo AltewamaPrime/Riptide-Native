@@ -13852,6 +13852,60 @@ This is branch 2's conclusion but not its premise: the compute touches small
 texture SRV/UAVs as well as buffers, not buffers only. The world B's route to
 the present is still not in the compute; the draw path remains where it stops.
 
+## Run 536: B has alpha but no RGB, the present is black, and the IA vertex/index buffers are refused - zero vertex data is the gate; A's title readback missed
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `D511E3D0.`,
+`RIPTIDE_READBACK_TARGETS=1000`, `RIPTIDE_FRAME_GRAPH=1`). 1,195 presents, all
+`nonzero=0 hash=0x7f2c361deb0f2325`; no Breakpad, no access violation.
+
+### Readback (one shot at the first present at/after frame 1000)
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 resource=0x1d43fd18660
+format=28 width=3840 height=2160 bytes=33177600 nonzero=4147200
+hash=0xa374632a16076d25 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,255], known=[0,0,0,0]]`
+
+`D3D12-TARGET-READBACK label=present title=0x0 resource=0x1cfaef0db00
+format=28 width=3840 height=2160 bytes=33177600 nonzero=0
+hash=0x7f2c361deb0f2325 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,0], known=[0,0,0,0]]`
+
+B carries alpha coverage (4,147,200 nonzero bytes, half the buffer) but RGB 0 at
+every sample; the present is fully zero. **A did not resolve by title** at that
+present: `resource_at(0xd5cd70000)` returned no registered object, although the
+composite's last SRV record still names A host `0x1d1a25510c0`
+(`DESC-SRV-TEXTURE cell=1 title=0xd5cd70000`). The loader therefore did not read
+A; no A content is asserted here.
+
+### IA bindings (the observed gate)
+
+Across the run the list calls refuse the vertex/index buffers by name:
+
+- `IASetVertexBuffers . has no registered resource -> E_INVALIDARG`:
+  **5,535** of 6,615 calls;
+- `IASetIndexBuffer . has no registered resource -> E_INVALIDARG`:
+  **1,387** of 1,388 calls.
+
+The addresses (`0xd04a02400`, `0xd04a05290`, `0xd04a089b0`, `0xd04b22480`, .)
+are title VAs on committed pages (`page=Committed { backing: . }`) but have no
+registered `ResourceObject`, so the loader refuses the bind. At ~4.6 refusals per
+frame the colour passes (`vs=3035`, `vs=2619`, `vs=5441`) receive no vertex or
+index data; the PS content cannot produce colour from an empty IA.
+
+### Answer
+
+Branch 3 in effect: the colour passes receive **zero vertex data**. B's readback
+has alpha only with RGB 0, and the present is black; A's own readback is missing
+because the title lookup failed, so its content is not claimed. The next check
+is the **IA/input-layout binding** for `vs=3035`, `vs=2619` and `vs=5441` -
+why the vertex/index title VAs are not registered resources (and what they
+should resolve to) - not the shaders.
+
+The read-only readback reuses the present path: `RIPTIDE_READBACK_TARGETS=<frame>`
+copies A and B into the existing readback buffers at the first present at/after
+the target and logs format/dimensions/nonzero/hash/four samples; the present
+plane uses the same plane readback. No fix, rebind or shader change.
+
 ## Counters
 
 - pso=60676

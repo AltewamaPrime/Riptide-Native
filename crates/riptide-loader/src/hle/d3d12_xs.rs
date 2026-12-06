@@ -9320,6 +9320,7 @@ struct PresentPipeline {
     readback: *mut c_void,
     plane_readback: *mut c_void,
     offscreen_readback: *mut c_void,
+    targetb_readback: *mut c_void,
 }
 
 struct PresentState {
@@ -9343,6 +9344,7 @@ impl Drop for PresentState {
                     pipeline.readback,
                     pipeline.plane_readback,
                     pipeline.offscreen_readback,
+                    pipeline.targetb_readback,
                 ] {
                     if !object.is_null() {
                         host_release(object);
@@ -9502,6 +9504,10 @@ fn flush_deferred_destroy() {
 /// Copies the title's presented plane into the swapchain's current back buffer,
 /// reads both back and logs the byte equality and PSNR. Returns an error by
 /// name; the caller still presents so a copy failure does not fake a frame.
+fn readback_target_frame(value: Option<&str>) -> Option<u64> {
+    value.and_then(|text| text.trim().parse::<u64>().ok())
+}
+
 fn present_copy_and_readback(
     device: *mut c_void,
     queue: *mut c_void,
@@ -9522,6 +9528,12 @@ fn present_copy_and_readback(
         let row_pitch = width
             .checked_mul(4)
             .ok_or_else(|| "present row pitch overflow".to_owned())?;
+        let target_frame =
+            readback_target_frame(std::env::var("RIPTIDE_READBACK_TARGETS").ok().as_deref());
+        static TARGET_READBACK_DONE: AtomicBool = AtomicBool::new(false);
+        let read_targets = target_frame.is_some_and(|target| frame_count() >= target)
+            && !TARGET_READBACK_DONE.load(Ordering::Relaxed);
+        let mut target_hosts: Vec<(&'static str, u64, *mut c_void)> = Vec::new();
         if state.pipeline.is_none() {
             let create_allocator = host_method::<HostCreateCommandAllocator>(
                 device,
@@ -9651,8 +9663,28 @@ fn present_copy_and_readback(
                 host_release(allocator);
                 return Err(format!("offscreen readback create failed hr={hr:#x}"));
             }
+            let mut targetb_readback: *mut c_void = std::ptr::null_mut();
+            let hr = create_resource(
+                device,
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                std::ptr::null(),
+                &IID_ID3D12_RESOURCE,
+                &mut targetb_readback,
+            );
+            if hr < 0 || targetb_readback.is_null() {
+                host_release(offscreen_readback);
+                host_release(plane_readback);
+                host_release(readback);
+                host_release(fence);
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("target B readback create failed hr={hr:#x}"));
+            }
             eprintln!(
-                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p}"
+                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p} targetb_readback={targetb_readback:p}"
             );
             state.pipeline = Some(PresentPipeline {
                 allocator,
@@ -9662,6 +9694,7 @@ fn present_copy_and_readback(
                 readback,
                 plane_readback,
                 offscreen_readback,
+                targetb_readback,
             });
         }
         let pipeline = state.pipeline.as_mut().expect("created above");
@@ -9799,6 +9832,32 @@ fn present_copy_and_readback(
             read_region(pipeline.offscreen_readback, host);
             transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
         }
+        if read_targets {
+            for (label, title) in [("A", 0xd5cd70000u64), ("B", 0x1062120000u64)] {
+                let Some(pointer) = resource_at(title) else {
+                    continue;
+                };
+                // SAFETY: the registry holds live resource objects.
+                let host = (*pointer).host;
+                if host.is_null() {
+                    continue;
+                }
+                let before = *rtv_states()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(&(host as usize))
+                    .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                let destination = if label == "A" {
+                    pipeline.offscreen_readback
+                } else {
+                    pipeline.targetb_readback
+                };
+                read_region(destination, host);
+                transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+                target_hosts.push((label, title, host));
+            }
+        }
         transition(
             back,
             D3D12_RESOURCE_STATE_COPY_DEST,
@@ -9875,6 +9934,49 @@ fn present_copy_and_readback(
         };
         let presented = read(pipeline.readback)?;
         let plane_pixels = read(pipeline.plane_readback)?;
+        if read_targets {
+            let sample = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] {
+                let w = (width as usize).max(1);
+                let h = (height as usize).max(1);
+                let x = x.min(w - 1);
+                let y = y.min(h - 1);
+                let index = (y * w + x) * 4;
+                [
+                    pixels[index],
+                    pixels[index + 1],
+                    pixels[index + 2],
+                    pixels[index + 3],
+                ]
+            };
+            let log_target = |label: &str, title: u64, host: *mut c_void, pixels: &[u8]| {
+                let w = (width as usize).max(1);
+                let h = (height as usize).max(1);
+                let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                let p00 = sample(pixels, 0, 0);
+                let centre = sample(pixels, w / 2, h / 2);
+                let last = sample(pixels, w - 1, h - 1);
+                let known = sample(pixels, w / 4, h * 3 / 4);
+                eprintln!(
+                    "D3D12-TARGET-READBACK label={label} title={title:#x} resource={host:p} format={} width={width} height={height} bytes={} nonzero={nonzero} hash={:#x} samples=[p00={p00:?}, centre={centre:?}, last={last:?}, known={known:?}]",
+                    plane_desc.format,
+                    pixels.len(),
+                    fnv1a(pixels)
+                );
+            };
+            for &(label, title, host) in &target_hosts {
+                let pixels = if label == "A" {
+                    read(pipeline.offscreen_readback)?
+                } else {
+                    read(pipeline.targetb_readback)?
+                };
+                log_target(label, title, host, &pixels);
+            }
+            let plane_title = resource_by_host(plane as usize)
+                .map(|(title, _, _)| title)
+                .unwrap_or(0);
+            log_target("present", plane_title, plane, &plane_pixels);
+            TARGET_READBACK_DONE.store(true, Ordering::Relaxed);
+        }
         if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
             let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
             if !resource.is_null() {
@@ -24423,6 +24525,14 @@ mod tests {
         assert_eq!(descriptor_kind_name(0), "CBV_SRV_UAV");
         assert_eq!(descriptor_kind_name(1), "SAMPLER");
         assert_eq!(descriptor_kind_name(3), "DSV");
+    }
+
+    #[test]
+    fn the_target_readback_frame_parses_trimmed_numbers() {
+        assert_eq!(readback_target_frame(Some("1100")), Some(1100));
+        assert_eq!(readback_target_frame(Some(" 42 ")), Some(42));
+        assert_eq!(readback_target_frame(None), None);
+        assert_eq!(readback_target_frame(Some("x")), None);
     }
 
     #[test]
