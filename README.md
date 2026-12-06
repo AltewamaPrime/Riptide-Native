@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 404** · **Closed issues: 713**
+**Merged PRs: 405** · **Closed issues: 714**
 
 **Merged PRs**
+- [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
 - [#1199 fix(tools): refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/pull/1199)
 - [#1196 fix(tools): refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/pull/1196)
 - [#1191 fix(tools): refuse an in-repo shader dump path (#1189)](https://github.com/Nixitov/Riptide-Native/pull/1191)
@@ -48,10 +49,10 @@ starts from zero at N0.
 - [#1183 feat(tools): validate anchors for repo files linked from docs](https://github.com/Nixitov/Riptide-Native/pull/1183)
 - [#1178 docs(live-runs): document the coverage gate's pack fingerprint](https://github.com/Nixitov/Riptide-Native/pull/1178)
 - [#1173 feat(tools): validate cross-file anchors inside docs (#1169)](https://github.com/Nixitov/Riptide-Native/pull/1173)
-- [#1171 docs(live-runs): index the log prefixes a run report quotes](https://github.com/Nixitov/Riptide-Native/pull/1171)
-- _... and 394 more._
+- _... and 395 more._
 
 **Closed issues**
+- [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
 - [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
 - [#1192 tools: refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/issues/1192)
 - [#1195 tools: align the runner cwd with the in-repo path guards](https://github.com/Nixitov/Riptide-Native/issues/1195)
@@ -61,8 +62,7 @@ starts from zero at N0.
 - [#1189 tools: refuse a shader-dump path inside the repository](https://github.com/Nixitov/Riptide-Native/issues/1189)
 - [#1187 \[claim\] define the model shadow and host mapping (#1182)](https://github.com/Nixitov/Riptide-Native/issues/1187)
 - [#1182 docs(glossary): define the model shadow and host mapping, and the read rule](https://github.com/Nixitov/Riptide-Native/issues/1182)
-- [#1184 \[claim\] handle emphasized headings and parenthesized targets (#1180)](https://github.com/Nixitov/Riptide-Native/issues/1184)
-- _... and 703 more._
+- _... and 704 more._
 <!-- dashboard:end -->
 
 ## The pipeline
