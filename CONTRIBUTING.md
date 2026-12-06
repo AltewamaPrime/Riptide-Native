@@ -109,6 +109,28 @@ Changes to the live renderer (`crates/riptide-loader/src/hle/d3d12_xs.rs` and
 coordinated in the issue first: the evidence for a live path only exists after a
 bounded run.
 
+## If you have your own copy of the title
+
+Issues labelled `needs-live` and `evidence` are open to you. They were written around
+this machine's single instance, but nothing about them is maintainer-only: the build in
+[Build](#build) runs the title you supply, and `tools/run-bounded.ps1` bounds the run.
+What stays central is the review: your run proves the mechanism, and the maintainer
+re-runs the acceptance before merge.
+
+The rules that do not change:
+
+- **Never commit game files, dumps or frame captures.** Evidence is logs, counters,
+  hashes and text; `tools/payload-guard.py` enforces the extensions and the size cap in CI.
+- **Do not paste title memory.** Keep the address and the count, never the bytes.
+- **One instance per machine.** Do not run two copies at once, and honour a lock file if
+  the harness writes one.
+- **Say which build you ran.** The evidence header needs `host:` and `command:`; a run on
+  a different game version is a different measurement, so record the version.
+- **Claim before you run.** Two people running the same bounded capture is the one waste
+  this board cannot recover; `tools/claims.ps1` is the check.
+
+Without the title, the section above is your path, and it covers most of the work.
+
 ## Evidence discipline
 
 Every claim in a document, commit or PR needs one of:
