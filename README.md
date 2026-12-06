@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 390** · **Closed issues: 686**
+**Merged PRs: 391** · **Closed issues: 689**
 
 **Merged PRs**
+- [#1167 test(tools): harden native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/pull/1167)
 - [#1163 test(tools): cover native_pack_coverage single-file inputs (#1158)](https://github.com/Nixitov/Riptide-Native/pull/1163)
 - [#1160 docs(glossary): cite host slot evidence at the call sites](https://github.com/Nixitov/Riptide-Native/pull/1160)
 - [#1157 test(tools): pin a corrupt pack blob as an error (#1150)](https://github.com/Nixitov/Riptide-Native/pull/1157)
@@ -48,10 +49,12 @@ starts from zero at N0.
 - [#1147 docs(glossary): define the native container parts](https://github.com/Nixitov/Riptide-Native/pull/1147)
 - [#1144 fix(tools): accept different-length sidecar fingerprints in the coverage gate](https://github.com/Nixitov/Riptide-Native/pull/1144)
 - [#1134 feat(tools): read the pack fingerprint sidecar in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1134)
-- [#1132 fix(tools): configure the host in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1132)
-- _... and 380 more._
+- _... and 381 more._
 
 **Closed issues**
+- [#1166 \[claim\] harden the native_pack_coverage input tests (#1165)](https://github.com/Nixitov/Riptide-Native/issues/1166)
+- [#1165 test(tools): harden the native_pack_coverage input tests](https://github.com/Nixitov/Riptide-Native/issues/1165)
+- [#1161 \[claim\] cover the single-file inputs of native_pack_coverage (#1158)](https://github.com/Nixitov/Riptide-Native/issues/1161)
 - [#1158 test(tools): cover the single-file inputs of native_pack_coverage](https://github.com/Nixitov/Riptide-Native/issues/1158)
 - [#1154 \[claim\] pin a corrupt pack entry as an error (#1150)](https://github.com/Nixitov/Riptide-Native/issues/1154)
 - [#1155 \[claim\] distinguish console vtable slots from host slots (#1146)](https://github.com/Nixitov/Riptide-Native/issues/1155)
@@ -59,10 +62,7 @@ starts from zero at N0.
 - [#1146 docs(glossary): distinguish console vtable slots from host slots](https://github.com/Nixitov/Riptide-Native/issues/1146)
 - [#1152 \[claim\] apply the container-parts review fixes (#1151)](https://github.com/Nixitov/Riptide-Native/issues/1152)
 - [#1151 docs(glossary): apply the container-parts review fixes](https://github.com/Nixitov/Riptide-Native/issues/1151)
-- [#1148 \[claim\] define psnr_db for the present readback (#1143)](https://github.com/Nixitov/Riptide-Native/issues/1148)
-- [#1143 docs(glossary): define psnr_db for the present readback](https://github.com/Nixitov/Riptide-Native/issues/1143)
-- [#1145 \[claim\] define the native container parts in the glossary (#1140)](https://github.com/Nixitov/Riptide-Native/issues/1145)
-- _... and 676 more._
+- _... and 679 more._
 <!-- dashboard:end -->
 
 ## The pipeline
