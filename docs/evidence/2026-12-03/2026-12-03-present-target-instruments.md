@@ -13245,6 +13245,58 @@ containers (neither in this turn).
 
 No producer, offscreen, UI, CPU-handle, shadow, or renderer change.
 
+## Run 527: the 300 s run reaches the steady loop (2,155 draws, 592 dispatches, 678 presents), but the offscreen producer is still the constant pass and the present stays black
+
+Same pack (`rebuild-526/native-current.hsh`, 1,014,441,400 B) and build
+(`B91A49AB.`); one 300 s default capture. The per-30 s buckets are
+piecewise-linear between the 2,031 tracing timestamps (the plain PSO/STREAM
+lines carry none; one ~100k-line timestamp gap), so the boundaries are
+approximate; the precompile ends around 150 s.
+
+| t (s) | graphics PSOs | compute PSOs | draws | dispatches | presents | last stage |
+|---|---|---|---|---|---|---|
+| 30 | 7,731 | 95 | 0 | 0 | 1 | graphics |
+| 60 | 22,366 | 95 | 0 | 0 | 1 | graphics |
+| 90 | 36,999 | 95 | 0 | 0 | 1 | graphics |
+| 120 | 50,468 | 460 | 7 | 0 | 3 | graphics |
+| 150 | 52,240 | 2,724 | 263 | 3 | 89 | compute |
+| 180 | 55,251 | 2,724 | 562 | 102 | 188 | compute |
+| 210 | 56,155 | 2,724 | 922 | 222 | 308 | compute |
+| 240 | 56,155 | 2,724 | 1,360 | 368 | 454 | compute |
+| 270 | 56,204 | 2,724 | 1,774 | 506 | 592 | compute |
+| 300 | 56,204 | 2,724 | 2,155 | 592 | 678 | compute |
+
+End: `is not in the translation pack` 3,039 lines / **2,260 distinct by stage
+Vs 552, Ms 479, Cs 1,229** (the deeper run asks containers outside the Run 518
+dump; the coverage gap, not a mask/fingerprint miss). `MESH-BIND` 0,
+`DrawMeshTasks` 0, `Game State` 0, device removal 0. Present: 678 images, all
+`nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`
+`plane_hash=0x7f2c361deb0f2325`.
+
+### The frame question (draws began)
+
+- composite `UI-DRAW #10 vertices=3 first=0 target=0x1aab843e5c0`, and the
+  present plane is `host=0x1aab843e5c0` - the composite writes the present
+  plane.
+- The pass that writes the offscreen is still `D3D12-PSO graphics object=.
+  first=3035 ps=1983 rtv=28 dsv=20` (the full-screen `TEXCOORD0` passthrough
+  from Run 521). Its PS **still stores the constant `(0,0,0,1)`**, so the
+  offscreen has no non-zero RGB. The composite samples that constant-black
+  offscreen and the present hash does not move.
+- The present hash is unchanged and `MESH-BIND`/`DrawMeshTasks` are 0: the
+  content/mesh pass is still not issued and `Game State` is never printed.
+
+### Acceptance
+
+Branch 2: **draws > 0 and the present stays black.** The frame is now drawn
+(2,155 draws, 592 dispatches, 678 presents), but colour is still absent: the
+pass that writes the offscreen (`ps=1983`) stores a constant colour. The
+remaining 2,260 distinct misses (Vs 552, Ms 479, Cs 1,229) are dump coverage,
+and the world pass still never binds Ms or dispatches mesh. The next variable
+is the content/world pass or the constant colour producer, not the pack mask.
+
+No code, pack, probe, renderer, producer, offscreen, or UI change.
+
 ## Counters
 
 - pso=60676
