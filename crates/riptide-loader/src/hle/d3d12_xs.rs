@@ -10854,18 +10854,24 @@ extern "system" fn queue_present_x(
                     });
                 } else {
                     // SAFETY: the host device/queue and the title's plane outlive the call.
-                    let source = if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some()
+                    //
+                    // The console's scanout is the resource the GPU composited,
+                    // which is the target of the frame's last draw - not always
+                    // the resource named by the present plane. Presenting the
+                    // plane alone showed one triangle of one colour; the last
+                    // drawn target carries the whole frame, text included.
+                    // RIPTIDE_PRESENT_PLANE=1 restores the old behaviour.
+                    let offscreen = LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                    let source = if std::env::var_os("RIPTIDE_PRESENT_PLANE").is_some()
+                        || offscreen.is_null()
                     {
-                        let offscreen =
-                            LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
-                        if offscreen.is_null() { plane } else { offscreen }
-                    } else {
                         plane
+                    } else {
+                        offscreen
                     };
-                    if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some() {
+                    if std::env::var_os("RIPTIDE_PRESENT_SOURCE_LOG").is_some() {
                         eprintln!(
-                            "PRESENT-SOURCE frame={frame} plane={plane:p} offscreen={:#x} source={source:p}",
-                            LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed)
+                            "PRESENT-SOURCE frame={frame} plane={plane:p} offscreen={offscreen:p} source={source:p}"
                         );
                     }
                     if let Err(error) =
