@@ -15022,6 +15022,102 @@ XNetworking are `NOT_SUPPORTED` and polled every frame. That is the known
 player-select/connectivity gate from Runs 462/467, not a loader call at frame
 488.
 
+## Run 551: XUser and XNetworking now return S_OK, the QAPI poll collapses from 14,183 calls to 10, and the title leaves the black loop - but a new heap-corruption crash ends it in the new pass at frame 503
+
+No code change. Two attempts with the same pack (`native-merged.hsh`,
+1,039,841,807 B), `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1`,
+`RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1`; XPackage,
+XPersistentStorage, XGameSave, XDisplay and XAccessibility left off.
+
+- Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 75 (Breakpad dump,
+  `DUMPS removed=1`); it is the known intermittent boot fault, not a result.
+- Attempt 2 (the measured run, runner
+  `FAA1730F738A9A697B6DBF87EDE55F5700A261EACD73CD9A8E28492C7430C1D1`)
+  survived 180 s, 502 present frames/503 frames, 28,333 calls, 1,507 draws,
+  415 dispatches, then ended on its own with a heap-corruption exception.
+  `timeout=False`, no Breakpad, no `INSERT-FAULT`, no access violation,
+  `DUMPS removed=0`.
+
+### QueryApiImpl: two served, five still NOT_SUPPORTED, and only 10 calls
+
+XUser and XNetworking are **gone from `MISSING-QAPI`** - the provider query
+returns `S_OK` and the runtime hands out the object. The remaining five pairs
+are the boot-only ones, plus **XGameSave**, which the title asks for only now
+that XUser is served:
+
+| provider | iid | API | first seen | result |
+|---|---|---|---:|---|
+| `704c3f58-e629-4cc2-b197-30511b996fe2` | `1bfff3af-f14a-40a3-8e35-9ada906593f9` | XGameSave (new) | 0 | `NOT_SUPPORTED` |
+| `af406016-e850-4aa8-a88d-2f3dcb9dac7e` | `0b9d556e-ab70-43f4-baa0-9999ac4cb040` | XPackage | 0 | `NOT_SUPPORTED` |
+| `f4faf4d4-2d04-4fce-b3e0-474a713a3e84` | `41a4e10c-5a7e-41d9-8c37-37bde62a07d6` | XPersistentStorage | 0 | `NOT_SUPPORTED` |
+| `03f0fe74-fdd9-4e5c-b630-f9339c47acc5` | `35f07670-706e-4bfb-9476-090798c5ebf3` | XDisplay | 0 | `NOT_SUPPORTED` |
+| `3e241977-6237-41e9-8559-102c2d9983f1` | `d722b373-8c4d-4692-9e51-d6ad9b37aa7d` | XAccessibility | 0 | `NOT_SUPPORTED` |
+| `37e56907-2f10-41e8-b72f-36edb185331a` | `bf2346b2-39af-4658-b5ea-44713c7e83b3` | XNetworking | 0 | **S_OK** |
+| `01acd177-91f9-4763-a38e-ccbb55ce32e0` | same | XUser | 0 | **S_OK** |
+
+The failure census at frame 500 records `QueryApiImpl` `0x80070032` **count=10,
+first_frame=0, last_frame=85** - down from 14,183 by frame 1,024 in Run 549.
+There is no per-frame QAPI poll left; the five misses are boot-only.
+
+### XUser and XNetworking
+
+- XUser: `XUSER query iid=01acd177.` (served), `register-for-change first call
+  -> token 1`, `add-async first call -> offline user`, `get-id first call`.
+  The handle is the offline user and `XUserGetId` returns
+  `0x0001000000000001` (local id 1). The run did **not** call
+  `XUserGetState` or `XUserGetGamertag` (no first-call line); the provider
+  would answer `SignedIn` and `Player` if asked.
+- XNetworking: `XNETWORK connectivity-hint n=1,1000,.,7000 -> level 1,
+  initialized` - `GameInputConnectivityLevel::None`, `network_initialized=1`,
+  about 14 hints per frame (7,000+ by frame 502). No port or network query
+  call and no `XNET.Fail` line, so the title polls the hint and sees no
+  connectivity but does not fail on it.
+
+### The title advances
+
+- Present: black through frame 499; the transition hash
+  `0x325caac23e4fd25` (`nonzero=16,588,800`) at frames 500-502. The readback at
+  frame 500 is present `nonzero=16,588,800`, hash `0x325caac23e4fd25`,
+  samples p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]` - the title has
+  left the uniform black frame.
+- Draws: `5441/3032` is bound and drawn for the first time at frames 502-503
+  (2 each); the old `4481/3237`, `3035/1983`, `2619/2873` continue through 503;
+  `4305/3032` at 500-501 only. The six late pipelines
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) still have **0 binds and 0 draws**.
+- New IA binds at frames 502-503: `IA-TITLE-SHADOW ... source=host
+  match=true` and `IA-COMMITTED` uploads (totals 4-8) for the index/vertex
+  buffers; the host data is nonzero. `Game State`: absent.
+
+### New failure only with the providers on: heap corruption at frame 503
+
+The run ends immediately after the new pass's binds:
+
+```text
+D3D12-LIST IASetVertexBuffers address=0x107894c60 page=Committed { backing: 1897, offset: 0 } backing=1897 offset=0x0 has no registered resource -> E_INVALIDARG
+EXCEPTION-OTHER code=0xc0000374 rip=0x7fff709e2fc5 0x7fff709e2fc5 info0=0x7fff70aa20e0 info1=0x0 tid=17272
+```
+
+`0xc0000374` is `STATUS_HEAP_CORRUPTION`. There is no `IA-COMMITTED` line for
+`0x107894c60` and no Breakpad/minidump. The failure census at frame 500 shows
+only the known rows (25,450 `Device.CreateGraphicsPipelineStateX`, 2,689
+`Device.ConsolePipeline`, `QueryApiImpl` 10, `List.Probe`, and one each of
+`IASetVertexBuffers`/`IASetIndexBuffer first-stage` at frame 499); the crash is
+not an HLE failure record. Run 549 with the providers off ran 4,314 frames with
+the same pack, so this crash appears only on the advanced path.
+
+### Answer (branch 1)
+
+The title advances: XUser and XNetworking now return `S_OK`, the per-frame QAPI
+poll collapses from 14,183 calls to 10 boot-only ones, the present changes at
+frame 500 to `0x325caac23e4fd25`, `5441/3032` binds and draws at 502, and the
+new IA buffers upload with matching host data. It does not complete the pass:
+a **heap corruption (`0xc0000374`) at frame 503**, immediately after
+`IASetVertexBuffers 0x107894c60` and before that buffer's `IA-COMMITTED` line,
+ends the run. XGameSave is the new boot-only QAPI miss (10 calls,
+`NOT_SUPPORTED`), and XNetworking returns level `None`; neither stopped the
+advance. The immediate next gate is the new-pass crash at frame 503.
+
 ## Counters
 
 - pso=60676
