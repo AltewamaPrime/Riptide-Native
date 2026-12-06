@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 422** · **Closed issues: 721**
+**Merged PRs: 423** · **Closed issues: 721**
 
 **Merged PRs**
+- [#1271 feat(dstorage): CONTENT-PENDING maps E_PENDING indices to requests; Run 562 all 17 arrays complete by ~frame 670](https://github.com/Nixitov/Riptide-Native/pull/1271)
 - [#1270 feat(gameinput): RIPTIDE_VINPUT_KEYS=sweep 13-key sweep; Run 561 reads every key during the loop and ignores them](https://github.com/Nixitov/Riptide-Native/pull/1270)
 - [#1221 feat(gameinput): RIPTIDE_VINPUT_DEVICE=gamepad gate; Run 560 the title ignores the pad](https://github.com/Nixitov/Riptide-Native/pull/1221)
 - [#1220 docs(evidence): Run 559 - no non-benign refused call; the six late PSOs are the world/G-buffer set, not UI](https://github.com/Nixitov/Riptide-Native/pull/1220)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1216 docs(evidence): Run 555 - 0x241d8dc7000 is the process heap; the shadow (1,024 B) ends 0x3B0 before the title container](https://github.com/Nixitov/Riptide-Native/pull/1216)
 - [#1214 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/pull/1214)
 - [#1215 docs(evidence): Run 554 - the frame-966 container header is LUT data from the 256x1 texture at 0xdcb788000](https://github.com/Nixitov/Riptide-Native/pull/1215)
-- [#1213 docs(evidence): Run 553 - XGameSave serves; the unimplemented providers stay boot-only; the loop continues and a new INSERT-FAULT ends the run at frame 966](https://github.com/Nixitov/Riptide-Native/pull/1213)
-- _... and 412 more._
+- _... and 413 more._
 
 **Closed issues**
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
