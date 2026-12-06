@@ -156,6 +156,14 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 ## D3D12
 
+### Console slot vs host slot
+
+**Definition.** A console slot is the index in the console object's vtable as the title invokes it; a host slot is the index in the host D3D12 object's vtable that the loader calls. The `pc::list` and `pc::device` constants are host slots: the loader passes them to `host_method` (`:614`, `:622`, `:626`), while a console slot is the number the title uses and appears in the console tables as a literal where the schemes differ (`:9538`, `:9556`, `:9574`, `:12320`); a console table reuses a `pc::list` constant only where the two numbers coincide, as `DISPATCH` does at `:9534`. The same number can therefore name different methods in the two schemes (console 52 is `ClearRenderTargetView`, host 52 is `BeginQuery`), so a slot number is meaningless without saying which object's vtable it indexes. Never compare or store a console slot where a host slot is expected, or the reverse; prefer the call name that follows `D3D12-LIST` in the log line, because it identifies the method in either scheme.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:614` (`DISPATCH = 14`), `:616-622` (the copy and clear host constants, including `CLEAR_RENDER_TARGET_VIEW = 48`), `:624` (`BEGIN_QUERY = 52` is the host slot whose number collides with console 52), `:626` (`RESOLVE_QUERY_DATA = 54` is the host slot, while console list slot 30 maps `list_resolve_query` at `:9564`), `:9538` (console list slot 19 maps `list_resolve`), `:9556` (console list slot 47 is a probe), `:9574` (console list slot 52 maps `list_clear_rtv`), `:12319-12320` (console device slot 62 maps `create_compute_pipeline_state_x`), `:14176-14177` (the host clear pins 47/48). See [Vtable](#vtable) for the array layout and [Slot-67 console pipeline](#slot-67-console-pipeline) for a console slot with no host equivalent.
+
+**Example.** `ClearRenderTargetView` is console list slot 52 (`crates/riptide-loader/src/hle/d3d12_xs.rs:9574`) but host list slot 48 (`:9084`, pinned at `:14176-14177`); `ResolveSubresource` is console list slot 19 (`:9538`) and returns `E_NOTIMPL` through the named refusal `List.ResolveSubresource` (`:8718`); `CreateComputePipelineStateX` is console device slot 62 (`:12319-12320`, test `:12651-12656`), while the host pipeline is created at host device slot 11 (`:541`, `:2293`).
+
 ### PSO
 
 **Definition.** A pipeline state object is the D3D12 object that bundles the shaders, fixed-function state and root signature used together for a draw or dispatch.
