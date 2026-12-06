@@ -1,7 +1,7 @@
 case
-words: be8003ff 80000001
+words: be8003ff 12345678
 words: be823b00 bf810000
 text:  s_bitreplicate_b64_b32 s[2:3], s0
-value: 0x00000003
-value_hi: 0xc0000000
+value: 0x333c3fc0
+value_hi: 0x030c0f30
 scc:   untouched

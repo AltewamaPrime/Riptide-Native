@@ -60,9 +60,11 @@ loop for `value` and `value_hi`.
 ## Fixture
 
 `crates/riptide-shader/tests/fixtures/instructions/s_bitreplicate_b64_b32.txt`
-uses `S0 = 0x80000001`, so the destination is `0xc0000000_00000003`. A 32-bit
-result, a copy of the source into both halves (`0x80000001_80000001`), or a
-rotate/permute gives a different pair.
+uses `S0 = 0x12345678`, whose bits fill both halves, so the destination is
+`0x030c0f30_333c3fc0`. The source is not a bit-reversal palindrome. A 32-bit
+result (`0x12345678_00000000`), a copy of the source into both halves
+(`0x12345678_12345678`), a bit reverse of the source or result
+(`0x03fc3ccc_0cf030c0`), and every nonzero rotate give a different pair.
 
 ## Evidence
 

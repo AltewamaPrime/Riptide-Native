@@ -140,6 +140,8 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Definition.** A pack miss is a lookup whose `PipelineKey` is absent from the pack; `Pack::lookup` returns a `PackLookupError::Miss` carrying a `PackMiss` and counts one miss for the stage, and the loader reports `native container <key> is not in the translation pack`, with no translation or fallback at runtime.
 
+**Consequence.** The miss is per stage. A compute (`Cs`) miss makes `shader::prepare_with_state` return `PrepareError::Native`, so `CreateComputePipelineStateX` logs `SHADER-PREPARE ... -> E_FAIL` and creates no compute PSO for that key; every `Dispatch` that would use the missing pipeline then finds no bound host pipeline and returns `E_NOTIMPL`. A GPU-driven title that builds its draw arguments in compute therefore issues no draws at all, which reads as a black frame with healthy presents. Run 526 measured the difference: compute misses fell from 3,903 to 41 and `Dispatch without a bound host pipeline` from 166 to 0, with 95 compute PSOs created (commit `5f13a6d`, "Run 526" section of `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md` on `research/483-pso-gap`); the 41 residual misses are dump-coverage gaps. That 120 s capture stopped inside the PSO precompile, so it recorded 1 frame and 0 executed dispatches: the refusals are gone, but the world pass drawing is not yet observed.
+
 **Source.** `crates/riptide-pack/src/lib.rs:159-165,382-390,419-422`; `crates/riptide-loader/src/hle/native_pack.rs:219-229`.
 
 **Example.** `crates/riptide-pack/tests/pack_runtime.rs:72-87` looks up a key in an empty pack, gets the named `Miss` and counts one compute miss.
@@ -161,6 +163,70 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 **Source.** Microsoft, [Managing Graphics Pipeline State in Direct3D 12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/managing-graphics-pipeline-state-in-direct3d-12), updated 2025-03-11, accessed 2026-12-06; `crates/riptide-render/src/pso.rs:1-6`.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md:46-53` creates a compute PSO from a pack entry.
+
+### Dispatch
+
+**Definition.** `Dispatch(x, y, z)` is the console command-list call, list slot 14, that runs the currently bound compute PSO over `x` by `y` by `z` thread groups; the loader increments `DISPATCH_CALLS`, calls the host `Dispatch` only when a registered compute pipeline is bound, and otherwise returns `E_NOTIMPL` without a host call, logging `Dispatch without a bound host pipeline` when no pipeline is bound.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:614` (the slot), `:8041-8080` (the handler and both refusals), `:9534` (the vtable entry), `:7630` and `:7685` (the counter and the `D3D12-STREAM` field).
+
+**Example.** Run 480 records `dispatches=1764` in `docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,34`.
+
+### Dispatch (indirect)
+
+**Definition.** A Dispatch (indirect) is a `Dispatch` record read from an indirect argument buffer: D3D12 argument type 2, or console single-pass type 105, with three 32-bit thread-group counts and a 12-byte record; `ExecuteIndirect` executes up to `MaxCommandCount` such records, while this tree decodes and validates them in `riptide-render` and does not yet submit indirect work from the loader.
+
+**Source.** `crates/riptide-render/src/indirect.rs:9-14,22-29,43-47,74-78,188-192`; `crates/riptide-render/src/indirect_exec.rs:17-27,59-109`.
+
+**Example.** `crates/riptide-render/src/indirect/tests.rs:63-89` decodes types 2 and 105 as `Dispatch` with counts `(3, 8, 13)`.
+
+### Command signature
+
+**Definition.** A command signature is the D3D12 object that says which argument type an `ExecuteIndirect` call reads and the byte stride between records; the loader decodes the console `0x18`-byte descriptor, accepts one root-free argument of type DRAW, DRAW_INDEXED, DISPATCH (including console `0x69`) or DISPATCH_MESH (`0xa`) with its required stride, and creates the host signature at device slot 41, refusing any other count, type, stride or root signature by name.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:7176-7194` (the descriptor shape), `:7204-7247` (the decode, types and strides), `:7271-7341` (the host create and named refusals).
+
+**Example.** `crates/riptide-render/tests/gpu_indirect.rs:96-124` builds the same `0x18`-byte descriptor for a stride-20 DRAW_INDEXED argument and creates a real host command signature through device slot 41.
+
+### Indirect argument buffer
+
+**Definition.** An indirect argument buffer is the GPU buffer, plus the optional count buffer, that an `ExecuteIndirect` call reads command records from: the signature fixes the record stride, `MaxCommandCount` bounds the command count, a count buffer clamps it, and the argument offset selects the first record; `riptide-render` validates the stride, alignment, span and count against a CPU copy before it hands the call to a host list.
+
+**Source.** `crates/riptide-render/src/indirect.rs:32-55,100-161`; `crates/riptide-render/src/indirect_exec.rs:17-27,59-109`.
+
+**Example.** `crates/riptide-render/tests/indirect_exec.rs:80-108` executes an indexed draw from a 20-byte argument buffer with a count buffer at offset 4, and the captured host call carries the clamped count 2.
+
+### DispatchMesh / DrawMeshTasks
+
+**Definition.** `DispatchMesh(x, y, z)` launches a grid of mesh-shader thread groups; the run evidence also tracks the `DrawMeshTasks` spelling for a mesh dispatch, and the indirect form is argument type 10 with the same three 32-bit counts and a 12-byte record. This tree decodes and counts `DispatchMesh` records in `riptide-render`, but the loader has no mesh-dispatch list handler and no `ExecuteIndirect` submission, so neither contributes to `dispatches`.
+
+**Source.** `crates/riptide-render/src/indirect.rs:13,26,46,79-83,193-197,216`; `crates/riptide-shader/src/emit/mod.rs:73` (a mesh program's single group counts as `DispatchMesh(x, 1, 1)`).
+
+**Example.** `crates/riptide-render/src/indirect/tests.rs:63-89` decodes type 10 with counts `(3, 8, 13)`; Run 142 creates 2,921 `Ms` PSOs but records `DrawMeshTasks=0`, `DispatchMesh=0` and `ExecuteIndirect=0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1734-1738`).
+
+### Compute PSO
+
+**Definition.** A compute PSO is the `D3D12_COMPUTE_PIPELINE_STATE_DESC` pipeline with one CS shader, a root signature, a node mask and flags; `CreateComputePipelineStateX` prepares the CS container with `shader::prepare_with_state`, which for a native FSSM/XBCH container resolves the pre-translated shader from the native pack (it never translates at runtime), registers the translated pipeline for `SetPipelineState`, and logs `D3D12-PSO compute object=` on success or a named failure otherwise.
+
+**Source.** `crates/riptide-render/src/pso.rs:42-49,67-70`; `crates/riptide-loader/src/hle/d3d12_xs.rs:2914-2921` (the slot-62 entry), `:3007-3055` (the pack prepare and its failures), `:3085-3119` (the host create, registration and log).
+
+**Example.** `docs/evidence/2026-12-03/2026-12-03-native-pack-live.md:46-54` loads a one-entry CS pack, registers the translated pipeline and records `D3D12-PSO compute object=` with `node_mask=1`.
+
+### SHADER-PREPARE
+
+**Definition.** `SHADER-PREPARE` is the loader log line for a failed `shader::prepare_with_state`: it names the `PrepareError` reason, root signature, container address, byte length, magic and BLAKE3, then returns `E_FAIL`; for a native console shader the reason is `native console shader: native container <key> is not in the translation pack`, so the line marks a shader that produced no host pipeline.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:3045-3053`; `crates/riptide-loader/src/hle/shader.rs:136-165,208-221`.
+
+**Example.** `docs/evidence/2026-12-03/2026-12-03-native-pagebatch-graphics.md:92-95` quotes `SHADER-PREPARE native console shader: native container <key> is not in the translation pack: pipeline <key> (Cs) is not in the pack`.
+
+### Slot-67 console pipeline
+
+**Definition.** The slot-67 console pipeline is the console-only pipeline creation at device vtable slot 67 (byte offset `0x218`), whose description is the same class as slot 57: a root signature word followed by `{address, length}` pairs carrying console register state and shader machine code, not the written subobject stream of slot 86. Master leaves slot 67 at `device_missing_unknown`; `research/483-pso-gap` maps it to `create_console_pipeline`, which assembles the packets into a container, looks it up in the pack with node mask 1, creates a compute PSO on a hit, and names a miss instead of fabricating one.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:12290` (the table default) and `:12315-12320` (slots 57, 86 and 62 are mapped, slot 67 is not); `docs/evidence/2026-12-06/2026-12-06-compute-node-mask.md:31-36` (the research-branch slot-67 compute path and its `translated(container, 1, 0)` call); `docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md:29,34-39` (the reference's `unknown_pipeline` description).
+
+**Example.** Run 159-160 decodes 42 calls to device slot 67 as the retried/other console pipeline, while the reference documents slots 57 and 67 as `unknown_pipeline` (`docs/evidence/2026-12-03/2026-12-03-native-draw-phase-menu.md:24-39`).
 
 ### RTV
 
@@ -241,6 +307,88 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 **Source.** `crates/riptide-shader/src/emit/shader.rs:16-30`; `crates/riptide-shader/src/resource.rs:2600-2630`. Microsoft, [HLSL Dynamic Resources](https://github.com/microsoft/DirectX-Specs/blob/master/d3d/HLSL_SM_6_6_DynamicResources.md), v1.00, 2021-04-20 (change log 2024-07-31), accessed 2026-12-06.
 
 **Example.** `crates/riptide-shader/src/emit/shader.rs:30` names the full bindless heap buffer sweep that a shader with computed heap indices asks the host to run.
+
+## Descriptor placement and handles
+
+The vocabulary of the console descriptor heap's placement and its two handle kinds. Three invariants hold across these entries:
+
+**Branch note.** At `ba933b8`, `reserve_placement`, `mirror_table_range` and the GPU-start binding are not yet on `master`: they are on `research/483-pso-gap` (`297b12f` for the reserve and mirror bounds, `659e663` for the GPU start). The master-side mechanisms and the Run 64 CPU-start bug are cited in the entries below.
+
+1. A placed resource is created at its **console VA**; `xmem::reserve_placement` must reserve the whole declared range, and a later allocation inside it is a collision the loader must refuse or relocate (`crates/riptide-loader/src/hle/xmem.rs`).
+2. `commit_range` backs only the pages the range actually owns; a mirror that reads past `shadow.backed` reads another allocation (`mirror_table_range`; the stop is `crates/riptide-loader/src/hle/xmem.rs:1178-1189,1268-1277`, and `view_handle` enforces the same bound at `crates/riptide-loader/src/hle/d3d12_xs.rs:3191-3211`).
+3. The CPU handle is where the title writes and reads descriptors; the GPU handle is the host heap's, and the table offset must be computed from the GPU start (`BindingState::record_table`, `crates/riptide-loader/src/hle/native_bind.rs:392-404`). Run 524 crashed with a null vtable when the CPU handle was moved to a private shadow, so the two cannot be swapped (issue #1087).
+
+### Console VA
+
+**Definition.** The console VA is the address the title uses in its own console address space, printed as `va=` or `title_va`, and for a placed descriptor heap it is also the CPU handle the title writes through; the loader keeps it as the heap record's `start` while the host object has a different address.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:9814-9821` (a placed heap has a console shadow start and a distinct host start); `:10061-10080` (the CPU handle is the placement VA); `:10345-10352` (a placed heap's `start` is `placement.address`).
+
+**Example.** The `DESC-TABLE-CELL` line records the placed heap at `start=0x39fc0000` and the host at `host_start=0x19e86cd0000` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:295-296`).
+
+### Host VA
+
+**Definition.** The host VA is the host-side virtual address of a console object, as opposed to its console VA: for a resource it is the host GPU virtual address printed as `gpu=` or `host_gpu` that a descriptor stores and a shader reads, while the console VA remains the placement key; for a descriptor heap it is the host allocation's address printed as `host_start` or `host_cpu` that the loader writes through.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:11180-11192` (the title VA is the placement key; shaders use the host GPU address); `:9814-9821` (the console shadow start and the host start are separate fields); `:10343-10354` (`host_start` is the host CPU handle).
+
+**Example.** Run 78 logs the 128-byte buffer at `va=0x1fabde20` with `gpu=0x1fc76000`, and the bound descriptor resolves `gpu=0x1fc76000 title_va=0x1fabde20` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:394-398`).
+
+### Placement
+
+**Definition.** A placement is the console address and size at which the title places an object: a resource passed to `CreatePlacedResourceX`, or a descriptor heap at the address that follows the console heap description; the loader keeps the address as the console VA (and, for a heap, as its CPU handle), and commits host backing or creates the placed host resource there.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:11658-11681` (a `CreatePlacedResourceX` request carries the title address); `:10220-10240` (the heap placement follows the description and `placed` requires its size to match); `:10300-10356` (commit, then `start = placement.address`); `crates/riptide-loader/src/hle/xmem.rs:1120-1136` (commit the placement range).
+
+**Example.** The `DESC-TABLE-CELL` line records the heap at `start=0x39fc0000`, the placement, with the host at `host_start=0x19e86cd0000` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:295-296`).
+
+### Placement record
+
+**Definition.** A placement record is the `PlacementShadow` that `commit_range` returns: `logical` is the declared placement size and `backed` is the part of the range the placement allocation actually owns and has committed, and the heap registry turns `backed` into `shadow_count` so the descriptor shadow stops before a foreign allocation.
+
+**Source.** `crates/riptide-loader/src/hle/xmem.rs:1120-1136` (the type and the rule that only the contiguous part owned by the placement allocation is writable shadow); `:1268-1277` (the record returned); `crates/riptide-loader/src/hle/d3d12_xs.rs:10357-10371` (`shadow_count` from `shadow.backed`).
+
+**Example.** The `DESC-TABLE-CELL` line records `shadow_backed_end=0x3a9c0000` for the placement at `0x39fc0000`, so the record backs 10 MiB of the logical range (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:295-298`).
+
+### Reservation
+
+**Definition.** A reservation is the loader's record of a host range it has reserved for the title, `Reservation { size, placeholder }` in `RESERVATIONS`; `XMemVirtualAlloc` creates it, a 64 KiB placeholder is the reservation that a later physical-page mapping replaces, and a repeat call over the same base takes the placeholder-replacement path instead of treating the overlap as an error.
+
+**Source.** `crates/riptide-loader/src/hle/xmem.rs:58-68` (the reservation record and map); `:303-316` (`model_reserve`, where an overlap is the placeholder path); `:438-538` (`XMemVirtualAlloc` maps the console bits to `MEM_RESERVE_PLACEHOLDER` and records the range).
+
+**Example.** `a_mapped_physical_page_is_writeable` reserves a 64 KiB placeholder, maps one physical page over it and writes through the returned title address (`crates/riptide-loader/src/hle/xmem.rs:1592-1618`).
+
+### Committed backing
+
+**Definition.** Committed backing is the part of a placement's logical range that is committed and owned by the placement allocation; `commit_range` counts it into `PlacementShadow.backed`, stops at the first region whose `AllocationBase` is not the placement start, and a placement with zero backing is refused because the title would write into unbacked pages.
+
+**Source.** `crates/riptide-loader/src/hle/xmem.rs:1126-1136` (only the owned contiguous part is writable shadow); `:1178-1189` (a foreign allocation stops the count); `:1268-1277` (`backed` is capped and returned); `crates/riptide-loader/src/hle/d3d12_xs.rs:10313-10336` (zero backing fails and the watch covers `backed`).
+
+**Example.** The `DESC-TABLE-CELL` line records the placement's backed shadow ending at `0x3a9c0000`, and the title cell at `0x3ab1dea0` is in a committed region with a different allocation base, so it belongs to another allocation (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:295-302`).
+
+### Page pool
+
+**Definition.** A page pool is the console `RegisterPagePool` table entry `(base, pages)` with a 64 KiB page size; `register` requires a non-zero, 64 KiB-aligned range wholly inside the modeled GPU VA, refuses an overlap with a live pool, returns a 1-based handle, and the placed-resource path uses the table to decide whether an address is inside a pool.
+
+**Source.** `crates/riptide-loader/src/hle/page_pool.rs:1-24` (the table and `PagePool`); `:67-96` (`register` validates and stores); `crates/riptide-loader/src/hle/d3d12_xs.rs:4580-4645` (`RegisterPagePool` and `UnregisterPagePool`).
+
+**Example.** Run 142's last five textures take the `D3D12-PAGE-POOL committed ... outside every registered pool` fallback because their ranges are not in a registered pool (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:1757-1763`).
+
+### On-demand placed resource
+
+**Definition.** An on-demand placed resource is a console resource the title placed itself and never created through `CreatePlacedResourceX`: when a view first names it, the loader reads the 14-dword resource record, creates the host resource from that record (placed at the console address, or committed for a zero-address texture), and logs `DESC-PLACED-RESOURCE created` as a named deviation until the title's creator call is implemented.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:4385-4435` (the record, the on-demand create and the log); `:4395-4402` (the title placed it and did not call the creator).
+
+**Example.** Run 78 logs `DESC-PLACED-RESOURCE created address=0x1fabde20 ... (on demand from the resource record ...)` when the bound SRV first resolves the 128-byte buffer (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:393-398`).
+
+### CPU vs GPU descriptor handle
+
+**Definition.** The CPU descriptor handle is the address the title writes and reads descriptors through, which for a placed heap is the console placement address; the GPU descriptor handle is the host heap's shader-visible address from `GetGPUDescriptorHandleForHeapStart`; `BindingState::record_table` computes a table offset by subtracting the heap start that `set_heap_start` recorded, so the handle passed there decides whether the offset is CPU- or GPU-based, and master passes the host CPU start.
+
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:10061-10080` (the CPU handle is the placement VA); `:10083-10113` (the GPU handle comes from the host heap and may differ); `crates/riptide-loader/src/hle/native_bind.rs:392-404` (`record_table` subtracts the heap start); `crates/riptide-loader/src/hle/d3d12_xs.rs:8290,8342,8358-8360` (master passes the host CPU start, which is the Run 64 failure).
+
+**Example.** Run 64 used the host CPU start as the heap start and produced `offset=0x5658ffb82dea0`, which does not fit 32 bits; Run 66 used the GPU start `0x5678a01000000` and the table offset became `0xb5dea0` (`docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:108-137`).
 
 ## Shaders and containers
 
