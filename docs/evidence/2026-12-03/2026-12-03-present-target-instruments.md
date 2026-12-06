@@ -15189,6 +15189,90 @@ unbound, and `Game State` is absent. The guard did not fire and the 551b
 `0xc0000374` did not reproduce, so this one run does not prove the crash fixed;
 it shows the IA views in this run are all backed. Stop here.
 
+## Run 553: XGameSave is the only implemented remainder and it serves (init hr=0, handle 0x1000); the four unimplemented providers stay boot-only NOT_SUPPORTED, the 216-frame cycle continues, and the run ends on a new INSERT-FAULT at frame 966
+
+### The gates, checked in the tree
+
+| provider | env gate | implemented? |
+|---|---|---|
+| XUser | `RIPTIDE_XUSER` | yes (`hle/xuser.rs`), served in Runs 551/552 |
+| XNetworking | `RIPTIDE_XNETWORKING` (+ optional `RIPTIDE_XNETWORK_LEVEL`) | yes (`hle/xnetwork.rs`) |
+| XGameSave | `RIPTIDE_XGAMESAVE` (+ optional `RIPTIDE_XGAMESAVE_DIR`, default temp) | yes (`hle/xgamesave.rs`) |
+| XPackage | none | **no module**: `NOT_SUPPORTED` regardless |
+| XPersistentStorage | none | **no module**: `NOT_SUPPORTED` regardless |
+| XDisplay | none | **no module**: `NOT_SUPPORTED` regardless |
+| XAccessibility | none | **no module**: `NOT_SUPPORTED` regardless |
+
+No flag is missing for an already-implemented provider, so there was no code change.
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1` and `RIPTIDE_XGAMESAVE_DIR` outside the repository, same
+pack/runner `C8F3F425214DF6BD1297065626759CC61897346FA8461FE534FE31BA54F28736`.
+Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 80 (Breakpad dump,
+`DUMPS removed=1`); attempt 2 is the measured run.
+
+### QueryApiImpl and XGameSave
+
+- `MISSING-QAPI` is now four pairs, 9 calls total, first frame 0, last frame 2:
+  XPackage `af406016`, XPersistentStorage `f4faf4d4`, XDisplay `03f0fe74`,
+  XAccessibility `3e241977`, all `NOT_SUPPORTED`. XUser, XNetworking and
+  XGameSave are absent from the miss list (served).
+- XGameSave: `XGAMESAVE init (async)`, `init-provider BEGIN queue=... callback=true
+  schedule_hr=0x0`, `init-async ... begin_hr=0x0`, `DO-WORK complete`,
+  `GET-RESULT handle=0x1000`, `CLEANUP`, `init-result hr=0x0 handle=0x1000`.
+  The title did **not** use the save API: `XGAMESAVE submit` is never logged,
+  and the save directory stays empty. No shape was rejected and no
+  `RuntimeMethod` failure appeared.
+- The four unimplemented providers are boot-only and do not block: the title
+  runs the loop long after their last call at frame 2.
+
+### The loop
+
+The run reached 966 present frames/967 frames, 73,243 calls, 6,875 draws and
+881 dispatches in 293 s, then ended on its own. The present is the same
+216-frame cycle: black frames 1-467; transition `0x325caac23e4fd25` at
+468-470; tint `0x808d939b55123e38` 471-588; black 60 / tint 156 repeating
+through 864; tint 865-966 (cut off by the fault). The readback at frame 500 is
+present `nonzero=16,575,140`, hash `0x808d939b55123e38`, samples p00/centre/
+known `[32,32,44,255]`, last `[0,0,0,0]`.
+
+- New pass: `5441/3032` binds/draws from frame 470 (489 draws); `4305/3032`
+  only at 468-469; the old `4481/3237`, `3035/1983`, `2619/2873` throughout.
+- The six late PSOs (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) still have **0 binds and 0 draws**.
+- `Game State`: absent.
+- IA: the ten known buffers uploaded again (`IA-COMMITTED` and
+  `IA-TITLE-SHADOW` ten each, sizes 393,216 and 1,104,352 . 1,179,648);
+  `IA-VIEW-INVALID` did not fire. First-stage misses start at frame 467 (3,972
+  vertex / 996 index by t=280 s); the fallbacks complete.
+
+### The new end-of-run signal
+
+At frame 966, after present 965 and the new pass's
+`IASetVertexBuffers address=0xd04a02580 page=Committed { backing: 1184 }`, the
+title faults on a garbage container, not the 551b heap corruption:
+
+```text
+INSERT-FAULT node=0x0 node0=0x0 node8=0x0 node10=0x0 begin=0x3e1b26c83f800000 end=0x3f8000003f800000 bucket=0x3f8000003f800000 table=0x7ff6e76d28d8 foreign=true
+EXCEPTION-OTHER code=0xc0000374: absent
+```
+
+A Breakpad minidump was written and removed (`DUMPS removed=1`); there is no
+`0xc0000374`. This is a second, late container fault in the new pass, separate
+from the boot `INSERT-FAULT` (frame 80) and from the 551b heap corruption.
+
+### Answer (branch 2)
+
+The only implemented remainder, XGameSave, serves (`init-result hr=0`, handle
+`0x1000`) and the title does not use it yet (no submit, empty save directory).
+The four unimplemented providers are boot-only `NOT_SUPPORTED` and do not
+block; all providers that can serve now do. The same 216-frame tint/black cycle
+continues: `5441/3032` draws from frame 470, the six late PSOs still never bind,
+and `Game State` stays absent. The remaining gate is beyond these providers.
+The next signal the logs show is the **`INSERT-FAULT` at frame 966**, after the
+new pass's `IASetVertexBuffers 0xd04a02580`, with the six late PSOs still
+unbound and no `Game State`.
+
 ## Counters
 
 - pso=60676
