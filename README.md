@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 347** · **Closed issues: 604**
+**Merged PRs: 348** · **Closed issues: 606**
 
 **Merged PRs**
+- [#1035 feat(shader): implement the s_pack b16 trio](https://github.com/Nixitov/Riptide-Native/pull/1035)
 - [#1032 test(shader): add instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/pull/1032)
 - [#1030 docs(evidence): record failed and reverted attempts (#1022)](https://github.com/Nixitov/Riptide-Native/pull/1030)
 - [#1024 docs(evidence): complete nine report-backed headers (#1007)](https://github.com/Nixitov/Riptide-Native/pull/1024)
@@ -48,10 +49,11 @@ starts from zero at N0.
 - [#1015 docs(glossary): correct the shader-corpus sources](https://github.com/Nixitov/Riptide-Native/pull/1015)
 - [#1012 docs(glossary): add the shader-corpus vocabulary](https://github.com/Nixitov/Riptide-Native/pull/1012)
 - [#1009 fix(tools): ignore code fences in stale-claims references (#1002)](https://github.com/Nixitov/Riptide-Native/pull/1009)
-- [#1006 fix(tools): keep text transcript commands in evidence-backfill (#998)](https://github.com/Nixitov/Riptide-Native/pull/1006)
-- _... and 337 more._
+- _... and 338 more._
 
 **Closed issues**
+- [#1027 feat(shader): implement the s_pack b16 trio (ll, lh, hh)](https://github.com/Nixitov/Riptide-Native/issues/1027)
+- [#1031 \[claim\] add the instruction-fixture harness and spec index (#1026)](https://github.com/Nixitov/Riptide-Native/issues/1031)
 - [#1026 test(shader): add the instruction-fixture harness and spec index](https://github.com/Nixitov/Riptide-Native/issues/1026)
 - [#1025 \[claim\] document reverted and failed attempts in evidence (#1022)](https://github.com/Nixitov/Riptide-Native/issues/1025)
 - [#1022 docs(evidence): say how to record a reverted or failed attempt](https://github.com/Nixitov/Riptide-Native/issues/1022)
@@ -60,9 +62,7 @@ starts from zero at N0.
 - [#1020 \[claim\] add the DXBC container-part glossary (#1019)](https://github.com/Nixitov/Riptide-Native/issues/1020)
 - [#1019 docs(glossary): add the DXBC container-part vocabulary](https://github.com/Nixitov/Riptide-Native/issues/1019)
 - [#1014 \[claim\] use the shared claim definition everywhere (#1010)](https://github.com/Nixitov/Riptide-Native/issues/1014)
-- [#1016 \[claim\] pin the 32-byte container signature row layout (#1013)](https://github.com/Nixitov/Riptide-Native/issues/1016)
-- [#1013 test(shader): pin the 32-byte container signature row layout](https://github.com/Nixitov/Riptide-Native/issues/1013)
-- _... and 594 more._
+- _... and 596 more._
 <!-- dashboard:end -->
 
 ## The pipeline
