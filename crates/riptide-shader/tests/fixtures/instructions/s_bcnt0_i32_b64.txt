@@ -1,0 +1,7 @@
+case
+words: be8003ff 000000f0
+words: be81038f be820e00
+words: bf810000
+text:  s_bcnt0_i32_b64 s2, s[0:1]
+value: 0x00000038
+scc:   nonzero

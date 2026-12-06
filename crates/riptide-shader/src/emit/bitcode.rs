@@ -377,6 +377,37 @@ impl Module {
                 let shift = 64 - from;
                 (((x << shift) as i64) >> shift) as u64
             }
+            Op::Cmp(p, a, b) => {
+                let (_, x) = self.eval_int(a)?;
+                let (_, y) = self.eval_int(b)?;
+                let r = match p {
+                    pred::EQ => x == y,
+                    pred::NE => x != y,
+                    pred::IUGT => x > y,
+                    pred::IUGE => x >= y,
+                    pred::IULT => x < y,
+                    pred::IULE => x <= y,
+                    _ => return None,
+                };
+                u64::from(r)
+            }
+            Op::Select(c, t, f) => {
+                let (_, c) = self.eval_int(c)?;
+                return self.eval_int(if c != 0 { t } else { f });
+            }
+            Op::Call(f, ref args) => {
+                let name = self.funcs.get(f as usize)?.name.as_str();
+                let opcode = self.eval_int(*args.first()?)?.1 as u32;
+                let x = self.eval_int(*args.get(1)?)?.1 as u32;
+                match (name, opcode) {
+                    ("dx.op.unary.i32" | "dx.op.unaryBits.i32", 30) => u64::from(x.reverse_bits()),
+                    ("dx.op.unaryBits.i32", 31) => u64::from(x.count_ones()),
+                    ("dx.op.unaryBits.i32", 32) => {
+                        u64::from(if x == 0 { u32::MAX } else { x.trailing_zeros() })
+                    }
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         Some((bits, value & mask(bits)))
