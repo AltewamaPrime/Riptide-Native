@@ -21259,9 +21259,83 @@ extern "system" fn resource_parent_device(this: *mut ResourceObject) -> *mut c_v
 /// A CPU shadow for a console `Map` of a GPU-local resource. The console is
 /// UMA; the PC host rejects `Map` on a GPU-local heap. The shadow is filled
 /// from the page-table backing and written back on Unmap.
+const SHADOW_PAGE: usize = 0x1000;
+
+fn shadow_allocation_len(data_len: usize) -> usize {
+    data_len.max(SHADOW_PAGE).next_multiple_of(SHADOW_PAGE)
+}
+
+/// One page-aligned, zeroed allocation for a `Map` shadow. The title may write
+/// a whole page through the pointer even when the resource data is smaller, so
+/// the allocation is a full page (or more) while `data_len` stays the resource
+/// length for copy-out.
+struct ShadowBuffer {
+    ptr: *mut u8,
+    alloc_len: usize,
+    data_len: usize,
+}
+
+// SAFETY: the buffer is only used under the `mapped_shadows` mutex and the
+// title's own pointer; the allocation is plain bytes.
+unsafe impl Send for ShadowBuffer {}
+
+impl ShadowBuffer {
+    fn new(data_len: usize) -> Option<Self> {
+        let alloc_len = shadow_allocation_len(data_len);
+        let layout = std::alloc::Layout::from_size_align(alloc_len, SHADOW_PAGE).ok()?;
+        // SAFETY: a nonzero, page-aligned layout; alloc_zeroed returns a
+        // zeroed block or null.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            return None;
+        }
+        Some(Self {
+            ptr,
+            alloc_len,
+            data_len,
+        })
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.ptr
+    }
+
+    fn data(&self) -> &[u8] {
+        // SAFETY: the allocation is at least `data_len` bytes.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.data_len) }
+    }
+
+    fn data_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the allocation is at least `data_len` bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.data_len) }
+    }
+
+    fn data_len(&self) -> usize {
+        self.data_len
+    }
+
+    fn alloc_len(&self) -> usize {
+        self.alloc_len
+    }
+
+    #[cfg(test)]
+    fn range(&self) -> (usize, usize) {
+        (self.ptr as usize, self.ptr as usize + self.alloc_len)
+    }
+}
+
+impl Drop for ShadowBuffer {
+    fn drop(&mut self) {
+        if let Ok(layout) = std::alloc::Layout::from_size_align(self.alloc_len, SHADOW_PAGE) {
+            // SAFETY: allocated with this exact layout in `new`.
+            unsafe { std::alloc::dealloc(self.ptr, layout) };
+        }
+    }
+}
+
 struct MappedShadow {
     title: u64,
-    bytes: Vec<u8>,
+    buffer: ShadowBuffer,
 }
 
 static MAPPED_SHADOWS: OnceLock<Mutex<HashMap<usize, MappedShadow>>> = OnceLock::new();
@@ -21317,7 +21391,7 @@ fn desc_shadow_len(desc: &ResourceDesc) -> Option<usize> {
 
 /// Provide a page-table-backed CPU shadow in place of the host's E_INVALIDARG
 /// for `Map` on a GPU-local (console UMA) resource.
-fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
+fn map_shadow(this: *mut ResourceObject) -> Option<(*mut c_void, usize, usize)> {
     if this.is_null() {
         return None;
     }
@@ -21328,31 +21402,36 @@ fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
     if len == 0 {
         return None;
     }
+    let key = this as usize;
     let mut shadows = mapped_shadows()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if !shadows.contains_key(&(this as usize)) && shadows.len() >= 512 {
+    if !shadows.contains_key(&key) && shadows.len() >= 512 {
         // Bound the retained shadow set; a title that maps hundreds of
         // distinct resources keeps the old host-E_INVALIDARG behaviour.
         return None;
     }
-    let entry = shadows
-        .entry(this as usize)
-        .or_insert_with(|| MappedShadow {
-            title,
-            bytes: Vec::new(),
-        });
+    let needs_new = shadows
+        .get(&key)
+        .is_none_or(|entry| entry.buffer.data_len() != len);
+    if needs_new {
+        let buffer = ShadowBuffer::new(len)?;
+        shadows.insert(key, MappedShadow { title, buffer });
+    }
+    let entry = shadows.get_mut(&key).expect("shadow inserted");
     entry.title = title;
-    // Keep the same allocation alive across Maps so a pointer the title still
-    // holds after Unmap never dangles; only a size change reallocates.
-    if entry.bytes.len() != len {
-        entry.bytes = vec![0u8; len];
-    }
     if title != 0 {
-        // Best effort: an unbacked range keeps its previous bytes.
-        crate::hle::xmem::read(title, &mut entry.bytes);
+        // Best effort: an unbacked range keeps its previous bytes. Only the
+        // resource data length is copied, never the page padding.
+        crate::hle::xmem::read(title, entry.buffer.data_mut());
     }
-    Some(entry.bytes.as_mut_ptr() as *mut c_void)
+    let data_len = entry.buffer.data_len();
+    let alloc_len = entry.buffer.alloc_len();
+    Some((
+        entry.buffer.as_mut_ptr() as *mut c_void,
+        data_len,
+        alloc_len,
+    ))
 }
 
 extern "system" fn resource_map(
@@ -21407,15 +21486,18 @@ extern "system" fn resource_map(
         );
     }
     if hr < 0
-        && let Some(shadow) = map_shadow(this)
+        && let Some((shadow, data_len, alloc_len)) = map_shadow(this)
     {
         // SAFETY: checked non-null.
         unsafe { out.write(shadow) };
         // SAFETY: checked non-null.
         let title = unsafe { (*this).title_address };
+        let start = shadow as usize;
         eprintln!(
-            "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} (host hr={hr:#x})"
+            "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} data={data_len} alloc={alloc_len} range={start:#x}..{:#x} (host hr={hr:#x})",
+            start + alloc_len
         );
+        crate::hle::xmem::note_mapping("UMA-Shadow", title, alloc_len as u64, shadow as u64);
         return S_OK;
     }
     eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
@@ -21441,27 +21523,23 @@ extern "system" fn resource_unmap(
         .unwrap_or_else(|error| error.into_inner())
         .get(&(this as usize))
     {
+        let data_len = shadow.buffer.data_len();
+        let alloc_len = shadow.buffer.alloc_len();
         if shadow.title != 0 {
             ia_trace_count("unmap_shadow");
             ia_trace_touch(
                 "unmap_shadow",
                 shadow.title,
-                shadow.bytes.len() as u64,
+                data_len as u64,
                 true,
                 "UMA shadow write-back",
             );
-            crate::hle::xmem::note_mapping(
-                "UMA-Shadow",
-                shadow.title,
-                shadow.bytes.len() as u64,
-                0,
-            );
-            crate::hle::xmem::write(shadow.title, &shadow.bytes);
+            crate::hle::xmem::note_mapping("UMA-Shadow", shadow.title, alloc_len as u64, 0);
+            crate::hle::xmem::write(shadow.title, shadow.buffer.data());
         }
         eprintln!(
-            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={} (retained)",
+            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={data_len} alloc={alloc_len} (retained)",
             shadow.title,
-            shadow.bytes.len()
         );
         return;
     }
@@ -25972,6 +26050,40 @@ mod tests {
             );
         }
         assert!(!ia_view_allowed(1_123_808, 1_000_000));
+    }
+
+    #[test]
+    fn a_texture_shadow_allocates_a_full_page() {
+        assert_eq!(shadow_allocation_len(1024), 4096);
+        assert_eq!(shadow_allocation_len(4096), 4096);
+        assert_eq!(shadow_allocation_len(4097), 8192);
+        let shadow = ShadowBuffer::new(1024).expect("shadow");
+        assert_eq!(shadow.data_len(), 1024);
+        assert_eq!(shadow.alloc_len(), 4096);
+        let (start, end) = shadow.range();
+        assert_eq!(end - start, 4096);
+        assert_eq!(start % 4096, 0);
+    }
+
+    #[test]
+    fn a_full_page_write_stays_inside_the_shadow_allocation() {
+        let mut shadow = ShadowBuffer::new(1024).expect("shadow");
+        let ptr = shadow.as_mut_ptr();
+        // SAFETY: the allocation is at least one full page and page-aligned.
+        unsafe { std::ptr::write_bytes(ptr, 0xab, 4096) };
+        assert_eq!(shadow.alloc_len(), 4096);
+        assert_eq!(shadow.data_len(), 1024);
+        assert!(shadow.data().iter().all(|&byte| byte == 0xab));
+    }
+
+    #[test]
+    fn two_live_shadows_get_different_pages() {
+        let first = ShadowBuffer::new(1024).expect("first");
+        let second = ShadowBuffer::new(1024).expect("second");
+        let page = |address: usize| address & !0xfff;
+        assert_ne!(page(first.range().0), page(second.range().0));
+        assert_eq!(first.range().0 % 4096, 0);
+        assert_eq!(second.range().0 % 4096, 0);
     }
 
     #[test]
