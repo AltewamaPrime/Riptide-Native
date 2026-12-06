@@ -36,9 +36,10 @@ starts from zero at N0.
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-29..2026-12-06)
 
-**Merged PRs: 412** · **Closed issues: 718**
+**Merged PRs: 413** · **Closed issues: 718**
 
 **Merged PRs**
+- [#1215 docs(evidence): Run 554 - the frame-966 container header is LUT data from the 256x1 texture at 0xdcb788000](https://github.com/Nixitov/Riptide-Native/pull/1215)
 - [#1213 docs(evidence): Run 553 - XGameSave serves; the unimplemented providers stay boot-only; the loop continues and a new INSERT-FAULT ends the run at frame 966](https://github.com/Nixitov/Riptide-Native/pull/1213)
 - [#1211 fix(ia): refuse an unbacked IA view before the copy (IA-VIEW-INVALID); Run 552 survives the new pass](https://github.com/Nixitov/Riptide-Native/pull/1211)
 - [#1210 docs(evidence): Run 551 - XUser/XNetworking succeed; the title reaches the transition and then a new heap-corruption crash at frame 503](https://github.com/Nixitov/Riptide-Native/pull/1210)
@@ -48,8 +49,7 @@ starts from zero at N0.
 - [#1204 docs(evidence): Run 549 - 900 s of wall clock does not advance the title](https://github.com/Nixitov/Riptide-Native/pull/1204)
 - [#1141 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/pull/1141)
 - [#1199 fix(tools): refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/pull/1199)
-- [#1196 fix(tools): refuse an in-repo native pack path in both runners](https://github.com/Nixitov/Riptide-Native/pull/1196)
-- _... and 402 more._
+- _... and 403 more._
 
 **Closed issues**
 - [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
