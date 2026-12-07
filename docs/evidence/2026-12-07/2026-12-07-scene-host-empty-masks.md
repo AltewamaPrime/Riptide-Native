@@ -1,0 +1,75 @@
+command: tools/run-bounded.ps1 -TimeoutSeconds 120 -RealDevice with RIPTIDE_UI_MGR=1, RIPTIDE_UI_ALLOW=1 and (separately) RIPTIDE_CONSOLE_REG=1
+date: 2026-12-07
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc)
+result: the scene manager and host exist but hold no entries; the entries are filtered by platform masks that come from the host registry's ConsoleMode, and forcing them through crashes the title in its own scene code at frame 20
+title: The scene host is empty because of the platform masks (#1427)
+
+```text
+UI-MGR: manager=0xd0153a9a0 host=0xd01604a90 list0=0x0 list1=0x0
+        mask18=0x41 mask1c=0x83 mask20=0x47
+```
+
+# The scene host is empty because of the platform masks
+
+The front end draws a background and a bottom-right hint, and nothing else.
+Every screen-dependent thing measured tonight is dead: the account widget init
+`0x27edf20`, the tracker `0x27ee220`, the row update `0x27ee380` and the
+per-screen update `0x5268650` all collected zero hits, while pad readings were
+delivered.
+
+## The manager runs and the host exists
+
+`[0xabbeef0]` is the 0x28-byte scene manager and `[[0xabbeef0]+0x20]` its
+0x550-byte host. Both are present and stable for the whole run, but the host's
+two lists (`+0x450`, `+0x460`) are **zero**: no `platform:/data/gameconfig` entry
+became a scene.
+
+## Why: the platform masks
+
+Init `0x2224350` loads `platform:/data/gameconfig` and keeps an entry only when
+`(d0==0 || d0&0x41) and (d4==0 || d4&0x83) and (d8==0 || d8&mask20)`. The three
+masks are `.data` words `0x7445f18/1c/20`, and our run holds `0x41`, `0x83`,
+`0x47`.
+
+They are derived from the **registry** value
+`HKLM\Software\Microsoft\Windows NT\CurrentVersion\OEM\ConsoleMode`: `0x60`
+yields `0x41/0x83/0x0B`, anything else `0x47`. A host PC has no such value, so
+the third mask is `0x47`, and entries tagged bit `0x08` - which `0x0B` keeps and
+`0x47` drops - are discarded.
+
+## The two experiments that reached further
+
+1. `RIPTIDE_CONSOLE_REG=1` answers the registry with `0x60`. Two consecutive
+   boots then crashed before the first present, in title code, with a Breakpad
+   dump: returning `0x60` also selects a console device path the loader cannot
+   survive.
+2. `RIPTIDE_UI_ALLOW=1` patches the filter `0x2224530` to `mov eax,1; ret`, so
+   every entry survives without touching the device type. The title reached
+   frame 20 and then crashed in its own scene code:
+
+```
+frame 5  +0x258e33a
+frame 6  +0x1def3d3
+frame 7  +0x275788a
+frame 8  +0x275702b
+frame 9  +0x2756eea
+frame 10 +0x2756e47
+frame 11 +0x2756dc9
+```
+
+So the screen pipeline is reachable, and what fails next is inside it: the scene
+code at `0x2756dc9` and its callers. That is a different class of problem from
+"the mask drops everything" - it says the loader is missing something the scene
+path needs once entries pass.
+
+## State
+
+Both experiments are gated and off by default (`RIPTIDE_CONSOLE_REG`,
+`RIPTIDE_UI_ALLOW`); `RIPTIDE_UI_MGR` is read-only. The default boot is unchanged
+and CI is green.
+
+## Next
+
+Dissect the `0x2756dc9` crash: the scene pipeline runs for the first time when
+entries survive, and its first missing dependency is the next wall. That is a
+much narrower target than the front end as a whole.
