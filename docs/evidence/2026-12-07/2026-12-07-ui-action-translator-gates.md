@@ -52,6 +52,24 @@ This is the same absence as the account widget: account init `0x27edf20`,
 tracker `0x27ee220`, row `0x27ee380` and screen update `0x5268650` all collect
 zero hits in the same runs where pad readings are delivered.
 
+## The scene host is empty
+
+`RIPTIDE_UI_MGR` reads the manager and the host it clones config entries into:
+
+```
+UI-MGR frame=660 manager=0xd0153a9a0 host=0xd01604a90
+        list0=0x0 list1=0x0 mask18=0x41 mask1c=0x83 mask20=0x47
+```
+
+Manager and host both exist and are stable for the run, but **both host lists are
+zero**: no `platform:/data/gameconfig` entry became a scene. The platform masks
+the filter compares (`0x7445f18/1c/20`) read `0x41`, `0x83`, `0x47`.
+
+So the front end is not missing a screen *object* at the top; it is missing every
+screen *entry*. The gap is between the `gameconfig` load (`0x5b61000`) and the
+clone (`0x1994630`), i.e. either the load returns nothing or the mask predicate
+`0x2224530` drops the entries.
+
 ## Consequence
 
 A loader can supply the pad reading but cannot open the UI gate or invent the
