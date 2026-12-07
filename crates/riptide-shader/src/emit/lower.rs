@@ -945,10 +945,14 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
                 (Wave::Plain, y) if sum(y) && matches!(ops[0], Operand::Const(128)) => y,
                 _ => return Err(why(w)),
             },
-            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24", [a, b]) => match (*a, *b) {
-                (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
-                _ => return Err(why(w)),
-            },
+            // v_mul_lo_i32 is the signed alias of the same low product; its
+            // operand modifiers are refused by the lowering arm.
+            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24" | "v_mul_lo_i32", [a, b]) => {
+                match (*a, *b) {
+                    (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
+                    _ => return Err(why(w)),
+                }
+            }
             ("s_lshl_b32", [x, Wave::Plain]) | ("v_lshlrev_b32", [Wave::Plain, x])
                 if sum(*x) || *x == Wave::Prefix =>
             {
@@ -15053,6 +15057,59 @@ mod tests {
             vec![buffer],
         )
         .map(|_| ())
+    }
+
+    /// Runs the wave-local classifier on a wave64 compute program.
+    fn wave_local_of(words: &[u32]) -> Result<(), (usize, &'static str)> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 0,
+                threads: [1, 1, 1],
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, true, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        super::wave_local(&p, &st)
+    }
+
+    /// The allocation idiom's wave total scaled by the signed low multiply:
+    /// the first lane reserves that many slots on a shared counter. The two
+    /// low-multiply mnemonics produce the same 32-bit product, so the
+    /// classifier must take either one and keep the exact local-waves form.
+    #[test]
+    fn a_wave_total_scaled_by_the_signed_low_multiply_is_the_allocation_idiom() {
+        let words = [
+            0xBE82_107E, // s_bcnt1_i32_b64 s2, exec
+            0xBE83_147E, // s_ff1_i32_b64 s3, exec
+            0xD56B_0001, // v_mul_lo_i32 v1, s2, 2
+            0x0001_0402,
+            0x7D24_0003, // v_cmpx_eq_i32 exec, s3, v0
+            0xE0C8_0000, // buffer_atomic_add v1, off, s[8:11], 0
+            0x8002_0100,
+            S_ENDPGM,
+        ];
+        let with_opcode = |op: u32| {
+            let mut copy = words;
+            copy[2] = op;
+            copy
+        };
+        assert_eq!(
+            wave_local_of(&with_opcode(0xD569_0001)),
+            Ok(()),
+            "the unsigned control keeps the allocation idiom"
+        );
+        assert_eq!(
+            wave_local_of(&words),
+            Ok(()),
+            "the signed low multiply keeps the wave total"
+        );
     }
 
     #[test]
