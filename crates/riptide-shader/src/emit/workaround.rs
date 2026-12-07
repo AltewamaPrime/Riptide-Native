@@ -10,8 +10,7 @@
 use std::collections::HashMap;
 
 use riptide_dxil::{
-    ConstKind, FunctionBody, Inst, Module, Op, TyId, TypeDef, TypedLoadLowering, ValueRef,
-    lower_with,
+    ConstKind, FunctionBody, Inst, Module, Op, TypeDef, TypedLoadLowering, ValueRef, lower_with,
 };
 
 /// Why the hop could not be applied after it recognised the #526 shape.
@@ -21,8 +20,6 @@ pub(crate) enum HopError {
     MissingOne,
     #[error("SHADER-HOP: the atomic value's type is unknown")]
     UnknownValueType,
-    #[error("SHADER-HOP: the atomic value's type cannot back a volatile slot")]
-    NonScalarValueType,
     #[error("SHADER-HOP: the atomic's result type disagrees with its value")]
     ValueTypeMismatch,
     #[error("SHADER-HOP: the atomic is not in any block")]
@@ -46,9 +43,21 @@ pub(crate) fn dependency_hop(bitcode: &[u8]) -> Result<Option<Vec<u8>>, HopError
 fn hop(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
     let result = hop_module(module);
     if let Err(error) = &result {
-        eprintln!("{error}");
+        log_hop_error(error);
     }
     result
+}
+
+fn log_hop_error(error: &HopError) {
+    eprintln!("{error}");
+    #[cfg(test)]
+    LAST_HOP_LOG.with(|slot| *slot.borrow_mut() = Some(error.to_string()));
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAST_HOP_LOG: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
@@ -59,7 +68,7 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
     else {
         return Ok(None);
     };
-    let (atomic, value, value_ty, align_log2) = {
+    let (atomic, atomic_value, value_ty) = {
         let body = module.functions[body_index]
             .body
             .as_ref()
@@ -89,11 +98,12 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
             .and_then(|&index| body.insts[index].ty)
             .or_else(|| module.value_type(value.id))
             .ok_or(HopError::UnknownValueType)?;
-        if body.insts[atomic].ty != Some(value_ty) {
-            return Err(HopError::ValueTypeMismatch);
+        let atomic_ty = body.insts[atomic].ty.ok_or(HopError::ValueTypeMismatch)?;
+        match (module.types.get(atomic_ty), module.types.get(value_ty)) {
+            (Some(atomic), Some(value)) if atomic == value => {}
+            _ => return Err(HopError::ValueTypeMismatch),
         }
-        let align_log2 = scalar_align_log2(module, value_ty).ok_or(HopError::NonScalarValueType)?;
-        (atomic, value, value_ty, align_log2)
+        (atomic, value, value_ty)
     };
 
     let i32_ty = module.types.intern(TypeDef::Integer(32));
@@ -143,6 +153,10 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
         id: alloca_value,
         declared: None,
     };
+    // The re-emission writer fixes load/store/alloca alignment at 4 bytes
+    // (`riptide-dxil-writer`), so carry that value rather than computing one
+    // the writer will not emit.
+    let align_log2 = 2;
     let alloca = body.insts.len() as u32;
     let store = alloca + 1;
     let load = alloca + 2;
@@ -163,7 +177,7 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
         ty: None,
         op: Op::Store {
             ptr,
-            value,
+            value: atomic_value,
             align_log2,
             volatile: true,
         },
@@ -184,8 +198,8 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
     body.blocks[block].body.insert(position, store);
     body.blocks[block].body.insert(position + 1, load);
     body.blocks[0].body.insert(0, alloca);
-    if let Op::AtomicRmw { value, .. } = &mut body.insts[atomic].op {
-        *value = ValueRef {
+    if let Op::AtomicRmw { value: operand, .. } = &mut body.insts[atomic].op {
+        *operand = ValueRef {
             id: load_value,
             declared: None,
         };
@@ -193,17 +207,6 @@ fn hop_module(module: &mut Module) -> Result<Option<Vec<u8>>, HopError> {
     lower_with(module, TypedLoadLowering::Keep)
         .map(Some)
         .map_err(HopError::Lower)
-}
-
-/// The private slot's alignment, from the atomic value's scalar type.
-fn scalar_align_log2(module: &Module, ty: TyId) -> Option<u32> {
-    Some(match module.types.get(ty)? {
-        TypeDef::Integer(1 | 8) => 0,
-        TypeDef::Integer(16) | TypeDef::Half => 1,
-        TypeDef::Integer(32) | TypeDef::Float => 2,
-        TypeDef::Integer(64) | TypeDef::Double => 3,
-        _ => return None,
-    })
 }
 
 fn defs(body: &FunctionBody) -> HashMap<u32, usize> {
@@ -335,13 +338,11 @@ mod tests {
     }
 
     #[test]
-    fn a_two_predecessor_atomic_stores_before_its_load_or_declines() {
+    fn a_two_predecessor_atomic_stores_before_its_load() {
         let bitcode = two_predecessor_module().write();
-        let hopped = match dependency_hop(&bitcode) {
-            Ok(Some(hopped)) => hopped,
-            Ok(None) => return,
-            Err(error) => panic!("{error}"),
-        };
+        let hopped = dependency_hop(&bitcode)
+            .expect("the hop does not fail")
+            .expect("the hop fires");
         let body = body(&hopped);
         let atomic = body
             .insts
@@ -359,19 +360,32 @@ mod tests {
             .position(|&index| index as usize == atomic)
             .expect("atomic position");
         assert!(position >= 2, "the store and load must precede the atomic");
-        assert!(
-            matches!(
-                body.insts[block.body[position - 2] as usize].op,
-                Op::Store { volatile: true, .. }
-            ),
-            "the store must sit immediately before the load in the atomic's block"
-        );
-        assert!(
-            matches!(
-                body.insts[block.body[position - 1] as usize].op,
-                Op::Load { volatile: true, .. }
-            ),
-            "the load must sit immediately before the atomic"
+        let store = &body.insts[block.body[position - 2] as usize];
+        let load = &body.insts[block.body[position - 1] as usize];
+        let Op::Store {
+            ptr: store_ptr,
+            volatile: true,
+            ..
+        } = store.op
+        else {
+            panic!("the store must sit immediately before the load in the atomic's block");
+        };
+        let Op::Load {
+            ptr: load_ptr,
+            volatile: true,
+            ..
+        } = load.op
+        else {
+            panic!("the load must sit immediately before the atomic");
+        };
+        assert_eq!(store_ptr, load_ptr, "the store and load share the slot");
+        let load_value = load.value.expect("the load has a value");
+        let Op::AtomicRmw { value, .. } = &body.insts[atomic].op else {
+            unreachable!()
+        };
+        assert_eq!(
+            value.id, load_value,
+            "the atomic must consume the hoisted load"
         );
     }
 
@@ -390,13 +404,26 @@ mod tests {
                 _ => None,
             })
             .expect("alloca");
-        assert_eq!(
-            body.insts.iter().find_map(|inst| match &inst.op {
-                Op::Load { ty, .. } => Some(*ty),
+        let (load_value, load_ty) = body
+            .insts
+            .iter()
+            .find_map(|inst| match inst.op {
+                Op::Load { ty, .. } => Some((inst.value?, ty)),
                 _ => None,
-            }),
-            Some(alloca),
-            "the load must use the atomic value's type"
+            })
+            .expect("load");
+        assert_eq!(load_ty, alloca, "the load must use the atomic value's type");
+        let atomic = body
+            .insts
+            .iter()
+            .position(|inst| matches!(inst.op, Op::AtomicRmw { .. }))
+            .expect("atomic");
+        let Op::AtomicRmw { value, .. } = &body.insts[atomic].op else {
+            unreachable!()
+        };
+        assert_eq!(
+            value.id, load_value,
+            "the atomic must consume the hoisted load"
         );
         let module = Module::parse(&hopped).expect("parse");
         assert_eq!(
@@ -404,6 +431,29 @@ mod tests {
             Some(&TypeDef::Integer(64)),
             "the i64 atomic needs an i64 slot"
         );
+    }
+
+    #[test]
+    fn a_duplicate_structural_type_id_is_not_a_mismatch() {
+        let bitcode = two_predecessor_module().write();
+        let mut module = Module::parse(&bitcode).expect("parse");
+        module.types.defs.push(TypeDef::Integer(32));
+        let duplicate = riptide_dxil::TyId((module.types.defs.len() - 1) as u32);
+        let body = module
+            .functions
+            .iter_mut()
+            .find_map(|function| function.body.as_mut())
+            .expect("function body");
+        let atomic = body
+            .insts
+            .iter()
+            .position(|inst| matches!(inst.op, Op::AtomicRmw { .. }))
+            .expect("atomic");
+        body.insts[atomic].ty = Some(duplicate);
+        let hopped = hop(&mut module)
+            .expect("type ids are compared by structure")
+            .expect("the hop fires");
+        assert!(!hopped.is_empty());
     }
 
     #[test]
@@ -437,6 +487,13 @@ mod tests {
         assert!(
             error.to_string().starts_with("SHADER-HOP"),
             "the error must be named: {error}"
+        );
+        let logged = LAST_HOP_LOG
+            .with(|slot| slot.borrow_mut().take())
+            .expect("the failure is logged");
+        assert!(
+            logged.starts_with("SHADER-HOP"),
+            "the log line must be named: {logged}"
         );
     }
 }
