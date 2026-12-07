@@ -45,8 +45,10 @@ Slot notes:
   `XUserIsSignOutPresent` is the dedicated offline false answer, so it is
   implemented. XUser stubs are the 7 `missing` slots 15, 35-38, 48-49 and
   the 20 fixed `E_FAIL` slots 16-18, 23-32, 39-41, 43-46.
-- XGameSave stubs are all `missing`: only the async read slots remain
-  missing, which the module leaves for a capture to name
+- XGameSave stubs are all `missing`: slots 21-22 are the only async read
+  pair (`XGameSaveReadBlobDataAsync`/`Result`); 8-9 are quota async/result,
+  11-12 delete-container async/result, 15 `EnumerateContainerInfoByName`,
+  19 `EnumerateBlobInfoByName`, and 30-32 are the Files folder/result/quota
   (`crates/riptide-loader/src/hle/xgamesave.rs:665-699`).
 - XNetworking slot 8 is the async security query (`net_security_async`,
   `crates/riptide-loader/src/hle/xnetwork.rs:149-165`): begin returns `S_OK`
