@@ -1,0 +1,16 @@
+# s_sext_i32_i16 sign-extends the low 16 bits of its source. 0x8000 has
+# bit 15 set, so the result fills the upper half with ones; 0x7fff leaves
+# it clear. The RDNA 1.0 Table 11 marks the instruction "Sets SCC? n".
+case
+words: be851aff 00008000
+words: bf810000
+text:  s_sext_i32_i16 s5, lit(0x00008000)
+value: 0xffff8000
+scc:   untouched
+
+case
+words: be851aff 00007fff
+words: bf810000
+text:  s_sext_i32_i16 s5, lit(0x00007fff)
+value: 0x00007fff
+scc:   untouched

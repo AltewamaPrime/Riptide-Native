@@ -1,3 +1,8 @@
+command: cargo test -p riptide-loader --target x86_64-pc-windows-gnu
+date: 2026-12-02
+host: Windows GNU target under Wine (WINEDEBUG=-all); Rust 1.98.1; no GPU
+result: the queue and status tests pass: 105 loader tests and 14 DirectStorage tests across five runs; clippy, fmt and the Windows GNU build are clean.
+
 # DirectStorage queue and status: offline evidence
 
 Date: 2026-12-02. Claim #19, slice 1 of #4. Base: `ed85783`.

@@ -1,3 +1,8 @@
+command: cargo test -p riptide-loader --target x86_64-pc-windows-gnu hle::record::tests
+date: 2026-12-02
+host: Windows GNU target under Wine (WINEDEBUG=-all); Rust 1.98.1; no GPU
+result: the list recorder passes 3 focused tests and the Windows GNU loader suite (144 tests plus one example), with two Wine PAGE_GUARD tests skipped; clippy, fmt and build are clean.
+
 # Decode and record console list calls (#88, claim #94)
 
 This change adds an offline recording module. It does not wire the console
@@ -70,6 +75,14 @@ same live COM pointer/vtable lookup pattern as `d3d12_xs.rs:615-625`.
    This change has no dependency on #89.
 
 ## Verification
+
+```text
+RED: the signed indexed-draw test failed to compile with missing decode and RecordedCall
+GREEN: cargo test -p riptide-loader --target x86_64-pc-windows-gnu hle::record::tests passed 3 tests
+x86_64-w64-mingw32-gcc -std=c11 -x c -fsyntax-only -: passed
+Windows GNU loader suite: 144 loader tests and one example test passed; two Wine PAGE_GUARD tests skipped
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings, cargo fmt --all -- --check, cargo build --locked: passed on Rust 1.98.1
+```
 
 - RED: the signed indexed-draw test failed to compile with missing `decode`
   and `RecordedCall` before implementation.

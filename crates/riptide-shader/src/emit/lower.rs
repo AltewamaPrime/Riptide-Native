@@ -7398,6 +7398,15 @@ impl<'a> Lower<'a> {
                 };
                 (r, None)
             }
+            "s_sext_i32_i16" => {
+                // D = {16{S0[15]}, S0[15:0]}: the low half shifted up and
+                // back down with an arithmetic shift. RDNA 1.0 Table 11
+                // marks it "Sets SCC? n", so the shared tail writes nothing.
+                let a = src32(self, 0)?;
+                let k16 = self.s.m.i32(16);
+                let high = self.s.m.bin(c, Bin::Shl, a, k16);
+                (self.s.m.bin(c, Bin::AShr, high, k16), None)
+            }
             "s_bfe_u32" | "s_bfe_i32" => {
                 // src1: offset in bits 0-4, width in bits 16-22.
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
@@ -9541,15 +9550,23 @@ impl<'a> Lower<'a> {
             return self.packed16(inst, op, guard);
         }
         match name {
-            "v_mad_u64_u32" => {
+            "v_mad_u64_u32" | "v_mad_i64_i32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
-                // of the sum is this lane's bit of the mask it names.
+                // of the sum is this lane's bit of the mask it names. The
+                // signed form differs only in extending a and b. CLRX
+                // documents the signed SDST as unknown, so it keeps the
+                // sibling's unsigned r < src2.
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
                 let i64t = self.s.m.int(64);
                 self.s.flags |= flags::INT64;
-                let a = self.s.m.cast(c, Cast::ZExt, a, i64t);
-                let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
+                let ext = if name == "v_mad_i64_i32" {
+                    Cast::SExt
+                } else {
+                    Cast::ZExt
+                };
+                let a = self.s.m.cast(c, ext, a, i64t);
+                let b = self.s.m.cast(c, ext, b, i64t);
                 let product = self.s.m.bin(c, Bin::Mul, a, b);
                 let r = self.s.m.bin(c, Bin::Add, product, x);
                 let carry = self.s.m.cmp(c, pred::IULT, r, x);
@@ -10188,6 +10205,25 @@ impl<'a> Lower<'a> {
                 let k16 = self.s.m.i32(16);
                 let hi = self.s.m.bin(c, Bin::Shl, halves[1], k16);
                 let r = self.s.m.bin(c, Bin::Or, halves[0], hi);
+                int(self, r)
+            }
+            "v_cvt_pk_u16_u32" => {
+                // RDNA 1.0 opcode 874: D.u16_lo = u32_to_u16(S0.u32),
+                // D.u16_hi = u32_to_u16(S1.u32). The GCN3 ISA defines that
+                // conversion as "Overflow clamped to 0xFFFF", so a source
+                // above 0xFFFF saturates rather than wrapping. src0 fills
+                // the low half, as with v_pack_b32_f16.
+                let (a, b) = (s(self, 0)?, s(self, 1)?);
+                let ffff = self.s.m.i32(0xFFFF);
+                let sat = |l: &mut Self, x: V| {
+                    let under = l.s.m.cmp(c, pred::IULT, x, ffff);
+                    l.s.m.select(c, under, x, ffff)
+                };
+                let lo = sat(self, a);
+                let hi = sat(self, b);
+                let sh = self.s.m.i32(16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                let r = self.s.m.bin(c, Bin::Or, lo, hi);
                 int(self, r)
             }
             "v_cvt_f32_f16" if v.opsel == 0 => {
@@ -11776,6 +11812,26 @@ impl<'a> Lower<'a> {
                 let m = self.s.m.bin(c, Bin::Shl, one, a);
                 let m = self.s.m.bin(c, Bin::Sub, m, one);
                 self.s.m.bin(c, Bin::Shl, m, b)
+            }
+            "v_cvt_pknorm_u16_f32" => {
+                // D3D's FLOAT -> UNORM16, which AMD's GCN3 ISA names "DX
+                // Float32 to UNORM16": NaN gives 0, the value clamps to
+                // [0,1] (saturate), scales by 65535, and 0.5 is added before
+                // the fraction is dropped. src0 fills the low half.
+                let (a, b) = (self.fsrc(inst, 0)?, self.fsrc(inst, 1)?);
+                let scale = self.s.m.f32(65535.0f32.to_bits());
+                let half = self.s.m.f32(0.5f32.to_bits());
+                let unorm = |l: &mut Self, f: V| {
+                    let f = l.unary(7, f);
+                    let f = l.s.m.bin(c, Bin::Mul, f, scale);
+                    let f = l.s.m.bin(c, Bin::Add, f, half);
+                    l.s.m.cast(c, Cast::FpToUi, f, l.s.t.i32)
+                };
+                let lo = unorm(self, a);
+                let hi = unorm(self, b);
+                let sh = k(self, 16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                self.s.m.bin(c, Bin::Or, lo, hi)
             }
             "v_cvt_pk_u8_f32" => {
                 // src0 rounded to nearest even and saturated to a byte, into

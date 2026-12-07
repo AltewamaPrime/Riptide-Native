@@ -58,33 +58,33 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 440** · **Closed issues: 743**
+**Merged PRs: 448** · **Closed issues: 759**
 
 **Merged PRs**
+- [#1325 docs(evidence): backfill 2026-12-02 headers (#1260)](https://github.com/Nixitov/Riptide-Native/pull/1325)
+- [#1323 feat(shader): implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/pull/1323)
+- [#1322 docs(glossary): define the UMA shadow](https://github.com/Nixitov/Riptide-Native/pull/1322)
+- [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
+- [#1319 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/pull/1319)
+- [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
+- [#1314 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/pull/1314)
+- [#1312 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/pull/1312)
 - [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
 - [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
-- [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
-- [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
-- [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
-- [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
-- [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
-- [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
-- [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
-- [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
-- _... and 430 more._
+- _... and 438 more._
 
 **Closed issues**
-- [#1276 fix(loader): RIPTIDE_PLANE_READBACK=1 panics the loader after PRESENT](https://github.com/Nixitov/Riptide-Native/issues/1276)
-- [#1308 \[claim\] define G-buffer and SV_CullDistance (#1256)](https://github.com/Nixitov/Riptide-Native/issues/1308)
-- [#1256 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/issues/1256)
-- [#1305 \[claim\] implement s_cmovk_i32 (#1226)](https://github.com/Nixitov/Riptide-Native/issues/1305)
-- [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
-- [#1297 \[claim\] implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/issues/1297)
-- [#1223 feat(shader): implement v_add_nc_i32](https://github.com/Nixitov/Riptide-Native/issues/1223)
-- [#1299 \[claim\] name console slots 142 and 56 (#1275)](https://github.com/Nixitov/Riptide-Native/issues/1299)
-- [#1275 fix(loader): stop treating console slot 142 (0x470) as an ignored sample mask](https://github.com/Nixitov/Riptide-Native/issues/1275)
-- [#1295 \[claim\] refuse a merge-manifest output that aliases a row container (#1233)](https://github.com/Nixitov/Riptide-Native/issues/1295)
-- _... and 733 more._
+- [#1260 docs(evidence): backfill the 2026-12-02 allowlist headers](https://github.com/Nixitov/Riptide-Native/issues/1260)
+- [#1321 \[claim\] implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/issues/1321)
+- [#1227 feat(shader): implement v_cvt_pk_u16_u32](https://github.com/Nixitov/Riptide-Native/issues/1227)
+- [#1320 \[claim\] distinguish the UMA shadow from the model shadow (#1253)](https://github.com/Nixitov/Riptide-Native/issues/1320)
+- [#1253 docs(glossary): distinguish the UMA shadow from the model shadow](https://github.com/Nixitov/Riptide-Native/issues/1253)
+- [#1316 \[claim\] implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/issues/1316)
+- [#1225 feat(shader): establish and implement v_cvt_pknorm_u16_f32](https://github.com/Nixitov/Riptide-Native/issues/1225)
+- [#1318 \[claim\] define the UI-STATE line in the glossary (#1255)](https://github.com/Nixitov/Riptide-Native/issues/1318)
+- [#1255 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/issues/1255)
+- [#1313 \[claim\] mark the capture workflow plans implemented (#1259)](https://github.com/Nixitov/Riptide-Native/issues/1313)
+- _... and 749 more._
 <!-- dashboard:end -->
 
 ## The pipeline

@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, Python 3.13.15 , pefile 2024.8.26
 result: the title imports all 12 XMem* functions, D3D12ConfigureVirtualMemoryX and D3D12XboxCreateDevice, and exports __XMemAllocationHooks__. No official GDK header was found locally, so signatures below are the reference implementation's, not a Microsoft header.
 
+```text
 file: C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe
 machine: 0x8664
 image_base: 0x140000000
@@ -117,6 +118,7 @@ imported_symbols: 587
 
 == exports ==
   __XMemAllocationHooks__ rva=0x6844380
+```
 
 == note on source ==
 The import names are the title's; the signatures and semantics in ADR 0002 come from the reference HLE (foxhound-polish/crates/victory-hle/src/modules/xmem.rs) and are labelled there. This file contains names and RVAs only, no game bytes.

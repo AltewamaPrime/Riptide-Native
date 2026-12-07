@@ -1,3 +1,8 @@
+command: cargo test -p riptide-dxbc --test psv0
+date: 2026-12-02
+host: Wine with Windows x64 DXC v1.10.2611; no GPU
+result: compute PSV0 resource records round-trip; 34 dxbc tests pass, and the pinned DXC validator accepts the rebuilt input and rejects the stale input.
+
 # Compute PSV0 resource records (#298, claim #301)
 
 ```sh

@@ -1,3 +1,8 @@
+command: cargo test -p riptide-pack
+date: 2026-12-02
+host: Linux; no GPU
+result: the pack build and census tests pass 19 tests; clippy, fmt, build and the Linux CI commands are clean.
+
 # N3: build a pack from a census
 
 Refs #81. This command packs existing blobs. It does not translate shaders,

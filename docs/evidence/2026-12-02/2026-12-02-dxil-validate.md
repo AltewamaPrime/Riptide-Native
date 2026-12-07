@@ -1,3 +1,8 @@
+command: cargo run --locked --quiet -p riptide-dxil-writer --example validate_control -- "$scratch/control input.bc"
+date: 2026-12-02
+host: Linux with Wine 11.23; PowerShell 7.7.0 on Linux; DXC v1.10.2611 (Windows x64); no GPU
+result: the writer control validates; truncated and mismatched archives fail with named errors, and the PowerShell wrapper rejects native Windows on Linux.
+
 # Local DXIL validator: writer controls (#150, claim #151)
 
 Use DXC `v1.10.2611` for Windows x64. `dxv.exe` does not have a version
