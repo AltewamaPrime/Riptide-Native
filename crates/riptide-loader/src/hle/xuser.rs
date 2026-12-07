@@ -112,6 +112,10 @@ fn add_identity() -> *const core::ffi::c_void {
 }
 
 extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
+    static PROBED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if PROBED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8 {
+        eprintln!("XUSER add-provider op={op}");
+    }
     // SAFETY: the runtime passes valid provider data.
     let data = unsafe { &*data };
     match op {
@@ -204,13 +208,18 @@ extern "system" fn user_add_async(
     if block.is_null() {
         return E_POINTER;
     }
-    XAsyncBegin(
+    let hr = XAsyncBegin(
         block,
         std::ptr::null_mut(),
         add_identity(),
         c"XUserAddAsync".as_ptr().cast(),
         Some(add_provider),
-    )
+    );
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER add-async begin hr={hr:#x}");
+    }
+    hr
 }
 
 extern "system" fn user_add_result(
@@ -223,13 +232,92 @@ extern "system" fn user_add_result(
     }
     // SAFETY: caller passes room for a pointer.
     unsafe { *out = std::ptr::null_mut() };
-    XAsyncGetResult(
+    let hr = XAsyncGetResult(
         block,
         add_identity(),
         std::mem::size_of::<*mut core::ffi::c_void>(),
         out.cast(),
         std::ptr::null_mut(),
-    )
+    );
+    // Event delivery is deferred to `deliver_user_change` on a frame tick: the
+    // title's manager takes a lock around this call and dispatching from here
+    // deadlocks or races.
+    // Diagnostic only: the arrival path that stores the handle in the local
+    // player slot does not run for us, so the picker never draws a PLAYER row.
+    // Remember the handle; `shim_player_slot` re-asserts it every frame because
+    // the title initialises the slot after the add and would otherwise clear it.
+    if hr >= 0 && std::env::var_os("RIPTIDE_PLAYER_SHIM").is_some() {
+        // SAFETY: `out` was filled with one handle by the result above.
+        let user = unsafe { *(out as *const usize) };
+        SHIM_USER.store(user, std::sync::atomic::Ordering::Relaxed);
+        static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("PLAYER-SHIM user={user:#x}");
+        }
+    }
+    // Remember the handle for the change delivery, which must not run inside an
+    // xgameruntime call: the title's manager takes a lock there and the callback
+    // would deadlock or race. `deliver_user_change` runs from a frame tick.
+    if hr >= 0 {
+        // SAFETY: `out` was filled with one handle by the result above.
+        let user = unsafe { *(out as *const usize) };
+        PENDING_USER.store(user, std::sync::atomic::Ordering::Relaxed);
+    }
+    hr
+}
+
+static PENDING_USER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Deliver the signed-in change event once, from a frame tick rather than from
+/// inside an xgameruntime call. Event 0 (SignedInAgain) inserts the handle into
+/// a local-player slot; event 2 (SignedOut) destroys it.
+pub fn deliver_user_change() {
+    let user = PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
+    if user == 0 || DELIVERED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let callback = CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
+    let context = CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
+    if callback == 0 {
+        return;
+    }
+    // SAFETY: the title registered this callback and context with
+    // XUserRegisterForChangeEvent; the signature is
+    // XUserChangeEventCallback(user, event, context).
+    let notify: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut core::ffi::c_void,
+    ) = unsafe { std::mem::transmute(callback) };
+    unsafe { notify(user as *mut core::ffi::c_void, 0, context as *mut core::ffi::c_void) };
+    eprintln!("XUSER change event delivered user={user:#x} event=0");
+}
+
+static SHIM_USER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Diagnostic: with `RIPTIDE_PLAYER_SHIM=1`, keep the user handle in local
+/// player slot 0. The picker builds a row only for a slot whose handle is
+/// non-zero, and the title's own arrival path never stores it for us.
+pub fn shim_player_slot() {
+    if std::env::var_os("RIPTIDE_PLAYER_SHIM").is_none() {
+        return;
+    }
+    let user = SHIM_USER.load(std::sync::atomic::Ordering::Relaxed);
+    if user == 0 {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the slot is a fixed .data object in the mapped title image; the
+    // fields written are the ones the arrival path writes.
+    unsafe {
+        let slot = base + 0x9ab3020 + 0x2a8;
+        std::ptr::write_volatile((slot + 8) as *mut u64, user as u64);
+        std::ptr::write_volatile((slot + 0x10) as *mut u64, 1u64);
+        std::ptr::write_volatile((slot + 0x9c) as *mut u32, 0x101);
+    }
 }
 
 extern "system" fn user_get_local_id(
@@ -389,10 +477,14 @@ extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi:
     1
 }
 
+static CHANGE_CALLBACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CHANGE_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CHANGE_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 extern "system" fn user_register_change(
     _: *const Object,
     _queue: *mut core::ffi::c_void,
-    _context: *mut core::ffi::c_void,
+    context: *mut core::ffi::c_void,
     callback: *const core::ffi::c_void,
     token: *mut u64,
 ) -> HResult {
@@ -402,9 +494,14 @@ extern "system" fn user_register_change(
     }
     // SAFETY: caller passes room for the registration token.
     unsafe { *token = 1 };
+    // Keep the callback so the user's arrival can be announced. The front end
+    // builds its player list at boot; without a change event it never learns
+    // that the local player appeared, and the picker keeps its empty row.
+    CHANGE_CALLBACK.store(callback as usize, std::sync::atomic::Ordering::Relaxed);
+    CHANGE_CONTEXT.store(context as usize, std::sync::atomic::Ordering::Relaxed);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!(
-            "XUSER register-for-change first call -> token 1 (never fires: the user never changes)"
+            "XUSER register-for-change first call -> token 1, callback={callback:p} context={context:p}"
         );
     }
     S_OK
