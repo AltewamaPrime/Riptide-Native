@@ -25283,6 +25283,12 @@ fn ui_manager_probe(frame: u64) {
             u32::MAX
         }
     };
+    let vfs = word(base + 0x6846268);
+    let mounts = if vfs != 0 {
+        dword(vfs + 0xc04)
+    } else {
+        u32::MAX
+    };
     let manager = word(base + 0xabbeef0);
     let host = if manager != 0 {
         word(manager + 0x20)
@@ -25295,7 +25301,7 @@ fn ui_manager_probe(frame: u64) {
         (0, 0)
     };
     eprintln!(
-        "UI-MGR frame={frame} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        "UI-MGR frame={frame} vfs={vfs:#x} mounts={mounts} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
         dword(base + 0x7445f18),
         dword(base + 0x7445f1c),
         dword(base + 0x7445f20),
