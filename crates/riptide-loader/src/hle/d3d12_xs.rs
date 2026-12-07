@@ -3405,66 +3405,19 @@ fn create_stream_inner(
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO86_DUMP") {
         dump_pso86(std::path::Path::new(&folder), call, stream_desc);
     }
-    // The title submits the same pipeline stream many times a frame (56,204
-    // creations in 621 frames in one run). A stream's bytes decide its host
-    // pipeline completely, so keep the first object and hand it back.
+    // The title submits the same pipeline many times a frame; the decoded
+    // identity cache below (in the creation path) hands back the object.
     let host = if this.is_null() {
         0
     } else {
         // SAFETY: checked non-null; the device lives for the call.
         unsafe { (*this).host as usize }
     };
-    let stream_key = if host != 0
-        && !stream_desc.stream.is_null()
-        && stream_desc.size > 0
-        && stream_desc.size <= 1 << 20
-        && desc_readable(stream_desc.stream as usize, stream_desc.size)
-    {
-        // SAFETY: the range was checked readable just above.
-        let bytes = unsafe { std::slice::from_raw_parts(stream_desc.stream, stream_desc.size) };
-        Some((host, *blake3::hash(bytes).as_bytes()))
-    } else {
-        None
-    };
-    if let Some(key) = stream_key.filter(|_| std::env::var_os("RIPTIDE_PSO_CACHE").is_some()) {
-        let cached = stream_pso_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&key)
-            .copied();
-        if let Some(object) = cached {
-            let add_ref = unsafe { host_method::<HostAddRef>(object as *mut c_void, 1) };
-            // SAFETY: a live host pipeline state.
-            unsafe { add_ref(object as *mut c_void) };
-            // SAFETY: the caller's out pointer is non-null and writable.
-            unsafe { *out = object as *mut c_void };
-            static REUSED: AtomicU64 = AtomicU64::new(0);
-            let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
-            if reused <= 4 {
-                readback_note(format_args!(
-                    "D3D12-PSO stream reuse call={call} object={object:#x} size={} reused={reused}",
-                    stream_desc.size
-                ));
-            }
-            return S_OK;
-        }
-    }
     if std::env::var_os("RIPTIDE_PSO86_TRANSLATE").is_some() {
         probe_pso86_translation(call, stream_desc);
     }
     let status = stream_pipeline(host as *mut c_void, iid, stream_desc, out);
-    if status == S_OK {
-        if let Some(key) = stream_key.filter(|_| std::env::var_os("RIPTIDE_PSO_CACHE").is_some()) {
-            // SAFETY: the caller's out pointer is non-null and holds the object.
-            let object = unsafe { *out } as usize;
-            if object != 0 {
-                stream_pso_cache()
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .insert(key, object);
-            }
-        }
-    } else {
+    if status != S_OK {
         static FAILED: AtomicU64 = AtomicU64::new(0);
         if FAILED.fetch_add(1, Ordering::Relaxed) < 4 {
             eprintln!(
@@ -4074,9 +4027,86 @@ fn stream_pipeline(
         node_mask: 0,
         flags: 0,
     };
+    // The title creates ~90 pipelines per frame and they repeat: 56,204
+    // creations in 621 frames. Key the host object by the *decoded* identity
+    // (shader containers plus fixed-function state), not the stream bytes,
+    // whose embedded addresses change every submission.
+    let cache_key = if std::env::var_os("RIPTIDE_PSO_CACHE").is_some() {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(blake3::hash(first_container).as_bytes());
+        for container in [
+            ps_container,
+            ds_container,
+            hs_container,
+            gs_container,
+            ms_container,
+            as_container,
+        ] {
+            match container {
+                Some(bytes) => {
+                    hasher.update(&[1]);
+                    hasher.update(blake3::hash(bytes).as_bytes());
+                }
+                None => {
+                    hasher.update(&[0]);
+                }
+            }
+        }
+        hasher.update(&(topology as u32).to_le_bytes());
+        hasher.update(&parsed.num_render_targets.to_le_bytes());
+        hasher.update(&parsed.sample_mask.to_le_bytes());
+        hasher.update(format!("{:?}", parsed.sample_desc).as_bytes());
+        hasher.update(format!("{:?}", parsed.blend).as_bytes());
+        hasher.update(format!("{:?}", parsed.rasterizer).as_bytes());
+        hasher.update(format!("{:?}", parsed.depth).as_bytes());
+        hasher.update(&[u8::from(parsed.depth_bounds_test_enable)]);
+        for format in &rtv_formats {
+            hasher.update(&format.0.to_le_bytes());
+        }
+        hasher.update(&dsv_format.0.to_le_bytes());
+        for element in &inputs {
+            hasher.update(&element.semantic_index.to_le_bytes());
+            hasher.update(&element.format.0.to_le_bytes());
+            hasher.update(&element.input_slot.to_le_bytes());
+            hasher.update(&element.aligned_byte_offset.to_le_bytes());
+            hasher.update(&element.input_slot_class.to_le_bytes());
+            hasher.update(&element.instance_data_step_rate.to_le_bytes());
+        }
+        Some((host as usize, *hasher.finalize().as_bytes()))
+    } else {
+        None
+    };
+    if let Some(key) = cache_key {
+        let cached = stream_pso_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .copied();
+        if let Some(object) = cached {
+            let add_ref = unsafe { host_method::<HostAddRef>(object as *mut c_void, 1) };
+            // SAFETY: a live host pipeline state.
+            unsafe { add_ref(object as *mut c_void) };
+            // SAFETY: the caller's out pointer is non-null and writable.
+            unsafe { *out = object as *mut c_void };
+            static REUSED: AtomicU64 = AtomicU64::new(0);
+            let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
+            if reused <= 4 {
+                readback_note(format_args!(
+                    "D3D12-PSO reuse object={object:#x} stage={first_label} reused={reused}"
+                ));
+            }
+            return S_OK;
+        }
+    }
     let mut device = HostPipelineDevice { host, iid };
     match device.create_graphics_pipeline(&pipeline) {
         Ok(object) => {
+            if let Some(key) = cache_key {
+                stream_pso_cache()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(key, object as usize);
+            }
             let first_len = first.dxil.len();
             let ps_len = ps.as_ref().map_or(0, |ps| ps.dxil.len());
             // SAFETY: the caller's out pointer is non-null and writable.
