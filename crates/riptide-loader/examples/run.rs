@@ -1104,16 +1104,18 @@ mod windows_impl {
         );
     }
 
-    /// `RIPTIDE_ERASE_ARENA=1`: refuse a bucket head whose span is not a live
-    /// arena span, at the pop itself.
+    /// `RIPTIDE_ERASE_ARENA=1`: refuse a bucket head that does not belong to the
+    /// allocator, at the pop itself.
     ///
-    /// `0x538d710` is `mov rax,[rcx+r8*8+8]`, the bucket-head load, and
-    /// `0x538d715` is the first unlink store, so this is the only point where
-    /// the node can be refused before the list is touched. The helper is a leaf
-    /// that uses volatile registers only, and its caller treats a null result as
-    /// the not-found path (`0x538d444`), so returning `rax=0` is the caller's own
-    /// refusal. The classifier reads the span behind `[node+0x10]` and applies
-    /// `is_active_span` from `resource_container` (the #1415 predicate).
+    /// `0x538d710` (`mov rax,[rcx+r8*8+8]`) loads the bucket head and
+    /// `0x538d715` stores the first unlink, so this is the only point before the
+    /// list is touched. Eight real nodes read from a live run give the rule:
+    /// `span = [node+0x10]`, `page = [span+0x18]`, and `[page] & ~0xf` equals
+    /// `node & ~0xf` (the observed word is `node | 5`). The #1415 `-1` markers
+    /// and the 4 KiB page base do **not** describe this allocator: the real
+    /// spans carry heap pointers at `[span]`/`[span+8]` and an unaligned page.
+    /// A title-image node cannot satisfy the rule, and a null return is the
+    /// caller's own not-found path (`0x538d444`).
     extern "system" fn arena_guard_classify(node: usize) -> usize {
         static N: AtomicUsize = AtomicUsize::new(0);
         let read = |address: usize| -> usize {
@@ -1124,35 +1126,22 @@ mod windows_impl {
                 0
             }
         };
-        let span_address = read(node.wrapping_add(0x10));
-        let span0 = if span_address != 0 {
-            read(span_address)
+        let span = read(node.wrapping_add(0x10));
+        let page = if span != 0 {
+            read(span.wrapping_add(0x18))
         } else {
             0
         };
-        let span8 = if span_address != 0 {
-            read(span_address.wrapping_add(8))
-        } else {
-            0
-        };
-        let page_base = if span_address != 0 {
-            read(span_address.wrapping_add(0x18))
-        } else {
-            0
-        };
-        let page_word = if page_base != 0 { read(page_base) } else { 0 };
-        let span = riptide_loader::hle::resource_container::ArenaSpan {
-            address: span_address as u64,
-            span0: span0 as u64,
-            span8: span8 as u64,
-            page_base: page_base as u64,
-            page_word: page_word as u64,
-        };
-        let valid = riptide_loader::hle::resource_container::is_active_span(node as u64, span);
+        let word = if page != 0 { read(page) } else { 0 };
+        let valid = node >= 0x10000
+            && span >= 0x10000
+            && page >= 0x10000
+            && word != 0
+            && (word & !0xf) == (node & !0xf);
         let n = N.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
             eprintln!(
-                "ERASE-ARENA n={n} node={node:#x} span={span_address:#x} s0={span0:#x} s8={span8:#x} page={page_base:#x} word={page_word:#x} valid={valid} tid={}",
+                "ERASE-ARENA n={n} node={node:#x} span={span:#x} page={page:#x} word={word:#x} valid={valid} tid={}",
                 unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
             );
         }
@@ -1202,15 +1191,13 @@ mod windows_impl {
         }
         let helper = arena_guard_classify as *const () as usize;
         let mut code: Vec<u8> = Vec::new();
-        // The replaced instruction: mov rax,[rcx+r8*8+8].
-        code.extend_from_slice(&[0x4a, 0x8b, 0x44, 0xc1, 0x08]);
-        // push rax: keeps the node and aligns the stack for the call.
-        code.push(0x50);
+        code.extend_from_slice(&[0x4a, 0x8b, 0x44, 0xc1, 0x08]); // mov rax,[rcx+r8*8+8]
+        code.push(0x50); // push rax: node kept and stack aligned
         code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
         code.extend_from_slice(&[0x48, 0xb8]); // mov rax,imm64
         code.extend_from_slice(&helper.to_le_bytes());
         code.extend_from_slice(&[0xff, 0xd0]); // call rax
-        code.push(0x5a); // pop rdx: the node back
+        code.push(0x5a); // pop rdx
         code.extend_from_slice(&[0x84, 0xc0]); // test al,al
         let je = code.len();
         code.extend_from_slice(&[0x74, 0]); // je ok

@@ -25128,8 +25128,12 @@ fn account_row_probe(frame: u64) {
         }
         name.push(value as char);
     }
+    // The sign-in bit the tracker reads is bit 0x02 of the user record the mode
+    // dword selects, gated by the platform ready byte (`0x5229610`).
+    let idx = word(base + 0x6c31b50) as u32 & 3;
+    let record = base + 0x98482b8 + idx as usize * 0x150;
     eprintln!(
-        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} pid={:#x} pflag={} uf={:#x} sid={:#x} name={:?}",
+        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} idx={idx} flags={:#x} ready={} pid={:#x} pflag={} sid={:#x} name={:?}",
         byte(row + 0x48),
         byte(row + 0x49),
         word(row + 0x78),
@@ -25138,12 +25142,52 @@ fn account_row_probe(frame: u64) {
         byte(row + 0x82),
         byte(row + 0x83),
         word(base + 0x78ace50),
+        byte(record + 0x144),
+        byte(base + 0x98489c0),
         word(base + 0x78ace98),
         byte(base + 0x78acea0),
-        word(base + 0x388490),
         word(base + 0x98489c8),
         name,
     );
+}
+
+/// `RIPTIDE_ROW_SEED=1`: set the signed-in bit the tracker reads and the id it
+/// needs, once at `RIPTIDE_ROW_SEED_AT` (default frame 120).
+///
+/// The platform response the title expects from a signed-in XUser is bit `0x02`
+/// of the user record the mode dword selects (`0x98482b8 + idx*0x150 + 0x144`),
+/// gated by the platform ready byte, plus the account id at `0x98489c8`. This is
+/// a diagnostic seed to show whether that is the whole row gap, not a platform
+/// answer.
+fn row_seed_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ROW_SEED").is_none() || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_ROW_SEED_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(120);
+    if frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: fixed .data sites; the record index is the mode dword's low bits.
+    unsafe {
+        let idx = std::ptr::read_volatile((base + 0x6c31b50) as *const u32) & 3;
+        let record = base + 0x98482b8 + idx as usize * 0x150;
+        std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1);
+        let flags = std::ptr::read_volatile((record + 0x144) as *const u8);
+        std::ptr::write_volatile((record + 0x144) as *mut u8, flags | 0x02);
+        std::ptr::write_volatile((base + 0x98489c8) as *mut u64, 0x0009_0000_0000_0001);
+        eprintln!(
+            "ROW-SEED frame={frame} idx={idx} flags={flags:#x}->{:#x}",
+            flags | 0x02
+        );
+    }
+    DONE.store(true, Ordering::Relaxed);
 }
 
 /// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
@@ -26031,6 +26075,7 @@ extern "system" fn wait_frame_event(
         account_mode_once(frame);
         platform_ready_once(frame);
         account_row_probe(frame);
+        row_seed_once(frame);
         page_ready_once(frame);
         account_commit_once(frame);
         account_page_build_once(frame);
