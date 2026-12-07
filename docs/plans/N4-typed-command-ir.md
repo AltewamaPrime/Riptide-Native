@@ -1,6 +1,7 @@
 # N4 typed command IR
 
-Status: minimal schema implemented; draw/dispatch/copy round-trip is tested offline.
+Status: minimal schema implemented; draw/dispatch/copy round-trip, declared-count
+rejection and duplicate-ID refusal are tested offline.
 
 `docs/ARCHITECTURE.md` ("The command IR") makes the IR the unit of replay (N4) and live
 submission (N5). It records typed commands with **resolved handles**, not guest
@@ -14,9 +15,11 @@ semantics the architecture does not document stays out (see "Excluded").
 ## Handles
 
 - `ResourceId` is the runtime's resource handle (`riptide-render::barrier`).
-- `PipelineId` is the runtime's resolved pipeline-state handle. The recorder resolves a
-  pack key or a created PSO to this id **before** appending a command, so replay never
-  looks up a shader pack or a title VA.
+- `PipelineId` is the runtime's resolved pipeline-state handle. The caller resolves a
+  pack key or a created PSO to this id **before** handing the command to the recorder;
+  `Recorder` only stores the resolved id. It performs no pack lookup and stores no
+  guest address, so replay never looks up a shader pack or a title VA. The same split
+  applies to `ResourceId`: the caller resolves it, the recorder stores it.
 - Command ids are position-independent and unique within a recorded list. The recorder
   assigns 1, 2, 3, ...; a decoder supplies its own and replay rejects duplicates before
   emitting anything.
@@ -43,8 +46,11 @@ order; it does not schedule, split lists, or insert barriers. Barriers are expli
 commands so the replay path stays deterministic; `riptide-render`'s `StateTracker` may
 still compute the transitions that the recorder then stores.
 
-`Recorder` -> `RecordedList` -> `replay` is the offline path. `replay` validates IDs and
-emits the same commands in order; it opens no device and touches no pack.
+`Recorder` -> `RecordedList` -> `replay` is the offline path. `RecordedList` carries the
+list header (the same `Header` shape as the preflight path, including the declared
+`entry_count`) and the commands. `replay` first checks the declared count against the
+command count and refuses a truncated or extra list before it emits anything, then
+validates the command IDs. It opens no device and touches no pack.
 
 ## Excluded until documented
 
@@ -56,5 +62,6 @@ The architecture does not define replay semantics for these, so they are not gue
 - `ExecuteIndirect`, mesh-shader dispatch, and bundle/secondary lists;
 - translator captures as an input (hard constraint in ADR 0001 and N4).
 
-A later slice may add them with evidence from a real command stream. The round-trip
-test for the five commands above is `crates/riptide-cmd/tests/typed.rs`.
+A later slice may add them with evidence from a real command stream. The integration
+test for the five commands above, the independent expected payload, and the
+header/count refusals is in `crates/riptide-cmd/tests/replay.rs` (the `typed_*` tests).
