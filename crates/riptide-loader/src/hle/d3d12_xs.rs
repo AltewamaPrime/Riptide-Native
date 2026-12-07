@@ -10497,15 +10497,27 @@ fn present_copy_and_readback(
         }
         if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
             static DUMPED: AtomicU64 = AtomicU64::new(0);
+            static AT_DONE: AtomicBool = AtomicBool::new(false);
             let rgb_nonzero = presented
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
+            // `RIPTIDE_PRESENT_DUMP_AT=<frame>` dumps exactly the first frame
+            // at/after that number, including an all-black one, so a specific
+            // variant can be inspected.
+            let at_target = std::env::var("RIPTIDE_PRESENT_DUMP_AT")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .is_some_and(|target| frame_count() >= target);
+            let should_dump = if at_target {
+                !AT_DONE.swap(true, Ordering::Relaxed)
+            } else {
+                (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
+                    && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
+            };
             // Keep the first frame and the first frames that carry RGB colour.
-            if (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
-                && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
-            {
+            if should_dump {
                 match std::fs::write(&path, &presented) {
                     Ok(()) => eprintln!(
                         "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height} rgb_nonzero={rgb_nonzero}",
@@ -10595,17 +10607,24 @@ fn present_window_enabled() -> bool {
     present_window_enabled_for(setting.as_deref())
 }
 
-/// Fit the swapchain aspect into a client area no larger than 1920x1080.
+/// Fit the swapchain aspect into a client area no larger than 1920x1040.
+///
+/// The 40 px below 1080 is the window frame plus the taskbar: `AdjustWindowRect`
+/// adds the frame *outside* the client, so a client sized to the full screen
+/// height puts the bottom row of the frame - where the UI's lowest text sits -
+/// past the bottom edge of a 1080p display.
 fn present_window_client(swap_width: u32, swap_height: u32) -> (u32, u32) {
+    const MAX_WIDTH: u32 = 1920;
+    const MAX_HEIGHT: u32 = 1040;
     let width = swap_width.max(1);
     let height = swap_height.max(1);
-    if width <= 1920 && height <= 1080 {
+    if width <= MAX_WIDTH && height <= MAX_HEIGHT {
         return (width, height);
     }
-    let mut client_width = 1920u32;
+    let mut client_width = MAX_WIDTH;
     let mut client_height = ((client_width as u64 * height as u64) / width as u64) as u32;
-    if client_height > 1080 {
-        client_height = 1080;
+    if client_height > MAX_HEIGHT {
+        client_height = MAX_HEIGHT;
         client_width = ((client_height as u64 * width as u64) / height as u64) as u32;
     }
     (client_width.max(1), client_height.max(1))
@@ -23790,6 +23809,39 @@ fn title_rva_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_PLAYER_TRACE=1`: every 60 frames, the XUser handle of each local
+/// player slot. The account picker builds a row only for a slot whose handle is
+/// non-zero, so a handle that appears then disappears is the difference between
+/// a row and no row.
+fn player_trace(frame: u64) {
+    if std::env::var_os("RIPTIDE_PLAYER_TRACE").is_none() || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let manager = base + 0x9ab3020;
+    let mut handles = [0u64; 4];
+    for (index, handle) in handles.iter_mut().enumerate() {
+        let at = manager + 0x2a8 + index * 0xa0;
+        // SAFETY: read-only reads of the title's .data manager object.
+        *handle = unsafe { std::ptr::read_volatile((at + 8) as *const u64) };
+    }
+    // SAFETY: the slot is a fixed .data record; the fields are the ones the
+    // picker reads (XUID, label id, state).
+    let (xuid, label, state) = unsafe {
+        let at = manager + 0x2a8;
+        (
+            std::ptr::read_volatile((at + 0x10) as *const u64),
+            std::ptr::read_volatile((at + 0x98) as *const u32),
+            std::ptr::read_volatile((at + 0x9c) as *const u32),
+        )
+    };
+    eprintln!(
+        "PLAYER-TRACE frame={frame} handles={handles:x?} xuid0={xuid:#x} label0={label:#x} state0={state:#x}"
+    );
+}
+
 /// `RIPTIDE_DEV_STATE=<frame>`: one read-only sample of the title's draw
 /// submission state. The draw emitters return without drawing when the
 /// render-state block pointer (`dev+0x32148`) is null, so this separates "the
@@ -23827,6 +23879,20 @@ fn dev_state_probe(frame: u64) {
         let state = std::ptr::read_volatile((dev + 0x32148) as *const usize);
         let chunk = std::ptr::read_volatile((dev + 0x127c8) as *const usize);
         let pass = std::ptr::read_volatile((dev + 0x12748) as *const usize);
+        // The account picker's entries come from the local-player table: four
+        // slots of 0xa0 at manager+0x2a8. A slot exists when it holds an XUser
+        // handle (+8) or a device count (+0x24); both zero means no entry.
+        let manager = base + 0x9ab3020;
+        let mut players = [(0u64, 0u32, 0u64, 0u32); 4];
+        for (index, slot) in players.iter_mut().enumerate() {
+            let at = manager + 0x2a8 + index * 0xa0;
+            *slot = (
+                std::ptr::read_volatile((at + 8) as *const u64),
+                std::ptr::read_volatile((at + 0x24) as *const u32),
+                std::ptr::read_volatile((at + 0x20) as *const u64),
+                std::ptr::read_volatile((at + 0x9c) as *const u32),
+            );
+        }
         let (cursor, limit) = if (0x1_0000..0x7fff_ffff_ffff).contains(&chunk) {
             (
                 std::ptr::read_volatile((chunk + 0x18) as *const usize),
@@ -23838,6 +23904,14 @@ fn dev_state_probe(frame: u64) {
         eprintln!(
             "DEV-STATE dev={dev:#x} state={state:#x} chunk={chunk:#x} cursor={cursor:#x} limit={limit:#x} pass={pass:#x} frame={frame} target={target}"
         );
+        // Raw dump of the first player slot's header (0x60 bytes = 24 dwords),
+        // so the layout can be read from the live record instead of assumed.
+        let mut words = [0u32; 24];
+        for (index, word) in words.iter_mut().enumerate() {
+            *word = std::ptr::read_volatile((manager + 0x2a8 + index * 4) as *const u32);
+        }
+        eprintln!("PLAYER-SLOT dwords={words:08x?}");
+        eprintln!("PLAYER-TABLE manager={manager:#x} slots={players:?}");
     }
 }
 
@@ -24106,6 +24180,9 @@ extern "system" fn wait_frame_event(
         super::failure::tick(frame);
         title_rva_probe(frame);
         dev_state_probe(frame);
+        player_trace(frame);
+        crate::hle::xuser::deliver_user_change();
+        crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -24493,13 +24570,15 @@ mod tests {
     }
 
     #[test]
-    fn the_present_window_client_fits_16_by_9_within_1920_by_1080() {
-        assert_eq!(present_window_client(3840, 2160), (1920, 1080));
-        assert_eq!(present_window_client(1920, 1080), (1920, 1080));
+    fn the_present_window_client_fits_16_by_9_within_1920_by_1040() {
+        // 1040 leaves room for the frame and taskbar, so the bottom row of the
+        // frame - where the UI's lowest text sits - stays on a 1080p display.
+        assert_eq!(present_window_client(3840, 2160), (1848, 1040));
+        assert_eq!(present_window_client(1920, 1080), (1848, 1040));
         assert_eq!(present_window_client(1280, 720), (1280, 720));
         assert_eq!(present_window_client(5120, 1440), (1920, 540));
         assert_eq!(present_window_client(4000, 1000), (1920, 480));
-        assert_eq!(present_window_client(1000, 2000), (540, 1080));
+        assert_eq!(present_window_client(1000, 2000), (520, 1040));
         assert_eq!(present_window_client(0, 0), (1, 1));
     }
 
