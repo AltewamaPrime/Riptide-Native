@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 473** · **Closed issues: 809**
+**Merged PRs: 474** · **Closed issues: 811**
 
 **Merged PRs**
+- [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
 - [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
 - [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
 - [#1376 feat(xgamesave): read stored blobs through slot 20](https://github.com/Nixitov/Riptide-Native/pull/1376)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
 - [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
 - [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
-- [#1362 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/pull/1362)
-- _... and 463 more._
+- _... and 464 more._
 
 **Closed issues**
+- [#1246 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/issues/1246)
+- [#1382 \[claim\] land the xgamesave blob-read review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1382)
 - [#1374 \[claim\] serve xuser privilege async slots 21/22 (#1247)](https://github.com/Nixitov/Riptide-Native/issues/1374)
 - [#1247 feat(xuser): serve ResolvePrivilegeWithUiAsync/Result (slots 21/22)](https://github.com/Nixitov/Riptide-Native/issues/1247)
 - [#1373 \[claim\] read stored xgamesave blobs in slot 20 (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1373)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1375 docs(hle): update the XNetworking row after slot 8 became async (#1242)](https://github.com/Nixitov/Riptide-Native/issues/1375)
 - [#1368 \[claim\] serve xnetwork slot 8 as an async call (#1242)](https://github.com/Nixitov/Riptide-Native/issues/1368)
 - [#1242 fix(xnetwork): serve QuerySecurityInformationForUrlAsync as an async call](https://github.com/Nixitov/Riptide-Native/issues/1242)
-- [#1363 \[claim\] answer the modern-suffix gamertag component (#1243)](https://github.com/Nixitov/Riptide-Native/issues/1363)
-- [#1243 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/issues/1243)
-- _... and 799 more._
+- _... and 801 more._
 <!-- dashboard:end -->
 
 ## The pipeline
