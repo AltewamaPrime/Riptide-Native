@@ -13,7 +13,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, GetLastError};
 use windows_sys::Win32::Storage::FileSystem::{
     DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DefineDosDeviceW, GetFileAttributesW,
     INVALID_FILE_ATTRIBUTES, QueryDosDeviceW,
@@ -59,8 +59,9 @@ pub fn mount_at(letter: char, root: &Path) -> Result<()> {
     };
     let already = current_len > 0 && {
         let current = String::from_utf16_lossy(&current[..current_len as usize]);
-        // The device can carry a stack of definitions (one per run); the
-        // first entry is the effective target.
+        // The device can carry a stack of definitions (one per earlier mount);
+        // the first entry is the effective target. A changed root is pushed on
+        // top here; unmount_at drains the whole stack.
         let first = current.split('\0').next().unwrap_or("");
         first
             .trim_end_matches('\\')
@@ -105,27 +106,76 @@ pub fn mount_at(letter: char, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes a mapping made by [`mount_at`]. Used by tests and diagnostics.
+/// Returns every definition for `device`, newest first; empty when unmapped.
+fn query_definitions(device: &str) -> Result<Vec<String>> {
+    let device_wide = wide(device);
+    let mut buffer = vec![0u16; 32768];
+    // SAFETY: both buffers are sized and the device name is NUL-terminated.
+    let length = unsafe {
+        QueryDosDeviceW(
+            device_wide.as_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+        )
+    };
+    if length == 0 {
+        // SAFETY: reads this thread's last error.
+        let error = unsafe { GetLastError() };
+        if error == ERROR_FILE_NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        bail!(
+            "QueryDosDeviceW({device}) failed: {}",
+            std::io::Error::from_raw_os_error(error as i32)
+        );
+    }
+    let definitions = String::from_utf16_lossy(&buffer[..length as usize]);
+    Ok(definitions
+        .split('\0')
+        .filter(|definition| !definition.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Removes every definition for `letter`, including roots a prior [`mount_at`]
+/// stacked under the current one. An unmapped device is already unmounted.
+/// Used by tests and diagnostics.
 #[allow(dead_code)]
 pub fn unmount_at(letter: char) -> Result<()> {
     let device = device(letter)?;
     let device_wide = wide(&device);
-    // SAFETY: a NUL-terminated device name; a null target removes the definition.
-    // The mapping was made with a raw target path, so removal must carry the same
-    // flag: `DDD_REMOVE_DEFINITION` alone fails with ERROR_INVALID_NAME.
-    let removed = unsafe {
-        DefineDosDeviceW(
-            DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH,
-            device_wide.as_ptr(),
-            std::ptr::null(),
-        )
-    };
-    if removed == 0 {
-        // SAFETY: reads this thread's last error.
-        let error = unsafe { GetLastError() };
+    let count = query_definitions(&device)?.len();
+    for _ in 0..count {
+        // SAFETY: a NUL-terminated device name; a null target removes the
+        // current (most recent) definition. The mapping was made with a raw
+        // target path, so removal must carry the same flag:
+        // `DDD_REMOVE_DEFINITION` alone fails with ERROR_INVALID_NAME.
+        let removed = unsafe {
+            DefineDosDeviceW(
+                DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH,
+                device_wide.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if removed == 0 {
+            // SAFETY: reads this thread's last error.
+            let error = unsafe { GetLastError() };
+            if error == ERROR_FILE_NOT_FOUND {
+                break;
+            }
+            bail!(
+                "DefineDosDeviceW(remove {device}) failed: {}",
+                std::io::Error::from_raw_os_error(error as i32)
+            );
+        }
+    }
+    // A removal that reports success without changing the stack is a no-op on
+    // some hosts, so read the definitions back instead of trusting the loop.
+    let remaining = query_definitions(&device)?;
+    if !remaining.is_empty() {
         bail!(
-            "DefineDosDeviceW(remove {device}) failed: {}",
-            std::io::Error::from_raw_os_error(error as i32)
+            "{device} still has definitions after unmount: {}",
+            remaining.join(" ")
         );
     }
     Ok(())
@@ -162,8 +212,19 @@ pub fn mount_fixed(package: &Path, temp: &Path) -> Result<Mounts> {
 mod tests {
     use super::*;
 
+    // DOS device definitions live in this logon session's local namespace, so
+    // tests that mount the same letter must not run in parallel.
+    static MOUNT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_mount_tests() -> std::sync::MutexGuard<'static, ()> {
+        MOUNT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn a_free_letter_maps_to_a_directory_and_unmaps() {
+        let _guard = lock_mount_tests();
         let root = std::env::temp_dir().join(format!("riptide-mount-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         // `Y` is unlikely to be a host drive; if it is, do not fight it.
@@ -181,6 +242,7 @@ mod tests {
 
     #[test]
     fn mounting_the_same_root_twice_is_idempotent() {
+        let _guard = lock_mount_tests();
         let root = std::env::temp_dir().join(format!("riptide-idempotent-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         if mount_at('Y', &root).is_err() {
@@ -193,6 +255,43 @@ mod tests {
         );
         unmount_at('Y').unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_root_change_leaves_no_definition_after_unmount() {
+        let _guard = lock_mount_tests();
+        let base = std::env::temp_dir().join(format!("riptide-root-change-{}", std::process::id()));
+        let first = base.join("first");
+        let second = base.join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        // `Y` is unlikely to be a host drive; if it is, do not fight it.
+        if mount_at('Y', &first).is_err() {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        assert!(
+            mount_at('Y', &second).is_ok(),
+            "a second root on Y: must redefine the device"
+        );
+        unmount_at('Y').unwrap();
+        let device = wide("Y:");
+        let mut current = vec![0u16; 32768];
+        // SAFETY: both buffers are sized and the device name is NUL-terminated.
+        let current_len =
+            unsafe { QueryDosDeviceW(device.as_ptr(), current.as_mut_ptr(), current.len() as u32) };
+        let definitions = String::from_utf16_lossy(&current[..current_len as usize]);
+        assert_eq!(
+            current_len, 0,
+            "unmount must drain every Y: definition, not just the newest: {definitions}"
+        );
+        // SAFETY: reads this thread's last error.
+        let error = unsafe { GetLastError() };
+        assert_eq!(
+            error, ERROR_FILE_NOT_FOUND,
+            "QueryDosDeviceW must report the device is gone, not {error}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
