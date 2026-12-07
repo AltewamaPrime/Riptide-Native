@@ -176,7 +176,7 @@ test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; f
 
 ```text
 $ cargo test --locked -p riptide-loader
-test result: ok. 429 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 430 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -185,13 +185,13 @@ $ cargo fmt --all -- --check
 (exit 0)
 
 $ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.58s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.56s
 
 $ python tools/citation-check.py
 citation-check: checked 447 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 446 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 447 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ python tools/payload-guard.py --diff-from upstream/master
 payload-guard: checked 3 path(s); 0 problem(s)
@@ -205,6 +205,9 @@ checked 1 evidence files in strict mode (changed since upstream/master); 0 missi
 $ git diff --check HEAD^..HEAD
 (exit 0)
 ```
+
+These counts are at the merged head after `upstream/master` `e79d34f`; that
+merge is the one xgamesave test that took the loader suite from 429 to 430.
 
 ## Scope
 
