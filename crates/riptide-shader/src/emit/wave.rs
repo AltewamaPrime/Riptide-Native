@@ -41,7 +41,7 @@ impl Op {
         Some(match name {
             // the low dword of a 64-bit sum (`v_add_co_ci_u32` carries into
             // the high one) is the 32-bit sum of the low dwords
-            "v_add_nc_u32" | "v_add_co_u32" => Op::AddU,
+            "v_add_nc_u32" | "v_add_nc_i32" | "v_add_co_u32" => Op::AddU,
             "v_add_f32" => Op::AddF,
             "v_add_f16" => Op::AddH,
             "v_min_u32" => Op::MinU,
@@ -982,6 +982,12 @@ mod tests {
             per_lane(&vec![red(u64::MAX); 64], u64::MAX),
             Some(Shape::Active(Op::AddU, x, m, 0))
         );
+    }
+
+    #[test]
+    fn a_signed_nc_add_is_the_unsigned_sum() {
+        assert_eq!(Op::of("v_add_nc_i32"), Some(Op::AddU));
+        assert_eq!(Op::of("v_add_nc_u32"), Some(Op::AddU));
     }
 
     #[test]

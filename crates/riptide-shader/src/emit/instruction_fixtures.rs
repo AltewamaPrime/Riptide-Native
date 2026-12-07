@@ -564,6 +564,11 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let product = (a as u16 as i16 as i32).wrapping_mul(b as u16 as i16 as i32);
                 Some(product.wrapping_add(c as i32) as u32)
             }
+            "v_add_nc_i32" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                Some(a.wrapping_add(b))
+            }
             _ => None,
         },
         _ => None,
