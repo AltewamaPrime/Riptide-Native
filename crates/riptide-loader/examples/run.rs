@@ -61,15 +61,15 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 47] = [
+    const HOOK_RVAS: [usize; 48] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
-        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0,
+        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db,
     ];
-    const HOOK_NAMES: [&str; 47] = [
+    const HOOK_NAMES: [&str; 48] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -117,8 +117,10 @@ mod windows_impl {
         "uiclone",
         "uihost-insert",
         "acct-factory",
+        "regclass-check",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 47] = [
+    static HOOK_ADDRESS: [AtomicUsize; 48] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -167,7 +169,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 47] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 48] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -377,22 +380,18 @@ mod windows_impl {
         if std::env::var_os("RIPTIDE_FASTFAIL_PROBE").is_none() {
             return;
         }
-        // SAFETY: the title image's .text is mapped; the reads are plain.
-        let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, 0x5f3f966) };
-        let mut found = Vec::new();
-        for index in 0..bytes.len().saturating_sub(1) {
-            if bytes[index] == 0xcd && bytes[index + 1] == 0x29 {
-                found.push(base + index);
-            }
+        // A linear sweep of .text with capstone finds exactly one real
+        // `int 29h` at 0x55e9bf4; the 102 other `cd 29` byte pairs are inside
+        // other instructions, and rewriting them broke boot.
+        let site = base + 0x55e9bf4;
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { *(site as *const u16) };
+        if current != 0x29cd {
+            eprintln!("FASTFAIL-PROBE refused site={site:#x} found={current:#06x}");
+            return;
         }
-        for address in &found {
-            set_byte(*address, 0xcc);
-        }
-        eprintln!(
-            "FASTFAIL-PROBE converted={} first={:x?}",
-            found.len(),
-            found.iter().take(4).map(|a| a - base).collect::<Vec<_>>()
-        );
+        set_byte(site, 0xcc);
+        eprintln!("FASTFAIL-PROBE installed site={site:#x} cd29 -> cc");
     }
 
     /// Patches `int3` into the title's filter registration/filter body and,
@@ -490,13 +489,16 @@ mod windows_impl {
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
                 continue;
             }
+            if index == 47 && std::env::var_os("RIPTIDE_REGCLASS_PROBE").is_none() {
+                continue;
+            }
             if index == 42 && std::env::var_os("RIPTIDE_VFS_LOOKUP").is_none() {
                 // The lookup runs for every asset; single-stepping it on every
                 // request is both slow and the raciest place to hook. Off unless
                 // asked for.
                 continue;
             }
-            if (index >= 37) && !ui_hook {
+            if (index >= 37 && index != 47) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -2865,6 +2867,35 @@ mod windows_impl {
         if code == STATUS_BREAKPOINT && !context.is_null() {
             // SAFETY: the context the system passes.
             let rip = unsafe { (*context).Rip as usize };
+            if hook_at(rip).is_none() {
+                // `RIPTIDE_FASTFAIL_PROBE` turns the title's `int 29h` into an
+                // int3: a fast fail never reaches a vectored handler, so this is
+                // the only way to learn which site ended the run.
+                static UNKNOWN: AtomicUsize = AtomicUsize::new(0);
+                let n = UNKNOWN.fetch_add(1, Ordering::Relaxed);
+                if n < 12 {
+                    eprintln!(
+                        "INT3-UNKNOWN n={n} rip={rip:#x} {}",
+                        riptide_loader::boot::describe(rip)
+                    );
+                    let mut frames = [std::ptr::null_mut(); 6];
+                    // SAFETY: six frames into our own stack; the array has room.
+                    let captured = unsafe {
+                        RtlCaptureStackBackTrace(
+                            0,
+                            frames.len() as u32,
+                            frames.as_mut_ptr(),
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    for (frame, address) in frames.iter().take(captured as usize).enumerate() {
+                        eprintln!(
+                            "INT3-UNKNOWN frame {frame} {}",
+                            riptide_loader::boot::describe(*address as usize)
+                        );
+                    }
+                }
+            }
             if let Some(index) = hook_at(rip) {
                 let hits = HOOK_HITS.fetch_add(1, Ordering::Relaxed);
                 if index == 3 {
@@ -3895,6 +3926,18 @@ mod windows_impl {
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
+                    }
+                }
+                if index == 47 {
+                    // 0x24784db is the `test ax,ax` right after the title's
+                    // RegisterClassExA; ax is the returned atom (0 = failure).
+                    let result = unsafe { (*context).Rax as u16 };
+                    // SAFETY: plain error read, before the log changes it.
+                    let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+                    static RC: AtomicUsize = AtomicUsize::new(0);
+                    let n = RC.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!("REGCLASS-CHECK n={n} atom={result} last_error={error}");
                     }
                 }
                 if index >= 44 {
