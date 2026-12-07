@@ -1,8 +1,9 @@
-//! Fixed console drive letters, implemented as per-process DOS devices.
+//! Fixed console drive letters, implemented as DOS devices in this logon
+//! session's local MS-DOS device namespace.
 //!
 //! The title expects its package at `G:\...` and temporary files at `T:\...`.
 //! `DefineDosDeviceW` is the host mechanism behind `subst`: it maps a drive letter
-//! to a host folder for this process only, shadowing a host drive of the same
+//! to a host folder for this logon session, shadowing a host drive of the same
 //! letter. No file API is wrapped and no path is rewritten; the title's own path
 //! resolver sees a real `G:`/`T:`.
 //!
@@ -137,8 +138,10 @@ fn query_definitions(device: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Removes every definition for `letter`, including roots a prior [`mount_at`]
-/// stacked under the current one. An unmapped device is already unmounted.
+/// Removes every definition for `letter` in this logon session's local device
+/// namespace, including roots a prior [`mount_at`] stacked under the current
+/// one. An unmapped device is already unmounted. A system-mounted drive that
+/// still owns the letter is reported as a remaining definition.
 /// Used by tests and diagnostics.
 #[allow(dead_code)]
 pub fn unmount_at(letter: char) -> Result<()> {
@@ -213,7 +216,7 @@ mod tests {
     use super::*;
 
     // DOS device definitions live in this logon session's local namespace, so
-    // tests that mount the same letter must not run in parallel.
+    // tests in this binary that mount the same letter must not run in parallel.
     static MOUNT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn lock_mount_tests() -> std::sync::MutexGuard<'static, ()> {
@@ -222,13 +225,18 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// True when `letter` has no definition for a test to shadow.
+    fn test_letter_is_free(letter: char) -> bool {
+        query_definitions(&format!("{letter}:")).is_ok_and(|definitions| definitions.is_empty())
+    }
+
     #[test]
     fn a_free_letter_maps_to_a_directory_and_unmaps() {
         let _guard = lock_mount_tests();
         let root = std::env::temp_dir().join(format!("riptide-mount-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         // `Y` is unlikely to be a host drive; if it is, do not fight it.
-        if mount_at('Y', &root).is_err() {
+        if !test_letter_is_free('Y') || mount_at('Y', &root).is_err() {
             let _ = std::fs::remove_dir_all(&root);
             return;
         }
@@ -245,7 +253,7 @@ mod tests {
         let _guard = lock_mount_tests();
         let root = std::env::temp_dir().join(format!("riptide-idempotent-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        if mount_at('Y', &root).is_err() {
+        if !test_letter_is_free('Y') || mount_at('Y', &root).is_err() {
             let _ = std::fs::remove_dir_all(&root);
             return;
         }
@@ -266,7 +274,7 @@ mod tests {
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
         // `Y` is unlikely to be a host drive; if it is, do not fight it.
-        if mount_at('Y', &first).is_err() {
+        if !test_letter_is_free('Y') || mount_at('Y', &first).is_err() {
             let _ = std::fs::remove_dir_all(&base);
             return;
         }
@@ -274,19 +282,28 @@ mod tests {
             mount_at('Y', &second).is_ok(),
             "a second root on Y: must redefine the device"
         );
+        let expected = format!("\\??\\{}", std::path::absolute(&second).unwrap().display());
+        let definitions = query_definitions("Y:").unwrap();
+        let effective = definitions.first().map(String::as_str).unwrap_or_default();
+        assert!(
+            effective
+                .trim_end_matches('\\')
+                .eq_ignore_ascii_case(expected.trim_end_matches('\\')),
+            "the second root must be the effective target, got {effective:?}"
+        );
         unmount_at('Y').unwrap();
         let device = wide("Y:");
         let mut current = vec![0u16; 32768];
         // SAFETY: both buffers are sized and the device name is NUL-terminated.
         let current_len =
             unsafe { QueryDosDeviceW(device.as_ptr(), current.as_mut_ptr(), current.len() as u32) };
+        // SAFETY: reads this thread's last error. QueryDosDeviceW sets it when it fails.
+        let error = unsafe { GetLastError() };
         let definitions = String::from_utf16_lossy(&current[..current_len as usize]);
         assert_eq!(
             current_len, 0,
             "unmount must drain every Y: definition, not just the newest: {definitions}"
         );
-        // SAFETY: reads this thread's last error.
-        let error = unsafe { GetLastError() };
         assert_eq!(
             error, ERROR_FILE_NOT_FOUND,
             "QueryDosDeviceW must report the device is gone, not {error}"

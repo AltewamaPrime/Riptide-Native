@@ -18,10 +18,17 @@ target, which pops only the newest entry. After `mount_at('Y', A)` then
 `ERROR_FILE_NOT_FOUND` as an unmapped device. `unmount_at` pops one definition
 per observed entry, then reads the stack back and refuses to return `Ok` while
 a definition remains. A repeat unmount is still `Ok`. `mount_at` is unchanged:
-an identical root is still reused without pushing another definition. The three
-tests that mount `Y:` now share a mutex because the local DOS device namespace
-is shared across processes, so a parallel test could otherwise see another
-test's mapping.
+an identical root is still reused without pushing another definition.
+
+The drain removes every definition for the letter, not only one this `Mounts`
+created: the red run's stack held five roots left by earlier test processes,
+and issue #767 explicitly permits draining the stack. On a host that already
+maps `Y:`, `unmount_at` still removes the loader's definitions but reports the
+system mapping that remains; `Mounts::drop` ignores that result.
+
+The three tests that mount `Y:` share a mutex because the local DOS device
+namespace is shared across processes. Each test also skips a `Y:` that already
+has a definition, so a host drive or another process's mapping is not fought.
 
 ## Red first
 
@@ -33,15 +40,18 @@ change it failed on the old root that `unmount_at` left behind:
 $ cargo test --locked -p riptide-loader mounts::tests::a_root_change_leaves_no_definition_after_unmount -- --nocapture
 running 1 test
 thread 'mounts::tests::a_root_change_leaves_no_definition_after_unmount' (29272) panicked at crates\riptide-loader\src\mounts.rs:242:9:
-assertion `left == right` failed: unmount must drain every Y: definition, not just the newest: \??\C:\Users\Usuario\AppData\Local\Temp\riptide-root-change-34128\first \??\C:\Users\Usuario\AppData\Local\Temp\riptide-mount-31612 ... (the full run also listed five earlier riptide-mount-* roots)
+assertion `left == right` failed: unmount must drain every Y: definition, not just the newest: \??\C:\Users\Usuario\AppData\Local\Temp\riptide-root-change-34128\first \??\C:\Users\Usuario\AppData\Local\Temp\riptide-mount-31612 ...
   left: 373
  right: 0
 test mounts::tests::a_root_change_leaves_no_definition_after_unmount ... FAILED
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 399 filtered out; finished in 0.00s
 ```
 
-The stack also held definitions from earlier test processes, which shows the
-local namespace outlives one process; the drain removes those too.
+This is an excerpt from the red run: the definitions list is elided, and it
+listed the first root plus five earlier `riptide-mount-*` roots. The quoted
+line number is from the pre-refactor test revision; the committed test keeps
+the same assertion at a later line. The stack from earlier test processes shows
+the local namespace outlives one process; the drain removes those too.
 
 ## Passing run
 
