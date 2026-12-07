@@ -3999,8 +3999,79 @@ fn stream_pipeline(
     {
         hosts.push(shader);
     }
-    let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
-        return E_FAIL;
+    // A root signature depends only on the shaders' reflection, not on the
+    // fixed-function state, so the ~56k pipeline permutations share a few
+    // hundred of them. Measured: 2.20 ms each without reuse (~124 s a boot),
+    // 0.21 ms amortised with it. On by default; RIPTIDE_ROOT_CACHE=0 disables.
+    let use_root_cache = std::env::var("RIPTIDE_ROOT_CACHE")
+        .map(|value| value != "0")
+        .unwrap_or(true);
+    let stage_key = if !use_root_cache {
+        None
+    } else {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(blake3::hash(first_container).as_bytes());
+        for container in [
+            ps_container,
+            ds_container,
+            hs_container,
+            gs_container,
+            ms_container,
+            as_container,
+        ] {
+            match container {
+                Some(bytes) => {
+                    hasher.update(&[1]);
+                    hasher.update(blake3::hash(bytes).as_bytes());
+                }
+                None => {
+                    hasher.update(&[0]);
+                }
+            }
+        }
+        Some(*hasher.finalize().as_bytes())
+    };
+    let root = if let Some(stage_key) = stage_key {
+        let cached = root_signature_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&(host as usize, stage_key))
+            .copied();
+        match cached {
+            Some(root) => {
+                let add_ref = unsafe { host_method::<HostAddRef>(root as *mut c_void, 1) };
+                // SAFETY: a live host root signature.
+                unsafe { add_ref(root as *mut c_void) };
+                ROOT_REUSED.fetch_add(1, Ordering::Relaxed);
+                root as *mut c_void
+            }
+            None => {
+                let started = std::time::Instant::now();
+                let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts)
+                else {
+                    return E_FAIL;
+                };
+                ROOT_NS.fetch_add(
+                    started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                    Ordering::Relaxed,
+                );
+                root_signature_cache()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert((host as usize, stage_key), root as usize);
+                root
+            }
+        }
+    } else {
+        let started = std::time::Instant::now();
+        let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
+            return E_FAIL;
+        };
+        ROOT_NS.fetch_add(
+            started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+            Ordering::Relaxed,
+        );
+        root
     };
     let root_pointer = root;
     let topology = pso_topology(parsed.topology);
@@ -4100,7 +4171,14 @@ fn stream_pipeline(
         }
     }
     let mut device = HostPipelineDevice { host, iid };
-    match device.create_graphics_pipeline(&pipeline) {
+    let create_start = std::time::Instant::now();
+    let created = device.create_graphics_pipeline(&pipeline);
+    PSO_HOST_NS.fetch_add(
+        create_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+        Ordering::Relaxed,
+    );
+    PSOCALL.fetch_add(1, Ordering::Relaxed);
+    match created {
         Ok(object) => {
             if let Some(key) = cache_key {
                 stream_pso_cache()
@@ -11345,10 +11423,19 @@ extern "system" fn queue_present_x(
         let frame = frame_count();
         if seconds > 0.0 && frame.is_multiple_of(60) {
             eprintln!(
-                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={}",
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_host_ms={:.3} root_ms={:.3} root_reused={}",
                 frame as f64 / seconds,
                 PSO_CREATED.load(Ordering::Relaxed),
-                PSO_REUSED.load(Ordering::Relaxed)
+                PSO_REUSED.load(Ordering::Relaxed),
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    PSO_HOST_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                },
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                },
+                ROOT_REUSED.load(Ordering::Relaxed)
             );
         }
     }
@@ -12962,6 +13049,19 @@ fn stream_pso_cache() -> &'static Mutex<StreamPsoMap> {
 /// Total graphics-PSO creations and cache reuses, reported on the FPS line.
 static PSO_CREATED: AtomicU64 = AtomicU64::new(0);
 static PSO_REUSED: AtomicU64 = AtomicU64::new(0);
+/// Nanoseconds inside the host CreateGraphicsPipelineState call, and its count.
+static PSO_HOST_NS: AtomicU64 = AtomicU64::new(0);
+static PSOCALL: AtomicU64 = AtomicU64::new(0);
+/// Host root signatures by (device, shader set), and their counters.
+type RootSignatureMap = std::collections::HashMap<(usize, [u8; 32]), usize>;
+static ROOT_CACHE: OnceLock<Mutex<RootSignatureMap>> = OnceLock::new();
+
+fn root_signature_cache() -> &'static Mutex<RootSignatureMap> {
+    ROOT_CACHE.get_or_init(|| Mutex::new(RootSignatureMap::new()))
+}
+
+static ROOT_NS: AtomicU64 = AtomicU64::new(0);
+static ROOT_REUSED: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
