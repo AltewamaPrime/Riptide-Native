@@ -1,0 +1,16 @@
+# s_cmov_b32 leaves D alone when SCC is clear and copies S0 when it is set.
+# s5 starts at 7; the source is 5, so each outcome is distinguishable.
+case
+words: be850387 bf068483
+words: be850585 bf810000
+text:  s_cmov_b32 s5, 5
+value: 0x00000007
+scc:   untouched
+
+# The same program with a true compare: D takes the source.
+case
+words: be850387 bf068585
+words: be850585 bf810000
+text:  s_cmov_b32 s5, 5
+value: 0x00000005
+scc:   untouched

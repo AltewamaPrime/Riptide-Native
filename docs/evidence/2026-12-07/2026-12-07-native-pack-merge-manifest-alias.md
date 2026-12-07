@@ -165,9 +165,11 @@ fmt=0 focused=0 clippy=0
 
 ## Repository checks
 
-The index is regenerated from the new entry, then checked. The changed-entry
-gate, payload guard, citation and anchor checks read the committed diff and
-tree.
+The branch was merged with upstream/master `d549c98` (the #1294 shader merge and
+dashboard docs) before this run, so the diff against upstream/master holds only
+the four files this change lists. The index is regenerated from the new entry,
+then checked. The changed-entry gate, payload guard, citation and anchor checks
+read the committed diff and tree.
 
 ```powershell
 C:\vcpkg\downloads\tools\powershell-core-7.6.2-windows\pwsh.exe -NoProfile -File tools/evidence-index.ps1
@@ -180,12 +182,12 @@ python tools/payload-guard.py --diff-from upstream/master
 ```
 
 ```text
-wrote docs/evidence/INDEX.md (343 entries; 0 missing dates)
+wrote docs/evidence/INDEX.md (344 entries; 0 missing dates)
 docs/evidence/INDEX.md is up to date
-checked 343 evidence files in strict mode; 0 missing; allowlist 172 entries, 0 stale
+checked 344 evidence files in strict mode; 0 missing; allowlist 172 entries, 0 stale
 checked 1 evidence files in strict mode (changed since upstream/master); 0 missing; allowlist 172 entries, 0 stale
-citation-check: checked 420 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
-anchor-check: checked 49 anchor link(s) in 408 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+citation-check: checked 421 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
+anchor-check: checked 49 anchor link(s) in 409 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 payload-guard: checked 4 path(s); 0 problem(s)
 ```
 
