@@ -280,6 +280,13 @@ static DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// inside an xgameruntime call. Event 0 (SignedInAgain) inserts the handle into
 /// a local-player slot; event 2 (SignedOut) destroys it.
 pub fn deliver_user_change() {
+    // Off unless asked for: invoking the title's change callback crashes inside
+    // its user manager (the fault stack carries title +0x22121b5 / +0x2211cab,
+    // the callback, and a host DLL at the leaf). The title dispatches its own
+    // event 0 from the add-result completion; ours is only for experiments.
+    if std::env::var_os("RIPTIDE_USER_EVENT").is_none() {
+        return;
+    }
     let user = PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
     if user == 0 || DELIVERED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;

@@ -24423,13 +24423,15 @@ mod tests {
     }
 
     #[test]
-    fn the_present_window_client_fits_16_by_9_within_1920_by_1080() {
-        assert_eq!(present_window_client(3840, 2160), (1920, 1080));
-        assert_eq!(present_window_client(1920, 1080), (1920, 1080));
+    fn the_present_window_client_fits_16_by_9_within_1920_by_1040() {
+        // 1040 leaves room for the frame and taskbar, so the bottom row of the
+        // frame - where the UI's lowest text sits - stays on a 1080p display.
+        assert_eq!(present_window_client(3840, 2160), (1848, 1040));
+        assert_eq!(present_window_client(1920, 1080), (1848, 1040));
         assert_eq!(present_window_client(1280, 720), (1280, 720));
         assert_eq!(present_window_client(5120, 1440), (1920, 540));
         assert_eq!(present_window_client(4000, 1000), (1920, 480));
-        assert_eq!(present_window_client(1000, 2000), (540, 1080));
+        assert_eq!(present_window_client(1000, 2000), (520, 1040));
         assert_eq!(present_window_client(0, 0), (1, 1));
     }
 
