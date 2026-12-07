@@ -933,6 +933,60 @@ mod windows_impl {
         1
     }
 
+    /// `RIPTIDE_UI_MASK=1`: force the third `gameconfig` platform mask to the
+    /// retail value `0x0B`, without changing the console device type.
+    ///
+    /// The mask ctor computes `edx = (mask & ~0x40) | ((registry==2)?0x40:0)` at
+    /// `0x5c8ffea` and stores it to `0x7445f20` at `0x5c8ffef`. Replacing those
+    /// five bytes with `mov edx,0x0B` makes the store write the retail mask; the
+    /// other two masks and every device-type branch are untouched. The ctor runs
+    /// at `0x2240eb0`, before the filter init at `0x2240ed9`.
+    fn install_ui_mask(base: usize) {
+        if std::env::var_os("RIPTIDE_UI_MASK").is_none() {
+            return;
+        }
+        let site = base + 0x5c8ffea;
+        let original = [0x83u8, 0xe2, 0xbf, 0x09, 0xca];
+        let patch = [0xbau8, 0x0b, 0x00, 0x00, 0x00]; // mov edx,0x0B
+        // SAFETY: the site is the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "UI-MASK refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make five bytes writable.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("UI-MASK refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the five bytes are writable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), site as *mut u8, patch.len());
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                old,
+                &mut old,
+            );
+        }
+        eprintln!("UI-MASK patched site={site:#x} -> 0x0B");
+    }
+
     /// `RIPTIDE_UI_ALLOW=1`: make the `gameconfig` platform filter accept every
     /// entry, so we learn whether the empty scene host is the filter or the load.
     ///
@@ -4649,6 +4703,7 @@ mod windows_impl {
         install_erase_delta_fix(main.base());
         install_arena_guard(main.base());
         install_ui_allow(main.base());
+        install_ui_mask(main.base());
         install_erase_delta_signed(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
