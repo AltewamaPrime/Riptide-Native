@@ -61,14 +61,14 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 36] = [
+    const HOOK_RVAS: [usize; 37] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
-        0x2ef0e0, 0x27ee220, 0x27ee380,
+        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20,
     ];
-    const HOOK_NAMES: [&str; 36] = [
+    const HOOK_NAMES: [&str; 37] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -105,8 +105,10 @@ mod windows_impl {
         "movie-step",
         "acct-tracker",
         "acct-row",
+        "acct-init",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 36] = [
+    static HOOK_ADDRESS: [AtomicUsize; 37] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -144,7 +146,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 36] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 37] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -419,7 +422,7 @@ mod windows_impl {
             if index == 33 && !movie_hook {
                 continue;
             }
-            if (index == 34 || index == 35) && !acct_hook {
+            if (index == 34 || index == 35 || index == 36) && !acct_hook {
                 continue;
             }
             let address = base + rva;
@@ -3721,7 +3724,7 @@ mod windows_impl {
                         );
                     }
                 }
-                if index == 34 || index == 35 {
+                if index == 34 || index == 35 || index == 36 {
                     // 0x27ee220 polls the account token and name; 0x27ee380
                     // updates the row when the token differs.
                     static ACCT: AtomicUsize = AtomicUsize::new(0);
