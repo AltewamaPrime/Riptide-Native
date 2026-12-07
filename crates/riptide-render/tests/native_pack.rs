@@ -156,3 +156,43 @@ fn merge_output_aliasing_existing_or_container_is_refused() {
     assert_eq!(fs::read(&container).unwrap(), b"container");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn merge_manifest_output_aliasing_a_row_container_is_refused() {
+    let dir = temp_dir("merge-manifest-alias");
+    let existing = dir.join("existing.hsh");
+    let container = dir.join("input.xsc");
+    let manifest = dir.join("manifest.tsv");
+    fs::write(&existing, b"existing-pack").unwrap();
+    fs::write(&container, b"container").unwrap();
+    let rows = format!("{}\t0\t0\n", container.display());
+    fs::write(&manifest, &rows).unwrap();
+
+    for allow_partial in [false, true] {
+        let mut args: Vec<&std::ffi::OsStr> = vec!["--merge-manifest".as_ref()];
+        if allow_partial {
+            args.push("--allow-partial".as_ref());
+        }
+        args.extend([
+            container.as_os_str(),
+            existing.as_os_str(),
+            manifest.as_os_str(),
+        ]);
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "allow_partial={allow_partial}: {:?}",
+            output.stderr
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("resolves to input"),
+            "allow_partial={allow_partial}: {:?}",
+            output.stderr
+        );
+        assert_eq!(fs::read(&container).unwrap(), b"container");
+        assert_eq!(fs::read(&manifest).unwrap(), rows.as_bytes());
+        assert_eq!(fs::read(&existing).unwrap(), b"existing-pack");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
