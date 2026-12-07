@@ -931,7 +931,7 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
                 firsts.extend(mask);
                 Wave::Plain
             }
-            ("v_add_nc_u32" | "s_add_i32", [a, b]) => match (*a, *b) {
+            ("v_add_nc_i32" | "v_add_nc_u32" | "s_add_i32", [a, b]) => match (*a, *b) {
                 (Wave::Prefix, Wave::Base) | (Wave::Base, Wave::Prefix) => Wave::Base,
                 (Wave::Prefix, Wave::Plain | Wave::Prefix) | (Wave::Plain, Wave::Prefix) => {
                     Wave::Prefix
@@ -11419,6 +11419,13 @@ impl<'a> Lower<'a> {
                 };
                 self.s.m.bin(c, op, a, b)
             }
+            "v_add_nc_i32" => {
+                // Signed or unsigned, the sum is the same 32-bit wrapping
+                // addition modulo 2^32; no carry-out leaves the instruction.
+                // The shared integer write refuses the saturating CLMP form.
+                let (a, b) = (s(self, 0)?, s(self, 1)?);
+                self.s.m.bin(c, Bin::Add, a, b)
+            }
             "v_xnor_b32" => {
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.s.m.bin(c, Bin::Xor, a, b);
@@ -14643,6 +14650,35 @@ mod tests {
             mesh_stride: 0,
         })
         .map(|_| ())
+    }
+
+    #[test]
+    fn a_clamped_v_add_nc_i32_is_not_computed() {
+        // CLMP=1 (w0 bit 15): v0 = 1 + 2 in the signed saturating domain.
+        let plain = [0xD77F_0000, 0x0001_0481, S_ENDPGM];
+        let clamped = [0xD77F_8000, 0x0001_0481, S_ENDPGM];
+        let value = |words: &[u32]| {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let p = ir::build(&code, false, 256).unwrap();
+            let inst = p
+                .blocks
+                .iter()
+                .flat_map(|b| &b.insts)
+                .find(|i| i.name() == "v_add_nc_i32")
+                .unwrap();
+            inst.write(crate::ir::Reg::V(0)).unwrap()
+        };
+        let (plain_value, clamped_value) = (value(&plain), value(&clamped));
+        let plain = lower_with(&plain, vec![], vec![]).unwrap();
+        let clamped = lower_with(&clamped, vec![], vec![]).unwrap();
+        assert_eq!(
+            plain.scalar_values.get(&plain_value).copied().flatten(),
+            Some(3)
+        );
+        assert_eq!(
+            clamped.scalar_values.get(&clamped_value).copied().flatten(),
+            None
+        );
     }
 
     /// Lowers a compute program with the root parameters `layout` (in user

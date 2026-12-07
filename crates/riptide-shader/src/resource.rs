@@ -840,21 +840,25 @@ impl<'a> Tracer<'a> {
             .then_some(inst)
     }
 
-    /// The operands of a VALU addition (`v_add_co_u32`, `v_add_nc_u32`)
-    /// writing `v`, through VGPR copies of scalars.
+    /// The operands of a VALU addition (`v_add_co_u32`, `v_add_nc_u32`,
+    /// `v_add_nc_i32`) writing `v`, through VGPR copies of scalars.
     fn vadd(&self, v: Value) -> Option<[Term; 2]> {
         let inst = self.def(v)?;
         let Fields::Valu(f) = &inst.fields else {
             return None;
         };
-        if !matches!(inst.name(), "v_add_co_u32" | "v_add_nc_u32")
-            || f.dst.is_none_or(|d| !matches!(d, Operand::Vector { .. }))
+        if !matches!(
+            inst.name(),
+            "v_add_co_u32" | "v_add_nc_u32" | "v_add_nc_i32"
+        ) || f.dst.is_none_or(|d| !matches!(d, Operand::Vector { .. }))
             || inst.write(Reg::V(match f.dst? {
                 Operand::Vector { reg, .. } => reg,
                 _ => return None,
             })) != Some(v)
             || f.abs != 0
             || f.neg != 0
+            || f.clamp
+            || f.omod != 0
             || f.sdwa.is_some()
             || f.dpp.is_some()
         {
@@ -3004,6 +3008,31 @@ pub(crate) mod tests {
                 0x7E0E_0558, // v_readfirstlane_b32 s7, v88
                 0xF400_0203,
                 0xFA00_0000, // s_load_dword s8, s[6:7], 0x0
+                S_ENDPGM,
+            ],
+            &[],
+            HwStage::Cs,
+        );
+        assert_eq!(r.scalar.len(), 1);
+        let a = r.scalar[0].1;
+        assert_eq!((a.param, a.offset), (CODE, 4));
+        assert!(a.dynamic.is_some(), "the lane's index is the computed term");
+    }
+
+    /// The signed no-carry add is the same 32-bit sum as the unsigned one
+    /// when a lane index is added to a code table's base.
+    #[test]
+    fn a_signed_add_into_a_code_table_is_a_32_bit_sum() {
+        let r = track_words(
+            &[
+                0xBE82_1F00, // 0x00: s_getpc_b64 s[2:3]
+                0xD77F_0057,
+                0x0000_054A, // 0x08: v_add_nc_i32 v87, v74, s2
+                0x7EB0_0203, // 0x10: v_mov_b32 v88, s3
+                0x7E0C_0557, // 0x14: v_readfirstlane_b32 s6, v87
+                0x7E0E_0558, // 0x18: v_readfirstlane_b32 s7, v88
+                0xF400_0203,
+                0xFA00_0000, // 0x20: s_load_dword s8, s[6:7], 0x0
                 S_ENDPGM,
             ],
             &[],
