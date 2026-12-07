@@ -295,11 +295,10 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
         ),
     }
     if let Some(expected) = case.value_hi {
-        let Reg::S(code) = destination else {
-            panic!("{at}: `value_hi:` needs a scalar destination pair");
-        };
+        let high = pair_high(instruction, destination)
+            .unwrap_or_else(|| panic!("{at}: `value_hi:` needs a destination pair"));
         let high = instruction
-            .write(Reg::S(code + 1))
+            .write(high)
             .unwrap_or_else(|| panic!("{at}: the IR does not write the high dword"));
         let actual = traced_constant(&program, high).unwrap_or_else(|| {
             panic!("{at}: high dword did not trace to a constant (expected {expected:#010x})")
@@ -375,11 +374,10 @@ fn run_case(mnemonic: &str, path: &Path, case: &Case) {
             "{at}: lowering evaluated a different constant"
         );
         if let Some(expected) = case.value_hi {
-            let Reg::S(code) = destination else {
-                panic!("{at}: `value_hi:` needs a scalar destination pair");
-            };
+            let high = pair_high(instruction, destination)
+                .unwrap_or_else(|| panic!("{at}: `value_hi:` needs a destination pair"));
             let high = instruction
-                .write(Reg::S(code + 1))
+                .write(high)
                 .unwrap_or_else(|| panic!("{at}: the IR does not write the high dword"));
             let lowered_high = lowered
                 .scalar_values
@@ -407,6 +405,29 @@ fn destination(instruction: &Inst) -> Option<Reg> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// The high dword of a 64-bit destination pair.
+fn pair_high(instruction: &Inst, reg: Reg) -> Option<Reg> {
+    let dwords = match &instruction.fields {
+        Fields::Sop {
+            dst: Some(Operand::Scalar { dwords, .. }),
+            ..
+        } => *dwords,
+        Fields::Valu(fields) => match fields.dst {
+            Some(Operand::Vector { dwords, .. } | Operand::Scalar { dwords, .. }) => dwords,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if dwords != 2 {
+        return None;
+    }
+    match reg {
+        Reg::S(code) => Some(Reg::S(code + 1)),
+        Reg::V(reg) => Some(Reg::V(reg + 1)),
+        Reg::Scc => None,
     }
 }
 
@@ -579,6 +600,18 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
                 Some(a.wrapping_add(b))
             }
+            "v_mad_i64_i32" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                let c = constant64(program, instruction, fields.src.get(2)?, depth, false)?;
+                let product = i64::from(a as i32).wrapping_mul(i64::from(b as i32));
+                let result = product.wrapping_add(c as i64) as u64;
+                let half = instruction
+                    .writes
+                    .iter()
+                    .position(|(_, written)| *written == value)?;
+                (half < 2).then(|| (result >> (32 * half)) as u32)
+            }
             _ => None,
         },
         _ => None,
@@ -592,9 +625,12 @@ fn operand_constant(
     depth: u32,
 ) -> Option<u32> {
     match *operand {
+        Operand::Scalar {
+            code: gfx10::NULL, ..
+        } => Some(0),
         Operand::Literal(value) => Some(value),
         Operand::Const(code) => crate::resource::inline(code),
-        Operand::Scalar { code, .. } if code != gfx10::NULL => {
+        Operand::Scalar { code, .. } => {
             let value = instruction.read(Reg::S(code))?;
             trace(program, value, depth + 1)
         }

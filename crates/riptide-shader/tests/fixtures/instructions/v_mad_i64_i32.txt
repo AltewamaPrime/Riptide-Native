@@ -1,0 +1,43 @@
+# Signed 32-bit sources sign-extend to i64 before the multiply:
+# -2 * 3 = -6 = 0xffffffff_fffffffa. Zero-extending the sources would
+# give 0x00000002_fffffffa in the high word.
+case
+words: d5777d00 020106c2
+words: bf810000
+text:  v_mad_i64_i32 v[0:1], null, -2, 3, 0
+value: 0xfffffffa
+value_hi: 0xffffffff
+scc:   untouched
+
+# The 64-bit src2 pair supplies its high word: -6 + 0x2_0000_0000
+# = 0x1_ffff_fffa. Ignoring the high word or zero-extending the
+# product would leave a different high dword.
+case
+words: be820380 be830382
+words: d5777d00 000906c2
+words: bf810000
+text:  v_mad_i64_i32 v[0:1], null, -2, 3, s[2:3]
+value: 0xfffffffa
+value_hi: 0x00000001
+scc:   untouched
+
+# The sum carries out of the low word: (-1) * (-1) + 0xffffffff
+# = 0x1_0000_0000. Zero-extending the sources would instead give
+# 0xffffffff_0000_0000.
+case
+words: d5777d00 03fd82c1
+words: ffffffff bf810000
+text:  v_mad_i64_i32 v[0:1], null, -1, -1, lit(0xffffffff)
+value: 0x00000000
+value_hi: 0x00000001
+scc:   untouched
+
+# A 32-bit literal source is the signed value 0xffffffff = -1:
+# -1 * 2 = -2. Zero-extending the source would give 0x1_ffff_fffe.
+case
+words: d5777d00 020104ff
+words: ffffffff bf810000
+text:  v_mad_i64_i32 v[0:1], null, lit(0xffffffff), 2, 0
+value: 0xfffffffe
+value_hi: 0xffffffff
+scc:   untouched
