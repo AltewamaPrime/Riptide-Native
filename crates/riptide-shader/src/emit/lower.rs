@@ -7398,6 +7398,15 @@ impl<'a> Lower<'a> {
                 };
                 (r, None)
             }
+            "s_sext_i32_i16" => {
+                // D = {16{S0[15]}, S0[15:0]}: the low half shifted up and
+                // back down with an arithmetic shift. RDNA 1.0 Table 11
+                // marks it "Sets SCC? n", so the shared tail writes nothing.
+                let a = src32(self, 0)?;
+                let k16 = self.s.m.i32(16);
+                let high = self.s.m.bin(c, Bin::Shl, a, k16);
+                (self.s.m.bin(c, Bin::AShr, high, k16), None)
+            }
             "s_bfe_u32" | "s_bfe_i32" => {
                 // src1: offset in bits 0-4, width in bits 16-22.
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
