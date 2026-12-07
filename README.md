@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 446** · **Closed issues: 755**
+**Merged PRs: 447** · **Closed issues: 757**
 
 **Merged PRs**
+- [#1323 feat(shader): implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/pull/1323)
 - [#1322 docs(glossary): define the UMA shadow](https://github.com/Nixitov/Riptide-Native/pull/1322)
 - [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
 - [#1319 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/pull/1319)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
 - [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
 - [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
-- [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
-- _... and 436 more._
+- _... and 437 more._
 
 **Closed issues**
+- [#1227 feat(shader): implement v_cvt_pk_u16_u32](https://github.com/Nixitov/Riptide-Native/issues/1227)
+- [#1320 \[claim\] distinguish the UMA shadow from the model shadow (#1253)](https://github.com/Nixitov/Riptide-Native/issues/1320)
 - [#1253 docs(glossary): distinguish the UMA shadow from the model shadow](https://github.com/Nixitov/Riptide-Native/issues/1253)
 - [#1316 \[claim\] implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/issues/1316)
 - [#1225 feat(shader): establish and implement v_cvt_pknorm_u16_f32](https://github.com/Nixitov/Riptide-Native/issues/1225)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1313 \[claim\] mark the capture workflow plans implemented (#1259)](https://github.com/Nixitov/Riptide-Native/issues/1313)
 - [#1259 docs(plans): mark the capture workflow plans implemented, not draft](https://github.com/Nixitov/Riptide-Native/issues/1259)
 - [#1311 \[claim\] define stream pipeline in the glossary (#1258)](https://github.com/Nixitov/Riptide-Native/issues/1311)
-- [#1258 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/issues/1258)
-- [#1309 \[claim\] implement v_mad_i64_i32 (#1224)](https://github.com/Nixitov/Riptide-Native/issues/1309)
-- _... and 745 more._
+- _... and 747 more._
 <!-- dashboard:end -->
 
 ## The pipeline
