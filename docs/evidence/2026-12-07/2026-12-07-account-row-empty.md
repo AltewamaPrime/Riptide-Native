@@ -41,7 +41,7 @@ than a missing element.
 | `XStore` | the title never queries `0dd112ac…`; not on this path |
 | mode CVar `0x99aa5d0 = 3` at frame 40 | facade `impl` stays 0 through frame 960 |
 | platform ready `byte[0x98489c0] = 1` at frame 40 (platform-owned) | still `impl = 0`; the title's refresh path is not reached |
-| forced attach (`0x3ec39e0` + `0x40eb410`) | links the facade (`attached != 0`) but the screen is unchanged |
+| forced attach (`0x3ec39e0` + `0x40eb410`) | links the facade and `impl` reads back live (`0xd1967aae0`), yet the row probe shows `id=0` and `name=""` before and after — the facade does not feed the row |
 | Y and A presses | delivered (`get-gamepad-state 0x20`, `0x4`); A with no row does nothing |
 
 ## Gates and ownership
