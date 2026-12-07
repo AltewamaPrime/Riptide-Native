@@ -25363,6 +25363,97 @@ fn movie_loop_clear_ready(state: u8, loop_flag: u8) -> bool {
     state == 9 && loop_flag == 1
 }
 
+/// `RIPTIDE_MOVIE_NOLOOP=1`: clear the Bink player's loop flags once per frame.
+///
+/// The intro loops by design through two independent defaults: the controller
+/// ctor (`+0x78/+0x79`) and the movie descriptor, whose `desc+0x1b` is copied
+/// into `player+0x1c9` at `0x3a16802`. The effective restart is in the player
+/// step: with `+0x1e5 != 0` it seeks to frame 0 at the end; with 0 it sets the
+/// end-of-stream byte instead. Clear both on every live player.
+fn movie_noloop(frame: u64) {
+    if std::env::var_os("RIPTIDE_MOVIE_NOLOOP").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: every read is guarded by the loader's readability check; the
+    // writes are two bytes in a live player object owned by the title.
+    unsafe {
+        if !desc_readable(base + 0x7528458, 8) {
+            return;
+        }
+        let manager = std::ptr::read_volatile((base + 0x7528458) as *const usize);
+        if manager == 0 || !desc_readable(manager, 0x18) {
+            return;
+        }
+        let count = std::ptr::read_volatile((manager + 8) as *const u32).min(64);
+        let entries = std::ptr::read_volatile((manager + 0x10) as *const usize);
+        if entries == 0 {
+            return;
+        }
+        static LOGGED: AtomicU64 = AtomicU64::new(0);
+        let diagnose = LOGGED.fetch_add(1, Ordering::Relaxed) < 1;
+        let mut cleared = 0u32;
+        for index in 0..count as usize {
+            let entry = entries + index * 0x110;
+            if !desc_readable(entry, 0x20) {
+                if diagnose {
+                    eprintln!("MOVIE-ENTRY i={index} entry={entry:#x} unreadable");
+                }
+                break;
+            }
+            let hash = std::ptr::read_volatile(entry as *const u64);
+            let owner = std::ptr::read_volatile((entry + 0x18) as *const usize);
+            if diagnose {
+                eprintln!(
+                    "MOVIE-ENTRY i={index} hash={hash:#x} owner={owner:#x} readable={}",
+                    owner == 0 || desc_readable(owner, 0x10)
+                );
+            }
+            if owner == 0 || !desc_readable(owner, 0x10) {
+                continue;
+            }
+            // The owner is a movie-side object; rather than trust one offset,
+            // scan its pointer fields for a Bink player: `+0x208` must be a sane
+            // frame count and `+0x1c4` a movie state (0 idle, 9 playing, 0xb done).
+            let mut player = 0usize;
+            for offset in (8usize..0x100).step_by(8) {
+                if !desc_readable(owner + offset, 8) {
+                    break;
+                }
+                let candidate = std::ptr::read_volatile((owner + offset) as *const usize);
+                if candidate == 0 || !desc_readable(candidate, 0x210) {
+                    continue;
+                }
+                let frames = std::ptr::read_volatile((candidate + 0x208) as *const u32);
+                let state = std::ptr::read_volatile((candidate + 0x1c4) as *const u32);
+                if (1..100_000).contains(&frames) && matches!(state, 0 | 9 | 0xb) {
+                    player = candidate;
+                    if diagnose {
+                        eprintln!(
+                            "MOVIE-PLAYER i={index} offset={offset:#x} player={candidate:#x} frames={frames} state={state}"
+                        );
+                    }
+                    break;
+                }
+            }
+            if player == 0 {
+                if diagnose {
+                    eprintln!("MOVIE-PLAYER i={index} none");
+                }
+                continue;
+            }
+            std::ptr::write_volatile((player + 0x1c9) as *mut u8, 0);
+            std::ptr::write_volatile((player + 0x1e5) as *mut u8, 0);
+            cleared += 1;
+        }
+        if LOGGED.load(Ordering::Relaxed) <= 3 {
+            eprintln!("MOVIE-NOLOOP frame={frame} entries={count} cleared={cleared}");
+        }
+    }
+}
+
 fn movie_loop_probe(frame: u64) {
     static TARGET: OnceLock<Option<u64>> = OnceLock::new();
     static NOJOB_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -25621,6 +25712,7 @@ extern "system" fn wait_frame_event(
         crate::hle::xuser::deliver_user_change();
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
+        movie_noloop(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
