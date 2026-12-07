@@ -687,6 +687,8 @@ extern "system" fn save_read_blobs(
     };
 
     let mut blobs = Vec::new();
+    // A missing or unreadable file both read as "not stored": the offline
+    // store has no separate transient-I/O answer for the title.
     if names.is_null() {
         let mut files = blob_files(&dir);
         files.sort_by(|a, b| a.1.cmp(&b.1));
@@ -882,6 +884,19 @@ mod tests {
         });
     }
 
+    const GUARD: u8 = 0xa5;
+
+    fn guarded_storage(size: usize) -> (Vec<u8>, *mut u8) {
+        let mut storage = vec![GUARD; size + 16];
+        let base = unsafe { storage.as_mut_ptr().add(8) };
+        (storage, base)
+    }
+
+    fn assert_guards(storage: &[u8], size: usize) {
+        assert!(storage[..8].iter().all(|&byte| byte == GUARD));
+        assert!(storage[8 + size..].iter().all(|&byte| byte == GUARD));
+    }
+
     #[test]
     fn read_blob_data_round_trips_named_and_all_blobs() {
         with_store("read-round-trip", |_root| {
@@ -897,21 +912,22 @@ mod tests {
                 S_OK
             );
             let container = open_container(provider, b"slot20");
+            // Written beta first so the named read (caller order) differs from
+            // the all-blobs read (sorted by name).
             write_blobs(
                 container,
-                &[(b"alpha", b"first-payload"), (b"beta", b"second")],
+                &[(b"beta", b"second"), (b"alpha", b"first-payload")],
             );
 
             let alpha = cstr(b"alpha");
             let beta = cstr(b"beta");
-            let names = [alpha.as_ptr(), beta.as_ptr()];
+            let names = [beta.as_ptr(), alpha.as_ptr()];
             let need = 2 * 24
-                + (alpha.as_bytes().len() + 1)
-                + b"first-payload".len()
                 + (beta.as_bytes().len() + 1)
-                + b"second".len();
-            let mut storage = vec![0u64; need.div_ceil(8)];
-            let base = storage.as_mut_ptr().cast::<u8>();
+                + b"second".len()
+                + (alpha.as_bytes().len() + 1)
+                + b"first-payload".len();
+            let (storage, base) = guarded_storage(need);
             let mut count = 2u32;
             let hr =
                 unsafe { slot_20()(&OBJECT, container, names.as_ptr(), &mut count, need, base) };
@@ -920,13 +936,13 @@ mod tests {
             assert_eq!(
                 packed_entries(base, count),
                 vec![
-                    (b"alpha".to_vec(), b"first-payload".to_vec()),
                     (b"beta".to_vec(), b"second".to_vec()),
+                    (b"alpha".to_vec(), b"first-payload".to_vec()),
                 ]
             );
+            assert_guards(&storage, need);
 
-            let mut all_storage = vec![0u64; need.div_ceil(8)];
-            let all_base = all_storage.as_mut_ptr().cast::<u8>();
+            let (all_storage, all_base) = guarded_storage(need);
             let mut all_count = 0u32;
             let hr = unsafe {
                 slot_20()(
@@ -947,6 +963,7 @@ mod tests {
                     (b"beta".to_vec(), b"second".to_vec()),
                 ]
             );
+            assert_guards(&all_storage, need);
 
             save_close_container(std::ptr::null(), container);
             save_close_provider(std::ptr::null(), provider);
@@ -972,6 +989,7 @@ mod tests {
 
             let alpha = cstr(b"alpha");
             let names = [alpha.as_ptr()];
+            let need = 24 + (alpha.as_bytes().len() + 1) + b"first-payload".len();
             let mut one = [0u8; 1];
             let mut count = 1u32;
             let hr = unsafe {
@@ -987,6 +1005,7 @@ mod tests {
             assert_eq!(hr, 0x8083_0007_u32 as i32);
             assert_eq!(count, 1);
 
+            let (storage, base) = guarded_storage(need - 1);
             let mut count = 1u32;
             let hr = unsafe {
                 slot_20()(
@@ -994,13 +1013,117 @@ mod tests {
                     container,
                     names.as_ptr(),
                     &mut count,
-                    4096,
+                    need - 1,
+                    base,
+                )
+            };
+            assert_eq!(hr, 0x8083_0007_u32 as i32);
+            assert_eq!(count, 1);
+            assert_guards(&storage, need - 1);
+
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    &mut count,
+                    need,
                     std::ptr::null_mut(),
                 )
             };
             assert_eq!(hr, 0x8083_0007_u32 as i32);
             assert_eq!(count, 1);
 
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[test]
+    fn read_blob_data_handles_empty_and_malformed_requests() {
+        with_store("read-edge-cases", |_root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot20");
+            write_blobs(container, &[(b"empty", b"")]);
+
+            let empty = cstr(b"empty");
+            let names = [empty.as_ptr()];
+            let need = 24 + (empty.as_bytes().len() + 1);
+            let (storage, base) = guarded_storage(need);
+            let mut count = 1u32;
+            let hr =
+                unsafe { slot_20()(&OBJECT, container, names.as_ptr(), &mut count, need, base) };
+            assert_eq!(hr, S_OK);
+            assert_eq!(count, 1);
+            assert_eq!(
+                packed_entries(base, count),
+                vec![(b"empty".to_vec(), Vec::new())]
+            );
+            assert_guards(&storage, need);
+
+            let empty_container = open_container(provider, b"empty-container");
+            let mut byte = [0u8; 1];
+            let mut count = 9u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    empty_container,
+                    std::ptr::null(),
+                    &mut count,
+                    0,
+                    byte.as_mut_ptr(),
+                )
+            };
+            assert_eq!(hr, S_OK);
+            assert_eq!(count, 0);
+
+            let count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    std::ptr::null_mut(),
+                    need,
+                    base,
+                )
+            };
+            assert_eq!(hr, E_POINTER);
+            assert_eq!(count, 1);
+
+            let null_names = [std::ptr::null()];
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    null_names.as_ptr(),
+                    &mut count,
+                    need,
+                    base,
+                )
+            };
+            assert_eq!(hr, E_POINTER);
+            assert_eq!(count, 1);
+
+            let mut count = 1u32;
+            let hr =
+                unsafe { slot_20()(&OBJECT, provider, names.as_ptr(), &mut count, need, base) };
+            assert_eq!(hr, E_FAIL);
+            assert_eq!(count, 1);
+
+            save_close_container(std::ptr::null(), empty_container);
             save_close_container(std::ptr::null(), container);
             save_close_provider(std::ptr::null(), provider);
         });
