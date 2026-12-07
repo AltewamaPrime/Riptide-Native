@@ -310,3 +310,33 @@ loudly) and does not remove it
 - Re-run the removal check on an NVIDIA driver update or an emitter change
   that removes the dependency. If the check passes, delete the pass and rebuild
   the pack.
+
+## Amendment: #759 hardening (2026-12-07)
+
+This section records the #759 implementation and supersedes the implementation
+details above; the decision to keep the hop is unchanged.
+
+- The volatile store and load now sit together immediately before the atomic in
+  the atomic's own block (`crates/riptide-shader/src/emit/workaround.rs:195-200`),
+  so every path into that block executes the store before the load. The
+  predecessor selection described above is gone; a multi-predecessor block is
+  handled by the placement rather than declined.
+- The private slot's element type comes from the atomic value and is compared
+  structurally with the atomic's result type
+  (`crates/riptide-shader/src/emit/workaround.rs:94-106`). An i64 atomic gets an
+  i64 alloca, i64 store and i64 load; the #526 i32 case stays i32. The
+  re-emission writer fixes load/store/alloca alignment at 4 bytes
+  (`crates/riptide-dxil-writer/src/lib.rs:1046-1059`), so the hop carries that
+  alignment (`crates/riptide-shader/src/emit/workaround.rs:156-159`).
+- A recognised hop that cannot be applied or re-emitted returns a logged named
+  `SHADER-HOP` error (`crates/riptide-shader/src/emit/workaround.rs:18-55`);
+  `dxil_part` and `Shader::finish` propagate it instead of using the unhopped
+  bytes (`crates/riptide-shader/src/emit/shader.rs:1046-1078`,
+  `crates/riptide-shader/src/emit/shader.rs:566-567`,
+  `crates/riptide-shader/src/emit/lower.rs:3106`,
+  `crates/riptide-shader/src/emit/rect.rs:243`).
+- The follow-up defects listed above are resolved. Run 142's live verification
+  covered the pre-hardening placement and type; the hardened form is verified
+  by the device-free tests in
+  `docs/evidence/2026-12-07/2026-12-07-volatile-hop-hardening.md` and is
+  **UNVERIFIED** on a device.
