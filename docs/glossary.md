@@ -900,7 +900,7 @@ These are the fields `docs/live-runs.md` asks a contributor to record. `MESH-BIN
 
 **Definition.** An ADR is an architecture decision record, a numbered file in `docs/decisions/` that states a decision, the alternatives and the evidence behind it.
 
-**Source.** `docs/decisions/0000-template.md:1-31`; `README.md:146`.
+**Source.** `docs/decisions/0000-template.md:1-31`; `README.md:168`.
 
 **Example.** Issue #770 asks for ADR 0027 for the volatile-hop workaround.
 
