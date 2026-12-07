@@ -150,6 +150,7 @@ missing_method!(set_focus_policy, "SetFocusPolicy", 0);
 // reading's `GetGamepadState`. Off by default; nothing is injected otherwise.
 
 const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
+#[allow(dead_code)] // kept for the front-end menu button, not scripted yet
 const GAMEPAD_MENU: u32 = 0x0000_0001; // Start
 const GAMEPAD_A: u32 = 0x0000_0004;
 const GAMEPAD_Y: u32 = 0x0000_0020;
@@ -221,7 +222,8 @@ fn scripted_buttons(elapsed: u64) -> u32 {
     if elapsed < 2000 {
         return 0;
     }
-    let phase = elapsed % 8000;
+    // The cycle starts at the first press, not at zero: at 2 s the phase is 0.
+    let phase = (elapsed - 2000) % 8000;
     if phase < 2000 {
         GAMEPAD_Y
     } else if (4000..6000).contains(&phase) {
@@ -1396,11 +1398,20 @@ mod tests {
     }
 
     #[test]
-    fn the_scripted_pad_presses_start_and_a_after_two_seconds() {
+    fn the_scripted_pad_cycles_y_then_a_after_two_seconds() {
         assert_eq!(scripted_buttons(0), 0);
         assert_eq!(scripted_buttons(1999), 0);
-        assert_eq!(scripted_buttons(2000), GAMEPAD_MENU | GAMEPAD_A);
-        assert_eq!(scripted_buttons(600_000), GAMEPAD_MENU | GAMEPAD_A);
+        // 2 s: Y (the account picker's labelled accept).
+        assert_eq!(scripted_buttons(2000), GAMEPAD_Y);
+        assert_eq!(scripted_buttons(3999), GAMEPAD_Y);
+        // gap, then A (the player row's labelled button) from 6 s.
+        assert_eq!(scripted_buttons(4000), 0);
+        assert_eq!(scripted_buttons(6000), GAMEPAD_A);
+        assert_eq!(scripted_buttons(7999), GAMEPAD_A);
+        // gap, then the cycle repeats.
+        assert_eq!(scripted_buttons(8000), 0);
+        assert_eq!(scripted_buttons(10_000), GAMEPAD_Y);
+        assert_eq!(scripted_buttons(600_000), scripted_buttons(600_000));
     }
 
     #[test]
@@ -1636,7 +1647,7 @@ mod tests {
         let pressed = stream.history.back().expect("pressed reading");
         assert_eq!(pressed.kind, GAMEINPUT_KIND_GAMEPAD);
         assert_eq!(pressed.key_count, 0);
-        assert_eq!(pressed.buttons, GAMEPAD_MENU | GAMEPAD_A);
+        assert_eq!(pressed.buttons, GAMEPAD_Y);
     }
 
     #[test]
