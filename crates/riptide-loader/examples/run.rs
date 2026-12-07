@@ -4305,7 +4305,54 @@ mod windows_impl {
         run(&exe, &cache, no_entry, runner_hash)
     }
 
+    /// `RIPTIDE_WATCHDOG=<seconds>`: exit the process when the present count stops
+    /// advancing for that long.
+    ///
+    /// A title that wedges the GPU leaves a black window that only a reboot clears
+    /// (#1388: no bugcheck, no TDR event, the log just stops). A runner that is left
+    /// unattended must not do that to the machine, so this thread takes the process
+    /// down while the desktop is still usable.
+    fn spawn_watchdog() {
+        let Ok(seconds) = std::env::var("RIPTIDE_WATCHDOG")
+            .unwrap_or_default()
+            .parse::<u64>()
+        else {
+            return;
+        };
+        if seconds == 0 {
+            return;
+        }
+        if std::thread::Builder::new()
+            .name("riptide-watchdog".into())
+            .spawn(move || {
+                let limit = std::time::Duration::from_secs(seconds);
+                let mut count = riptide_loader::hle::d3d12_xs::presents();
+                let mut changed = std::time::Instant::now();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let now = riptide_loader::hle::d3d12_xs::presents();
+                    if now != count {
+                        count = now;
+                        changed = std::time::Instant::now();
+                        continue;
+                    }
+                    if changed.elapsed() >= limit {
+                        eprintln!(
+                            "WATCHDOG no present for {}s at presents={count}, exiting",
+                            limit.as_secs()
+                        );
+                        std::process::exit(70);
+                    }
+                }
+            })
+            .is_err()
+        {
+            eprintln!("WATCHDOG thread refused");
+        }
+    }
+
     fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) -> Result<()> {
+        spawn_watchdog();
         std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
         let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
         let prepared = prepare(&bytes)?;

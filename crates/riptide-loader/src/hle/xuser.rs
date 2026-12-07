@@ -94,6 +94,11 @@ fn close_handle(handle: *mut core::ffi::c_void) {
     if handle.is_null() {
         return;
     }
+    // The stable user is never retired: the reference keeps its single user
+    // valid for the life of the process.
+    if stable_user() == Some(handle) {
+        return;
+    }
     let removed = handles()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -107,6 +112,33 @@ fn close_handle(handle: *mut core::ffi::c_void) {
         // SAFETY: we allocated it and just took it out of the live set.
         std::mem::forget(unsafe { Box::from_raw(handle as *mut UserHandle) });
     }
+}
+
+/// `RIPTIDE_USER_STABLE=1`: one handle for every add, still valid after close.
+///
+/// The reference implementation returns a single static user for every add, so
+/// a title that adds twice gets the same handle both times and never loses it.
+/// Our default allocates one per add and retires it on close, which changes the
+/// identity a caller sees.
+fn stable_user() -> Option<*mut core::ffi::c_void> {
+    std::env::var_os("RIPTIDE_USER_STABLE")?;
+    static STABLE: OnceLock<usize> = OnceLock::new();
+    let raw = *STABLE.get_or_init(|| {
+        let raw = Box::into_raw(Box::new(UserHandle {
+            magic: HANDLE_MAGIC,
+        }));
+        handles()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(raw as usize);
+        raw as usize
+    });
+    Some(raw as *mut core::ffi::c_void)
+}
+
+/// The handle an add or a duplicate hands out.
+fn user_handle() -> *mut core::ffi::c_void {
+    stable_user().unwrap_or_else(new_handle)
 }
 
 // ---- XUserAddAsync: complete through XAsync with a new handle ----
@@ -140,7 +172,7 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
                 return E_INVALIDARG;
             }
             // SAFETY: checked the buffer holds one pointer.
-            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = new_handle() };
+            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = user_handle() };
             S_OK
         }
         _ => S_OK,
@@ -163,7 +195,7 @@ extern "system" fn user_duplicate(
         return E_INVALIDARG;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -372,7 +404,7 @@ extern "system" fn user_find_by_local_id(
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -410,7 +442,7 @@ extern "system" fn user_find_by_id(
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
