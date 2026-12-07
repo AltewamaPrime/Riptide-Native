@@ -41,6 +41,17 @@ is `0x1b0b0e07` (`0x27cf0b9`), which is referenced nowhere else in the image. No
 action id that opens the account page exists in title code: as with the row ids
 (`0x69b5b5b`, `0x4b5e6bca`, `0xbba288ab`), the menu binding is content-side.
 
+## The screen update never runs
+
+`RIPTIDE_UI_HOOK` hooks `0x5268650`, the per-screen update that receives the
+screen object in `rcx`. Over 685 frames with the scripted Y/A cycle: **zero
+hits**. There is no screen object to update, so the translator cannot run
+regardless of the gates, and no pad press can become an action id.
+
+This is the same absence as the account widget: account init `0x27edf20`,
+tracker `0x27ee220`, row `0x27ee380` and screen update `0x5268650` all collect
+zero hits in the same runs where pad readings are delivered.
+
 ## Consequence
 
 A loader can supply the pad reading but cannot open the UI gate or invent the
