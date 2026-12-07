@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 488** · **Closed issues: 839**
+**Merged PRs: 489** · **Closed issues: 840**
 
 **Merged PRs**
+- [#1419 fix(shader): accept v_mul_lo_i32 in the wave-local idiom](https://github.com/Nixitov/Riptide-Native/pull/1419)
 - [#1422 feat(bind): add the XTaskQueue waiter signature claims](https://github.com/Nixitov/Riptide-Native/pull/1422)
 - [#1415 feat(loader): add allocator bucket-node predicates](https://github.com/Nixitov/Riptide-Native/pull/1415)
 - [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1404 test(render): cover duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/pull/1404)
 - [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
 - [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
-- [#1396 feat(xgameruntime): answer QueryInterface on the identity objects](https://github.com/Nixitov/Riptide-Native/pull/1396)
-- _... and 478 more._
+- _... and 479 more._
 
 **Closed issues**
+- [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
 - [#1420 \[claim\] add the XTaskQueue waiter signature claims (#1417)](https://github.com/Nixitov/Riptide-Native/issues/1420)
 - [#1417 feat(bind): add the XTaskQueue waiter signature claims missed by #1401](https://github.com/Nixitov/Riptide-Native/issues/1417)
 - [#1412 \[claim\] allocator bucket-node predicates (#1381 part 1)](https://github.com/Nixitov/Riptide-Native/issues/1412)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1407 \[claim\] generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/issues/1407)
 - [#1402 \[claim\] exercise the native_pack_coverage CLI exit contract (#1235)](https://github.com/Nixitov/Riptide-Native/issues/1402)
 - [#1400 \[claim\] implement s_movrels_b32 in the shader tracer (#1229)](https://github.com/Nixitov/Riptide-Native/issues/1400)
-- [#1229 feat(shader): implement s_movrels_b32 (M0-relative scalar read)](https://github.com/Nixitov/Riptide-Native/issues/1229)
-- _... and 829 more._
+- _... and 830 more._
 <!-- dashboard:end -->
 
 ## The pipeline
