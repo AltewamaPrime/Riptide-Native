@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, rustc 1.98.1, PowerShell 5.1.26100.9818
 result: the page directory round-trips 36,025/36,025 entries, the three known headers match, and the independent 64-byte scan reproduces the gate report exactly: 2,682 headers, 4/251/1,395/762/270 by marks.
 
+```text
 == cargo test -p riptide-dump ==
 
 running 15 tests
@@ -38,6 +39,7 @@ scan: marks 0x8000: 251
 scan: marks 0x8002: 1395
 scan: marks 0x8004: 762
 scan: marks 0x8102: 270
+```
 
 == predicate note ==
 The first scan of this tree found 2,693 headers (0x8002: 1,406). The 11 extra were headers with a root word that the gate scanner rejects. The gate predicate (read-only, foxhound-polish branch ws/rt-m0, crates/victory-shader/examples/arena_scan.rs, Header::parse) requires (root & 7) in {4,5} and (root >> 3) < nodes. Adding that check removed exactly 11 and reproduced 2,682; no other predicate changed the count. This is the first correction recorded for this task.

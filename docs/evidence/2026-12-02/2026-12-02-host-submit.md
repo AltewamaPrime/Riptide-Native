@@ -1,3 +1,8 @@
+command: cargo test -p riptide-loader --target x86_64-pc-windows-gnu --lib hle::submit::tests
+date: 2026-12-02
+host: Windows GNU target under Wine (WINEDEBUG=-all); Rust 1.98.1; no GPU
+result: the ordered-submit tests pass; 129 loader tests and one example test pass, and clippy, fmt and build are clean.
+
 # Host command-list submit (#60)
 
 ## Baseline
