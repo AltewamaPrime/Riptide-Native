@@ -25181,7 +25181,11 @@ fn row_seed_once(frame: u64) {
         std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1);
         let flags = std::ptr::read_volatile((record + 0x144) as *const u8);
         std::ptr::write_volatile((record + 0x144) as *mut u8, flags | 0x02);
+        // `0x420350` is `lea rax,[rcx+0x90]; ret`, so the id is the field at
+        // `[0x98489c8 + 0x90]`; the base is written too because the chain reads
+        // through it.
         std::ptr::write_volatile((base + 0x98489c8) as *mut u64, 0x0009_0000_0000_0001);
+        std::ptr::write_volatile((base + 0x98489c8 + 0x90) as *mut u64, 0x0009_0000_0000_0001);
         eprintln!(
             "ROW-SEED frame={frame} idx={idx} flags={flags:#x}->{:#x}",
             flags | 0x02
