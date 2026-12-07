@@ -5,7 +5,8 @@
 //! offsets: it walks the declarations, resolves each against the title's root
 //! state, and fails by name when a declaration cannot be expressed.
 
-use riptide_pack::{PipelineKey, Stage};
+use crate::host::{self, HostWaves};
+use riptide_pack::{PackBuilder, PackError, PipelineKey, Stage};
 use riptide_shader::RootType;
 use riptide_shader::emit::HostShader;
 use riptide_shader::native::HwStage;
@@ -47,6 +48,40 @@ pub fn native_pack_key(
         container,
         &native_pack_flags(node_mask, flags),
     ))
+}
+
+/// Apply `profile` and derive the pack key a merge row is stored under.
+///
+/// The translator's fingerprint includes the host wave cap, so the profile is
+/// part of the key. The runtime applies its adapter's profile
+/// ([`host::configure_vendor`]) before it derives the lookup key; a row keyed
+/// under another profile is not found. The unknown-host profile (wave 0) is its
+/// own profile and matches neither a 32-lane nor a 64-lane host.
+pub fn native_pack_key_for_profile(
+    profile: HostWaves,
+    stage: HwStage,
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+) -> Option<PipelineKey> {
+    host::apply(profile);
+    native_pack_key(stage, container, node_mask, flags)
+}
+
+/// Apply `profile` and merge one translated row into `builder`. This is the
+/// single row-key path `native_pack --merge` and `--merge-manifest` use, so a
+/// pack built for one host profile cannot be keyed for another.
+pub fn native_pack_add_for_profile(
+    builder: &mut PackBuilder,
+    profile: HostWaves,
+    stage: Stage,
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+    blob: Vec<u8>,
+) -> Result<PipelineKey, PackError> {
+    host::apply(profile);
+    builder.add(stage, container, &native_pack_flags(node_mask, flags), blob)
 }
 
 /// What the title bound at one root parameter, in the terms the translated
