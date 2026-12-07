@@ -56,9 +56,10 @@ started from it yet; the open work is the local-player record that adds that ent
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 430** · **Closed issues: 725**
+**Merged PRs: 431** · **Closed issues: 727**
 
 **Merged PRs**
+- [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
 - [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
 - [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
 - [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
@@ -68,10 +69,11 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1272 feat(census): frame-range and value-sampling census; Run 563 finds no pending/0 success poll, the loop is title-side](https://github.com/Nixitov/Riptide-Native/pull/1272)
 - [#1271 feat(dstorage): CONTENT-PENDING maps E_PENDING indices to requests; Run 562 all 17 arrays complete by ~frame 670](https://github.com/Nixitov/Riptide-Native/pull/1271)
 - [#1270 feat(gameinput): RIPTIDE_VINPUT_KEYS=sweep 13-key sweep; Run 561 reads every key during the loop and ignores them](https://github.com/Nixitov/Riptide-Native/pull/1270)
-- [#1221 feat(gameinput): RIPTIDE_VINPUT_DEVICE=gamepad gate; Run 560 the title ignores the pad](https://github.com/Nixitov/Riptide-Native/pull/1221)
-- _... and 420 more._
+- _... and 421 more._
 
 **Closed issues**
+- [#1237 fix(native_pack_coverage): reject a repeated --node-mask or --flags](https://github.com/Nixitov/Riptide-Native/issues/1237)
+- [#1284 \[claim\] IA fallback log line for a committed address (#1280)](https://github.com/Nixitov/Riptide-Native/issues/1284)
 - [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
 - [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
 - [#1203 tools: canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/issues/1203)
@@ -80,9 +82,7 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
 - [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
 - [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
-- [#1200 docs(contributing): explain first-time-contributor CI approval](https://github.com/Nixitov/Riptide-Native/issues/1200)
-- [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
-- _... and 715 more._
+- _... and 717 more._
 <!-- dashboard:end -->
 
 ## The pipeline
