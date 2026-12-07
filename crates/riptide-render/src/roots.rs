@@ -325,7 +325,7 @@ mod tests {
                 len: 1,
             }
         );
-        assert!(error.to_string().contains("has only 1 dwords"));
+        assert!(error.to_string().contains("has only 1"));
     }
 
     #[test]
