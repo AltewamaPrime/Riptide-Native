@@ -7058,6 +7058,29 @@ impl<'a> Lower<'a> {
                     self.set(lo, Val::I32(r));
                     Ok(())
                 }
+                "s_flbit_i32_b64" => {
+                    // The highest set bit, the high dword first; -1 for none
+                    // (as DXIL's first bit high). A low dword hit adds 32.
+                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let i32t = self.s.t.i32;
+                    let fa = self
+                        .s
+                        .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 33, &[a]);
+                    let fb = self
+                        .s
+                        .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 33, &[b]);
+                    let (z, k32, neg1) =
+                        (self.s.m.i32(0), self.s.m.i32(32), self.s.m.i32(u32::MAX));
+                    let fa32 = self.s.m.bin(c, Bin::Add, fa, k32);
+                    // A zero low dword gives -1 + 32 = 31, which the select
+                    // below discards.
+                    let low = self.s.m.cmp(c, pred::NE, a, z);
+                    let low = self.s.m.select(c, low, fa32, neg1);
+                    let high = self.s.m.cmp(c, pred::NE, b, z);
+                    let r = self.s.m.select(c, high, fb, low);
+                    self.set(lo, Val::I32(r));
+                    Ok(())
+                }
                 "s_brev_b64" => {
                     // The halves cross: the low result reverses the high
                     // source, the high result the low source.

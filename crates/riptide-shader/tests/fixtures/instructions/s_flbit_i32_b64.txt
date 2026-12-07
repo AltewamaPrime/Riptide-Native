@@ -1,0 +1,20 @@
+case
+words: be8003c1 be810382
+words: be821600 bf810000
+text:  s_flbit_i32_b64 s2, s[0:1]
+value: 0x0000001e
+scc:   untouched
+
+case
+words: be800381 be810380
+words: be821600 bf810000
+text:  s_flbit_i32_b64 s2, s[0:1]
+value: 0x0000003f
+scc:   untouched
+
+case
+words: be800380 be810380
+words: be821600 bf810000
+text:  s_flbit_i32_b64 s2, s[0:1]
+value: 0xffffffff
+scc:   untouched
