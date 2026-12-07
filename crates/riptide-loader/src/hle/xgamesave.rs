@@ -14,6 +14,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use super::xasync::{
     AsyncBlock, E_INVALIDARG, OP_BEGIN, OP_CLEANUP, OP_DO_WORK, OP_GET_RESULT, ProviderData,
@@ -175,7 +176,15 @@ fn container_dirs(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-fn blob_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>, u64)> {
+fn modified_seconds(metadata: &std::fs::Metadata) -> Option<i64> {
+    let modified = metadata.modified().ok()?;
+    Some(match modified.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_secs()).unwrap_or(i64::MAX),
+    })
+}
+
+fn blob_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>, u64, Option<i64>)> {
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -183,8 +192,10 @@ fn blob_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>, u64)> {
             if name == ".display" || name.ends_with('~') {
                 continue;
             }
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((entry.path(), decode(&name), size));
+            let metadata = entry.metadata().ok();
+            let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified = metadata.as_ref().and_then(modified_seconds);
+            out.push((entry.path(), decode(&name), size, modified));
         }
     }
     out
@@ -368,7 +379,12 @@ extern "system" fn save_container_info(
 
 fn emit_container(dir: &Path, name: &[u8], context: *mut c_void, callback: ContainerInfoCallback) {
     let blobs = blob_files(dir);
-    let total = blobs.iter().map(|(_, _, size)| *size).sum::<u64>();
+    let total = blobs.iter().map(|(_, _, size, _)| *size).sum::<u64>();
+    let last_modified_time = blobs
+        .iter()
+        .filter_map(|(_, _, _, modified)| *modified)
+        .max()
+        .unwrap_or(0);
     let display = std::fs::read(dir.join(".display")).unwrap_or_else(|_| name.to_vec());
     let cname = cstr(name);
     let cdisplay = cstr(&display);
@@ -377,7 +393,7 @@ fn emit_container(dir: &Path, name: &[u8], context: *mut c_void, callback: Conta
         display_name: cdisplay.as_ptr(),
         blob_count: blobs.len() as u32,
         total_size: total,
-        last_modified_time: 0,
+        last_modified_time,
         needs_sync: 0,
     };
     // The callback is the title's and the pointers live for the call.
@@ -445,7 +461,7 @@ extern "system" fn save_enum_blobs(
     let Some(dir) = dir else {
         return E_FAIL;
     };
-    for (_, name, size) in blob_files(&dir) {
+    for (_, name, size, _) in blob_files(&dir) {
         let cname = cstr(&name);
         let info = BlobInfo {
             name: cname.as_ptr(),
@@ -692,7 +708,7 @@ extern "system" fn save_read_blobs(
     if names.is_null() {
         let mut files = blob_files(&dir);
         files.sort_by(|a, b| a.1.cmp(&b.1));
-        for (path, name, _) in files {
+        for (path, name, _, _) in files {
             let Ok(bytes) = std::fs::read(path) else {
                 return E_GS_BLOB_NOT_FOUND;
             };
@@ -878,6 +894,130 @@ mod tests {
                 .join("slot1");
             let written = std::fs::read(dir.join("save.bin")).expect("blob written");
             assert_eq!(written, b"hello");
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[derive(Default)]
+    struct ContainerStats {
+        calls: u32,
+        blob_count: u32,
+        total_size: u64,
+        last_modified_time: i64,
+        needs_sync: u8,
+    }
+
+    extern "system" fn record_container(info: *const ContainerInfo, context: *mut c_void) -> u8 {
+        // SAFETY: the provider passes a valid record for the call and the test
+        // passes its own `ContainerStats` as the context.
+        unsafe {
+            let info = &*info;
+            let stats = &mut *(context as *mut ContainerStats);
+            stats.calls += 1;
+            stats.blob_count = info.blob_count;
+            stats.total_size = info.total_size;
+            stats.last_modified_time = info.last_modified_time;
+            stats.needs_sync = info.needs_sync;
+        }
+        1
+    }
+
+    fn set_blob_mtime(path: &Path, seconds: u64) {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("blob file opens for a timestamp change");
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .expect("blob file timestamp changes");
+    }
+
+    #[test]
+    fn container_info_reports_two_blobs_and_the_newest_mtime() {
+        with_store("container-info", |root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot-info");
+            write_blobs(container, &[(b"alpha", b"first"), (b"beta", b"second!")]);
+
+            // Distinct timestamps so the `max` selection is exercised: alpha is
+            // older and beta is newer whatever order the directory yields.
+            const OLDER_MTIME: u64 = 1_700_000_000;
+            const NEWER_MTIME: u64 = 1_700_000_100;
+            let dir = root
+                .join("riptide-xgamesave")
+                .join("local-user")
+                .join("slot-info");
+            set_blob_mtime(&dir.join("alpha"), OLDER_MTIME);
+            set_blob_mtime(&dir.join("beta"), NEWER_MTIME);
+
+            let mut stats = ContainerStats::default();
+            assert_eq!(
+                save_enum_containers(
+                    std::ptr::null(),
+                    provider,
+                    (&mut stats as *mut ContainerStats).cast(),
+                    Some(record_container),
+                ),
+                S_OK
+            );
+            assert_eq!(stats.calls, 1);
+            assert_eq!(stats.blob_count, 2);
+            assert_eq!(stats.total_size, (b"first".len() + b"second!".len()) as u64);
+            assert_eq!(stats.last_modified_time, NEWER_MTIME as i64);
+            assert_eq!(stats.needs_sync, 0);
+            eprintln!(
+                "container-info last_modified_time={}",
+                stats.last_modified_time
+            );
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[test]
+    fn container_info_reports_zero_for_an_empty_container() {
+        with_store("container-info-empty", |_root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot-info-empty");
+            let name = cstr(b"slot-info-empty");
+            let mut stats = ContainerStats::default();
+            assert_eq!(
+                save_container_info(
+                    std::ptr::null(),
+                    provider,
+                    name.as_ptr(),
+                    (&mut stats as *mut ContainerStats).cast(),
+                    Some(record_container),
+                ),
+                S_OK
+            );
+            assert_eq!(stats.calls, 1);
+            assert_eq!(stats.blob_count, 0);
+            assert_eq!(stats.total_size, 0);
+            assert_eq!(stats.last_modified_time, 0);
+            assert_eq!(stats.needs_sync, 0);
 
             save_close_container(std::ptr::null(), container);
             save_close_provider(std::ptr::null(), provider);
