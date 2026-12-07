@@ -260,6 +260,12 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-depth-format-53-and-skipped-views.md:15` selects the host format for a DSV.
 
+### G-buffer
+
+**Definition.** The G-buffer is the deferred world scene target set, distinct from the UI pass: the Run 559 PSO census classifies the world-material and two sky/atmosphere PSOs as declaring six render targets plus depth, while the other scene passes declare one render target (the terrain/vegetation PSO adds six auxiliary slices). The six PSOs were created in one batch at the frame-507/508 boundary and none was bound through frame 940, so the census records the target set their translated DXIL declares, not a world pass observed drawing.
+
+**Source.** `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:15570-15572` (0 binds and 0 draws for the six), `:15647-15652` (the signatures, target layouts and classifications), `:15666-15672` (world/G-buffer/sky, created in one batch and never bound through frame 940).
+
 ### Clear (ClearRenderTargetView / ClearDepthStencilView)
 
 **Definition.** Clear is the command-list method that writes a colour, or depth and stencil values, over a bound render target or depth-stencil target: `ClearRenderTargetView` is host list slot 48 and is reached from console list slot 52, while `ClearDepthStencilView` is host list slot 47 and the tree defines and pins that host slot but has no clear implementation for it (console slot 47 is a probe). For a render-target clear the loader resolves the title's RTV CPU handle through `view_handle` to the host descriptor heap, reads the four floats at the colour pointer, validates the rects, and transitions the resource to `RENDER_TARGET` once; it then records `ClearRenderTargetView` on the open host list with the host clear handle (`clear_handle`, the host RTV or a scratch RTV), that colour array, the rect count and the rect pointer, and logs `D3D12-LIST ClearRenderTargetView ... color=[...]` at record time (the tree has no `D3D12-CLEAR` line). The host list runs the recorded clear at submission. A clear to `[0,0,0,0]` writes zero-valued bytes over its target, so a present copied from that target reads `nonzero=0` even when draws ran; a draw changes the present only if it writes the present plane after the clear or its result is copied into that plane (see [nonzero](#nonzero--plane_nonzero)).
@@ -727,6 +733,12 @@ The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` 
 **Source.** `crates/riptide-shader/src/emit/container.rs:28-51,102`; the assertions at `:591,601`.
 
 **Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts 1 for `SV_Position` and 64 for `SV_Target`.
+
+### SV_CullDistance
+
+**Definition.** `SV_CullDistance` is the per-vertex system-value semantic a vertex shader exports for distance culling: the signature parser maps system-value code 3 to kind 7, `pos1`/`pos2` carry the clip then cull distances in semantic order, and the container maps kind 7 back to system-value code 3 when it writes the signature row.
+
+**Source.** `crates/riptide-shader/src/emit/mod.rs:1863-1867` (system-value 3 maps to kind 7); `crates/riptide-shader/src/emit/lower.rs:13959-13978` (`pos1`/`pos2` carry the clip then cull distances in semantic order); `crates/riptide-shader/src/emit/container.rs:35-36,102` (kind 7 maps to system-value code 3, which the row writer emits); `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:15648` (the `6413/6372` PSO lists `SV_CullDistance` in both its VS and PS signatures).
 
 ### component type
 
