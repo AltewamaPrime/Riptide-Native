@@ -25363,6 +25363,121 @@ fn movie_loop_clear_ready(state: u8, loop_flag: u8) -> bool {
     state == 9 && loop_flag == 1
 }
 
+/// A front-end page pool is live when it holds slots and its loop flag is set.
+fn page_pool_live(count: u32, flag: u8) -> bool {
+    count > 0 && flag == 1
+}
+
+/// The movie-page gate from the page's own fields: `+0x5f2` ready, `+0x515`
+/// path registered, the movie at `+8` in state 3, a nonzero asset, and that
+/// asset's loaded byte at `+0x100`.
+fn page_gate_verdict(
+    ready: u8,
+    path: u8,
+    movie_state: u8,
+    asset: usize,
+    asset_loaded: u8,
+) -> &'static str {
+    if ready != 1 {
+        return "no-ready";
+    }
+    if path != 1 {
+        return "no-path";
+    }
+    if movie_state != 3 {
+        return "no-state";
+    }
+    if asset == 0 {
+        return "no-asset";
+    }
+    if asset_loaded == 0 {
+        return "no-load";
+    }
+    "open"
+}
+
+/// `RIPTIDE_PAGE_PROBE=1`: once every 60 frames, report every live front-end
+/// page and its movie gate.
+///
+/// The pool `base+0x9165b98` holds 58 slots of `0x940`; `base+0x9187418` is the
+/// slot count and `base+0x91874b2` the loop flag. A slot is live when its id at
+/// `+0x4c8` is nonzero. The gate is the page's `+0x5f2` (ready), `+0x515`
+/// (movie path registered), the movie at `+8` in state 3, `+0x5e8` (asset) and
+/// the asset's `+0x100` (loaded). All reads are guarded diagnostics.
+fn page_gate_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_PAGE_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let pointer = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let count = word(base + 0x9187418);
+    let flag = byte(base + 0x91874b2);
+    if !page_pool_live(count, flag) {
+        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} live=false");
+        return;
+    }
+    let mut live = 0u32;
+    for index in 0..count.min(58) as usize {
+        let slot = base + 0x9165b98 + index * 0x940;
+        let id = word(slot + 0x4c8);
+        if id == 0 {
+            continue;
+        }
+        let b694 = byte(slot + 0x694);
+        let ready = byte(slot + 0x5f2);
+        let path = byte(slot + 0x515);
+        let asset = pointer(slot + 0x5e8);
+        let movie = pointer(slot + 8);
+        let movie_state = if movie != 0 {
+            byte(movie + 0x1c5)
+        } else {
+            0xff
+        };
+        let loaded = if asset != 0 { byte(asset + 0x100) } else { 0 };
+        eprintln!(
+            "PAGE-POOL frame={frame} count={count} flag={flag} slot={index} id={id} b694={b694} b5f2={ready} b515={path} movie={movie:#x} mstate={movie_state} asset={asset:#x} load={loaded} gate={}",
+            page_gate_verdict(ready, path, movie_state, asset, loaded)
+        );
+        live += 1;
+        if live == 8 {
+            eprintln!("PAGE-POOL frame={frame} more live slots suppressed");
+            break;
+        }
+    }
+    if live == 0 {
+        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} live=true slots=0");
+    }
+}
+
 /// `RIPTIDE_MOVIE_NOLOOP=1`: clear the Bink player's loop flags once per frame.
 ///
 /// The intro loops by design through two independent defaults: the controller
@@ -25753,6 +25868,7 @@ extern "system" fn wait_frame_event(
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
         movie_noloop(frame);
+        page_gate_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -26104,6 +26220,30 @@ pub fn module() -> HleModule {
                 address: serialize_versioned_root_signature as *const () as usize,
             },
         ],
+    }
+}
+
+#[cfg(test)]
+mod page_gate_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_pool_is_live_only_with_slots_and_the_loop_flag() {
+        assert!(!page_pool_live(0, 0));
+        assert!(!page_pool_live(0, 1));
+        assert!(!page_pool_live(58, 0));
+        assert!(!page_pool_live(58, 2));
+        assert!(page_pool_live(58, 1));
+    }
+
+    #[test]
+    fn the_page_gate_names_the_first_clear_field() {
+        assert_eq!(page_gate_verdict(0, 1, 3, 0x1000, 1), "no-ready");
+        assert_eq!(page_gate_verdict(1, 0, 3, 0x1000, 1), "no-path");
+        assert_eq!(page_gate_verdict(1, 1, 2, 0x1000, 1), "no-state");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0, 1), "no-asset");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 0), "no-load");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 1), "open");
     }
 }
 

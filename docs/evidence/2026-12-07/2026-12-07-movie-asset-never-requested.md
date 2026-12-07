@@ -1,0 +1,74 @@
+command: tools/run-bounded.ps1 -TimeoutSeconds 300 -RealDevice, title build 1.0.2.1, RIPTIDE_CONTENT_TRACE=1 RIPTIDE_PAGE_PROBE=1, providers XUser/XNetworking/XGameSave/VInput, pack pack-new-6.hsh
+date: 2026-12-07
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc); one title instance under tools/game.lock
+result: no DStorage status index stays pending (17 tracked, still_pending=0 at 270 s) while the front-end page is ready yet stays `gate=no-path` for 1,500 frames, so the movie asset is never requested at all and the blocker is not a stuck read
+title: The movie asset is never requested; DStorage has no stuck status index (#1263, #1371, #1372)
+
+# The movie asset is never requested; DStorage has no stuck status index
+
+Two diagnostics ran in the same title instance: the DStorage pending book that
+issue #1263 asks for, and the new in-loader page-gate probe
+(`RIPTIDE_PAGE_PROBE=1`), which reads the static page pool and every live page's
+gate fields once per 60 frames.
+
+## DStorage: no stuck request
+
+`CONTENT-AGG` at the end of the run:
+
+```
+enqueues=9767 enqueue_err=0 submits=346 complete=[ok=346 pending=3749246 err=0]
+```
+
+The `pending` number is poll noise, not stuck work: `CONTENT-PENDING` tracked 17
+distinct status entries (all `index=0`, all `mapped=true`, first pending frame
+0-24) and `CONTENT-PENDING-SET at_s=270 tracked=17 suppressed=0
+still_pending=0`.
+
+Every enqueued status marker reached `S_OK` well before the end of the run, so
+issue #1263's acceptance is met with a negative: there is no index that never
+completes. The title's multi-million `IsComplete` calls are a spin loop over an
+entry that does complete, not a dropped completion.
+
+## The page gate
+
+```
+frame=60   count=58 flag=1 slot0 id=0          b5f2=0 b515=0 asset=0x0 load=0 gate=no-ready
+frame=120  count=58 flag=1 slot0 id=1409750259 b5f2=1 b515=0 asset=0x0 load=0 gate=no-path
+frame=1680 count=58 flag=1 slot0 id=1409750259 b5f2=1 b515=0 asset=0x0 load=0 gate=no-path
+```
+
+27 of 28 samples are identical: the pool initialised (count=58, flag=1), the page
+became ready at frame 120, and `+0x515` and `+0x5e8` never moved. `asset` is
+zero, so `asset+0x100` is meaningless.
+
+## What that means
+
+`+0x515` and `+0x5e8` are written only by `0x20b9d0`, reached through
+`0x20b9a0(id, asset)` and the stream-entry completion `0x20b5e0`. Since neither
+field ever changes, that chain is never entered: the movie asset is never
+requested, so no read is issued, so there is nothing for DStorage to complete.
+
+The blocker is therefore upstream of both the read and the Bink open: the
+front-end page never registers a movie path even after it reports ready. That is
+a single missing trigger, and the account `PLAYER` row is withheld by the same
+page state.
+
+## Open discrepancy
+
+The live page's `+0x4c8` reads `1409750259` in this run, while an earlier capture
+saw `243` in slot 0. Either `+0x4c8` is a page-type hash rather than the id, or a
+different page occupies slot 0 at different times. The next probe scans all 58
+slots instead of slot 0 to settle which page holds the movie gate.
+
+## Counters
+
+| metric | value |
+| --- | --- |
+| frames presented | 1,733 (last `D3D12-PRESENT frame=1733`, status 0) |
+| pool count / flag | 58 / 1 from frame 60 |
+| live pages sampled | 1 |
+| samples at `gate=no-path` | 27 of 28 |
+| DStorage enqueues / submits | 9,767 / 346 |
+| status completions | 346 ok, 0 err |
+| pending status entries at 270 s | 0 of 17 tracked |
+| device removal / present failure | none |
