@@ -372,6 +372,16 @@ impl Module {
             }
             Op::Cast(Cast::Trunc, a) => self.eval_int(a)?.1,
             Op::Cast(Cast::ZExt, a) => self.eval_int(a)?.1,
+            Op::Cast(Cast::FpToUi, a) => {
+                // DXIL's ftou: NaN gives 0, out-of-range saturates, and the
+                // fraction is dropped (D3D11.3 section 22.13.4).
+                let x = self.eval_float(a)?;
+                if x.is_nan() {
+                    0
+                } else {
+                    u64::from(x.clamp(0.0, u32::MAX as f32) as u32)
+                }
+            }
             Op::Cast(Cast::SExt, a) => {
                 let (from, x) = self.eval_int(a)?;
                 let shift = 64 - from;
@@ -411,6 +421,51 @@ impl Module {
             _ => return None,
         };
         Some((bits, value & mask(bits)))
+    }
+
+    /// What a float `v` computes to when every operand it reads is a
+    /// constant, the float half of [`Self::eval_int`]'s fold.
+    #[cfg(test)]
+    fn eval_float(&self, v: V) -> Option<f32> {
+        if let V::Const(i) = v {
+            return match self.consts[i as usize].1 {
+                Const::Float(bits) => Some(f32::from_bits(bits)),
+                _ => None,
+            };
+        }
+        let V::Inst(i) = v else { return None };
+        let inst = self.insts.get(i as usize)?;
+        match inst.op {
+            Op::Cast(Cast::Bitcast, a) => {
+                let (bits, x) = self.eval_int(a)?;
+                (bits == 32).then(|| f32::from_bits(x as u32))
+            }
+            Op::Bin(op, a, b) => {
+                let (x, y) = (self.eval_float(a)?, self.eval_float(b)?);
+                match op {
+                    Bin::Add => Some(x + y),
+                    Bin::Sub => Some(x - y),
+                    Bin::Mul => Some(x * y),
+                    Bin::SDiv | Bin::UDiv => Some(x / y),
+                    _ => None,
+                }
+            }
+            Op::Call(f, ref args) => {
+                let name = self.funcs.get(f as usize)?.name.as_str();
+                let opcode = self.eval_int(*args.first()?)?.1 as u32;
+                let x = self.eval_float(*args.get(1)?)?;
+                match (name, opcode) {
+                    ("dx.op.unary.f32", 6) => Some(x.abs()),
+                    // _sat is min(1, max(0, x)), and sat(NaN) is 0
+                    // (D3D11.3 section 22.19.1).
+                    ("dx.op.unary.f32", 7) => {
+                        Some(if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Gives constant `old` the content of `new` (both stay valid).
