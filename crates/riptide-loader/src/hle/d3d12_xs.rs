@@ -18167,10 +18167,66 @@ fn check_waits(this: *mut ListObject) -> Result<(), String> {
     }
 }
 
-/// Console slot 142 (`0x470`, newer lists) is `OMSetSampleMaskX`; the reference
-/// treats it as ignored state (`list.rs:2144-2159`, `sample_mask_x`), so the
-/// host is not called. Log it and accept.
-extern "system" fn list_ignored_state(
+/// The number of argument lines a console slot without an identified method
+/// prints when `RIPTIDE_LIST_TRACE` is off. Slot 142 is called hundreds of
+/// times per steady frame, so the line is diagnostic, not per-call.
+const CONSOLE_SLOT_LOG_CAP: u64 = 8;
+
+static CONSOLE_SLOT_142_LOGS: AtomicU64 = AtomicU64::new(0);
+static CONSOLE_SLOT_56_LOGS: AtomicU64 = AtomicU64::new(0);
+
+/// Classify the first argument of a console slot: `null`, outside the user
+/// range (`not-pointer`), inside it but not a readable committed range
+/// (`in-range-unreadable`, which can also be a large scalar), or a readable
+/// `pointer`.
+fn console_slot_arg_shape(address: usize) -> &'static str {
+    match title_pointer(address, std::mem::size_of::<usize>()) {
+        Ok(_) => "pointer",
+        Err(common::TITLE_POINTER_NULL) => "null",
+        Err(common::TITLE_POINTER_OUTSIDE_USER_RANGE) => "not-pointer",
+        Err(_) => "in-range-unreadable",
+    }
+}
+
+/// Log one call to a console list slot whose console method is named only by
+/// its static offset. `a_host_pso` and `a_list` say whether the first argument
+/// equals a host PSO or a list wrapper this run created, using the live PSO
+/// table and list set already kept; no new registry is added. The first
+/// `CONSOLE_SLOT_LOG_CAP` calls are logged, or every call under
+/// `RIPTIDE_LIST_TRACE`.
+#[allow(clippy::too_many_arguments)] // the vtable's six arguments plus the slot context
+fn log_console_slot_call(
+    this: *mut ListObject,
+    name: &'static str,
+    slot: usize,
+    calls: &AtomicU64,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) {
+    list_call(this, name);
+    if !list_trace_enabled() && calls.fetch_add(1, Ordering::Relaxed) >= CONSOLE_SLOT_LOG_CAP {
+        return;
+    }
+    let a_shape = console_slot_arg_shape(a);
+    let a_host_pso = crate::hle::native_bind::pipeline(a as *mut c_void).is_some();
+    let a_list = is_list_object(a as *mut c_void);
+    eprintln!(
+        "D3D12-LIST console slot={slot} this={this:p} a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} a_shape={a_shape} a_host_pso={a_host_pso} a_list={a_list} from={}",
+        describe_caller()
+    );
+}
+
+/// Console command-list slot 142 (`0x470`). The reference labels the slot
+/// `OMSetSampleMaskX` (`list.rs:2144-2159`), but static analysis reports a
+/// steady-frame call site passing a value the title treats as its current
+/// pipeline pointer; the live shape is unverified. This handler logs the first
+/// argument and returns `S_OK` without binding a pipeline, setting a mask, or
+/// mutating state.
+extern "system" fn list_console_slot_142(
     this: *mut ListObject,
     a: usize,
     b: usize,
@@ -18179,13 +18235,45 @@ extern "system" fn list_ignored_state(
     e: usize,
     f: usize,
 ) -> u64 {
-    list_call(this, "IgnoredState");
-    if list_trace_enabled() {
-        eprintln!(
-            "D3D12-LIST ignored state slot=142 a={a:#x} b={b:#x} c={c:#x} d={d:#x} e={e:#x} f={f:#x} from={}",
-            describe_caller()
-        );
-    }
+    log_console_slot_call(
+        this,
+        "ConsoleSlot142",
+        142,
+        &CONSOLE_SLOT_142_LOGS,
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+    );
+    S_OK as u32 as u64
+}
+
+/// Console command-list slot 56 (`0x1c0`). The table had no handler; static
+/// analysis saw calls from two sites but does not identify the method. Log the
+/// arguments and return `S_OK` without mutating state.
+extern "system" fn list_console_slot_56(
+    this: *mut ListObject,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+) -> u64 {
+    log_console_slot_call(
+        this,
+        "ConsoleSlot56",
+        56,
+        &CONSOLE_SLOT_56_LOGS,
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+    );
     S_OK as u32 as u64
 }
 
@@ -18356,9 +18444,17 @@ fn list_vtable() -> &'static ListVTable {
         table[44] = list_graphics_srv as *const () as usize;
         table[46] = list_graphics_uav as *const () as usize;
         table[126] = list_probe_126 as *const () as usize;
-        // Slot 142 is `OMSetSampleMaskX` on newer console lists; the reference
-        // treats it as ignored state, not a pipeline setter (list.rs:2144-2159).
-        table[142] = list_ignored_state as *const () as usize;
+        // Slot 142 (`0x470`): the reference labels it `OMSetSampleMaskX`
+        // (`list.rs:2144-2159`), but static analysis reports a steady-frame
+        // call site passing a value the title treats as its current pipeline
+        // pointer. The live shape is unverified, so the slot logs its arguments
+        // and returns S_OK; it is neither a mask setter nor a pipeline bind
+        // here.
+        table[142] = list_console_slot_142 as *const () as usize;
+        // Slot 56 (`0x1c0`) had no handler. Static analysis found calls from
+        // two sites without identifying the method; log the arguments and
+        // accept, without mutating list state.
+        table[56] = list_console_slot_56 as *const () as usize;
         // The console state setters: index buffer (47), vertex buffers (48)
         // and render targets (50). Their layouts are the host layouts; the
         // handlers map the title's addresses and CPU handles.
@@ -28885,6 +28981,43 @@ mod tests {
                 ) && line.ends_with(" -> E_NOTIMPL")
             }),
             "{stderr}"
+        );
+    }
+
+    #[test]
+    fn console_slot_argument_shape_separates_scalars_from_pointers() {
+        let words = [0usize; 2];
+        assert_eq!(console_slot_arg_shape(0), "null");
+        assert_eq!(console_slot_arg_shape(1), "not-pointer");
+        assert_eq!(
+            console_slot_arg_shape(0x0000_7000_0000_0000),
+            "in-range-unreadable"
+        );
+        assert_eq!(console_slot_arg_shape(words.as_ptr() as usize), "pointer");
+    }
+
+    #[test]
+    fn console_slot_142_has_its_own_named_handler() {
+        let table = list_vtable();
+        // `list_ignored_state` was slot 142's only user and is retired; the
+        // table must name this slot, not a shared ignore or the default.
+        assert_eq!(table.0[142], list_console_slot_142 as *const () as usize);
+        assert_ne!(table.0[142], list_missing_unknown as *const () as usize);
+        assert_eq!(
+            list_console_slot_142(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0),
+            S_OK as u32 as u64
+        );
+    }
+
+    #[test]
+    fn console_slot_56_has_its_own_named_handler() {
+        let table = list_vtable();
+        assert_eq!(table.0[56], list_console_slot_56 as *const () as usize);
+        assert_ne!(table.0[56], list_missing_unknown as *const () as usize);
+        assert_ne!(table.0[56], table.0[142]);
+        assert_eq!(
+            list_console_slot_56(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0),
+            S_OK as u32 as u64
         );
     }
 
