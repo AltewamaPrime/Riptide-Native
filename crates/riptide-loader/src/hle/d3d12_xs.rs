@@ -3405,13 +3405,66 @@ fn create_stream_inner(
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO86_DUMP") {
         dump_pso86(std::path::Path::new(&folder), call, stream_desc);
     }
+    // The title submits the same pipeline stream many times a frame (56,204
+    // creations in 621 frames in one run). A stream's bytes decide its host
+    // pipeline completely, so keep the first object and hand it back.
+    let host = if this.is_null() {
+        0
+    } else {
+        // SAFETY: checked non-null; the device lives for the call.
+        unsafe { (*this).host as usize }
+    };
+    let stream_key = if host != 0
+        && !stream_desc.stream.is_null()
+        && stream_desc.size > 0
+        && stream_desc.size <= 1 << 20
+        && desc_readable(stream_desc.stream as usize, stream_desc.size)
+    {
+        // SAFETY: the range was checked readable just above.
+        let bytes = unsafe { std::slice::from_raw_parts(stream_desc.stream, stream_desc.size) };
+        Some((host, *blake3::hash(bytes).as_bytes()))
+    } else {
+        None
+    };
+    if let Some(key) = stream_key.filter(|_| std::env::var_os("RIPTIDE_PSO_CACHE").is_some()) {
+        let cached = stream_pso_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .copied();
+        if let Some(object) = cached {
+            let add_ref = unsafe { host_method::<HostAddRef>(object as *mut c_void, 1) };
+            // SAFETY: a live host pipeline state.
+            unsafe { add_ref(object as *mut c_void) };
+            // SAFETY: the caller's out pointer is non-null and writable.
+            unsafe { *out = object as *mut c_void };
+            static REUSED: AtomicU64 = AtomicU64::new(0);
+            let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
+            if reused <= 4 {
+                readback_note(format_args!(
+                    "D3D12-PSO stream reuse call={call} object={object:#x} size={} reused={reused}",
+                    stream_desc.size
+                ));
+            }
+            return S_OK;
+        }
+    }
     if std::env::var_os("RIPTIDE_PSO86_TRANSLATE").is_some() {
         probe_pso86_translation(call, stream_desc);
     }
-    // SAFETY: checked non-null; the device lives for the call.
-    let host = unsafe { (*this).host };
-    let status = stream_pipeline(host, iid, stream_desc, out);
-    if status != S_OK {
+    let status = stream_pipeline(host as *mut c_void, iid, stream_desc, out);
+    if status == S_OK {
+        if let Some(key) = stream_key.filter(|_| std::env::var_os("RIPTIDE_PSO_CACHE").is_some()) {
+            // SAFETY: the caller's out pointer is non-null and holds the object.
+            let object = unsafe { *out } as usize;
+            if object != 0 {
+                stream_pso_cache()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(key, object);
+            }
+        }
+    } else {
         static FAILED: AtomicU64 = AtomicU64::new(0);
         if FAILED.fetch_add(1, Ordering::Relaxed) < 4 {
             eprintln!(
@@ -12853,6 +12906,16 @@ static PSO_INPUT_FORMATS: OnceLock<Mutex<std::collections::HashMap<usize, Vec<(u
 
 fn pso_input_formats() -> &'static Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>> {
     PSO_INPUT_FORMATS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Host graphics pipelines keyed by `(device host, blake3 of the stream)`.
+/// The title submits the same pipeline stream many times a frame; a stream's
+/// bytes decide its pipeline completely.
+static STREAM_PSO_CACHE: OnceLock<Mutex<std::collections::HashMap<(usize, [u8; 32]), usize>>> =
+    OnceLock::new();
+
+fn stream_pso_cache() -> &'static Mutex<std::collections::HashMap<(usize, [u8; 32]), usize>> {
+    STREAM_PSO_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
