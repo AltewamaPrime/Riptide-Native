@@ -1,0 +1,158 @@
+command: cargo test --locked -p riptide-loader hle::xgamesave
+date: 2026-12-07
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc); no GPU workload and no title launch
+result: slot 20 resolves a container handle, reads named blobs (all when the name array is null) and packs 24-byte XGameSaveBlob entries with name, size and data pointers, returning 0x80830007 for a short or null buffer and 0x80830008 for an unknown name; the three read tests fail against missing::<20> and pass after the wiring, with the 407-test loader suite, fmt, clippy, citation, anchor, payload-guard and evidence checks clean
+title: Read stored XGameSave blobs through slot 20 (#1241, claim #1373)
+
+# Read stored XGameSave blobs through slot 20 (#1241, claim #1373)
+
+`crates/riptide-loader/src/hle/xgamesave.rs` served every XGameSave slot except the
+blob read. Slot 20 is now `save_read_blobs`: it resolves the container handle,
+reads each requested blob (every file when the name array is null, sorted by
+name) and writes the caller's `XGameSaveBlob` records.
+
+## Container and buffer layout
+
+The container handle is the `usize` returned by `XGameSaveCreateContainer`,
+resolved through the existing `Handle::Container` map entry. A named read uses
+the caller's order; an all-blobs read takes `blob_files` and sorts by decoded
+name. The caller's single buffer holds the packed records the GDK documents:
+the entry array first, then each name with its NUL and each payload, with no
+padding.
+
+| Offset | Field | Size |
+| --- | --- | --- |
+| +0 | `info.name` pointer into the same buffer | 8 |
+| +8 | `info.size` (`u32` blob length) | 4 |
+| +12 | padding | 4 |
+| +16 | `data` pointer into the same buffer | 8 |
+
+`const _: () = assert!(std::mem::size_of::<Blob>() == 24);` pins the entry width.
+The required buffer size is `count * 24 + sum(name length + 1 + payload length)`,
+matching the GDK's `_GetContainerBlobsDataSize` example.
+
+## Error codes
+
+- `0x80830007` (`E_GS_PROVIDED_BUFFER_TOO_SMALL`) when the buffer is null or
+  shorter than the packed size; the blob count is left untouched.
+- `0x80830008` (`E_GS_BLOB_NOT_FOUND`) for a requested name with no stored file,
+  checked before the buffer size so a missing name is reported even with a short
+  buffer.
+- The blob count is written only on success.
+
+## Red against the missing slot
+
+The three tests below were run with only the vtable slot put back to
+`missing::<20>`; the tests and the implementation were unchanged. `missing`
+returns `0x80004001` (`E_NOTIMPL`, shown as `-2147467263`), so every read failed
+before the slot was wired. The string blob was written through the existing
+`save_create_update` / `save_write` / `save_submit` path in all three tests.
+
+```text
+$ cargo test --locked -p riptide-loader hle::xgamesave::tests::read_blob_data
+running 3 tests
+test hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer ... FAILED
+test hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob ... FAILED
+test hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs ... FAILED
+
+failures:
+
+---- hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer stdout ----
+XGAMESAVE init (sync) ok
+XGAMESAVE submit writes=1 deletes=0
+
+thread 'hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer' (40316) panicked at crates\riptide-loader\src\hle\xgamesave.rs:987:13:
+assertion `left == right` failed
+  left: -2147467263
+ right: -2138898425
+
+---- hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob stdout ----
+XGAMESAVE init (sync) ok
+XGAMESAVE submit writes=1 deletes=0
+
+thread 'hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob' (36168) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1040:13:
+assertion `left == right` failed
+  left: -2147467263
+ right: -2138898424
+
+---- hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs stdout ----
+XGAMESAVE init (sync) ok
+XGAMESAVE submit writes=2 deletes=0
+
+thread 'hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs' (35916) panicked at crates\riptide-loader\src\hle\xgamesave.rs:918:13:
+assertion `left == right` failed
+  left: -2147467263
+ right: 0
+
+failures:
+    hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer
+    hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob
+    hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 404 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p riptide-loader --lib`
+```
+
+## Passing run
+
+```text
+$ cargo test --locked -p riptide-loader hle::xgamesave
+running 5 tests
+test hle::xgamesave::tests::encode_round_trips_and_protects_the_dot ... ok
+test hle::xgamesave::tests::init_write_submit_read_back_through_the_files ... ok
+test hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer ... ok
+test hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob ... ok
+test hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 402 filtered out; finished in 0.01s
+```
+
+The round-trip test writes `alpha` (`first-payload`) and `beta` (`second`) through
+submit, then reads both by name and reads all with a null name array. It asserts
+the name, size and bytes of each 24-byte record. The short-buffer test calls slot
+20 with a 1-byte buffer and with a null buffer, expecting `0x80830007` both times.
+The unknown-name test asks for `missing` and expects `0x80830008`.
+
+## Gates
+
+```text
+$ cargo test --locked -p riptide-loader
+test result: ok. 407 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ cargo fmt --all -- --check
+(exit 0)
+
+$ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.54s
+
+$ python tools/citation-check.py
+citation-check: checked 446 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
+
+$ python tools/anchor-check.py
+anchor-check: checked 50 anchor link(s) in 436 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+
+$ python tools/payload-guard.py --diff-from upstream/master
+payload-guard: checked 3 path(s); 0 problem(s)
+
+$ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
+docs/evidence/INDEX.md is up to date
+
+$ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Changed upstream/master -Strict
+checked 1 evidence files in strict mode (changed since upstream/master); 0 missing; allowlist 143 entries, 0 stale
+
+$ git diff --check
+(exit 0)
+```
+
+## Scope
+
+Changed:
+
+- `crates/riptide-loader/src/hle/xgamesave.rs` (slot 20, the `Blob` record and the
+  three tests; no other slot or the loader ABI changed)
+- `docs/evidence/2026-12-07/2026-12-07-xgamesave-read-blob-data.md` (this file)
+- `docs/evidence/INDEX.md` (regenerated)
+
+No game data and no GPU workload were used.
