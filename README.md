@@ -58,9 +58,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 482** · **Closed issues: 826**
+**Merged PRs: 484** · **Closed issues: 829**
 
 **Merged PRs**
+- [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
+- [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
 - [#1404 test(render): cover duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/pull/1404)
 - [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
 - [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
@@ -69,11 +71,12 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1392 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/pull/1392)
 - [#1389 feat(shader): lower v_mul_lo_i32 as the unsigned low product](https://github.com/Nixitov/Riptide-Native/pull/1389)
 - [#1391 docs(hle): refresh the XGameSave, XUser and XNetworking rows (#1383, claim #1384)](https://github.com/Nixitov/Riptide-Native/pull/1391)
-- [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
-- [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
-- _... and 472 more._
+- _... and 474 more._
 
 **Closed issues**
+- [#1229 feat(shader): implement s_movrels_b32 (M0-relative scalar read)](https://github.com/Nixitov/Riptide-Native/issues/1229)
+- [#1235 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/issues/1235)
+- [#1403 \[claim\] cover the duplicate and dword-range user-data errors (#1238)](https://github.com/Nixitov/Riptide-Native/issues/1403)
 - [#1238 test(render): cover the duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/issues/1238)
 - [#1399 \[claim\] register xasync waiters on a task-queue port (#1250)](https://github.com/Nixitov/Riptide-Native/issues/1399)
 - [#1250 feat(xasync): register wait handles on a task-queue port (0xa0/0xa8)](https://github.com/Nixitov/Riptide-Native/issues/1250)
@@ -81,10 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
 - [#1395 \[claim\] give the xgameruntime identity objects a real QueryInterface (#1249)](https://github.com/Nixitov/Riptide-Native/issues/1395)
 - [#1249 feat(xgameruntime): give the identity objects a real QueryInterface](https://github.com/Nixitov/Riptide-Native/issues/1249)
-- [#1393 \[claim\] land the final xgamesave named-order review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1393)
-- [#1390 \[claim\] report last_modified_time in xgamesave container info (#1248)](https://github.com/Nixitov/Riptide-Native/issues/1390)
-- [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
-- _... and 816 more._
+- _... and 819 more._
 <!-- dashboard:end -->
 
 ## The pipeline
