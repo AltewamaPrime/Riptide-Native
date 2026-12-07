@@ -251,6 +251,19 @@ extern "system" fn query_api_impl(
         unsafe { out.write(*object as *const Object as *mut c_void) };
         return S_OK;
     }
+    // The XPackage provider is served only on request (`RIPTIDE_XPACKAGE`).
+    if std::env::var_os("RIPTIDE_XPACKAGE").is_some()
+        && let Some((_, _, object)) = super::xpackage::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
     static QUERIED: OnceLock<Mutex<Vec<(Guid, Guid)>>> = OnceLock::new();
     let mut queried = QUERIED
         .get_or_init(|| Mutex::new(Vec::new()))
@@ -338,6 +351,12 @@ fn parse_version(text: &str) -> Option<Version> {
         build: parts.next()??,
         revision: parts.next().unwrap_or(Some(0))?,
     })
+}
+
+/// The title id from the game config, for modules that answer with it
+/// (`XPackage`'s identifier is the title id in hex).
+pub(crate) fn title_identifier() -> Option<u32> {
+    identity().title_id
 }
 
 fn parse_title_id(text: &str) -> Option<u32> {

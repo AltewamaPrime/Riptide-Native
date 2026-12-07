@@ -33,6 +33,7 @@ pub mod xgameruntime;
 pub mod xgamesave;
 pub mod xmem;
 pub mod xnetwork;
+pub mod xpackage;
 pub mod xuser;
 
 pub use xmem::set_main_base;
