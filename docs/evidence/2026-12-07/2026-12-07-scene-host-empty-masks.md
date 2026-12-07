@@ -155,6 +155,24 @@ root path.
 The open question is the writer of `0x77be560` - the registration that should
 happen at boot and does not.
 
+## The registry is title code that never runs
+
+`0x77be560` is the engine's mount/IO provider registry, appended by
+`0x2746960(registry, descriptor, &0x77be560)`. Every writer passes that address:
+
+```
+0x1d0ca9f  mount callback 0x1d0ca90
+0x1d5314e  thunk 0x1d53140 (descriptor 0x7455a30)
+0x21b8fea / 0x21b90ca / 0x21b9135  inside 0x21b8f70..0x21b9168
+```
+
+All four containing functions have **no static caller or xref**: they run only
+from a runtime-dispatched init list, and our boot never dispatches them. The
+registry therefore stays empty and `platform:` is never mounted.
+
+So the last wall is the engine's boot init dispatch - not the platform mask, not
+the storage provider, and not a missing HLE call.
+
 ## Next
 
 Dissect the `0x2756dc9` crash: the scene pipeline runs for the first time when
