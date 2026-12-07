@@ -12986,11 +12986,119 @@ type HostOMSetRenderTargets = unsafe extern "system" fn(
 type HostDrawInstanced = unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32);
 type HostDrawIndexedInstanced = unsafe extern "system" fn(*mut c_void, u32, u32, u32, i32, u32);
 
+/// The number of distinct addresses per outcome kind whose committed-fallback
+/// outcome is logged. Each list is capped so a long run cannot grow it for the
+/// process lifetime; addresses past the cap stay silent rather than repeat.
+const IA_FALLBACK_LOG_CAP: usize = 256;
+
+/// Once-per-address gate for one outcome kind. A linear list is enough at this
+/// cap and keeps the "at most once" rule exact.
+#[derive(Default)]
+struct IaFallbackLog {
+    addresses: Vec<u64>,
+}
+
+impl IaFallbackLog {
+    fn note(&mut self, address: u64) -> bool {
+        if self.addresses.contains(&address) || self.addresses.len() >= IA_FALLBACK_LOG_CAP {
+            return false;
+        }
+        self.addresses.push(address);
+        true
+    }
+}
+
+/// Resolved and failed outcomes keep separate caps so a full resolved log
+/// cannot suppress the real `E_INVALIDARG` of a later two-stage failure.
+#[derive(Default)]
+struct IaFallbackLogs {
+    resolved: IaFallbackLog,
+    failed: IaFallbackLog,
+}
+
+impl IaFallbackLogs {
+    fn outcome_line(
+        &mut self,
+        label: &str,
+        address: u64,
+        size: u32,
+        resolved: bool,
+    ) -> Option<String> {
+        if address == 0 {
+            return None;
+        }
+        let log = if resolved {
+            &mut self.resolved
+        } else {
+            &mut self.failed
+        };
+        log.note(address)
+            .then(|| ia_fallback_message(label, address, size, resolved))
+    }
+}
+
+fn ia_fallback_logs() -> &'static Mutex<IaFallbackLogs> {
+    static LOGS: OnceLock<Mutex<IaFallbackLogs>> = OnceLock::new();
+    LOGS.get_or_init(|| Mutex::new(IaFallbackLogs::default()))
+}
+
+fn ia_fallback_message(label: &str, address: u64, size: u32, resolved: bool) -> String {
+    if resolved {
+        format!("IA-FALLBACK {label} address={address:#x} size={size} resolved=committed")
+    } else {
+        format!(
+            "IA-FALLBACK {label} address={address:#x} size={size} failed=host+committed -> E_INVALIDARG"
+        )
+    }
+}
+
+/// One fallback outcome per distinct address and outcome kind. A resolved
+/// address gets one non-rejection line and no `E_INVALIDARG`; a two-stage
+/// failure gets the real error once. `None` means the address was already
+/// logged for that outcome or the bounded log is full.
+fn ia_fallback_outcome_line(
+    label: &str,
+    address: u64,
+    size: u32,
+    resolved: bool,
+) -> Option<String> {
+    ia_fallback_logs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .outcome_line(label, address, size, resolved)
+}
+
+fn log_ia_fallback_outcome(label: &str, address: u64, size: u32, resolved: bool) -> Option<String> {
+    let line = ia_fallback_outcome_line(label, address, size, resolved);
+    if let Some(line) = &line {
+        eprintln!("{line}");
+    }
+    line
+}
+
+/// The first-stage rejection line, or `None` when the caller will try the
+/// committed fallback. The detail is formatted only for a real rejection.
+fn host_buffer_miss_message(
+    label: &'static str,
+    address: u64,
+    committed_fallback: bool,
+    detail: impl FnOnce() -> String,
+) -> Option<String> {
+    if committed_fallback {
+        return None;
+    }
+    Some(format!(
+        "D3D12-LIST {label} address={address:#x} {} -> E_INVALIDARG",
+        detail()
+    ))
+}
+
 /// A console GPU address is either the title address of a placed resource
 /// (map the containing resource's host GPU base) or a host address the title
-/// got from `GetGPUVirtualAddress` (use it as it is). Anything else fails by
-/// name; the draw is never issued against a guessed address.
-fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
+/// got from `GetGPUVirtualAddress` (use it as it is). A miss returns `None`; it
+/// is only a rejection when `committed_fallback` is false, otherwise the caller
+/// tries the committed path and logs the outcome once per address.
+fn host_buffer_address(label: &'static str, address: u64, committed_fallback: bool) -> Option<u64> {
     if address == 0 {
         return None;
     }
@@ -13025,9 +13133,11 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
     // resource whose title page has the same backing owns the host buffer.
     let state = crate::hle::xmem::query_page(address);
     let Some((backing, offset)) = crate::hle::xmem::query_backing(address) else {
-        eprintln!(
-            "D3D12-LIST {label} address={address:#x} page={state:?} is not mapped or committed -> E_INVALIDARG"
-        );
+        if let Some(line) = host_buffer_miss_message(label, address, committed_fallback, || {
+            format!("page={state:?} is not mapped or committed")
+        }) {
+            eprintln!("{line}");
+        }
         return None;
     };
     for &entry in registry.iter() {
@@ -13062,9 +13172,10 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
         );
         return Some(object.gpu_address + resource_bytes);
     }
-    eprintln!(
-        "D3D12-LIST {label} address={address:#x} page={state:?} backing={backing} offset={offset:#x} has no registered resource -> E_INVALIDARG"
-    );
+    let line = host_buffer_miss_message(label, address, committed_fallback, || {
+        format!("page={state:?} backing={backing} offset={offset:#x} has no registered resource")
+    })?;
+    eprintln!("{line}");
     if super::failure::enabled() {
         super::failure::note(
             if label.contains("Index") {
@@ -13077,6 +13188,42 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
         );
     }
     None
+}
+
+/// Resolve an IA bind address through the host resource first and the
+/// committed fallback second. The fallback outcome is logged once per distinct
+/// address; only a genuine two-stage failure keeps the real `E_INVALIDARG`.
+fn resolve_ia_buffer_address(
+    this: *mut ListObject,
+    label: &'static str,
+    address: u64,
+    size: u32,
+) -> Option<u64> {
+    resolve_ia_buffer_with(label, address, size, || {
+        upload_committed_ia(this, label, address, size)
+    })
+    .0
+}
+
+/// The resolver with the committed stage as a closure, so tests can prove the
+/// two-stage logging without a device. The line is returned after it is
+/// printed; the production wrapper above drops it.
+fn resolve_ia_buffer_with(
+    label: &'static str,
+    address: u64,
+    size: u32,
+    committed: impl FnOnce() -> Option<u64>,
+) -> (Option<u64>, Option<String>) {
+    if let Some(location) = host_buffer_address(label, address, true) {
+        return (Some(location), None);
+    }
+    let location = committed();
+    let line = log_ia_fallback_outcome(label, address, size, location.is_some());
+    if location.is_none() && super::failure::enabled() {
+        let export = format!("{label} fallback");
+        super::failure::note(&export, E_INVALIDARG, crate::thunks::caller());
+    }
+    (location, line)
 }
 
 /// Dump the title bytes behind an IA vertex/index view. A vertex/index buffer
@@ -13149,8 +13296,8 @@ extern "system" fn list_index_buffer(
         unsafe { call(host, std::ptr::null()) };
         return S_OK as u32 as u64;
     }
-    let Some(location) = host_buffer_address("IASetIndexBuffer", console.address)
-        .or_else(|| upload_committed_ia(this, "IASetIndexBuffer", console.address, console.size))
+    let Some(location) =
+        resolve_ia_buffer_address(this, "IASetIndexBuffer", console.address, console.size)
     else {
         return E_INVALIDARG as u32 as u64;
     };
@@ -13232,8 +13379,8 @@ extern "system" fn list_vertex_buffers(
         let view = unsafe {
             std::ptr::read_unaligned((views as *const ConsoleVertexBufferView).add(index))
         };
-        let Some(location) = host_buffer_address("IASetVertexBuffers", view.address)
-            .or_else(|| upload_committed_ia(this, "IASetVertexBuffers", view.address, view.size))
+        let Some(location) =
+            resolve_ia_buffer_address(this, "IASetVertexBuffers", view.address, view.size)
         else {
             IA_BIND_FAILS.fetch_add(1, Ordering::Relaxed);
             return E_INVALIDARG as u32 as u64;
@@ -16694,7 +16841,7 @@ fn set_graphics_root_view(
         );
         return E_NOTIMPL as u32 as u64;
     }
-    let Some(address) = host_buffer_address(label, address as u64) else {
+    let Some(address) = host_buffer_address(label, address as u64, false) else {
         return E_INVALIDARG as u32 as u64;
     };
     if slot < 8 {
@@ -26109,6 +26256,111 @@ mod tests {
             ia_view_invalid_message(0x1_0789_4c60, u32::MAX, 4096),
             "IA-VIEW-INVALID address=0x107894c60 size=4294967295 committed=4096"
         );
+    }
+
+    #[test]
+    fn a_fallback_miss_does_not_log_the_first_stage_rejection() {
+        assert_eq!(
+            host_buffer_miss_message("IASetVertexBuffers", 0x1280, true, || {
+                "page=Free".to_owned()
+            }),
+            None
+        );
+        assert_eq!(
+            host_buffer_miss_message("IASetVertexBuffers", 0x1280, false, || {
+                "page=Free is not mapped or committed".to_owned()
+            }),
+            Some(
+                "D3D12-LIST IASetVertexBuffers address=0x1280 page=Free is not mapped or committed -> E_INVALIDARG"
+                    .to_owned()
+            )
+        );
+    }
+
+    fn next_ia_fallback_test_address() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0x7fff_1280_0000_0000);
+        NEXT.fetch_add(0x1000, Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_resolved_committed_fallback_logs_one_line_without_e_invalidarg() {
+        let address = next_ia_fallback_test_address();
+        let (location, first) =
+            resolve_ia_buffer_with("IASetVertexBuffers", address, 4096, || Some(0xfeed));
+        assert_eq!(location, Some(0xfeed));
+        let first = first.expect("the first resolved fallback logs");
+        assert!(first.starts_with("IA-FALLBACK IASetVertexBuffers"));
+        assert!(first.contains("resolved=committed"));
+        assert!(!first.contains("E_INVALIDARG"));
+        let (location, second) =
+            resolve_ia_buffer_with("IASetVertexBuffers", address, 4096, || Some(0xfeed));
+        assert_eq!(location, Some(0xfeed));
+        assert_eq!(second, None);
+    }
+
+    #[test]
+    fn a_failed_committed_fallback_logs_the_real_error_once() {
+        let address = next_ia_fallback_test_address();
+        let (location, first) = resolve_ia_buffer_with("IASetIndexBuffer", address, 4096, || None);
+        assert_eq!(location, None);
+        let first = first.expect("the first failed fallback logs");
+        assert!(first.contains("failed=host+committed"));
+        assert!(first.contains("E_INVALIDARG"));
+        let (location, second) = resolve_ia_buffer_with("IASetIndexBuffer", address, 4096, || None);
+        assert_eq!(location, None);
+        assert_eq!(second, None);
+    }
+
+    #[test]
+    fn a_resolved_address_that_later_fails_logs_the_real_error() {
+        let address = next_ia_fallback_test_address();
+        let (location, resolved) =
+            resolve_ia_buffer_with("IASetVertexBuffers", address, 4096, || Some(0xfeed));
+        assert_eq!(location, Some(0xfeed));
+        assert!(resolved.is_some());
+        let (location, failed) =
+            resolve_ia_buffer_with("IASetVertexBuffers", address, 4096, || None);
+        assert_eq!(location, None);
+        let failed = failed.expect("a later failure is not suppressed by the resolved line");
+        assert!(failed.contains("E_INVALIDARG"));
+    }
+
+    #[test]
+    fn a_failure_is_logged_after_the_resolved_log_fills() {
+        let mut logs = IaFallbackLogs::default();
+        for offset in 0..IA_FALLBACK_LOG_CAP as u64 {
+            assert!(
+                logs.outcome_line("IASetVertexBuffers", 0x1000 + offset, 16, true)
+                    .is_some()
+            );
+        }
+        assert_eq!(
+            logs.outcome_line("IASetVertexBuffers", 0x2000, 16, true),
+            None
+        );
+        let failed = logs
+            .outcome_line("IASetIndexBuffer", 0x2000, 16, false)
+            .expect("a failure is not starved by the resolved cap");
+        assert!(failed.contains("E_INVALIDARG"));
+    }
+
+    #[test]
+    fn the_fallback_logs_are_bounded() {
+        let mut logs = IaFallbackLogs::default();
+        for address in 1..=IA_FALLBACK_LOG_CAP as u64 {
+            assert!(logs.outcome_line("L", address, 1, true).is_some());
+            assert!(logs.outcome_line("L", address, 1, false).is_some());
+        }
+        assert_eq!(
+            logs.outcome_line("L", IA_FALLBACK_LOG_CAP as u64 + 1, 1, true),
+            None
+        );
+        assert_eq!(
+            logs.outcome_line("L", IA_FALLBACK_LOG_CAP as u64 + 1, 1, false),
+            None
+        );
+        assert_eq!(logs.resolved.addresses.len(), IA_FALLBACK_LOG_CAP);
+        assert_eq!(logs.failed.addresses.len(), IA_FALLBACK_LOG_CAP);
     }
 
     #[test]
