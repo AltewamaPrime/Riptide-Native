@@ -384,7 +384,11 @@ fn decode(
         // LLVM 3.7 uses code 38 for `atomicrmw`; the console's new-style cast
         // encoding reuses 38 for `SIToFP`. The operand count tells them apart:
         // a cast carries [value, to_type], an atomicrmw carries
-        // [ptr, value, op, volatile, ordering, singlethread].
+        // [ptr, value, op, volatile, ordering, singlethread]. A record in
+        // between is a truncated atomic, not a cast: decoding it as SIToFP
+        // would silently drop the remaining operands. A code-38 SIToFP is
+        // expected to carry two operands; a three-operand cast whose value is
+        // a forward reference cannot be told apart by count alone.
         FUNC_SITOFP if cursor.remaining() >= 6 => {
             let ptr = cursor.value()?;
             let value = cursor.value()?;
@@ -393,6 +397,9 @@ fn decode(
             let _ordering = cursor.next()?;
             let _singlethread = cursor.next()?;
             Op::AtomicRmw { op, ptr, value }
+        }
+        FUNC_SITOFP if cursor.remaining() >= 3 => {
+            return Err(Error::TruncatedAtomicRmw(cursor.remaining()));
         }
         FUNC_CMPXCHG => {
             let ptr = cursor.value()?;
