@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 457** · **Closed issues: 778**
+**Merged PRs: 458** · **Closed issues: 780**
 
 **Merged PRs**
+- [#1347 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE 1231](https://github.com/Nixitov/Riptide-Native/pull/1347)
 - [#1345 docs(adr): record the volatile-hop workaround for #526 (#770)](https://github.com/Nixitov/Riptide-Native/pull/1345)
 - [#1343 fix(loader): fully remove a DOS device when its root changed](https://github.com/Nixitov/Riptide-Native/pull/1343)
 - [#1342 fix(dxil): reject truncated code-38 atomicrmw and round-trip addrspace(3)](https://github.com/Nixitov/Riptide-Native/pull/1342)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1331 feat(shader): implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/pull/1331)
 - [#1329 fix(native_pack): reject malformed manifest rows by line](https://github.com/Nixitov/Riptide-Native/pull/1329)
 - [#1327 feat(shader): implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/pull/1327)
-- [#1325 docs(evidence): backfill 2026-12-02 headers (#1260)](https://github.com/Nixitov/Riptide-Native/pull/1325)
-- _... and 447 more._
+- _... and 448 more._
 
 **Closed issues**
+- [#1244 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE (1231), not 1232](https://github.com/Nixitov/Riptide-Native/issues/1244)
+- [#1344 \[claim\] write the volatile-hop ADR (#770)](https://github.com/Nixitov/Riptide-Native/issues/1344)
 - [#1340 \[claim\] remove all DOS device definitions on a root change (#767)](https://github.com/Nixitov/Riptide-Native/issues/1340)
 - [#1341 \[claim\] atomicrmw round-trip and five-operand rejection (#762)](https://github.com/Nixitov/Riptide-Native/issues/1341)
 - [#1335 \[claim\] record the shader census after the hop (#760)](https://github.com/Nixitov/Riptide-Native/issues/1335)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1330 \[claim\] implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/issues/1330)
 - [#1231 feat(shader): implement s_flbit_i32_b64](https://github.com/Nixitov/Riptide-Native/issues/1231)
 - [#1328 \[claim\] reject malformed native_pack manifest rows (#831)](https://github.com/Nixitov/Riptide-Native/issues/1328)
-- [#1326 \[claim\] implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/issues/1326)
-- [#1228 feat(shader): implement s_sext_i32_i16](https://github.com/Nixitov/Riptide-Native/issues/1228)
-- _... and 768 more._
+- _... and 770 more._
 <!-- dashboard:end -->
 
 ## The pipeline
