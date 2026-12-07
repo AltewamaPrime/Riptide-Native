@@ -36,7 +36,8 @@ instruction has been taken.
 | `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_add_nc_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_add_nc_i32.txt) | yes, [`lower.rs:11422`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_i64_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i64_i32.txt) | yes, [`lower.rs:9544`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
-| `v_cvt_pknorm_u16_f32` | [yes](v_cvt_pknorm_u16_f32.md) | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_cvt_pknorm_u16_f32.txt) | yes, [`lower.rs:11788`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_cvt_pknorm_u16_f32` | [yes](v_cvt_pknorm_u16_f32.md) | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_cvt_pknorm_u16_f32.txt) | yes, [`lower.rs:11807`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_cvt_pk_u16_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_cvt_pk_u16_u32.txt) | yes, [`lower.rs:10201`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 
 The `s_mov_b32` and `s_bfe_u32` rows are the seed cases for the harness itself.
 `native-verified` stays `no` until a title run records the console and host

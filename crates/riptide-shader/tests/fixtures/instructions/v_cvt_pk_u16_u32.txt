@@ -1,0 +1,43 @@
+# RDNA 1.0 names the operation u32_to_u16 and the GCN3 ISA defines that
+# conversion as "Overflow clamped to 0xFFFF", so a source above 0xFFFF
+# saturates instead of wrapping. src0 fills the low half and src1 the high
+# half, like v_pack_b32_f16.
+case
+words: be8503ff 00001234
+words: be8603ff 0000abcd
+words: d76a0000 00000c05
+words: bf810000
+text:  v_cvt_pk_u16_u32 v0, s5, s6
+value: 0xabcd1234
+scc:   untouched
+
+# 0x10000 is one past the 16-bit range: saturation gives 0xffff, while
+# taking the low 16 bits would give 0x0000.
+case
+words: be8503ff 00010000
+words: be8603ff 0000beef
+words: d76a0000 00000c05
+words: bf810000
+text:  v_cvt_pk_u16_u32 v0, s5, s6
+value: 0xbeefffff
+scc:   untouched
+
+# The high half saturates on its own: 0x12345 would truncate to 0x2345.
+case
+words: be8503ff 0000cafe
+words: be8603ff 00012345
+words: d76a0000 00000c05
+words: bf810000
+text:  v_cvt_pk_u16_u32 v0, s5, s6
+value: 0xffffcafe
+scc:   untouched
+
+# A maximum-width source is all ones; 0xffff stays 0xffff.
+case
+words: be8503ff ffffffff
+words: be8603ff 0000ffff
+words: d76a0000 00000c05
+words: bf810000
+text:  v_cvt_pk_u16_u32 v0, s5, s6
+value: 0xffffffff
+scc:   untouched

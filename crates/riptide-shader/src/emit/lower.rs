@@ -10198,6 +10198,25 @@ impl<'a> Lower<'a> {
                 let r = self.s.m.bin(c, Bin::Or, halves[0], hi);
                 int(self, r)
             }
+            "v_cvt_pk_u16_u32" => {
+                // RDNA 1.0 opcode 874: D.u16_lo = u32_to_u16(S0.u32),
+                // D.u16_hi = u32_to_u16(S1.u32). The GCN3 ISA defines that
+                // conversion as "Overflow clamped to 0xFFFF", so a source
+                // above 0xFFFF saturates rather than wrapping. src0 fills
+                // the low half, as with v_pack_b32_f16.
+                let (a, b) = (s(self, 0)?, s(self, 1)?);
+                let ffff = self.s.m.i32(0xFFFF);
+                let sat = |l: &mut Self, x: V| {
+                    let under = l.s.m.cmp(c, pred::IULT, x, ffff);
+                    l.s.m.select(c, under, x, ffff)
+                };
+                let lo = sat(self, a);
+                let hi = sat(self, b);
+                let sh = self.s.m.i32(16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                let r = self.s.m.bin(c, Bin::Or, lo, hi);
+                int(self, r)
+            }
             "v_cvt_f32_f16" if v.opsel == 0 => {
                 let a = s(self, 0)?;
                 let r = self

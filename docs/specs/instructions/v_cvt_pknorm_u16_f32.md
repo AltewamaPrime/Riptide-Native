@@ -111,7 +111,7 @@ integer write refuses them instead of applying them, exactly as the sibling
 
 ## Implementation
 
-`Lower::integer` in `crates/riptide-shader/src/emit/lower.rs:11788` reads both
+`Lower::integer` in `crates/riptide-shader/src/emit/lower.rs:11807` reads both
 sources with `fsrc`, then for each half:
 
 1. DXIL `saturate` (`dx.op.unary.f32` opcode 7) clamps to [0,1] and maps NaN
