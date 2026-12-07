@@ -9544,7 +9544,9 @@ impl<'a> Lower<'a> {
             "v_mad_u64_u32" | "v_mad_i64_i32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
                 // of the sum is this lane's bit of the mask it names. The
-                // signed form differs only in extending a and b.
+                // signed form differs only in extending a and b. CLRX
+                // documents the signed SDST as unknown, so it keeps the
+                // sibling's unsigned r < src2.
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
                 let i64t = self.s.m.int(64);
