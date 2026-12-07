@@ -1192,12 +1192,18 @@ mod windows_impl {
         let helper = arena_guard_classify as *const () as usize;
         let mut code: Vec<u8> = Vec::new();
         code.extend_from_slice(&[0x4a, 0x8b, 0x44, 0xc1, 0x08]); // mov rax,[rcx+r8*8+8]
-        code.push(0x50); // push rax: node kept and stack aligned
+        // `rcx` (table) and `r8` (bucket index) are still used after the resume
+        // point (`mov [rcx+r8*8+8],r9`), so they must survive the classify call.
+        code.push(0x51); // push rcx
+        code.extend_from_slice(&[0x41, 0x50]); // push r8
+        code.push(0x50); // push rax: the node
         code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
         code.extend_from_slice(&[0x48, 0xb8]); // mov rax,imm64
         code.extend_from_slice(&helper.to_le_bytes());
         code.extend_from_slice(&[0xff, 0xd0]); // call rax
-        code.push(0x5a); // pop rdx
+        code.push(0x5a); // pop rdx: the node back
+        code.extend_from_slice(&[0x41, 0x58]); // pop r8
+        code.push(0x59); // pop rcx
         code.extend_from_slice(&[0x84, 0xc0]); // test al,al
         let je = code.len();
         code.extend_from_slice(&[0x74, 0]); // je ok
