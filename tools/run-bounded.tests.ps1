@@ -34,6 +34,10 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) ('run-bounded-selftest-' + [
 $repoRelativeLock = Join-Path $repo ('tools\run-bounded-selftest-' + [guid]::NewGuid().ToString('N') + '.lock')
 $repoPackArtifacts = @()
 $outsideRoots = @()
+$repoJunction = $null
+$outsideJunction = $null
+$substDrive = $null
+$mappedDrive = $null
 
 function Invoke-RunBounded {
     param(
@@ -89,6 +93,57 @@ try {
     $exe = Join-Path $root 'synthetic-title.exe'
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     [System.IO.File]::WriteAllBytes($exe, [byte[]](0x4d, 0x5a))
+
+    # Alias handles for the guard cases below. A junction and a subst drive both
+    # name the checkout by another path; the guards must resolve them before
+    # comparing. Remove the junction with Directory.Delete, not Remove-Item
+    # -Recurse, so cleanup cannot walk into the repository.
+    $repoDrive = $repo.Substring(0, 2)
+    $repoTail = $repo.Substring(2)
+    $machineName = [Environment]::MachineName
+    $repoJunction = Join-Path $root 'repo-junction'
+    New-Item -ItemType Junction -Path $repoJunction -Target $repo | Out-Null
+    foreach ($letter in @('R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Q', 'P')) {
+        if (Test-Path -LiteralPath "${letter}:\") { continue }
+        & cmd.exe /c subst "${letter}:" "$repo" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $substDrive = "${letter}:"
+            break
+        }
+    }
+    if ($null -eq $substDrive) {
+        throw 'Could not create a subst drive for the alias self-test.'
+    }
+
+    # A local interface address other than localhost still names the same admin
+    # share, and a drive mapped to \\localhost\C$ hides the UNC spelling behind
+    # a drive letter. Both must be refused like the plain path.
+    $localIp = $null
+    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($address in $nic.GetIPProperties().UnicastAddresses) {
+            if ($address.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                -not [System.Net.IPAddress]::IsLoopback($address.Address)) {
+                $localIp = $address.Address.IPAddressToString
+                break
+            }
+        }
+        if ($null -ne $localIp) { break }
+    }
+    if ($null -eq $localIp) {
+        throw 'Could not find a local IPv4 address for the alias self-test.'
+    }
+    $adminShare = '\\localhost\' + $repoDrive.TrimEnd(':') + '$'
+    foreach ($letter in @('N', 'M', 'L', 'K', 'J')) {
+        if (Test-Path -LiteralPath "${letter}:\") { continue }
+        & cmd.exe /c net use "${letter}:" $adminShare /persistent:no 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $mappedDrive = "${letter}:"
+            break
+        }
+    }
+    if ($null -eq $mappedDrive) {
+        throw 'Could not map a drive to the local admin share for the alias self-test.'
+    }
 
     # 1. A cache inside the repository is refused before any lock or build.
     $repoCache = Join-Path $repo ('target\run-bounded-selftest-' + [guid]::NewGuid().ToString('N'))
@@ -414,9 +469,202 @@ try {
         throw 'Tools-side inside-repo pack refusal took the lock.'
     }
 
+    # 23. A cache sibling that shares the repository's prefix is outside the
+    #     checkout and must be accepted; the cache check is separator-aware.
+    $siblingCache = $repo + '-cache'
+    if (Test-Path -LiteralPath $siblingCache) {
+        throw "Cache sibling already exists: $siblingCache"
+    }
+    $result = Invoke-RunBounded @('-Exe', $exe, '-Cache', $siblingCache, '-LockPath', $validLock, '-ValidateOnly')
+    Assert-RunBounded $result 0 'VALIDATE OK' @('CACHE INSIDE REPO')
+    if (Test-Path -LiteralPath $siblingCache) {
+        throw 'Sibling cache validation created the cache.'
+    }
+
+    # 23b. The direct child <repo>\cache stays refused; the trailing separator
+    #      only accepts siblings.
+    $directChildCache = Join-Path $repo 'cache'
+    $directChildExisted = Test-Path -LiteralPath $directChildCache
+    $result = Invoke-RunBounded @('-Exe', $exe, '-Cache', $directChildCache, '-LockPath', $missingLock, '-ValidateOnly')
+    Assert-RunBounded $result 8 'CACHE INSIDE REPO'
+    if (-not $directChildExisted -and (Test-Path -LiteralPath $directChildCache)) {
+        throw 'Direct-child cache refusal created the cache.'
+    }
+
+    # 24. Cache aliases that resolve into the checkout are refused before the
+    #     lock: extended-length, UNC/localhost, junction and subst forms.
+    $cacheAliasPaths = @(
+        @{ Name = 'extended-length'; Path = '\\?\' + $repo + '\target\cache' },
+        @{ Name = 'extended UNC localhost'; Path = '\\?\UNC\localhost\' + $repoDrive.TrimEnd(':') + '$' + $repoTail + '\target\cache' },
+        @{ Name = 'forward-slash extended UNC localhost'; Path = '//?/UNC/localhost/' + $repoDrive.TrimEnd(':') + '$' + $repoTail.Replace('\', '/') + '/target/cache' },
+        @{ Name = 'UNC localhost'; Path = '\\localhost\' + $repoDrive.TrimEnd(':') + '$' + $repoTail + '\target\cache' },
+        @{ Name = 'local machine UNC'; Path = '\\' + $machineName + '\' + $repoDrive.TrimEnd(':') + '$' + $repoTail + '\target\cache' },
+        @{ Name = 'local interface UNC'; Path = '\\' + $localIp + '\' + $repoDrive.TrimEnd(':') + '$' + $repoTail + '\target\cache' },
+        @{ Name = 'mapped local admin share'; Path = $mappedDrive + '\' + $repoTail.TrimStart('\') + '\target\cache' },
+        @{ Name = 'junction'; Path = Join-Path $repoJunction 'target\cache' },
+        @{ Name = 'subst'; Path = $substDrive + '\target\cache' }
+    )
+    foreach ($alias in $cacheAliasPaths) {
+        $result = Invoke-RunBounded @('-Exe', $exe, '-Cache', $alias.Path, '-LockPath', $missingLock, '-ValidateOnly')
+        try {
+            Assert-RunBounded $result 8 'CACHE INSIDE REPO' @('VALIDATE OK')
+        } catch {
+            throw "$($alias.Name) cache alias: $($_.Exception.Message)"
+        }
+        if (Test-Path -LiteralPath $alias.Path) {
+            throw "$($alias.Name) cache alias created the cache."
+        }
+    }
+
+    # 25. An extended-length outside cache is accepted and forwarded without
+    #     the prefix.
+    $outsideAliasCache = Join-Path $root 'cache-extended-alias'
+    $result = Invoke-RunBounded @('-Exe', $exe, '-Cache', ('\\?\' + $outsideAliasCache), '-LockPath', $validLock, '-ValidateOnly')
+    Assert-RunBounded $result 0 'VALIDATE OK' @('CACHE INSIDE REPO')
+    if ($result.Output.Contains('cache=\\?\')) {
+        throw "Extended-length outside cache kept the prefix: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('cache-extended-alias')) {
+        throw "Extended-length outside cache was not named: $($result.Output)"
+    }
+
+    # 26. Shader-dump aliases that resolve into the checkout are refused before
+    #     the lock: extended-length, UNC/localhost, junction and subst forms.
+    $aliasDumpName = 'target\run-bounded-dump-' + [guid]::NewGuid().ToString('N')
+    $aliasDumpLocal = Join-Path $repo $aliasDumpName
+    $driveLetter = $repoDrive.TrimEnd(':')
+    $dumpAliasPaths = @(
+        @{ Name = 'extended-length'; Path = '\\?\' + $aliasDumpLocal },
+        @{ Name = 'extended UNC localhost'; Path = '\\?\UNC\localhost\' + $driveLetter + '$' + $repoTail + '\' + $aliasDumpName },
+        @{ Name = 'forward-slash extended UNC localhost'; Path = '//?/UNC/localhost/' + $driveLetter + '$' + $repoTail.Replace('\', '/') + '/' + $aliasDumpName.Replace('\', '/') },
+        @{ Name = 'UNC localhost'; Path = '\\localhost\' + $driveLetter + '$' + $repoTail + '\' + $aliasDumpName },
+        @{ Name = 'local machine UNC'; Path = '\\' + $machineName + '\' + $driveLetter + '$' + $repoTail + '\' + $aliasDumpName },
+        @{ Name = 'local interface UNC'; Path = '\\' + $localIp + '\' + $driveLetter + '$' + $repoTail + '\' + $aliasDumpName },
+        @{ Name = 'mapped local admin share'; Path = $mappedDrive + '\' + $repoTail.TrimStart('\') + '\' + $aliasDumpName },
+        @{ Name = 'junction'; Path = Join-Path $repoJunction $aliasDumpName },
+        @{ Name = 'subst'; Path = $substDrive + '\' + $aliasDumpName }
+    )
+    foreach ($alias in $dumpAliasPaths) {
+        $aliasLock = Join-Path $dumpLockDir ('alias-' + [guid]::NewGuid().ToString('N') + '.lock')
+        $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-alias-dump'), '-LockPath', $aliasLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $alias.Path }
+        try {
+            Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+        } catch {
+            throw "$($alias.Name) dump alias: $($_.Exception.Message)"
+        }
+        if (Test-Path -LiteralPath $aliasLock) {
+            throw "$($alias.Name) dump alias took the lock."
+        }
+    }
+    if (Test-Path -LiteralPath $aliasDumpLocal) {
+        throw 'Dump alias refusal created the dump directory.'
+    }
+
+    # 27. A drive-relative dump path resolves against the process's directory
+    #     on that drive; from the repository it names the same in-repo path.
+    $driveRelativeDump = $repoDrive + $aliasDumpName
+    $driveRelativeLock = Join-Path $dumpLockDir 'drive-relative.lock'
+    $result = Invoke-RunBounded -WorkingDirectory $repo -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-drive-relative'), '-LockPath', $driveRelativeLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $driveRelativeDump }
+    Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $driveRelativeLock) {
+        throw 'Drive-relative dump refusal took the lock.'
+    }
+
+    # 28. Outside dump aliases behave like outside paths and are forwarded as
+    #     canonical paths: extended-length, junction and UNC localhost.
+    $outsideAliasDump = Join-Path $outsideRoot 'dump-extended-alias'
+    $extendedOutsideLock = Join-Path $dumpLockDir 'outside-extended.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-t'), '-LockPath', $extendedOutsideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = ('\\?\' + $outsideAliasDump) }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (-not $result.Output.Contains("dump=$outsideAliasDump")) {
+        throw "Extended-length outside dump was not canonicalized: $($result.Output)"
+    }
+    $outsideJunction = Join-Path $root 'outside-junction'
+    New-Item -ItemType Junction -Path $outsideJunction -Target $outsideRoot | Out-Null
+    $junctionOutsideDump = Join-Path $outsideRoot 'dump-junction-alias'
+    $junctionOutsideLock = Join-Path $dumpLockDir 'outside-junction.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-u'), '-LockPath', $junctionOutsideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = (Join-Path $outsideJunction 'dump-junction-alias') }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (-not $result.Output.Contains("dump=$junctionOutsideDump")) {
+        throw "Junction outside dump was not canonicalized: $($result.Output)"
+    }
+    $uncOutsideDump = '\\localhost\' + $driveLetter + '$' + $outsideAliasDump.Substring(2)
+    $uncOutsideLock = Join-Path $dumpLockDir 'outside-unc.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-v'), '-LockPath', $uncOutsideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $uncOutsideDump }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (-not $result.Output.Contains("dump=$outsideAliasDump")) {
+        throw "UNC localhost outside dump was not canonicalized: $($result.Output)"
+    }
+
+    # 28b. A remote UNC share is outside the checkout and passes through
+    #      without the guard opening the network path.
+    $remoteUncDump = '\\server.invalid\share\dump'
+    $remoteUncLock = Join-Path $dumpLockDir 'outside-remote-unc.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-v2'), '-LockPath', $remoteUncLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $remoteUncDump }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (-not $result.Output.Contains("dump=$remoteUncDump")) {
+        throw "Remote UNC outside dump was rewritten: $($result.Output)"
+    }
+
+    # 29. Native-pack aliases that resolve into the checkout are refused before
+    #     the lock.
+    $aliasPackName = 'target\run-bounded-pack-' + [guid]::NewGuid().ToString('N') + '.hsh'
+    $aliasPackLocal = Join-Path $repo $aliasPackName
+    $repoPackArtifacts += $aliasPackLocal
+    $packAliasPaths = @(
+        @{ Name = 'extended UNC localhost'; Path = '\\?\UNC\localhost\' + $driveLetter + '$' + $repoTail + '\' + $aliasPackName },
+        @{ Name = 'UNC localhost'; Path = '\\localhost\' + $driveLetter + '$' + $repoTail + '\' + $aliasPackName },
+        @{ Name = 'local interface UNC'; Path = '\\' + $localIp + '\' + $driveLetter + '$' + $repoTail + '\' + $aliasPackName },
+        @{ Name = 'mapped local admin share'; Path = $mappedDrive + '\' + $repoTail.TrimStart('\') + '\' + $aliasPackName },
+        @{ Name = 'junction'; Path = Join-Path $repoJunction $aliasPackName },
+        @{ Name = 'subst'; Path = $substDrive + '\' + $aliasPackName }
+    )
+    foreach ($alias in $packAliasPaths) {
+        $aliasPackLock = Join-Path $packDir ('alias-' + [guid]::NewGuid().ToString('N') + '.lock')
+        $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-alias-pack'), '-LockPath', $aliasPackLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $alias.Path }
+        try {
+            Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+        } catch {
+            throw "$($alias.Name) pack alias: $($_.Exception.Message)"
+        }
+        if (Test-Path -LiteralPath $aliasPackLock) {
+            throw "$($alias.Name) pack alias took the lock."
+        }
+    }
+    if (Test-Path -LiteralPath $aliasPackLocal) {
+        throw 'Pack alias refusal created the pack file.'
+    }
+
+    # 30. An extended-length outside pack is accepted and forwarded without the
+    #     prefix.
+    $outsideAliasPack = Join-Path $outsideRoot 'pack-extended-alias.hsh'
+    Set-Content -LiteralPath $outsideAliasPack -Value 'synthetic pack placeholder' -Encoding ascii
+    $outsideAliasPackFull = [IO.Path]::GetFullPath($outsideAliasPack)
+    $outsideAliasPackLock = Join-Path $packDir 'outside-extended-pack.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-w'), '-LockPath', $outsideAliasPackLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = ('\\?\' + $outsideAliasPack) }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK INSIDE REPO')
+    if (-not $result.Output.Contains("pack=$outsideAliasPackFull")) {
+        throw "Extended-length outside pack was not canonicalized: $($result.Output)"
+    }
+
     Write-Output 'PASS run-bounded self-test'
     exit 0
 } finally {
+    if ($null -ne $mappedDrive) {
+        & cmd.exe /c net use $mappedDrive /delete /y 2>$null | Out-Null
+    }
+    if ($null -ne $substDrive) {
+        & cmd.exe /c subst $substDrive /D 2>$null | Out-Null
+    }
+    foreach ($junction in @($repoJunction, $outsideJunction)) {
+        if ($null -ne $junction -and (Test-Path -LiteralPath $junction)) {
+            try {
+                [IO.Directory]::Delete($junction)
+            } catch {
+                & cmd.exe /c rmdir "$junction" 2>$null | Out-Null
+            }
+        }
+    }
     if (Test-Path -LiteralPath $root) {
         Remove-Item -LiteralPath $root -Recurse -Force
     }

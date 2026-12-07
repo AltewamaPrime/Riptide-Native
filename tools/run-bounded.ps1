@@ -50,8 +50,147 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Resolve the final DOS path of an existing file or directory, with junctions,
+# subst drives and symlinks resolved. This is a thin P/Invoke call, not a path
+# library dependency: it only names the object the kernel already resolved.
+if (-not ('RiptideRunBoundedPath' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class RiptideRunBoundedPath
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder buffer, uint chars, uint flags);
+
+    public static string GetFinalPath(string path)
+    {
+        using (SafeFileHandle handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (handle.IsInvalid) { return null; }
+            uint needed = GetFinalPathNameByHandleW(handle, null, 0, 0);
+            if (needed == 0) { return null; }
+            StringBuilder buffer = new StringBuilder((int)needed + 1);
+            if (GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0) == 0) { return null; }
+            string final = buffer.ToString();
+            if (final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                return @"\\" + final.Substring(8);
+            }
+            if (final.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+            {
+                return final.Substring(4);
+            }
+            return final;
+        }
+    }
+}
+'@
+}
+
+function Resolve-RunBoundedFinalPath {
+    param([string]$Path)
+
+    # Walk up to the nearest existing ancestor, resolve it, and append the rest.
+    $candidate = $Path
+    $suffix = @()
+    while (-not [string]::IsNullOrEmpty($candidate)) {
+        $final = [RiptideRunBoundedPath]::GetFinalPath($candidate)
+        if (-not [string]::IsNullOrEmpty($final)) {
+            if ($suffix.Count -eq 0) { return $final }
+            return [IO.Path]::GetFullPath((Join-Path $final ($suffix -join '\')))
+        }
+        $parent = Split-Path -Parent $candidate
+        if ([string]::IsNullOrEmpty($parent) -or $parent -eq $candidate) { break }
+        $suffix = @((Split-Path -Leaf $candidate)) + $suffix
+        $candidate = $parent
+    }
+    return $Path
+}
+
+function Resolve-RunBoundedPath {
+    param([string]$Path, [string]$Base)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $candidate = $Path.Trim()
+    # Normalize separators first so the prefix checks also catch //?/ forms.
+    $candidate = $candidate.Replace('/', '\')
+    # Extended-length paths are valid input, but GetFullPath keeps the `\\?\`
+    # prefix verbatim, so strip it before the repository comparison.
+    if ($candidate.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = '\\' + $candidate.Substring(8)
+    } elseif ($candidate.StartsWith('\\?\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = $candidate.Substring(4)
+    } elseif ($candidate.StartsWith('\\.\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = $candidate.Substring(4)
+    }
+    # \\localhost\C$\... and \\<machine>\C$\... name a local drive, not a share.
+    $candidate = Convert-RunBoundedLocalUncPath -Path $candidate
+    if ([IO.Path]::IsPathRooted($candidate)) {
+        $full = [IO.Path]::GetFullPath($candidate)
+    } else {
+        $full = [IO.Path]::GetFullPath((Join-Path $Base $candidate))
+    }
+    if ($full.Length -gt 3) {
+        $full = $full.TrimEnd([char[]]@('\', '/'))
+    }
+    # A non-local UNC path cannot name the local checkout, and opening it here
+    # could stall on an unreachable server. Leave it as the caller wrote it.
+    if ($full.StartsWith('\\', [StringComparison]::Ordinal)) {
+        return $full
+    }
+    # A mapped drive or symlink can resolve to a local admin share. Map the
+    # resolved spelling too, not just the caller's input.
+    return Convert-RunBoundedLocalUncPath -Path (Resolve-RunBoundedFinalPath -Path $full)
+}
+
+# Names and addresses that can spell \\<host>\C$\... for a local drive. The
+# machine's own name, every local interface address, loopback and an IPv4
+# loopback alias are local admin-share aliases, not remote shares.
+$localUncHosts = @('localhost', '127.0.0.1', '::1', '[::1]')
+foreach ($name in @([Environment]::MachineName, $env:COMPUTERNAME, [System.Net.Dns]::GetHostName())) {
+    if (-not [string]::IsNullOrWhiteSpace($name)) { $localUncHosts += $name }
+}
+try {
+    $ipProperties = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $localUncHosts += $ipProperties.HostName
+    if (-not [string]::IsNullOrWhiteSpace($ipProperties.DomainName)) {
+        $localUncHosts += ($ipProperties.HostName + '.' + $ipProperties.DomainName)
+    }
+    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($address in $nic.GetIPProperties().UnicastAddresses) {
+            $ip = $address.Address.IPAddressToString
+            $localUncHosts += $ip
+            if ($ip.Contains(':')) { $localUncHosts += ('[' + $ip + ']') }
+        }
+    }
+} catch { }
+$localUncHosts = @($localUncHosts | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+$localUncHostPattern = ($localUncHosts | ForEach-Object { [regex]::Escape($_) }) -join '|'
+$localUncHostPattern += '|127\.\d{1,3}\.\d{1,3}\.\d{1,3}'
+
+function Convert-RunBoundedLocalUncPath {
+    param([string]$Path)
+
+    if ($Path -match ('^\\\\(?:' + $localUncHostPattern + ')\\([A-Za-z])\$(?=\\|$)')) {
+        $rest = $Path.Substring($Matches[0].Length)
+        if ([string]::IsNullOrEmpty($rest)) { $rest = '\' }
+        return $Matches[1].ToUpperInvariant() + ':' + $rest
+    }
+    return $Path
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
-$repoFull = [IO.Path]::GetFullPath($repo)
+$repoFull = Resolve-RunBoundedPath -Path $repo -Base $repo
+# Compare against the repository with a trailing separator so a sibling path
+# that shares the prefix is not refused.
+$repoPrefix = $repoFull.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
 $runner = Join-Path $repo 'target\release\examples\run.exe'
 # The measurement lock lives outside the checkout. Keep the documented
 # public-v082 location while making it repo-relative and overridable.
@@ -62,7 +201,7 @@ if ([string]::IsNullOrWhiteSpace($LockPath)) {
 } else {
     $lockPath = [IO.Path]::GetFullPath((Join-Path $repoFull $LockPath))
 }
-$cacheFull = [IO.Path]::GetFullPath($Cache)
+$cacheFull = Resolve-RunBoundedPath -Path $Cache -Base $repoFull
 # The guard and the launch must use the same base for a relative path. Resolve
 # both variables once here, forward the absolute values to the runner, and put
 # the caller's values back in `finally`.
@@ -71,31 +210,10 @@ $packWas = $env:RIPTIDE_NATIVE_PACK
 $shaderDump = $null
 $nativePack = $null
 
-if ($cacheFull.StartsWith($repoFull, [StringComparison]::OrdinalIgnoreCase)) {
+if ($cacheFull.Equals($repoFull, [StringComparison]::OrdinalIgnoreCase) -or
+    $cacheFull.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
     Write-Output 'CACHE INSIDE REPO: refusing to write derived data there'
     exit 8
-}
-
-# The shader dump and the native pack hold game-derived bytes. Compare against
-# the repository with a trailing separator so a sibling path that shares the
-# prefix is not refused.
-$repoPrefix = $repoFull.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
-
-function Resolve-RunBoundedPath {
-    param([string]$Path, [string]$Base)
-
-    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
-    # Extended-length paths are valid input, but GetFullPath keeps the `\\?\`
-    # prefix verbatim, so strip it before the repository comparison.
-    if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
-        $Path = '\\' + $Path.Substring(8)
-    } elseif ($Path.StartsWith('\\?\', [StringComparison]::OrdinalIgnoreCase)) {
-        $Path = $Path.Substring(4)
-    }
-    if ([IO.Path]::IsPathRooted($Path)) {
-        return [IO.Path]::GetFullPath($Path)
-    }
-    return [IO.Path]::GetFullPath((Join-Path $Base $Path))
 }
 
 # Refuse a dump path inside the checkout before the lock so a later
