@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 477** · **Closed issues: 817**
+**Merged PRs: 478** · **Closed issues: 818**
 
 **Merged PRs**
+- [#1394 test(xgamesave): land the final named-order read fixes](https://github.com/Nixitov/Riptide-Native/pull/1394)
 - [#1392 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/pull/1392)
 - [#1389 feat(shader): lower v_mul_lo_i32 as the unsigned low product](https://github.com/Nixitov/Riptide-Native/pull/1389)
 - [#1391 docs(hle): refresh the XGameSave, XUser and XNetworking rows (#1383, claim #1384)](https://github.com/Nixitov/Riptide-Native/pull/1391)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1376 feat(xgamesave): read stored blobs through slot 20](https://github.com/Nixitov/Riptide-Native/pull/1376)
 - [#1379 docs(hle): update XNetworking row for async slot 8](https://github.com/Nixitov/Riptide-Native/pull/1379)
 - [#1370 fix(xnetwork): serve slot 8 security query as an async call](https://github.com/Nixitov/Riptide-Native/pull/1370)
-- [#1369 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/pull/1369)
-- _... and 467 more._
+- _... and 468 more._
 
 **Closed issues**
+- [#1390 \[claim\] report last_modified_time in xgamesave container info (#1248)](https://github.com/Nixitov/Riptide-Native/issues/1390)
 - [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
 - [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
 - [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1246 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/issues/1246)
 - [#1382 \[claim\] land the xgamesave blob-read review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1382)
 - [#1374 \[claim\] serve xuser privilege async slots 21/22 (#1247)](https://github.com/Nixitov/Riptide-Native/issues/1374)
-- [#1247 feat(xuser): serve ResolvePrivilegeWithUiAsync/Result (slots 21/22)](https://github.com/Nixitov/Riptide-Native/issues/1247)
-- _... and 807 more._
+- _... and 808 more._
 <!-- dashboard:end -->
 
 ## The pipeline
