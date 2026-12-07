@@ -91,6 +91,36 @@ Consequence: the picker cannot be built in this build by any path we have, and
 the `PLAYER` row is not a picker entry. The account screen is the static row
 plus the platform's own UI, which Riptide does not emulate.
 
+## The row never reads the pad
+
+Whole-`.text` analysis of the row's vtable settles the input theory:
+
+- `row+0x78` (the `(Y)` label's neighbour) is **not a press latch**: it is the
+  current account id. Its only writers are the ctor (0), the reset slot
+  `0x27ed3a0` (0) and `0x27ee380`, which reads a pending id and compares it.
+- The action handler `row+0xe0` = `0x27ed5f0` consumes a **reflected action id**
+  (`+8`), with `TryGet` and a target widget; it switches on ids
+  `0x69b5b5b`, `0x4b5e6bca` and `0xbba288ab`. Those ids appear nowhere else in
+  the image - they are joaat names resolved from UI content at runtime.
+- No `call [reg+0xb0]` exists anywhere in `0x27e9000..0x27f0000`: the row does
+  not read GameInput at all. Beyond `GetCurrentReading`, the missing piece is
+  the pad-bit to action-id translator (an input-state module at `0x5268xxx`,
+  unverified), not an HLE return value.
+- The user manager at `0x9ab3020` (vptr `0x6187bb0`) has slot 6 at
+  `0x27ed6a9` = `xor eax,eax; ret`: a **hardcoded false**, so the
+  `0xbba288ab` (commit account) branch always returns before slot 7.
+- No OS service is on the press path: the exe imports no XUser/XGameUi, and
+  XUser arrives through the xgameruntime pseudo-module.
+
+Consequence: no loader-side input change can make the press land. The account
+commit needs a platform-supplied user manager vtable (the provider path), and
+the action ids come from UI content we do not instantiate.
+
+Read chain for a future probe: `row+0x48` armed, `+0x49` done, `+0x78` account
+id, `+0x80` gate, `+0x81/+0x82` pending pair, `+0x83` checked; globals
+`0x78ace50` mode, `0x78ace98` pending id, `0x78acea0` pending flag,
+`0x78ace58` name.
+
 ## Corrections
 
 - `0xa6c31b50` is outside the image (`SizeOfImage = 0xb06d000`). The sign-in
