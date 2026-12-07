@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 452** · **Closed issues: 768**
+**Merged PRs: 453** · **Closed issues: 770**
 
 **Merged PRs**
+- [#1339 fix(dxil): reject a dropped extract whose result survives](https://github.com/Nixitov/Riptide-Native/pull/1339)
 - [#1337 test(render): pin native_pack merge to the adapter wave profile](https://github.com/Nixitov/Riptide-Native/pull/1337)
 - [#1331 feat(shader): implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/pull/1331)
 - [#1329 fix(native_pack): reject malformed manifest rows by line](https://github.com/Nixitov/Riptide-Native/pull/1329)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1322 docs(glossary): define the UMA shadow](https://github.com/Nixitov/Riptide-Native/pull/1322)
 - [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
 - [#1319 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/pull/1319)
-- [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
-- _... and 442 more._
+- _... and 443 more._
 
 **Closed issues**
+- [#1332 \[claim\] pin native_pack merge to adapter wave profiles (#736)](https://github.com/Nixitov/Riptide-Native/issues/1332)
 - [#1330 \[claim\] implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/issues/1330)
 - [#1231 feat(shader): implement s_flbit_i32_b64](https://github.com/Nixitov/Riptide-Native/issues/1231)
 - [#1328 \[claim\] reject malformed native_pack manifest rows (#831)](https://github.com/Nixitov/Riptide-Native/issues/1328)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1260 docs(evidence): backfill the 2026-12-02 allowlist headers](https://github.com/Nixitov/Riptide-Native/issues/1260)
 - [#1321 \[claim\] implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/issues/1321)
 - [#1227 feat(shader): implement v_cvt_pk_u16_u32](https://github.com/Nixitov/Riptide-Native/issues/1227)
-- [#1320 \[claim\] distinguish the UMA shadow from the model shadow (#1253)](https://github.com/Nixitov/Riptide-Native/issues/1320)
-- _... and 758 more._
+- _... and 760 more._
 <!-- dashboard:end -->
 
 ## The pipeline
