@@ -134,6 +134,27 @@ Serving the storage provider and forcing the retail mask each changed nothing,
 so neither is the mount source. The next question is why the boot platform init
 `0x275f8d2` never reaches `0x2574a40` even though the UI boot itself runs.
 
+## The mount callback is registered nowhere
+
+`0x1d0ca90` (the mount callback) has **no static caller**: it registers itself
+into the BSS table `0x77be560` through `0x2746960`, then calls `0x275f870`, which
+formats `"platform:%s"` and calls the mount API `0x2574a40`. That table is zero,
+so nothing ever dispatches the callback.
+
+```
+[0x77be560] = 0   (callback table empty)
+[0x764e680] = 0   (mount-id registry empty)
+0x2574a40   = 0 hits
+```
+
+Gate inside `0x275f870`: it needs a path containing `/` or `\` (`strchr` at
+`0x275f8a7`/`0x275f8b9`); without one it returns at `0x275fd4a`. So even a
+dispatched callback would mount nothing unless boot supplied a separator-bearing
+root path.
+
+The open question is the writer of `0x77be560` - the registration that should
+happen at boot and does not.
+
 ## Next
 
 Dissect the `0x2756dc9` crash: the scene pipeline runs for the first time when
