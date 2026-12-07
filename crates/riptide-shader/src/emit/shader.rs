@@ -1040,6 +1040,9 @@ impl Shader {
 
 /// The DXIL part of `m`'s written form, with the #526 hop and the census row
 /// that [`super::bitcode::census::take`] looks up in the final bytes.
+///
+/// The row's counts are `m`'s instruction kinds before the hop. The hop adds
+/// only an alloca, store and load, so the `dx.op` counts stay the same.
 fn dxil_part(m: &Module, bitcode: Vec<u8>, kind: u32) -> Vec<u8> {
     let bitcode = super::workaround::dependency_hop(&bitcode).unwrap_or(bitcode);
     super::bitcode::census::note(m, &bitcode);
@@ -1145,6 +1148,7 @@ mod tests {
             let pre_instructions = instructions(&pre);
             let dxil = dxil_part(&m, pre, 5);
             let after = calls(&dxil[24..]);
+            let after_instructions = instructions(&dxil[24..]);
             assert_eq!(before, after, "hop={hop}: the hop must add no call");
             assert_eq!(
                 before.1,
@@ -1153,13 +1157,14 @@ mod tests {
             );
             if hop {
                 assert_eq!(
-                    instructions(&dxil[24..]) - pre_instructions,
-                    3,
+                    after_instructions,
+                    pre_instructions + 3,
                     "the hop adds one alloca, store and load"
                 );
             }
-            let row = crate::emit::bitcode::census::take(&dxil)
-                .unwrap_or_else(|| panic!("hop={hop}: no census row for the final bytes"));
+            let container = container::build(&[(b"DXIL", &dxil)]);
+            let row = crate::emit::bitcode::census::take(&container)
+                .unwrap_or_else(|| panic!("hop={hop}: no census row for the final container"));
             assert_eq!(row.counts[0], pre_instructions as u32, "hop={hop}");
             assert_eq!(row.counts[buffer_load], u32::from(hop), "hop={hop}");
         }
