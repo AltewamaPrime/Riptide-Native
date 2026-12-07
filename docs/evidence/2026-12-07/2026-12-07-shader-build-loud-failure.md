@@ -102,8 +102,10 @@ called `Result::unwrap_err()` on an `Ok` value: ()
 test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 228 filtered out; finished in 0.00s
 ```
 
-After the error handling was added, the same filter passed four tests: the three
-scan tests and the build-output switch test.
+After the error handling was added, `cargo test --locked -p riptide-shader
+build_` passed the four then-current tests: the three scan tests and the
+build-output switch test. A later review follow-up added the `read_error`
+formatting test, so the final scan module has four tests.
 
 ## Normal build
 
@@ -111,19 +113,46 @@ After the revert, `cargo test --locked -p riptide-shader` reran the build script
 The output file under `target/debug/build/riptide-shader-*/output` held:
 
 ```text
-cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH=afc301a6145fe1f0fbfcb8c748684021
+cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH=f41a90a0ee2e4d0ed26bbb5863d4c493
 cargo:rustc-env=VICTORY_SHADER_SWITCHES=VICTORY_BVH_BOUNDS,VICTORY_BVH_FENCES,VICTORY_DESC_WHY,VICTORY_EARLY_DEPTH,VICTORY_F16_NEAREST,VICTORY_FILTER_3D,VICTORY_FIRSTLANE_OWN,VICTORY_FIRST_HALF,VICTORY_FOLD_DUMP,VICTORY_FORMS,VICTORY_GROUP_SYNC,VICTORY_HELPER_OWN,VICTORY_HOST_FLOAT,VICTORY_LDS_BOUNDS,VICTORY_LDS_FIRST_INIT,VICTORY_LDS_LOOP_ATOMICS,VICTORY_LOOPS_WAVE,VICTORY_MESH_OUTPUT_STRICT,VICTORY_RDNA_FLOAT,VICTORY_SHADER_CENSUS,VICTORY_SHADER_LOOP_LIMIT,VICTORY_SHADER_OPT,VICTORY_SHADER_SOURCE_HASH,VICTORY_SHADER_SWITCHES,VICTORY_STRICT_JOINS,VICTORY_WATER_ALL_WRITE,VICTORY_WATER_LOCAL_PLAIN,VICTORY_WATER_TILE_APPEND,VICTORY_WAVE_DEEP_SKIPS,VICTORY_WAVE_FOLDED,VICTORY_WAVE_FOLDED_ONLY,VICTORY_WAVE_FOLDED_SKIP,VICTORY_WAVE_LOCAL,VICTORY_WAVE_OWN_BITS,VICTORY_WAVE_WHY,VICTORY_WAVE_WIDE
 ```
 
 `build_output_tests::the_build_script_emits_a_known_translator_switch` asserts
 the list is non-empty and contains `VICTORY_SHADER_CENSUS`.
 
+## The census sentinel is not self-satisfying
+
+`src/lib.rs` is under `src`, so `build.rs` scans the test source too. The test
+now spells both switch names with `concat!`; otherwise its own
+`"VICTORY_SHADER_CENSUS"` literal would keep the assertion green even when a
+real source read was swallowed. A temporary mutation that returned empty bytes
+for `emit/bitcode/census.rs` made the test fail:
+
+```text
+> cargo test --locked -p riptide-shader the_build_script_emits_a_known_translator_switch
+
+test build_output_tests::the_build_script_emits_a_known_translator_switch ... FAILED
+
+thread 'build_output_tests::the_build_script_emits_a_known_translator_switch' (34200) panicked at crates\riptide-shader\src\lib.rs:69:9:
+census switch missing from VICTORY_BVH_BOUNDS,VICTORY_BVH_FENCES,VICTORY_DESC_WHY,VICTORY_EARLY_DEPTH,VICTORY_F16_NEAREST,VICTORY_FILTER_3D,VICTORY_FIRSTLANE_OWN,VICTORY_FIRST_HALF,VICTORY_FOLD_DUMP,VICTORY_FORMS,VICTORY_GROUP_SYNC,VICTORY_HELPER_OWN,VICTORY_HOST_FLOAT,VICTORY_LDS_BOUNDS,VICTORY_LDS_FIRST_INIT,VICTORY_LDS_LOOP_ATOMICS,VICTORY_LOOPS_WAVE,VICTORY_MESH_OUTPUT_STRICT,VICTORY_RDNA_FLOAT,VICTORY_SHADER_LOOP_LIMIT,VICTORY_SHADER_OPT,VICTORY_SHADER_SOURCE_HASH,VICTORY_SHADER_SWITCHES,VICTORY_STRICT_JOINS,VICTORY_WATER_ALL_WRITE,VICTORY_WATER_LOCAL_PLAIN,VICTORY_WATER_TILE_APPEND,VICTORY_WAVE_DEEP_SKIPS,VICTORY_WAVE_FOLDED,VICTORY_WAVE_FOLDED_ONLY,VICTORY_WAVE_FOLDED_SKIP,VICTORY_WAVE_LOCAL,VICTORY_WAVE_OWN_BITS,VICTORY_WAVE_WHY,VICTORY_WAVE_WIDE
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 0.00s
+```
+
+The mutation was reverted; the same test then passed:
+
+```text
+test build_output_tests::the_build_script_emits_a_known_translator_switch ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; finished in 0.00s
+```
+
 ## Upstream merge
 
 `upstream/master` moved from `6668785` to `94f74d9` before the push, so the
 branch merged it rather than rebasing. The merge brought #1236's CI files and
 evidence; this change does not touch them. `docs/evidence/INDEX.md` was
-regenerated after the merge (365 entries) and every gate below was rerun on the
+regenerated after the merge (366 entries) and every gate below was rerun on the
 merged tree.
 
 ## Tests and gates
@@ -131,16 +160,18 @@ merged tree.
 ```text
 > cargo test --locked -p riptide-shader
 
-running 232 tests
+running 233 tests
 test build_output_tests::the_build_script_emits_a_known_translator_switch ... ok
+test build_scan::tests::a_read_error_names_the_path_and_the_os_error ... ok
 test build_scan::tests::an_empty_source_directory_is_a_named_error ... ok
 test build_scan::tests::an_absent_source_directory_is_a_named_error ... ok
 test build_scan::tests::finds_nested_rust_sources_and_ignores_other_files ... ok
-test result: ok. 221 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 2.12s
+test result: ok. 222 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 2.15s
 ```
 
-The ignored test is the existing `dependency_hop` test that requires
-`RIPTIDE_526_CONTAINER` and dxc.
+The 11 ignored library tests are the existing benchmark, WIP lowering and
+env-gated captured-record cases. The separate `dependency_hop` integration test
+is also ignored; it requires `RIPTIDE_526_CONTAINER` and dxc.
 
 ```text
 > cargo test --locked -p riptide-render --bin native_pack fingerprint_parts_matches_the_real_fingerprint_layout
@@ -160,7 +191,7 @@ EXIT=0
 ```text
 > cargo clippy --locked -p riptide-shader --all-targets -- -D warnings
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.22s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.65s
 EXIT=0
 ```
 
@@ -188,7 +219,7 @@ EXIT=0
 ```text
 > python tools/anchor-check.py
 
-anchor-check: checked 50 anchor link(s) in 433 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 434 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 EXIT=0
 ```
 
@@ -208,6 +239,17 @@ EXIT=0
 ```text
 > powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
 
-checked 365 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 366 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 EXIT=0
 ```
+
+## Review follow-up
+
+An independent reviewer found that the build-output test's own literals were
+scanned by `build.rs`, so the census assertion could pass after a swallowed
+read. The test now splits the names with `concat!`, and the empty-`census.rs`
+mutation above proves it fails. The reviewer also flagged the red-first filter
+wording and the ignored-test count; both are corrected here. The `read_error`
+formatting test is part of the same follow-up. The branch keeps the feature
+commit, the required upstream merge and this evidence follow-up; no rebase or
+force-push was used.

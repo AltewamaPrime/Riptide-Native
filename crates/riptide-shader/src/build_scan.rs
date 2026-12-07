@@ -79,6 +79,19 @@ mod tests {
     }
 
     #[test]
+    fn a_read_error_names_the_path_and_the_os_error() {
+        let error = read_error(
+            Path::new("missing.rs"),
+            &std::io::Error::from_raw_os_error(2),
+        );
+        assert!(
+            error.starts_with("SHADER-SOURCES: cannot read missing.rs: "),
+            "{error}"
+        );
+        assert!(error.ends_with("(os error 2)"), "{error}");
+    }
+
+    #[test]
     fn finds_nested_rust_sources_and_ignores_other_files() {
         let root = temp_dir("nested");
         std::fs::create_dir_all(root.join("emit")).unwrap();
