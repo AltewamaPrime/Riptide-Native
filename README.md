@@ -45,8 +45,10 @@ Reproduce with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_DEVICE=gamepad RIPTIDE_PRESENT_W
 `RIPTIDE_NO_PRESERVE_HEADER=1` (works around a loader hook race) and a pack built by
 `native_pack`.
 
-Known gap: the `PLAYER (A)` entry is missing from the picker row, so the game cannot be
-started from it yet; the open work is the local-player record that adds that entry.
+Known gaps: the `PLAYER (A)` entry is missing from the picker row, so the game cannot be
+started from it yet ([#1291](https://github.com/Nixitov/Riptide-Native/issues/1291)), and
+roughly half of the bounded runs end in an intermittent early fault before the menu
+([#1290](https://github.com/Nixitov/Riptide-Native/issues/1290)).
 
 **Live:** [issues](https://github.com/Nixitov/Riptide-Native/issues) ·
 [pull requests](https://github.com/Nixitov/Riptide-Native/pulls) ·
