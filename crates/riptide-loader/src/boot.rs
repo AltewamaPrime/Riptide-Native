@@ -181,9 +181,10 @@ impl ImportResolver for BootResolver {
         // The console model comes from one registry value
         // (`...\CurrentVersion\OEM` -> `ConsoleMode`). The shim answers that key
         // and forwards every other registry call to the host's advapi32.
-        if (lower == "advapi32.dll"
-            || lower == "kernelbase.dll"
-            || lower == "api-ms-win-core-registry-l1-1-0.dll")
+        if std::env::var_os("RIPTIDE_CONSOLE_REG").is_some()
+            && (lower == "advapi32.dll"
+                || lower == "kernelbase.dll"
+                || lower == "api-ms-win-core-registry-l1-1-0.dll")
             && let ImportSymbol::Name { name, .. } = symbol
         {
             let function = if name.eq_ignore_ascii_case("RegOpenKeyW") {
