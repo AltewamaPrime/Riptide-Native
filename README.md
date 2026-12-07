@@ -56,9 +56,10 @@ started from it yet; the open work is the local-player record that adds that ent
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 429** · **Closed issues: 723**
+**Merged PRs: 430** · **Closed issues: 725**
 
 **Merged PRs**
+- [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
 - [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
 - [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
 - [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
@@ -68,10 +69,11 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1271 feat(dstorage): CONTENT-PENDING maps E_PENDING indices to requests; Run 562 all 17 arrays complete by ~frame 670](https://github.com/Nixitov/Riptide-Native/pull/1271)
 - [#1270 feat(gameinput): RIPTIDE_VINPUT_KEYS=sweep 13-key sweep; Run 561 reads every key during the loop and ignores them](https://github.com/Nixitov/Riptide-Native/pull/1270)
 - [#1221 feat(gameinput): RIPTIDE_VINPUT_DEVICE=gamepad gate; Run 560 the title ignores the pad](https://github.com/Nixitov/Riptide-Native/pull/1221)
-- [#1220 docs(evidence): Run 559 - no non-benign refused call; the six late PSOs are the world/G-buffer set, not UI](https://github.com/Nixitov/Riptide-Native/pull/1220)
-- _... and 419 more._
+- _... and 420 more._
 
 **Closed issues**
+- [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
+- [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
 - [#1203 tools: canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/issues/1203)
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
 - [#1139 \[claim\] define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/issues/1139)
@@ -80,9 +82,7 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
 - [#1200 docs(contributing): explain first-time-contributor CI approval](https://github.com/Nixitov/Riptide-Native/issues/1200)
 - [#1135 \[claim\] dump slot-67 shader containers under RIPTIDE_SHADER_DUMP (#1131)](https://github.com/Nixitov/Riptide-Native/issues/1135)
-- [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
-- [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
-- _... and 713 more._
+- _... and 715 more._
 <!-- dashboard:end -->
 
 ## The pipeline
