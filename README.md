@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 492** · **Closed issues: 849**
+**Merged PRs: 493** · **Closed issues: 851**
 
 **Merged PRs**
+- [#1300 fix(loader): user-handle lifetime, diagnostic-only readback, console rectangles, movie loop](https://github.com/Nixitov/Riptide-Native/pull/1300)
 - [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
 - [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
 - [#1303 docs(live-runs): keep the gate table in one block](https://github.com/Nixitov/Riptide-Native/pull/1303)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
 - [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
 - [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
-- [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
-- _... and 482 more._
+- _... and 483 more._
 
 **Closed issues**
+- [#1372 research(loader): advance the account screen - feed the row's action id, or emulate the platform account UI](https://github.com/Nixitov/Riptide-Native/issues/1372)
+- [#1425 \[claim\] re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/issues/1425)
 - [#1413 docs(specs): re-anchor the instruction INDEX lowering links (27 of 29 rows are stale)](https://github.com/Nixitov/Riptide-Native/issues/1413)
 - [#1423 \[claim\] fix the XGameSave stub note (#1414)](https://github.com/Nixitov/Riptide-Native/issues/1423)
 - [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1291 research(loader): the account page and picker are unreachable in this build](https://github.com/Nixitov/Riptide-Native/issues/1291)
 - [#1371 research(live): find what restarts the intro movie every 216 frames (loop flag disproved)](https://github.com/Nixitov/Riptide-Native/issues/1371)
 - [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
-- [#1418 \[claim\] accept v_mul_lo_i32 in the wave-local idiom (#1416)](https://github.com/Nixitov/Riptide-Native/issues/1418)
-- [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
-- _... and 839 more._
+- _... and 841 more._
 <!-- dashboard:end -->
 
 ## The pipeline
