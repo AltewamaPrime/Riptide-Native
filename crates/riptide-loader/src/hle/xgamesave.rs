@@ -5,9 +5,9 @@
 //! and reads/writes containers of named blobs. Slot order follows the reference
 //! `runtime/shims/xgameruntime_gamesave.cpp` (`kSaveVtable`, 33 slots). This
 //! serves the safe spine (init, close, quota, container info/enumerate/create/
-//! close, blob enumerate, create-update/write/delete/submit); the read and
-//! async read/submit slots write caller buffers and are left to `missing` so a
-//! capture names the first one the title actually needs.
+//! close, blob enumerate, create-update/write/delete/submit, blob read); the
+//! async read/submit slots write caller buffers or schedule work and are left
+//! to `missing` so a capture names the first one the title actually needs.
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -608,8 +608,8 @@ pub static OBJECT: Object = Object::new("XGameSave", &VTABLE);
 /// Served by `query_api_impl` only when `RIPTIDE_XGAMESAVE` is set.
 pub const INTERFACES: &[(Guid, Guid, &Object)] = &[(XGAMESAVE_CLASS, XGAMESAVE_IID, &OBJECT)];
 
-// The read and async read/submit slots write caller buffers or schedule work;
-// they are left to `missing` so a capture names the first one the title needs.
+// The async read/submit slots write caller buffers or schedule work; they are
+// left to `missing` so a capture names the first one the title needs.
 static VTABLE: Methods<33> = Methods([
     query_interface as *const (),       // 0  QueryInterface
     add_ref as *const (),               // 1  AddRef
@@ -631,7 +631,7 @@ static VTABLE: Methods<33> = Methods([
     save_close_container as *const (),  // 17 XGameSaveCloseContainer
     save_enum_blobs as *const (),       // 18 XGameSaveEnumerateBlobInfo
     missing::<19> as *const (),         // 19 ...ByName
-    missing::<20> as *const (),         // 20 XGameSaveReadBlobData
+    save_read_blobs as *const (),       // 20 XGameSaveReadBlobData
     missing::<21> as *const (),         // 21 ...Async
     missing::<22> as *const (),         // 22 ...Result
     save_create_update as *const (),    // 23 XGameSaveCreateUpdate
@@ -646,6 +646,117 @@ static VTABLE: Methods<33> = Methods([
     missing::<32> as *const (),         // 32 XGameSaveFilesGetRemainingQuota (2)
 ]);
 
+// ---- slot 20: reading stored blobs ----
+
+const E_GS_PROVIDED_BUFFER_TOO_SMALL: HResult = 0x8083_0007_u32 as i32;
+const E_GS_BLOB_NOT_FOUND: HResult = 0x8083_0008_u32 as i32;
+
+/// `XGameSaveBlob`: the info record the header defines, then the bytes.
+#[repr(C)]
+struct Blob {
+    info: BlobInfo,
+    data: *const u8,
+}
+const _: () = assert!(std::mem::size_of::<Blob>() == 24);
+
+/// A requested blob, read before the caller buffer is touched.
+struct ReadBlob {
+    name: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+extern "system" fn save_read_blobs(
+    _: *const Object,
+    container: usize,
+    names: *const *const c_char,
+    count: *mut u32,
+    size: usize,
+    out: *mut u8,
+) -> HResult {
+    if count.is_null() {
+        return E_POINTER;
+    }
+    let Some(dir) = with_handle(container, |handle| match handle {
+        Handle::Container { dir } => Some(dir.clone()),
+        _ => None,
+    }) else {
+        return E_FAIL;
+    };
+    let Some(dir) = dir else {
+        return E_FAIL;
+    };
+
+    let mut blobs = Vec::new();
+    if names.is_null() {
+        let mut files = blob_files(&dir);
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (path, name, _) in files {
+            let Ok(bytes) = std::fs::read(path) else {
+                return E_GS_BLOB_NOT_FOUND;
+            };
+            blobs.push(ReadBlob { name, bytes });
+        }
+    } else {
+        // SAFETY: the caller passes an array of `*count` NUL-terminated names.
+        let names = unsafe { std::slice::from_raw_parts(names, *count as usize) };
+        for &name in names {
+            if name.is_null() {
+                return E_POINTER;
+            }
+            // SAFETY: checked non-null; the caller passes a NUL-terminated name.
+            let name = unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes();
+            let Ok(bytes) = std::fs::read(dir.join(encode(name))) else {
+                return E_GS_BLOB_NOT_FOUND;
+            };
+            blobs.push(ReadBlob {
+                name: name.to_vec(),
+                bytes,
+            });
+        }
+    }
+
+    // The GDK buffer holds the entry array, then each name with its NUL and
+    // each payload, packed with no padding.
+    let entries = blobs.len().saturating_mul(std::mem::size_of::<Blob>());
+    let payload = blobs
+        .iter()
+        .map(|blob| blob.name.len() + 1 + blob.bytes.len())
+        .sum::<usize>();
+    let need = entries.saturating_add(payload);
+    if out.is_null() || size < need {
+        return E_GS_PROVIDED_BUFFER_TOO_SMALL;
+    }
+
+    let mut at = entries;
+    for (index, blob) in blobs.iter().enumerate() {
+        // SAFETY: `need` covers every byte written, and `out` is the caller's
+        // writable buffer.
+        unsafe {
+            let name = out.add(at).cast::<c_char>();
+            std::ptr::copy_nonoverlapping(blob.name.as_ptr(), name.cast::<u8>(), blob.name.len());
+            *name.add(blob.name.len()) = 0;
+            at += blob.name.len() + 1;
+            let data = out.add(at);
+            std::ptr::copy_nonoverlapping(blob.bytes.as_ptr(), data, blob.bytes.len());
+            at += blob.bytes.len();
+            let entry = Blob {
+                info: BlobInfo {
+                    name: name as *const c_char,
+                    size: blob.bytes.len() as u32,
+                },
+                data,
+            };
+            std::ptr::write_unaligned(
+                out.add(index * std::mem::size_of::<Blob>()).cast::<Blob>(),
+                entry,
+            );
+        }
+    }
+    // SAFETY: checked non-null.
+    unsafe { *count = blobs.len() as u32 };
+    S_OK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,64 +769,279 @@ mod tests {
         assert_eq!(decode(&encode(b"..x")), b"..x".to_vec());
     }
 
-    #[test]
-    fn init_write_submit_read_back_through_the_files() {
+    fn with_store<R>(name: &str, run: impl FnOnce(&Path) -> R) -> R {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let root =
-            std::env::temp_dir().join(format!("riptide-xgamesave-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("riptide-xgamesave-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        // SAFETY: single-threaded test setting an env var read by `root()`.
+        // SAFETY: TEST_LOCK serialises the tests that read this variable through `root()`.
         unsafe { std::env::set_var("RIPTIDE_XGAMESAVE_DIR", &root) };
+        let result = run(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
 
-        let mut provider = 0usize;
-        assert_eq!(
-            save_init(
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                0,
-                &mut provider
-            ),
-            S_OK
-        );
-        let mut remaining = 0u64;
-        assert_eq!(save_quota(std::ptr::null(), provider, &mut remaining), S_OK);
-        assert_eq!(remaining, QUOTA_BYTES);
-
+    fn open_container(provider: usize, name: &[u8]) -> usize {
+        let name = cstr(name);
         let mut container = 0usize;
-        let name = cstr(b"slot1");
         assert_eq!(
             save_create_container(std::ptr::null(), provider, name.as_ptr(), &mut container),
             S_OK
         );
+        container
+    }
 
+    fn write_blobs(container: usize, blobs: &[(&[u8], &[u8])]) {
         let mut update = 0usize;
         assert_eq!(
             save_create_update(std::ptr::null(), container, std::ptr::null(), &mut update),
             S_OK
         );
-        let blob = cstr(b"save.bin");
-        let data = b"hello";
-        assert_eq!(
-            save_write(
-                std::ptr::null(),
-                update,
-                blob.as_ptr(),
-                data.as_ptr(),
-                data.len()
-            ),
-            S_OK
-        );
+        for (name, bytes) in blobs {
+            let name = cstr(name);
+            assert_eq!(
+                save_write(
+                    std::ptr::null(),
+                    update,
+                    name.as_ptr(),
+                    bytes.as_ptr(),
+                    bytes.len()
+                ),
+                S_OK
+            );
+        }
         assert_eq!(save_submit(std::ptr::null(), update), S_OK);
+    }
 
-        let dir = root
-            .join("riptide-xgamesave")
-            .join("local-user")
-            .join("slot1");
-        let written = std::fs::read(dir.join("save.bin")).expect("blob written");
-        assert_eq!(written, b"hello");
+    type ReadBlobData = unsafe extern "system" fn(
+        *const Object,
+        usize,
+        *const *const c_char,
+        *mut u32,
+        usize,
+        *mut u8,
+    ) -> HResult;
 
-        save_close_container(std::ptr::null(), container);
-        let _ = std::fs::remove_dir_all(&root);
-        save_close_provider(std::ptr::null(), provider);
+    fn slot_20() -> ReadBlobData {
+        crate::hle::xgameruntime::method(&OBJECT, 20 * 8)
+    }
+
+    fn packed_entries(base: *const u8, count: u32) -> Vec<(Vec<u8>, Vec<u8>)> {
+        (0..count as usize)
+            .map(|index| {
+                // SAFETY: the entry array has `count` 24-byte records and the pointers
+                // inside the buffer are the ones slot 20 just wrote.
+                unsafe {
+                    let entry = base.add(index * 24);
+                    let name = std::ffi::CStr::from_ptr(std::ptr::read_unaligned(
+                        entry.cast::<*const c_char>(),
+                    ));
+                    let size = std::ptr::read_unaligned(entry.add(8).cast::<u32>()) as usize;
+                    let data = std::ptr::read_unaligned(entry.add(16).cast::<*const u8>());
+                    (
+                        name.to_bytes().to_vec(),
+                        std::slice::from_raw_parts(data, size).to_vec(),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn init_write_submit_read_back_through_the_files() {
+        with_store("submit", |root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let mut remaining = 0u64;
+            assert_eq!(save_quota(std::ptr::null(), provider, &mut remaining), S_OK);
+            assert_eq!(remaining, QUOTA_BYTES);
+
+            let container = open_container(provider, b"slot1");
+
+            write_blobs(container, &[(b"save.bin", b"hello")]);
+
+            let dir = root
+                .join("riptide-xgamesave")
+                .join("local-user")
+                .join("slot1");
+            let written = std::fs::read(dir.join("save.bin")).expect("blob written");
+            assert_eq!(written, b"hello");
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[test]
+    fn read_blob_data_round_trips_named_and_all_blobs() {
+        with_store("read-round-trip", |_root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot20");
+            write_blobs(
+                container,
+                &[(b"alpha", b"first-payload"), (b"beta", b"second")],
+            );
+
+            let alpha = cstr(b"alpha");
+            let beta = cstr(b"beta");
+            let names = [alpha.as_ptr(), beta.as_ptr()];
+            let need = 2 * 24
+                + (alpha.as_bytes().len() + 1)
+                + b"first-payload".len()
+                + (beta.as_bytes().len() + 1)
+                + b"second".len();
+            let mut storage = vec![0u64; need.div_ceil(8)];
+            let base = storage.as_mut_ptr().cast::<u8>();
+            let mut count = 2u32;
+            let hr =
+                unsafe { slot_20()(&OBJECT, container, names.as_ptr(), &mut count, need, base) };
+            assert_eq!(hr, S_OK);
+            assert_eq!(count, 2);
+            assert_eq!(
+                packed_entries(base, count),
+                vec![
+                    (b"alpha".to_vec(), b"first-payload".to_vec()),
+                    (b"beta".to_vec(), b"second".to_vec()),
+                ]
+            );
+
+            let mut all_storage = vec![0u64; need.div_ceil(8)];
+            let all_base = all_storage.as_mut_ptr().cast::<u8>();
+            let mut all_count = 0u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    std::ptr::null(),
+                    &mut all_count,
+                    need,
+                    all_base,
+                )
+            };
+            assert_eq!(hr, S_OK);
+            assert_eq!(all_count, 2);
+            assert_eq!(
+                packed_entries(all_base, all_count),
+                vec![
+                    (b"alpha".to_vec(), b"first-payload".to_vec()),
+                    (b"beta".to_vec(), b"second".to_vec()),
+                ]
+            );
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[test]
+    fn read_blob_data_rejects_a_short_or_null_buffer() {
+        with_store("read-short-buffer", |_root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot20");
+            write_blobs(container, &[(b"alpha", b"first-payload")]);
+
+            let alpha = cstr(b"alpha");
+            let names = [alpha.as_ptr()];
+            let mut one = [0u8; 1];
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    &mut count,
+                    one.len(),
+                    one.as_mut_ptr(),
+                )
+            };
+            assert_eq!(hr, 0x8083_0007_u32 as i32);
+            assert_eq!(count, 1);
+
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    &mut count,
+                    4096,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(hr, 0x8083_0007_u32 as i32);
+            assert_eq!(count, 1);
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    #[test]
+    fn read_blob_data_reports_an_unknown_blob() {
+        with_store("read-unknown", |_root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot20");
+            write_blobs(container, &[(b"alpha", b"first-payload")]);
+
+            let missing = cstr(b"missing");
+            let names = [missing.as_ptr()];
+            let mut storage = vec![0u64; 64];
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    &mut count,
+                    storage.len() * 8,
+                    storage.as_mut_ptr().cast::<u8>(),
+                )
+            };
+            assert_eq!(hr, 0x8083_0008_u32 as i32);
+            assert_eq!(count, 1);
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
     }
 }
