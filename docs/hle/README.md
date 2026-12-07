@@ -32,20 +32,20 @@ slots, stub slots and default.
 
 | Provider | Gate | Module and source | Class GUID / interface | Vtable arity | Implemented slots | Stub slots | Default |
 |---|---|---|---|---|---|---|---|
-| XUser | `RIPTIDE_XUSER` | `crates/riptide-loader/src/hle/xuser.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xuser.rs:614-617`; `VTABLE` at `crates/riptide-loader/src/hle/xuser.rs:626-677`; `GAMERTAG_VTABLE` at `crates/riptide-loader/src/hle/xuser.rs:619-624` | Class `{01ACD177-91F9-4763-A38E-CCBB55CE32E0}` (`crates/riptide-loader/src/hle/xuser.rs:28-33`), answered as both provider and IID; gamertag face `{CEF4FAC0-7676-4A94-A119-4C43F9EB5B74}` (`crates/riptide-loader/src/hle/xuser.rs:34-39`) | 50 main + 4 gamertag | main `21/50`: 0-14, 19-20, 33-34, 42, 47; gamertag `4/4`: 0-3 | main `29/50`: 15-18, 21-32, 35-41, 43-46, 48-49 (9 `missing`, 20 fixed `E_FAIL`); gamertag `0/4` | off |
-| XGameSave | `RIPTIDE_XGAMESAVE` | `crates/riptide-loader/src/hle/xgamesave.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xgamesave.rs:609`; `VTABLE` at `crates/riptide-loader/src/hle/xgamesave.rs:613-647` | Class `{704C3F58-E629-4CC2-B197-30511B996FE2}` (`crates/riptide-loader/src/hle/xgamesave.rs:31-36`), IID `{1BFFF3AF-F14A-40A3-8E35-9ADA906593F9}` (`crates/riptide-loader/src/hle/xgamesave.rs:37-42`) | 33 | `19/33`: 0-7, 10, 13-14, 16-18, 23-27 | `14/33`: 8-9, 11-12, 15, 19-22, 28-32 (all `missing`) | off |
-| XNetworking | `RIPTIDE_XNETWORKING` | `crates/riptide-loader/src/hle/xnetwork.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xnetwork.rs:248`; `VTABLE` at `crates/riptide-loader/src/hle/xnetwork.rs:250-272` | Class `{37E56907-2F10-41E8-B72F-36EDB185331A}` (`crates/riptide-loader/src/hle/xnetwork.rs:20-25`), IID `{BF2346B2-39AF-4658-B5EA-44713C7E83B3}` (`crates/riptide-loader/src/hle/xnetwork.rs:26-31`) | 21 | `7/21`: 0-5, 15 | `14/21`: 6-14, 16-20 (7 `missing`, 6 fixed `ERROR_NETWORK_UNREACHABLE`, slot 8 async) | off |
+| XUser | `RIPTIDE_XUSER` | `crates/riptide-loader/src/hle/xuser.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xuser.rs:659-662`; `VTABLE` at `crates/riptide-loader/src/hle/xuser.rs:671-722`; `GAMERTAG_VTABLE` at `crates/riptide-loader/src/hle/xuser.rs:664-669` | Class `{01ACD177-91F9-4763-A38E-CCBB55CE32E0}` (`crates/riptide-loader/src/hle/xuser.rs:28-33`), answered as both provider and IID; gamertag face `{CEF4FAC0-7676-4A94-A119-4C43F9EB5B74}` (`crates/riptide-loader/src/hle/xuser.rs:34-39`) | 50 main + 4 gamertag | main `23/50`: 0-14, 19-22, 33-34, 42, 47; gamertag `4/4`: 0-3 | main `27/50`: 15-18, 23-32, 35-41, 43-46, 48-49 (7 `missing`, 20 fixed `E_FAIL`); gamertag `0/4` | off |
+| XGameSave | `RIPTIDE_XGAMESAVE` | `crates/riptide-loader/src/hle/xgamesave.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xgamesave.rs:609`; `VTABLE` at `crates/riptide-loader/src/hle/xgamesave.rs:613-647` | Class `{704C3F58-E629-4CC2-B197-30511B996FE2}` (`crates/riptide-loader/src/hle/xgamesave.rs:31-36`), IID `{1BFFF3AF-F14A-40A3-8E35-9ADA906593F9}` (`crates/riptide-loader/src/hle/xgamesave.rs:37-42`) | 33 | `20/33`: 0-7, 10, 13-14, 16-18, 20, 23-27 | `13/33`: 8-9, 11-12, 15, 19, 21-22, 28-32 (all `missing`) | off |
+| XNetworking | `RIPTIDE_XNETWORKING` | `crates/riptide-loader/src/hle/xnetwork.rs`; `INTERFACES` at `crates/riptide-loader/src/hle/xnetwork.rs:285`; `VTABLE` at `crates/riptide-loader/src/hle/xnetwork.rs:287-309` | Class `{37E56907-2F10-41E8-B72F-36EDB185331A}` (`crates/riptide-loader/src/hle/xnetwork.rs:20-25`), IID `{BF2346B2-39AF-4658-B5EA-44713C7E83B3}` (`crates/riptide-loader/src/hle/xnetwork.rs:26-31`) | 21 | `9/21`: 0-5, 15-17 | `12/21`: 6-7, 8-14, 18-20 (5 `missing`, 6 fixed `ERROR_NETWORK_UNREACHABLE`, slot 8 async) | off |
 | virtual input | `RIPTIDE_VINPUT` | `crates/riptide-loader/src/hle/gameinput.rs`; no `INTERFACES` const; `GameInputCreate` export at `crates/riptide-loader/src/hle/gameinput.rs:1337-1345`; `vtable()` at `crates/riptide-loader/src/hle/gameinput.rs:1285-1312`; gate at `crates/riptide-loader/src/hle/gameinput.rs:159-161` | GameInput, no XAPI class (the object is `IGameInput`) | 22 main; device face 22 (`crates/riptide-loader/src/hle/gameinput.rs:512-543`), reading face 25 (`crates/riptide-loader/src/hle/gameinput.rs:545-575`) | `7/22`: 1-6, 9 (4-6 and 9 gated) | `15/22`: 0, 7-8, 10-21 (9 fixed failure, 6 fixed zero) | off |
 
 Slot notes:
 
 - XUser slot 0 accepts the XUser class, `IID_IUNKNOWN`, and the gamertag IID;
   the gamertag object is reached only through that IID
-  (`crates/riptide-loader/src/hle/xuser.rs:596-606`). Slot 47
+  (`crates/riptide-loader/src/hle/xuser.rs:641-651`). Slot 47
   `XUserIsSignOutPresent` is the dedicated offline false answer, so it is
-  implemented. XUser stubs are the 9 `missing` slots 15, 21-22, 35-38, 48-49 and
+  implemented. XUser stubs are the 7 `missing` slots 15, 35-38, 48-49 and
   the 20 fixed `E_FAIL` slots 16-18, 23-32, 39-41, 43-46.
-- XGameSave stubs are all `missing`: the read, async, delete, by-name, folder
+- XGameSave stubs are all `missing`: the async, delete, by-name, folder
   and quota slots the module leaves for a capture to name
   (`crates/riptide-loader/src/hle/xgamesave.rs:613-647`).
 - XNetworking slot 8 is the async security query (`net_security_async`,
@@ -53,8 +53,13 @@ Slot notes:
   and `XAsyncGetStatus` reports `E_NETWORK_UNREACHABLE` (a null block is
   `E_INVALIDARG`). Slots 9-14 are the synchronous `net_fail` path
   (`ERROR_NETWORK_UNREACHABLE`, `crates/riptide-loader/src/hle/xnetwork.rs:133-143`);
-  slots 6-7 and 16-20 are `missing`. Slot 15 is the connectivity hint
-  (`crates/riptide-loader/src/hle/xnetwork.rs:167-192`).
+  slots 6-7 and 18-20 are `missing`. Slot 15 is the connectivity hint
+  (`crates/riptide-loader/src/hle/xnetwork.rs:167-192`). Slots 16-17 are the
+  connectivity-hint registration and unregistration (`net_register_hint_changed`
+  and `net_unregister_hint_changed`,
+  `crates/riptide-loader/src/hle/xnetwork.rs:223-258`): registration rejects a
+  null token or callback with `E_INVALIDARG` and otherwise writes a unique
+  nonzero token; unregistration returns true.
 - Virtual input slot 0 is `QueryInterface` and refuses every IID with
   `E_NOINTERFACE`, so it is counted as a stub; slots 1-6 and 9 are the
   implemented entry methods. With the gate absent, slots 4-6 and 9 return
