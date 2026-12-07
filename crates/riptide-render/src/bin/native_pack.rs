@@ -552,23 +552,24 @@ fn reject_aliases(command: &Command) -> Result<(), String> {
                     output_path.display()
                 ));
             }
+            let text = std::fs::read_to_string(manifest).map_err(|error| {
+                format!("NATIVE-PACK read manifest {}: {error}", manifest.display())
+            })?;
             // A row that cannot be resolved is reported by the merge itself;
             // only an existing container can be overwritten by the output.
-            if let Ok(text) = std::fs::read_to_string(manifest) {
-                for line in text.lines() {
-                    let Some((row, _, _, _)) = manifest_row(line) else {
-                        continue;
-                    };
-                    let Ok(row_path) = canonical(&row) else {
-                        continue;
-                    };
-                    if output_path == row_path {
-                        return Err(format!(
-                            "NATIVE-PACK output {} resolves to input {}",
-                            output_path.display(),
-                            row.display()
-                        ));
-                    }
+            for line in text.lines() {
+                let Some((row, _, _, _)) = manifest_row(line) else {
+                    continue;
+                };
+                let Ok(row_path) = canonical(&row) else {
+                    continue;
+                };
+                if output_path == row_path {
+                    return Err(format!(
+                        "NATIVE-PACK output {} resolves to input {}",
+                        output_path.display(),
+                        row.display()
+                    ));
                 }
             }
         }
@@ -1661,7 +1662,9 @@ mod tests {
         let manifest = dir.join("manifest.tsv");
         std::fs::write(&output, b"container").unwrap();
         std::fs::write(&existing, b"existing-pack").unwrap();
-        std::fs::write(&manifest, format!("{}\t0\t0\n", output.display())).unwrap();
+        let rows = format!("{}\t0\t0\n", output.display());
+        std::fs::write(&manifest, &rows).unwrap();
+        let manifest_path = manifest.clone();
         let command = Command::MergeManifest {
             output: output.clone(),
             existing,
@@ -1673,6 +1676,28 @@ mod tests {
 
         assert!(error.contains("resolves to input"), "{error}");
         assert_eq!(std::fs::read(&output).unwrap(), b"container");
+        assert_eq!(std::fs::read(&manifest_path).unwrap(), rows.as_bytes());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_manifest_read_failure_is_not_silently_ignored() {
+        let dir = merge_dir("manifest-read-error");
+        let output = dir.join("output.hsh");
+        let existing = dir.join("existing.hsh");
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(&existing, b"existing-pack").unwrap();
+        std::fs::create_dir(&manifest).unwrap();
+        let command = Command::MergeManifest {
+            output,
+            existing,
+            manifest,
+            allow_partial: false,
+        };
+
+        let error = super::reject_aliases(&command).unwrap_err();
+
+        assert!(error.contains("read manifest"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

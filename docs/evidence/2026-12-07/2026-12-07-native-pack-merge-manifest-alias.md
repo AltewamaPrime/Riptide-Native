@@ -14,11 +14,13 @@ when `merge_manifest` wrote the merged pack (`:1083`), destroying an input.
 
 ## Change
 
-The `MergeManifest` arm now reads the manifest and parses every row with the
-same `manifest_row` helper the merge uses
-(`crates/riptide-render/src/bin/native_pack.rs:535-574`; helper at `:844-858`).
-A row whose canonical path equals `canonical_output(output)` is refused through
-the existing `run` error path, before `merge_manifest` reads anything:
+The `MergeManifest` arm now reads the manifest once and parses every row with
+the same `manifest_row` helper the merge uses
+(`crates/riptide-render/src/bin/native_pack.rs:535-575`; helper at `:845-859`).
+A read failure is returned with the merge's existing
+`NATIVE-PACK read manifest` message, so a transient failure cannot skip the
+guard. A row whose canonical path equals `canonical_output(output)` is refused
+through the existing `run` error path, before `merge_manifest` reads anything:
 
 ```text
 NATIVE-PACK output <path> resolves to input <row>
@@ -33,14 +35,16 @@ arm check, are unchanged. The pack format and the merge itself are untouched.
 
 The red-first unit test is
 `tests::merge_manifest_output_aliasing_a_row_container_is_rejected`
-(`crates/riptide-render/src/bin/native_pack.rs:1656-1677`). It builds
+(`crates/riptide-render/src/bin/native_pack.rs:1658-1681`). It builds
 `Command::MergeManifest` with `output == the row container`, requires `Err`, and
-asserts the container bytes still read `container`. The end-to-end test is
+asserts the container and manifest bytes are unchanged.
+`tests::merge_manifest_read_failure_is_not_silently_ignored` (`:1684-1702`)
+makes the manifest a directory and requires the `read manifest` error instead of
+a skipped scan. The end-to-end test is
 `merge_manifest_output_aliasing_a_row_container_is_refused`
-(`crates/riptide-render/tests/native_pack.rs:161-187`). It runs the binary with
-`--merge-manifest <container> <existing.hsh> <manifest.tsv>`, requires exit 2,
-the `resolves to input` message, and unchanged container, manifest and existing
-bytes.
+(`crates/riptide-render/tests/native_pack.rs:161-198`). It runs the binary twice,
+with and without `--allow-partial`, requires exit 2, the `resolves to input`
+message, and unchanged container, manifest and existing bytes.
 
 Red first, before the row loop existed:
 
@@ -83,28 +87,47 @@ test merge_manifest_output_aliasing_a_row_container_is_refused ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.18s
 ```
 
+The fail-closed read test was added after the first review and watched fail
+before the read error was returned:
+
+```text
+running 1 test
+thread 'tests::merge_manifest_read_failure_is_not_silently_ignored' (17764) panicked at
+crates\riptide-render\src\bin\native_pack.rs:1697:53:
+called `Result::unwrap_err()` on an `Ok` value: ()
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.00s
+```
+
 ## Mutation check
 
-Dropping the new row loop made both tests fail with exit 101. The unit test
-observed `Ok(())` from `reject_aliases`; the integration test fell through to
-the existing missing-sidecar refusal, so its `resolves to input` assertion
+Dropping the new row parse made both alias tests fail with exit 101. The unit
+test observed `Ok(())` from `reject_aliases`; the integration test fell through
+to the existing missing-sidecar refusal, so its `resolves to input` assertion
 failed. The mutation was reverted before the commit; the committed diff holds
-the row loop only.
+the row parse only.
 
 ```text
 test tests::merge_manifest_output_aliasing_a_row_container_is_rejected ... FAILED
-thread 'tests::merge_manifest_output_aliasing_a_row_container_is_rejected' (25120) panicked at
-crates\riptide-render\src\bin\native_pack.rs:1653:53:
+thread 'tests::merge_manifest_output_aliasing_a_row_container_is_rejected' (6732) panicked at
+crates\riptide-render\src\bin\native_pack.rs:1655:53:
 called `Result::unwrap_err()` on an `Ok` value: ()
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 0.00s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.00s
 
 test merge_manifest_output_aliasing_a_row_container_is_refused ... FAILED
-thread 'merge_manifest_output_aliasing_a_row_container_is_refused' (3024) panicked at
-crates\riptide-render\tests\native_pack.rs:178:5:
+thread 'merge_manifest_output_aliasing_a_row_container_is_refused' (25292) panicked at
+crates\riptide-render\tests\native_pack.rs:188:9:
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.19s
 
-mutation unit exit=101 integration exit=101
+mutation unit=101 integration=101
 ```
+
+## Review follow-up
+
+An independent reviewer checked `1380361..7e74477` and found no critical or
+important issues. Three minor items were addressed before the final push: the
+manifest read now fails closed, the alias unit test also asserts the manifest
+bytes, and the integration test also runs with `--allow-partial`. The trailing
+blank line in this file was removed.
 
 ## Verification
 
@@ -119,7 +142,7 @@ cargo test --locked -p riptide-render --test native_pack
 
 ```text
 native_pack filter: 0 tests matched in every target; all targets exited 0
---bin native_pack: running 32 tests; test result: ok. 32 passed; 0 failed; 0 ignored
+--bin native_pack: running 33 tests; test result: ok. 33 passed; 0 failed; 0 ignored
 --test native_pack: running 4 tests; test result: ok. 4 passed; 0 failed; 0 ignored
 ```
 
@@ -129,7 +152,7 @@ cargo test --locked -p riptide-render 2>&1 | Select-String -Pattern '^test resul
 
 ```text
 test result: ok. 33 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
-test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
@@ -190,4 +213,3 @@ citation-check: checked 421 citation(s) in 24 file(s); 0 problem(s); allowlist 0
 anchor-check: checked 49 anchor link(s) in 409 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 payload-guard: checked 4 path(s); 0 problem(s)
 ```
-
