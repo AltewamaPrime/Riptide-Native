@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 479** · **Closed issues: 820**
+**Merged PRs: 480** · **Closed issues: 822**
 
 **Merged PRs**
+- [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
 - [#1396 feat(xgameruntime): answer QueryInterface on the identity objects](https://github.com/Nixitov/Riptide-Native/pull/1396)
 - [#1394 test(xgamesave): land the final named-order read fixes](https://github.com/Nixitov/Riptide-Native/pull/1394)
 - [#1392 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/pull/1392)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
 - [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
 - [#1376 feat(xgamesave): read stored blobs through slot 20](https://github.com/Nixitov/Riptide-Native/pull/1376)
-- [#1379 docs(hle): update XNetworking row for async slot 8](https://github.com/Nixitov/Riptide-Native/pull/1379)
-- _... and 469 more._
+- _... and 470 more._
 
 **Closed issues**
+- [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
+- [#1395 \[claim\] give the xgameruntime identity objects a real QueryInterface (#1249)](https://github.com/Nixitov/Riptide-Native/issues/1395)
 - [#1249 feat(xgameruntime): give the identity objects a real QueryInterface](https://github.com/Nixitov/Riptide-Native/issues/1249)
 - [#1393 \[claim\] land the final xgamesave named-order review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1393)
 - [#1390 \[claim\] report last_modified_time in xgamesave container info (#1248)](https://github.com/Nixitov/Riptide-Native/issues/1390)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
 - [#1384 \[claim\] refresh the XGameSave and XUser HLE rows (#1383)](https://github.com/Nixitov/Riptide-Native/issues/1384)
 - [#1383 docs(hle): refresh the XGameSave and XUser rows after slots 20 and 21/22 landed](https://github.com/Nixitov/Riptide-Native/issues/1383)
-- [#1380 \[claim\] serve xnetwork connectivity-hint registration (#1246)](https://github.com/Nixitov/Riptide-Native/issues/1380)
-- [#1246 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/issues/1246)
-- _... and 810 more._
+- _... and 812 more._
 <!-- dashboard:end -->
 
 ## The pipeline
