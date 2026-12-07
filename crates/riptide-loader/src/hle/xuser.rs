@@ -382,6 +382,9 @@ pub fn shim_player_slot() {
         let slot = base + 0x9ab3020 + 0x2a8;
         std::ptr::write_volatile((slot + 8) as *mut u64, user as u64);
         std::ptr::write_volatile((slot + 0x10) as *mut u64, 1u64);
+        // A picker slot exists when it holds an XUser handle (+8) **or** a
+        // device count (+0x24); the earlier shim wrote only the handle.
+        std::ptr::write_volatile((slot + 0x24) as *mut u32, 1u32);
         std::ptr::write_volatile((slot + 0x9c) as *mut u32, 0x101);
     }
 }
