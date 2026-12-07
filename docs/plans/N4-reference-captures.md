@@ -1,7 +1,10 @@
 # N4 reference captures — layout, naming and comparison rule
 
-Status: draft, tied to #368 and N4/N6. The manifest builder is
-`tools/capture-reference.py`; `frame_compare` remains the pixel comparator.
+Status: implemented; #368 is closed and kept as history. The capture contract
+below landed: `tools/capture-reference.py` builds the manifest from
+`frame_compare` reports, with synthetic-image evidence only
+([2026-12-03 manifest](../evidence/2026-12-03/2026-12-03-reference-manifest.md)).
+Real reference captures are still unproven; they need the user's translator build.
 
 ## Capture root
 
