@@ -35,6 +35,7 @@ instruction has been taken.
 | `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_add_nc_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_add_nc_i32.txt) | yes, [`lower.rs:11422`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mad_i64_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i64_i32.txt) | yes, [`lower.rs:9544`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 
 The `s_mov_b32` and `s_bfe_u32` rows are the seed cases for the harness itself.
 `native-verified` stays `no` until a title run records the console and host
@@ -59,8 +60,8 @@ scc:   untouched
 - `text` is the decoder's SP3 form of that instruction.
 - `value` is the constant its destination traces to at the IR, or `-` when the
   operands are registers.
-- `value_hi` is the same for the high dword of a 64-bit destination pair; it
-  needs a constant `value`.
+- `value_hi` is the same for the high dword of a 64-bit destination pair (VGPR
+  or SGPR); it needs a constant `value`.
 - `scc` is `zero`, `nonzero` or `untouched`.
 
 Fixtures stay under 4 KiB, contain only `.txt`/`.md`, and must not contain
