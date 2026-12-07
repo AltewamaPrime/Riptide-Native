@@ -39,8 +39,8 @@ completed on 2026-12-03, and both harnesses landed with recorded local GPU
 runs: the draw harness (`crates/riptide-render/tests/gpu_draw.rs`,
 `docs/evidence/2026-12-03/2026-12-03-gpu-draw.md`) and the present harness
 (`crates/riptide-render/tests/gpu_present.rs`,
-`docs/evidence/2026-12-03/2026-12-03-gpu-present-harness.md`), indexed at
-`docs/evidence/INDEX.md:117,120`. Their issue scopes remain the contract;
+`docs/evidence/2026-12-03/2026-12-03-gpu-present-harness.md`), indexed in
+`docs/evidence/INDEX.md`. Their issue scopes remain the contract;
 this plan does not change them.
 
 - **Window, swapchain, clear, present (#363).** The existing smoke test creates
