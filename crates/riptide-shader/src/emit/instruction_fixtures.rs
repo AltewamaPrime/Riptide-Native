@@ -455,6 +455,20 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
     match &instruction.fields {
         Fields::Sop { src, imm, .. } => match instruction.name() {
             "s_mov_b32" => operand_constant(program, instruction, src.first()?, depth),
+            "s_movrels_b32" => {
+                let Operand::Scalar { code, .. } = *src.first()? else {
+                    return None;
+                };
+                let m0 = instruction.read(Reg::S(ir::M0))?;
+                let index = u16::try_from(trace(program, m0, depth + 1)?).ok()?;
+                let selected = u16::from(code).checked_add(index)?;
+                let selected = u8::try_from(selected).ok()?;
+                if selected > ir::LAST_SGPR {
+                    // The lowering's select chain keeps its zero seed.
+                    return Some(0);
+                }
+                trace(program, instruction.read(Reg::S(selected))?, depth + 1)
+            }
             "s_movk_i32" => Some(((*imm)? as i16) as u32),
             "s_cmov_b32" => {
                 if scc_constant(program, instruction, depth)? {

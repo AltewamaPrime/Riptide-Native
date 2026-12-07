@@ -1,0 +1,36 @@
+# s_movrels_b32: D = SGPR[S0 + M0]. s5-s7 hold 17, 34 and 51, so the M0
+# value selects which of them s0 copies.
+case
+words: be850391 be8603a2
+words: be8703b3 befc0382
+words: be802e05 bf810000
+text:  s_movrels_b32 s0, s5
+value: 0x00000033
+scc:   untouched
+
+# M0 = 0 selects the encoded base register itself.
+case
+words: be850391 be8603a2
+words: be8703b3 befc0380
+words: be802e05 bf810000
+text:  s_movrels_b32 s0, s5
+value: 0x00000011
+scc:   untouched
+
+# M0 = 1 selects s6, which is also the destination: the old value is read
+# before the write. An arm that scaled M0 by 2 would take s7's 51.
+case
+words: be850391 be8603a2
+words: be8703b3 befc0381
+words: be862e05 bf810000
+text:  s_movrels_b32 s6, s5
+value: 0x00000022
+scc:   untouched
+
+# The last ordinary SGPR, s105, is selectable with M0 = 0.
+case
+words: bee90387 befc0380
+words: be802e69 bf810000
+text:  s_movrels_b32 s0, s105
+value: 0x00000007
+scc:   untouched

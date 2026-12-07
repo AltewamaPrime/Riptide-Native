@@ -604,9 +604,9 @@ The vocabulary of the console descriptor heap's placement and its two handle kin
 
 **Definition.** A typed root view is a root descriptor whose view is not one of the raw CBV, SRV or UAV forms the translator binds, so lowering refuses it by name instead of assuming a format.
 
-**Source.** `crates/riptide-shader/src/emit/lower.rs:8831-8864`; `crates/riptide-shader/src/emit/shader.rs:87-94`.
+**Source.** `crates/riptide-shader/src/emit/lower.rs:8871-8926`; `crates/riptide-shader/src/emit/shader.rs:87-94`.
 
-**Example.** `crates/riptide-shader/src/emit/lower.rs:8862` stops with "a typed root view".
+**Example.** `crates/riptide-shader/src/emit/lower.rs:8925` stops with "a typed root view".
 
 ### Compressed export
 
