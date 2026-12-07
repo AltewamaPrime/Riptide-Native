@@ -2904,7 +2904,7 @@ fn probe_pso57_distinct(vs: &[u8], ps: &[u8], call: u64) {
     *total += 1;
     if set.insert(key) {
         let unique = set.len();
-        if unique <= 8 || unique % 100 == 0 {
+        if unique <= 8 || unique.is_multiple_of(100) {
             eprintln!(
                 "D3D12-PSO slot57 distinct unique={unique} total={total} call={call} vs={} ps={}",
                 vs.len(),
@@ -10178,10 +10178,10 @@ fn present_copy_and_readback(
         // The previous frame's class-erase deferred its destructors here: the
         // copy that referenced those owners has completed by now.
         flush_deferred_destroy();
-        let mut readback = present_readback_plan(source_desc);
+        let readback = present_readback_plan(source_desc);
         // The plan can read the surface, but the CPU copy is diagnostic: it
         // costs about 60 ms a frame at 4K and never feeds the renderer.
-        let cpu_readback = readback.enabled && present_stats_wanted();
+        let mut cpu_readback = readback.enabled && present_stats_wanted();
         let (width, height, row_pitch, bytes) = (
             readback.width,
             readback.height,
@@ -10368,7 +10368,7 @@ fn present_copy_and_readback(
                 "D3D12-PRESENT readback skipped: plan bytes {} exceed the allocated {} (named; the present copy continues)",
                 readback.bytes, pipeline.readback_bytes
             ));
-            readback.enabled = false;
+            cpu_readback = false;
         }
         let reset_allocator =
             host_method::<HostAllocatorReset>(pipeline.allocator, pc::allocator::RESET);
@@ -12898,30 +12898,31 @@ const RECTANGLES_TOPOLOGY: u32 = 17;
 /// `(byte offset, DXGI format)` for each input element of a bound pipeline,
 /// keyed by the translated pipeline. Filled at `SetPipelineState` so a
 /// rectangle draw can complete the fourth corner in the title's formats.
-static RECT_FORMATS: OnceLock<Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>>> =
-    OnceLock::new();
+type RectFormatMap = std::collections::HashMap<usize, Vec<(u32, u32)>>;
 
-fn rect_formats() -> &'static Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>> {
-    RECT_FORMATS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+static RECT_FORMATS: OnceLock<Mutex<RectFormatMap>> = OnceLock::new();
+
+fn rect_formats() -> &'static Mutex<RectFormatMap> {
+    RECT_FORMATS.get_or_init(|| Mutex::new(RectFormatMap::new()))
 }
 
 /// The same list keyed by the title-visible PSO object, recorded when the
 /// pipeline is created (that is where the input elements are parsed).
-static PSO_INPUT_FORMATS: OnceLock<Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>>> =
-    OnceLock::new();
+static PSO_INPUT_FORMATS: OnceLock<Mutex<RectFormatMap>> = OnceLock::new();
 
-fn pso_input_formats() -> &'static Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>> {
-    PSO_INPUT_FORMATS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+fn pso_input_formats() -> &'static Mutex<RectFormatMap> {
+    PSO_INPUT_FORMATS.get_or_init(|| Mutex::new(RectFormatMap::new()))
 }
 
 /// Host graphics pipelines keyed by `(device host, blake3 of the stream)`.
 /// The title submits the same pipeline stream many times a frame; a stream's
 /// bytes decide its pipeline completely.
-static STREAM_PSO_CACHE: OnceLock<Mutex<std::collections::HashMap<(usize, [u8; 32]), usize>>> =
-    OnceLock::new();
+type StreamPsoMap = std::collections::HashMap<(usize, [u8; 32]), usize>;
 
-fn stream_pso_cache() -> &'static Mutex<std::collections::HashMap<(usize, [u8; 32]), usize>> {
-    STREAM_PSO_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+static STREAM_PSO_CACHE: OnceLock<Mutex<StreamPsoMap>> = OnceLock::new();
+
+fn stream_pso_cache() -> &'static Mutex<StreamPsoMap> {
+    STREAM_PSO_CACHE.get_or_init(|| Mutex::new(StreamPsoMap::new()))
 }
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
@@ -15803,15 +15804,15 @@ fn upload_rect_ia(this: *mut ListObject, key: u64, bytes: &[u8]) -> Option<u64> 
         let mut states = committed_ia()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if let Some(state) = states.iter_mut().find(|state| state.address == key) {
-            if bytes.len() <= state.size as usize {
-                // SAFETY: the persistent mapping holds `size` bytes.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, bytes.len())
-                };
-                state.hash = fnv1a(bytes);
-                return Some(state.gpu);
-            }
+        if let Some(state) = states.iter_mut().find(|state| state.address == key)
+            && bytes.len() <= state.size as usize
+        {
+            // SAFETY: the persistent mapping holds `size` bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, bytes.len())
+            };
+            state.hash = fnv1a(bytes);
+            return Some(state.gpu);
         }
         if states.len() >= 4096 {
             return None;
@@ -15924,7 +15925,7 @@ fn draw_rectangles(
 ) -> bool {
     if LAST_CONSOLE_TOPOLOGY.load(Ordering::Relaxed) != RECTANGLES_TOPOLOGY
         || vertices == 0
-        || vertices % 3 != 0
+        || !vertices.is_multiple_of(3)
         || instances == 0
     {
         return false;
