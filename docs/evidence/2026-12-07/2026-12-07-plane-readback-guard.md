@@ -1,0 +1,147 @@
+command: cargo test --locked -p riptide-loader d3d12
+date: 2026-12-07
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc); no GPU workload and no title launch
+result: the present readback and the plane probe now refuse a surface whose stride/size the fixed copy cannot represent, log the surface extent, stride and requested readback bytes before the copy, and log through a writer that cannot panic; 177 d3d12 tests and the 397-test riptide-loader suite pass, fmt, clippy, citation, anchor and payload checks are clean; the live RIPTIDE_PLANE_READBACK=1 confirmation is UNVERIFIED because this session did not launch the title
+title: Stop the plane-readback panic after PRESENT (#1276, claim #1304)
+
+# Stop the plane-readback panic after PRESENT (#1276, claim #1304)
+
+`RIPTIDE_PLANE_READBACK=1` ended the first live run with:
+
+```text
+D3D12-PRESENT planes=1 ... plane_readback=0x...
+CPP-THROW type=Some("rust_panic")
+image=run.exe+0x2c33a8
+```
+
+The 2026-12-06 queue-04 run recorded the panic message behind that
+`CPP-THROW`: `failed printing to stderr: Insufficient system resources ...
+(os error 1450)` (`docs/evidence/2026-12-06/2026-12-06-title-rva-probe-and-queue.md:85`).
+That is Rust's `eprintln!` failure panic: the readback path kept logging while
+stderr was exhausted. The `CPP-THROW rust_panic` record is that unwind.
+
+The same path had no sizing guard:
+
+- The present readback computed `width * height * 4` and `width * 4`
+  unconditionally. A surface whose host format is 8 bytes per texel, or whose
+  row is not 256-byte aligned, records a `CopyTextureRegion` footprint D3D12
+  cannot represent, so the readback is wrong and the diagnostic is noise.
+- The plane probe always copied a fixed 64x64 region at pitch 512 from the
+  requested surface and read the depth plane at a hardcoded 8-byte texel
+  stride, regardless of the depth format or whether the surface was at least
+  64x64.
+- Every plane-probe log used `eprintln!`, which panics when the stderr write
+  fails. A refused or failed probe also retried on later passes.
+
+This change is diagnostics only: the present copy, the present call and the
+plane pass are unchanged. A valid 3840x2160 format-28 surface still computes
+stride 15360 and 33,177,600 readback bytes, exactly as before.
+
+## TDD
+
+The two present tests first ran against the unguarded sizing (the old
+`width * 4` logic) and failed with the wrong layout:
+
+```text
+$ cargo test --locked -p riptide-loader present_readback_refuses
+running 2 tests
+test hle::d3d12_xs::tests::present_readback_refuses_a_surface_that_is_not_4_bytes_per_pixel ... FAILED
+test hle::d3d12_xs::tests::present_readback_refuses_a_surface_stride_that_is_not_256_aligned ... FAILED
+
+thread 'hle::d3d12_xs::tests::present_readback_refuses_a_surface_that_is_not_4_bytes_per_pixel' panicked:
+the 8-byte host format must not be read as 4-byte RGBA: PresentReadbackLayout { width: 1920, height: 1080, stride: 7680, bytes: 8294400 }
+
+thread 'hle::d3d12_xs::tests::present_readback_refuses_a_surface_stride_that_is_not_256_aligned' panicked:
+3839 RGBA8 needs a padded stride, not width * 4: PresentReadbackLayout { width: 3839, height: 2160, stride: 15356, bytes: 33168960 }
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 394 filtered out
+```
+
+The plane-probe test first ran against the unguarded 64x64 geometry and
+accepted a 32x32 surface:
+
+```text
+$ cargo test --locked -p riptide-loader plane_probe_refuses
+test hle::d3d12_xs::tests::plane_probe_refuses_a_surface_smaller_than_the_readback_region ... FAILED
+
+thread 'hle::d3d12_xs::tests::plane_probe_refuses_a_surface_smaller_than_the_readback_region' panicked:
+a 32x32 surface cannot hold the fixed 64x64 probe: PlaneProbeLayout { side: 64, pitch: 512, surface_stride: 256, bytes: 32768 }
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 395 filtered out
+```
+
+The guard then made the same tests pass:
+
+```text
+$ cargo test --locked -p riptide-loader present_readback_refuses -- --nocapture
+running 2 tests
+D3D12-PRESENT readback surface width=3840 height=2160 format=28 stride=15360 requested=33177600
+test hle::d3d12_xs::tests::present_readback_refuses_a_surface_stride_that_is_not_256_aligned ... ok
+test hle::d3d12_xs::tests::present_readback_refuses_a_surface_that_is_not_4_bytes_per_pixel ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 395 filtered out
+```
+
+```text
+$ cargo test --locked -p riptide-loader plane_probe -- --nocapture
+running 2 tests
+test hle::d3d12_xs::tests::plane_probe_offsets_follow_the_depth_and_twin_texel_size ... ok
+test hle::d3d12_xs::tests::plane_probe_refuses_a_surface_smaller_than_the_readback_region ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 395 filtered out
+```
+
+## Change
+
+- `present_readback_layout` is the pure sizing helper. It rejects a zero
+  extent, a host format that is not 4-byte RGBA (28 or 87), and a row that is
+  not 256-byte aligned, with a named error; it uses checked arithmetic for the
+  stride and byte count. It logs
+  `D3D12-PRESENT readback surface width=... height=... format=... stride=...
+  requested=...` once, before the first copy. `present_copy_and_readback`
+  returns that error; `queue_present_x` logs
+  `D3D12-PRESENT image copy failed: ... (named; present continues)` and still
+  presents.
+- `plane_probe_layout` rejects a surface smaller than the fixed 64x64 region
+  and a row wider than the fixed 512-byte pitch. `prepare_plane_probe` logs
+  `D3D12-TWIN plane probe readback surface=WxH depth_format=... depth_stride=...
+  twin_format=... twin_stride=... side=... pitch=... requested=...` before the
+  two copies, and refuses by name otherwise. The probe is armed before the
+  attempt, so a refusal cannot retry and flood the log.
+- `plane_probe_offset` reads the depth at the actual depth format width
+  (8 bytes for 45..47, otherwise 4) instead of the hardcoded 8, and the twin
+  at 2 or 4 bytes.
+- `readback_note` writes through `writeln!(stderr(), ...)` and ignores the
+  result; every readback/probe line uses it, so a full stderr no longer turns
+  the diagnostic into a Rust panic.
+
+## Gates
+
+The live `RIPTIDE_PLANE_READBACK=1` confirmation is **UNVERIFIED**: this
+session did not run the title (single title instance policy; no GPU workload).
+The unit regression is the evidence. A live run still has to show the probe
+logs an extent and does not panic.
+
+```text
+$ cargo test --locked -p riptide-loader d3d12
+test result: ok. 177 passed; 0 failed; 0 ignored; 0 measured; 220 filtered out
+
+$ cargo test --locked -p riptide-loader
+test result: ok. 397 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+$ cargo fmt --all -- --check
+(exit 0)
+
+$ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.36s
+
+$ python tools/citation-check.py
+citation-check: checked 421 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
+
+$ python tools/anchor-check.py
+anchor-check: checked 49 anchor link(s) in 410 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+
+$ python tools/payload-guard.py --diff-from upstream/master
+payload-guard: checked 0 path(s); 0 problem(s)
+```

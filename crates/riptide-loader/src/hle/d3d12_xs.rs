@@ -10074,15 +10074,15 @@ fn present_copy_and_readback(
         // The previous frame's class-erase deferred its destructors here: the
         // copy that referenced those owners has completed by now.
         flush_deferred_destroy();
-        let width = u32::try_from(plane_desc.width).map_err(|_| "plane width too large")?;
-        let height = plane_desc.height;
-        let bytes = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| "present readback size overflow".to_owned())?;
-        let row_pitch = width
-            .checked_mul(4)
-            .ok_or_else(|| "present row pitch overflow".to_owned())?;
+        let layout = present_readback_layout(plane_desc)?;
+        let (width, height, row_pitch, bytes) =
+            (layout.width, layout.height, layout.stride, layout.bytes);
+        // present_readback_layout logs the surface size, stride and requested
+        // readback bytes once, before the first copy. It refuses a surface the
+        // 4-byte RGBA readback cannot represent (wrong texel size or a stride
+        // that is not 256-byte aligned) with a named error instead of recording
+        // an invalid copy; the caller reports that error and still presents.
+        // width, height, row_pitch and bytes are the accepted copy geometry.
         let target_frame =
             readback_target_frame(std::env::var("RIPTIDE_READBACK_TARGETS").ok().as_deref());
         static TARGET_READBACK_DONE: AtomicBool = AtomicBool::new(false);
@@ -10238,9 +10238,9 @@ fn present_copy_and_readback(
                 host_release(allocator);
                 return Err(format!("target B readback create failed hr={hr:#x}"));
             }
-            eprintln!(
+            readback_note(format_args!(
                 "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p} targetb_readback={targetb_readback:p}"
-            );
+            ));
             state.pipeline = Some(PresentPipeline {
                 allocator,
                 list,
@@ -10775,12 +10775,12 @@ fn present_copy_and_readback(
         } else {
             10.0 * (255.0 * 255.0 / mse).log10()
         };
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT image tid={} width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
             GetCurrentThreadId(),
             fnv1a(&presented),
             fnv1a(&plane_pixels)
-        );
+        ));
         Ok(())
     }
 }
@@ -11120,9 +11120,9 @@ extern "system" fn queue_present_x(
                     if let Err(error) =
                         present_copy_and_readback(device, host, state, source, &desc)
                     {
-                        eprintln!(
+                        readback_note(format_args!(
                             "D3D12-PRESENT image copy failed: {error} (named; present continues)"
-                        );
+                        ));
                     }
                 }
             } else {
@@ -21009,7 +21009,9 @@ fn ensure_plane_probe(device: *mut c_void) -> Option<(PlaneProbe, bool)> {
         )
     };
     if hr < 0 || depth.is_null() {
-        eprintln!("D3D12-TWIN plane probe depth readback create failed hr={hr:#x}");
+        readback_note(format_args!(
+            "D3D12-TWIN plane probe depth readback create failed hr={hr:#x}"
+        ));
         return None;
     }
     let mut twin: *mut c_void = std::ptr::null_mut();
@@ -21027,7 +21029,9 @@ fn ensure_plane_probe(device: *mut c_void) -> Option<(PlaneProbe, bool)> {
         )
     };
     if hr < 0 || twin.is_null() {
-        eprintln!("D3D12-TWIN plane probe twin readback create failed hr={hr:#x}");
+        readback_note(format_args!(
+            "D3D12-TWIN plane probe twin readback create failed hr={hr:#x}"
+        ));
         // SAFETY: a resource we made.
         unsafe { host_release(depth) };
         return None;
@@ -21040,7 +21044,9 @@ fn ensure_plane_probe(device: *mut c_void) -> Option<(PlaneProbe, bool)> {
         steps: false,
     };
     *slot = Some(probe);
-    eprintln!("D3D12-TWIN plane probe readbacks depth={depth:p} twin={twin:p}");
+    readback_note(format_args!(
+        "D3D12-TWIN plane probe readbacks depth={depth:p} twin={twin:p}"
+    ));
     Some((probe, true))
 }
 
@@ -21087,20 +21093,23 @@ fn record_plane_probe(
     device: *mut c_void,
     depth: *mut c_void,
     twin: *mut c_void,
+    desc: &ResourceDesc,
     dsv_format: u32,
     steps: bool,
 ) {
-    let Some((mut probe, fresh)) = ensure_plane_probe(device) else {
-        return;
-    };
-    if !fresh {
+    // One attempt, successful or not: a refused or failed probe must not retry
+    // on every later pass and flood stderr (the live panic was a failed write).
+    if PLANE_PROBE_ARMED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let twin_format = if steps {
-        PLANE_SRV_FORMAT_R16_UINT
-    } else {
-        PLANE_SRV_FORMAT_R32_FLOAT
+    let Some((mut probe, twin_format)) = prepare_plane_probe(device, desc, dsv_format, steps)
+    else {
+        return;
     };
+    // prepare_plane_probe checks the surface extent and both texel sizes,
+    // logs the surface size, stride and requested readback, and creates the
+    // readback buffers. A surface the fixed 64x64 region cannot cover is
+    // refused by name and the one-shot probe is spent.
     probe.depth_format = dsv_format;
     probe.twin_format = twin_format;
     probe.steps = steps;
@@ -21111,7 +21120,6 @@ fn record_plane_probe(
         .unwrap_or_else(|error| error.into_inner());
     *slot = Some(probe);
     PLANE_PROBE_READY.store(true, Ordering::Relaxed);
-    PLANE_PROBE_ARMED.store(true, Ordering::Relaxed);
 }
 
 /// Map the probe once and report the depth texel against the twin texel.
@@ -21141,11 +21149,11 @@ fn log_plane_probe() {
         unsafe { call(resource, 0, std::ptr::null()) };
     };
     let Some(depth_pointer) = map(probe.depth as *mut c_void) else {
-        eprintln!("D3D12-TWIN plane probe depth map failed");
+        readback_note(format_args!("D3D12-TWIN plane probe depth map failed"));
         return;
     };
     let Some(twin_pointer) = map(probe.twin as *mut c_void) else {
-        eprintln!("D3D12-TWIN plane probe twin map failed");
+        readback_note(format_args!("D3D12-TWIN plane probe twin map failed"));
         return;
     };
     let twin_bpp = if probe.steps { 2u32 } else { 4u32 };
@@ -21154,8 +21162,13 @@ fn log_plane_probe() {
     let mut reported = false;
     for y in 0..PLANE_PROBE_SIDE {
         for x in 0..PLANE_PROBE_SIDE {
-            let twin_offset = (y * PLANE_PROBE_PITCH + x * twin_bpp) as usize;
-            let depth_offset = (y * PLANE_PROBE_PITCH + x * 8) as usize;
+            let twin_offset = plane_probe_offset(y, x, PLANE_PROBE_PITCH, twin_bpp);
+            let depth_offset = plane_probe_offset(
+                y,
+                x,
+                PLANE_PROBE_PITCH,
+                plane_probe_format_bpp(probe.depth_format),
+            );
             // SAFETY: the map covers the copied region; both offsets are inside.
             let (twin_raw, twin_value) = if probe.steps {
                 let raw = unsafe {
@@ -21187,19 +21200,19 @@ fn log_plane_probe() {
             }
             if !reported {
                 reported = true;
-                eprintln!(
+                readback_note(format_args!(
                     "D3D12-TWIN plane readback first x={x} y={y} depth={depth} twin={twin_value} steps={} depth_fmt={} twin_fmt={}",
                     probe.steps, probe.depth_format, probe.twin_format
-                );
+                ));
             }
         }
     }
     unmap(probe.depth as *mut c_void);
     unmap(probe.twin as *mut c_void);
-    eprintln!(
+    readback_note(format_args!(
         "D3D12-TWIN plane readback found={found} matched={matched} steps={} depth_fmt={} twin_fmt={}",
         probe.steps, probe.depth_format, probe.twin_format
-    );
+    ));
 }
 
 /// At list close: record the plane pass for every twin this list wrote as
@@ -21293,6 +21306,7 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
                     device_host,
                     depth,
                     plane,
+                    &request.desc,
                     plane_dsv_format(request.desc.format).unwrap_or(0),
                     plane_steps(request.desc.format),
                 );
@@ -26371,6 +26385,70 @@ mod tests {
         assert_eq!(readback_target_frame(Some("x")), None);
     }
 
+    fn present_surface(width: u64, height: u32, format: u32, flags: u32) -> ResourceDesc {
+        ResourceDesc {
+            dimension: 3,
+            width,
+            height,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format,
+            sample_count: 1,
+            flags,
+            ..ResourceDesc::default()
+        }
+    }
+
+    #[test]
+    fn present_readback_refuses_a_surface_stride_that_is_not_256_aligned() {
+        let aligned = present_surface(3840, 2160, 28, 0);
+        let layout = present_readback_layout(&aligned).expect("3840 RGBA8 is 256-byte aligned");
+        assert_eq!(
+            (layout.width, layout.height, layout.stride, layout.bytes),
+            (3840, 2160, 15360, 33_177_600)
+        );
+        let unaligned = present_surface(3839, 2160, 28, 0);
+        let error = present_readback_layout(&unaligned)
+            .expect_err("3839 RGBA8 needs a padded stride, not width * 4");
+        assert!(error.contains("stride=15356"), "{error}");
+        assert!(error.contains("256"), "{error}");
+    }
+
+    #[test]
+    fn present_readback_refuses_a_surface_that_is_not_4_bytes_per_pixel() {
+        // Console 67 is a target format hosted as R16G16B16A16_FLOAT (8 bytes
+        // per texel); the present image probe reads 4-byte RGBA texels.
+        let surface = present_surface(1920, 1080, 67, 0x1);
+        let error = present_readback_layout(&surface)
+            .expect_err("the 8-byte host format must not be read as 4-byte RGBA");
+        assert!(error.contains("host_format=10"), "{error}");
+        assert!(error.contains("4-byte"), "{error}");
+    }
+
+    #[test]
+    fn plane_probe_refuses_a_surface_smaller_than_the_readback_region() {
+        let error = plane_probe_layout(32, 32, 8)
+            .expect_err("a 32x32 surface cannot hold the fixed 64x64 probe");
+        assert!(error.contains("32x32"), "{error}");
+        assert!(error.contains("64x64"), "{error}");
+        let layout = plane_probe_layout(3840, 2160, 8).expect("the plane surface holds the probe");
+        assert_eq!((layout.side, layout.pitch, layout.bytes), (64, 512, 32_768));
+        assert_eq!(layout.surface_stride, 30_720);
+        let d24 = plane_probe_layout(3840, 2160, 4).expect("D24 is 4 bytes per texel");
+        assert_eq!(d24.surface_stride, 15_360);
+    }
+
+    #[test]
+    fn plane_probe_offsets_follow_the_depth_and_twin_texel_size() {
+        assert_eq!(plane_probe_offset(1, 2, 512, 8), 512 + 16);
+        assert_eq!(plane_probe_offset(1, 2, 512, 4), 512 + 8);
+        assert_eq!(plane_probe_offset(1, 2, 512, 2), 512 + 4);
+        assert!(
+            plane_probe_offset(63, 63, 512, 8) + 8 <= 32_768,
+            "the last D32_FLOAT_S8X24 texel stays inside the 64-row readback"
+        );
+    }
+
     #[test]
     fn the_compute_dump_name_is_keyed_by_translated_length() {
         assert_eq!(compute_dump_name(33784), "cs-33784.dxil");
@@ -29927,4 +30005,180 @@ mod graphics_constants_tests {
         assert!(graphics_constants_range(0, 60, 8).is_err());
         assert!(graphics_constants_range(0, usize::MAX, 1).is_err());
     }
+}
+
+/// Readback diagnostics must not take the loader down when stderr is full.
+/// `eprintln!` panics on a failed write (the live runs saw os error 1450), so
+/// the probe reports through this function and keeps whatever it did get.
+fn readback_note(args: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{args}");
+}
+
+/// A readback surface's extent and the copy stride/bytes it needs. The present
+/// image is sampled as 4-byte RGBA, so a surface that is not 4 bytes per pixel,
+/// or whose stride is not 256-byte aligned, is refused by name instead of
+/// recording a copy that D3D12 cannot represent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PresentReadbackLayout {
+    width: u32,
+    height: u32,
+    stride: u32,
+    bytes: usize,
+}
+
+const READBACK_BYTES_PER_TEXEL: u32 = 4;
+const READBACK_ROW_PITCH_ALIGNMENT: u32 = 256;
+
+fn present_readback_layout(desc: &ResourceDesc) -> Result<PresentReadbackLayout, String> {
+    let width = u32::try_from(desc.width)
+        .map_err(|_| format!("surface width {} does not fit u32", desc.width))?;
+    let height = desc.height;
+    if width == 0 || height == 0 {
+        return Err(format!("surface {width}x{height} has no texels"));
+    }
+    let stride = width
+        .checked_mul(READBACK_BYTES_PER_TEXEL)
+        .ok_or_else(|| format!("surface width={width} stride overflows u32"))?;
+    let bytes = (stride as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| format!("surface {width}x{height} readback size overflows usize"))?;
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        readback_note(format_args!(
+            "D3D12-PRESENT readback surface width={width} height={height} format={} stride={stride} requested={bytes}",
+            desc.format
+        ));
+    }
+    let host = host_resource_desc(desc);
+    if !matches!(host.format, 28 | 87) {
+        return Err(format!(
+            "surface console_format={} host_format={} is not 4-byte RGBA; the present readback reads {READBACK_BYTES_PER_TEXEL}-byte texels",
+            desc.format, host.format
+        ));
+    }
+    if stride % READBACK_ROW_PITCH_ALIGNMENT != 0 {
+        return Err(format!(
+            "surface width={width} stride={stride} is not {READBACK_ROW_PITCH_ALIGNMENT}-byte aligned; D3D12 needs {}",
+            stride.next_multiple_of(READBACK_ROW_PITCH_ALIGNMENT)
+        ));
+    }
+    Ok(PresentReadbackLayout {
+        width,
+        height,
+        stride,
+        bytes,
+    })
+}
+
+/// The surface extent and copy geometry the plane probe needs. A surface
+/// smaller than the fixed region, or a texel wider than the fixed pitch, is
+/// refused by name instead of recording an out-of-bounds copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlaneProbeLayout {
+    side: u32,
+    pitch: u32,
+    surface_stride: u64,
+    bytes: usize,
+}
+
+/// Where texel `(x, y)` sits in the readback buffer. The depth and twin formats
+/// have different texel sizes, so one hardcoded stride cannot read both.
+fn plane_probe_offset(y: u32, x: u32, pitch: u32, bytes_per_texel: u32) -> usize {
+    (u64::from(y) * u64::from(pitch) + u64::from(x) * u64::from(bytes_per_texel)) as usize
+}
+
+fn plane_probe_format_bpp(format: u32) -> u32 {
+    if matches!(format, 45..=47) { 8 } else { 4 }
+}
+
+fn plane_probe_layout(
+    surface_width: u32,
+    surface_height: u32,
+    bytes_per_pixel: u32,
+) -> Result<PlaneProbeLayout, String> {
+    if surface_width < PLANE_PROBE_SIDE || surface_height < PLANE_PROBE_SIDE {
+        return Err(format!(
+            "surface {surface_width}x{surface_height} is smaller than the {PLANE_PROBE_SIDE}x{PLANE_PROBE_SIDE} probe region"
+        ));
+    }
+    let row_bytes = PLANE_PROBE_SIDE
+        .checked_mul(bytes_per_pixel)
+        .ok_or_else(|| "plane probe row width overflow".to_owned())?;
+    if row_bytes > PLANE_PROBE_PITCH {
+        return Err(format!(
+            "probe row {row_bytes} exceeds the fixed pitch {PLANE_PROBE_PITCH}"
+        ));
+    }
+    let surface_stride = u64::from(surface_width)
+        .checked_mul(u64::from(bytes_per_pixel))
+        .ok_or_else(|| "plane probe surface stride overflow".to_owned())?;
+    let bytes = (PLANE_PROBE_PITCH as usize)
+        .checked_mul(PLANE_PROBE_SIDE as usize)
+        .ok_or_else(|| "plane probe readback size overflow".to_owned())?;
+    Ok(PlaneProbeLayout {
+        side: PLANE_PROBE_SIDE,
+        pitch: PLANE_PROBE_PITCH,
+        surface_stride,
+        bytes,
+    })
+}
+
+/// Check the surface and both texel sizes, log the copy geometry, and create
+/// the two readback buffers. `None` is a named refusal or a spent probe.
+fn prepare_plane_probe(
+    device: *mut c_void,
+    desc: &ResourceDesc,
+    dsv_format: u32,
+    steps: bool,
+) -> Option<(PlaneProbe, u32)> {
+    let surface_width = match u32::try_from(desc.width) {
+        Ok(width) => width,
+        Err(_) => {
+            readback_note(format_args!(
+                "D3D12-TWIN plane probe refused: surface width {} does not fit u32 (named; probe armed once)",
+                desc.width
+            ));
+            return None;
+        }
+    };
+    let surface_height = desc.height;
+    let depth_bytes = plane_probe_format_bpp(dsv_format);
+    let twin_bytes = if steps { 2 } else { 4 };
+    let depth_layout = match plane_probe_layout(surface_width, surface_height, depth_bytes) {
+        Ok(layout) => layout,
+        Err(error) => {
+            readback_note(format_args!(
+                "D3D12-TWIN plane probe refused: depth {error} (named; probe armed once)"
+            ));
+            return None;
+        }
+    };
+    let twin_layout = match plane_probe_layout(surface_width, surface_height, twin_bytes) {
+        Ok(layout) => layout,
+        Err(error) => {
+            readback_note(format_args!(
+                "D3D12-TWIN plane probe refused: twin {error} (named; probe armed once)"
+            ));
+            return None;
+        }
+    };
+    let twin_format = if steps {
+        PLANE_SRV_FORMAT_R16_UINT
+    } else {
+        PLANE_SRV_FORMAT_R32_FLOAT
+    };
+    let (probe, fresh) = ensure_plane_probe(device)?;
+    if !fresh {
+        return None;
+    }
+    readback_note(format_args!(
+        "D3D12-TWIN plane probe readback surface={surface_width}x{surface_height} depth_format={dsv_format} depth_stride={} twin_format={twin_format} twin_stride={} side={} pitch={} requested={}",
+        depth_layout.surface_stride,
+        twin_layout.surface_stride,
+        PLANE_PROBE_SIDE,
+        PLANE_PROBE_PITCH,
+        depth_layout.bytes
+    ));
+    Some((probe, twin_format))
 }
