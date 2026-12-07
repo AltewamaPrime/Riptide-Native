@@ -61,14 +61,14 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 34] = [
+    const HOOK_RVAS: [usize; 36] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
-        0x2ef0e0,
+        0x2ef0e0, 0x27ee220, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 34] = [
+    const HOOK_NAMES: [&str; 36] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -103,8 +103,12 @@ mod windows_impl {
         "beat",
         "main-exit",
         "movie-step",
+        "acct-tracker",
+        "acct-row",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 34] = [
+    static HOOK_ADDRESS: [AtomicUsize; 36] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -140,7 +144,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 34] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 36] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -350,6 +356,7 @@ mod windows_impl {
         // table sampler, so no hot hook races another thread's single-step.
         let stall_unwind = std::env::var_os("RIPTIDE_STALL_UNWIND").is_some();
         let movie_hook = std::env::var_os("RIPTIDE_MOVIE_HOOK").is_some();
+        let acct_hook = std::env::var_os("RIPTIDE_ACCT_HOOK").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -410,6 +417,9 @@ mod windows_impl {
                 continue;
             }
             if index == 33 && !movie_hook {
+                continue;
+            }
+            if (index == 34 || index == 35) && !acct_hook {
                 continue;
             }
             let address = base + rva;
@@ -3708,6 +3718,20 @@ mod windows_impl {
                         eprintln!(
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 34 || index == 35 {
+                    // 0x27ee220 polls the account token and name; 0x27ee380
+                    // updates the row when the token differs.
+                    static ACCT: AtomicUsize = AtomicUsize::new(0);
+                    let n = ACCT.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        eprintln!(
+                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}",
+                            HOOK_NAMES[index],
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
                         );
                     }
                 }
