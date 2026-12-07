@@ -4077,6 +4077,16 @@ fn stream_pipeline(
                     .collect(),
                 *blake3::hash(first_container).as_bytes(),
             );
+            pso_input_formats()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(
+                    object as usize,
+                    inputs
+                        .iter()
+                        .map(|element| (element.aligned_byte_offset, element.format.0))
+                        .collect(),
+                );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
                 let mut slot = cache.lock().unwrap_or_else(|error| error.into_inner());
@@ -12771,6 +12781,31 @@ fn note_root_constants(slot: usize, dest: usize, values: &[u32]) {
     }
 }
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+/// The console topology the title last set (before any host mapping). The
+/// console's `RECTANGLES` needs its three corners expanded by the loader.
+static LAST_CONSOLE_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+/// The console's rectangle list: three corners per rectangle, the fourth is
+/// `v0 + v2 - v1` (the title's full-screen rectangles arrive top-left,
+/// bottom-left, bottom-right).
+const RECTANGLES_TOPOLOGY: u32 = 17;
+/// `(byte offset, DXGI format)` for each input element of a bound pipeline,
+/// keyed by the translated pipeline. Filled at `SetPipelineState` so a
+/// rectangle draw can complete the fourth corner in the title's formats.
+static RECT_FORMATS: OnceLock<Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>>> =
+    OnceLock::new();
+
+fn rect_formats() -> &'static Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>> {
+    RECT_FORMATS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The same list keyed by the title-visible PSO object, recorded when the
+/// pipeline is created (that is where the input elements are parsed).
+static PSO_INPUT_FORMATS: OnceLock<Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>>> =
+    OnceLock::new();
+
+fn pso_input_formats() -> &'static Mutex<std::collections::HashMap<usize, Vec<(u32, u32)>>> {
+    PSO_INPUT_FORMATS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
@@ -14319,7 +14354,7 @@ fn trace_draw(
         pipeline.cull_mode,
         pipeline.host.user_data
     );
-    if vs_len == 2619 {
+    if vs_len == 2619 || std::env::var_os("RIPTIDE_DRAW_TRACE_IA").is_some() {
         dump_ia_reality(vertices as u32, first as u32);
     }
 }
@@ -15483,6 +15518,366 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     );
 }
 
+/// Component kinds the console rectangles use for their vertex attributes.
+#[derive(Clone, Copy)]
+enum RectKind {
+    F32,
+    F16,
+    Unorm16,
+    Unorm8,
+    Snorm16,
+    Snorm8,
+}
+
+impl RectKind {
+    fn bytes(self) -> usize {
+        match self {
+            RectKind::F32 => 4,
+            RectKind::F16 | RectKind::Unorm16 | RectKind::Snorm16 => 2,
+            RectKind::Unorm8 | RectKind::Snorm8 => 1,
+        }
+    }
+
+    fn read(self, at: &[u8], c: usize) -> f32 {
+        let b = &at[c * self.bytes()..];
+        match self {
+            RectKind::F32 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            RectKind::F16 => rect_half_to_f32(u16::from_le_bytes([b[0], b[1]])),
+            RectKind::Unorm16 => f32::from(u16::from_le_bytes([b[0], b[1]])) / 65535.0,
+            RectKind::Unorm8 => f32::from(b[0]) / 255.0,
+            RectKind::Snorm16 => (f32::from(i16::from_le_bytes([b[0], b[1]])) / 32767.0).max(-1.0),
+            RectKind::Snorm8 => (f32::from(b[0] as i8) / 127.0).max(-1.0),
+        }
+    }
+
+    fn write(self, at: &mut [u8], c: usize, v: f32) {
+        let n = self.bytes();
+        let b = &mut at[c * n..(c + 1) * n];
+        match self {
+            RectKind::F32 => b.copy_from_slice(&v.to_le_bytes()),
+            RectKind::F16 => b.copy_from_slice(&rect_f32_to_half(v).to_le_bytes()),
+            RectKind::Unorm16 => {
+                b.copy_from_slice(&((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes())
+            }
+            RectKind::Unorm8 => b[0] = (v.clamp(0.0, 1.0) * 255.0).round() as u8,
+            RectKind::Snorm16 => {
+                b.copy_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes())
+            }
+            RectKind::Snorm8 => b[0] = (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8,
+        }
+    }
+}
+
+fn rect_components(format: u32) -> Option<(usize, RectKind)> {
+    Some(match format {
+        2 => (4, RectKind::F32),
+        6 => (3, RectKind::F32),
+        16 => (2, RectKind::F32),
+        41 => (1, RectKind::F32),
+        10 => (4, RectKind::F16),
+        34 => (2, RectKind::F16),
+        54 => (1, RectKind::F16),
+        11 => (4, RectKind::Unorm16),
+        35 => (2, RectKind::Unorm16),
+        56 => (1, RectKind::Unorm16),
+        28 | 29 | 87 | 91 => (4, RectKind::Unorm8),
+        49 => (2, RectKind::Unorm8),
+        61 => (1, RectKind::Unorm8),
+        13 => (4, RectKind::Snorm16),
+        37 => (2, RectKind::Snorm16),
+        58 => (1, RectKind::Snorm16),
+        31 => (4, RectKind::Snorm8),
+        51 => (2, RectKind::Snorm8),
+        63 => (1, RectKind::Snorm8),
+        _ => return None,
+    })
+}
+
+fn rect_half_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h >> 15) << 31;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let man = u32::from(h & 0x3ff);
+    let bits = match (exp, man) {
+        (0, 0) => sign,
+        (0, m) => {
+            let mut e = 127 - 15 + 1;
+            let mut m = m;
+            while m & 0x400 == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | ((e as u32) << 23) | ((m & 0x3ff) << 13)
+        }
+        (0x1f, _) => sign | 0x7f80_0000 | (man << 13),
+        _ => sign | ((exp + 127 - 15) << 23) | (man << 13),
+    };
+    f32::from_bits(bits)
+}
+
+fn rect_f32_to_half(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let man = bits & 0x7f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if man != 0 { 0x200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 0x1f {
+        return sign | 0x7c00;
+    }
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (man | 0x80_0000) >> (1 - e);
+        return sign | (m >> 13) as u16;
+    }
+    sign | ((e as u16) << 10) | (man >> 13) as u16
+}
+
+/// Expands each console rectangle (three corners, the fourth `v0 + v2 - v1`)
+/// into six vertices `(v0, v1, v2)` and `(v0, v2, v3)`, so both triangles turn
+/// the same way. `elements` are `(byte offset, format)`.
+pub(crate) fn expand_rects(src: &[u8], dst: &mut [u8], stride: usize, elements: &[(u32, u32)]) {
+    if stride == 0 {
+        return;
+    }
+    let Some(in_rect) = stride.checked_mul(3) else {
+        return;
+    };
+    let Some(out_rect) = stride.checked_mul(6) else {
+        return;
+    };
+    for (rect, out) in src
+        .chunks_exact(in_rect)
+        .zip(dst.chunks_exact_mut(out_rect))
+    {
+        let v = |i: usize| &rect[i * stride..(i + 1) * stride];
+        for (slot, i) in [0usize, 1, 2, 0, 2].into_iter().enumerate() {
+            out[slot * stride..(slot + 1) * stride].copy_from_slice(v(i));
+        }
+        let fourth = &mut out[5 * stride..];
+        fourth.copy_from_slice(v(0));
+        for &(offset, format) in elements {
+            let at = offset as usize;
+            let Some((n, kind)) = rect_components(format) else {
+                continue;
+            };
+            let inside = stride.saturating_sub(at) / kind.bytes();
+            for c in 0..n.min(inside) {
+                let get = |i: usize| kind.read(&v(i)[at..], c);
+                let value = get(0) + get(2) - get(1);
+                kind.write(&mut fourth[at..], c, value);
+            }
+        }
+    }
+}
+
+/// Uploads an expanded rectangle vertex buffer and returns its host GPU
+/// address, reusing the buffer for the same draw site.
+fn upload_rect_ia(this: *mut ListObject, key: u64, bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    {
+        let mut states = committed_ia()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(state) = states.iter_mut().find(|state| state.address == key) {
+            if bytes.len() <= state.size as usize {
+                // SAFETY: the persistent mapping holds `size` bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, bytes.len())
+                };
+                state.hash = fnv1a(bytes);
+                return Some(state.gpu);
+            }
+        }
+        if states.len() >= 4096 {
+            return None;
+        }
+    }
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return None;
+    }
+    // SAFETY: the device is live.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return None;
+    }
+    let len = bytes.len();
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: (len as u64).max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        return None;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    // SAFETY: the mapping holds at least `len` bytes.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, len) };
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(staging, pc::resource::GET_GPU_VIRTUAL_ADDRESS)(
+            staging,
+        )
+    };
+    if gpu == 0 {
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(CommittedIa {
+            address: key,
+            size: len as u32,
+            label: "rectangles",
+            hash: fnv1a(bytes),
+            _staging: staging as usize,
+            cpu: cpu as usize,
+            gpu,
+        });
+    Some(gpu)
+}
+
+/// Draws a console rectangle list: each rectangle's three corners become two
+/// triangles, with the fourth corner made here. Returns true when the draw was
+/// issued this way.
+fn draw_rectangles(
+    this: *mut ListObject,
+    host: *mut c_void,
+    native: &crate::hle::native_bind::ListNative,
+    vertices: usize,
+    instances: usize,
+    first: usize,
+) -> bool {
+    if LAST_CONSOLE_TOPOLOGY.load(Ordering::Relaxed) != RECTANGLES_TOPOLOGY
+        || vertices == 0
+        || vertices % 3 != 0
+        || instances == 0
+    {
+        return false;
+    }
+    let Some((address, size, stride, location)) = IA_VIEWS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .first()
+        .copied()
+    else {
+        return false;
+    };
+    if address == 0 || location == 0 || stride == 0 {
+        return false;
+    }
+    let formats = rect_formats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(std::sync::Arc::as_ptr(&native.binding.pipeline) as usize))
+        .cloned();
+    let Some(formats) = formats else {
+        return false;
+    };
+    let Some(offset) = first.checked_mul(stride as usize) else {
+        return false;
+    };
+    let Some(len) = vertices.checked_mul(stride as usize) else {
+        return false;
+    };
+    if len == 0 || offset.saturating_add(len) > size as usize {
+        return false;
+    }
+    let Some((bytes, _)) = read_ia_bytes(address + offset as u64, len) else {
+        return false;
+    };
+    let rects = vertices / 3;
+    let mut expanded = vec![0u8; rects * 6 * stride as usize];
+    expand_rects(&bytes, &mut expanded, stride as usize, &formats);
+    let key = 0x8000_0000_0000_0000
+        | (fnv1a(&address.to_le_bytes()) ^ (u64::from(stride) << 32) ^ vertices as u64);
+    let Some(gpu) = upload_rect_ia(this, key, &expanded) else {
+        return false;
+    };
+    let set =
+        unsafe { host_method::<HostIASetVertexBuffers>(host, pc::list::IA_SET_VERTEX_BUFFERS) };
+    let expanded_view = HostVertexBufferView {
+        buffer_location: gpu,
+        size_in_bytes: expanded.len() as u32,
+        stride_in_bytes: stride,
+    };
+    // SAFETY: a live host list and a live upload buffer.
+    unsafe { set(host, 0, 1, &expanded_view) };
+    let draw = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
+    // SAFETY: a live host list with the bound graphics PSO.
+    unsafe { draw(host, expanded.len() as u32 / stride, instances as u32, 0, 0) };
+    let original = HostVertexBufferView {
+        buffer_location: location,
+        size_in_bytes: size,
+        stride_in_bytes: stride,
+    };
+    // SAFETY: the view the title bound is still live.
+    unsafe { set(host, 0, 1, &original) };
+    static EXPANDED: AtomicU64 = AtomicU64::new(0);
+    if EXPANDED.fetch_add(1, Ordering::Relaxed) < 4 {
+        eprintln!(
+            "RECT-EXPAND vertices={vertices} rects={rects} stride={stride} address={address:#x} gpu={gpu:#x} bytes={}",
+            expanded.len()
+        );
+    }
+    true
+}
+
 extern "system" fn list_draw(
     this: *mut ListObject,
     vertices: usize,
@@ -15810,20 +16205,22 @@ extern "system" fn list_draw(
         );
         return S_OK as u32 as u64;
     }
-    let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
-    // SAFETY: a live host list with the bound graphics PSO.
-    unsafe {
-        call(
-            host,
-            vertices as u32,
-            instances as u32,
-            first as u32,
-            // The console call carries no start-instance argument: the register a
-            // fifth parameter would read holds unrelated data (it is logged
-            // above, and it is garbage). Passing it through invalidates draws.
-            0u32,
-        )
-    };
+    if !draw_rectangles(this, host, native, vertices, instances, first) {
+        let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
+        // SAFETY: a live host list with the bound graphics PSO.
+        unsafe {
+            call(
+                host,
+                vertices as u32,
+                instances as u32,
+                first as u32,
+                // The console call carries no start-instance argument: the register a
+                // fifth parameter would read holds unrelated data (it is logged
+                // above, and it is garbage). Passing it through invalidates draws.
+                0u32,
+            )
+        };
+    }
     if native.binding.pipeline.dsv_format == 0
         || std::env::var_os("RIPTIDE_READBACK_PRODUCER").is_some()
     {
@@ -16694,6 +17091,17 @@ extern "system" fn list_pipeline(
             return E_NOTIMPL as u32 as u64;
         }
     };
+    if let Some(formats) = pso_input_formats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&host_pso)
+        .cloned()
+    {
+        rect_formats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(std::sync::Arc::as_ptr(&pipeline) as usize, formats);
+    }
     let call = unsafe { host_method::<HostSetPipelineState>(host, pc::list::SET_PIPELINE_STATE) };
     // SAFETY: a live host list and the registered host pipeline.
     unsafe { call(host, host_pso as *mut c_void) };
@@ -17593,6 +18001,7 @@ extern "system" fn list_topology(
 ) -> u64 {
     list_call(this, "IASetPrimitiveTopology");
     let topology = topology as u32;
+    LAST_CONSOLE_TOPOLOGY.store(topology, Ordering::Relaxed);
     let Some(host_topology) = host_topology(topology) else {
         eprintln!(
             "D3D12-LIST topology {topology} is not a console or host primitive topology -> E_INVALIDARG"
@@ -30004,5 +30413,95 @@ mod present_stats_tests {
             !dump_present_now(4, false),
             "later all-zero frames are not dumped"
         );
+    }
+}
+
+#[cfg(test)]
+mod rect_tests {
+    use super::*;
+
+    fn push_f32(out: &mut Vec<u8>, values: &[f32]) {
+        for value in values {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    fn read_f32(bytes: &[u8], vertex: usize, component: usize, stride: usize) -> f32 {
+        let at = vertex * stride + component * 4;
+        f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_rectangle_gets_its_fourth_corner_and_six_vertices() {
+        // The title's full-screen rectangle: top-left, bottom-left, bottom-right.
+        let mut src = Vec::new();
+        push_f32(&mut src, &[0.0, 0.0, 0.0]);
+        push_f32(&mut src, &[0.0, 2160.0, 0.0]);
+        push_f32(&mut src, &[3840.0, 2160.0, 0.0]);
+        let mut dst = vec![0u8; 6 * 12];
+
+        expand_rects(&src, &mut dst, 12, &[(0, 6)]);
+
+        // Two triangles: (v0, v1, v2) and (v0, v2, v3).
+        assert_eq!(read_f32(&dst, 0, 0, 12), 0.0);
+        assert_eq!(read_f32(&dst, 1, 1, 12), 2160.0);
+        assert_eq!(read_f32(&dst, 2, 0, 12), 3840.0);
+        assert_eq!(read_f32(&dst, 3, 0, 12), 0.0);
+        assert_eq!(read_f32(&dst, 4, 0, 12), 3840.0);
+        // v3 = v0 + v2 - v1 = (3840, 0, 0): the top-right corner.
+        assert_eq!(read_f32(&dst, 5, 0, 12), 3840.0);
+        assert_eq!(read_f32(&dst, 5, 1, 12), 0.0);
+        assert_eq!(read_f32(&dst, 5, 2, 12), 0.0);
+    }
+
+    #[test]
+    fn a_texture_coordinate_is_interpolated_like_the_hardware() {
+        // stride 8: one float2; corners uv (0,0), (0,1), (1,1) => fourth (1,0).
+        let mut src = Vec::new();
+        push_f32(&mut src, &[0.0, 0.0]);
+        push_f32(&mut src, &[0.0, 1.0]);
+        push_f32(&mut src, &[1.0, 1.0]);
+        let mut dst = vec![0u8; 6 * 8];
+
+        expand_rects(&src, &mut dst, 8, &[(0, 16)]);
+
+        assert_eq!(read_f32(&dst, 5, 0, 8), 1.0);
+        assert_eq!(read_f32(&dst, 5, 1, 8), 0.0);
+    }
+
+    #[test]
+    fn two_rectangles_expand_in_sequence() {
+        let mut src = Vec::new();
+        for base in [0.0f32, 100.0] {
+            push_f32(&mut src, &[base, 0.0, 0.0]);
+            push_f32(&mut src, &[base, 10.0, 0.0]);
+            push_f32(&mut src, &[base + 10.0, 10.0, 0.0]);
+        }
+        let mut dst = vec![0u8; 12 * 12];
+
+        expand_rects(&src, &mut dst, 12, &[(0, 6)]);
+
+        assert_eq!(read_f32(&dst, 5, 0, 12), 10.0);
+        assert_eq!(read_f32(&dst, 11, 0, 12), 110.0);
+    }
+
+    #[test]
+    fn an_unorm8_colour_keeps_its_fourth_corner_exact() {
+        // stride 4: R8G8B8A8; a constant colour stays constant.
+        let mut src = Vec::new();
+        for _ in 0..3 {
+            src.extend_from_slice(&[32, 32, 44, 255]);
+        }
+        let mut dst = vec![0u8; 6 * 4];
+
+        expand_rects(&src, &mut dst, 4, &[(0, 28)]);
+
+        assert_eq!(&dst[20..24], &[32, 32, 44, 255]);
+    }
+
+    #[test]
+    fn the_rectangle_topology_is_the_console_value() {
+        assert_eq!(RECTANGLES_TOPOLOGY, 17);
+        assert_eq!(host_topology(RECTANGLES_TOPOLOGY), Some(4));
     }
 }
