@@ -58,33 +58,33 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 434** · **Closed issues: 731**
+**Merged PRs: 440** · **Closed issues: 743**
 
 **Merged PRs**
+- [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
+- [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
+- [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
+- [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
+- [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
+- [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
 - [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
 - [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
 - [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
-- [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
-- [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
-- [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
-- [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
-- [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
-- [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
-- _... and 424 more._
+- _... and 430 more._
 
 **Closed issues**
-- [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
-- [#1289 \[claim\] parse all slot-86 pipeline stages (#1274)](https://github.com/Nixitov/Riptide-Native/issues/1289)
-- [#1274 fix(loader): parse all stages in the slot-86 pipeline stream (DS/HS/GS/AS/MS)](https://github.com/Nixitov/Riptide-Native/issues/1274)
-- [#1286 \[claim\] reject repeated --node-mask/--flags in native_pack_coverage (#1237)](https://github.com/Nixitov/Riptide-Native/issues/1286)
-- [#1237 fix(native_pack_coverage): reject a repeated --node-mask or --flags](https://github.com/Nixitov/Riptide-Native/issues/1237)
-- [#1284 \[claim\] IA fallback log line for a committed address (#1280)](https://github.com/Nixitov/Riptide-Native/issues/1284)
-- [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
-- [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
-- [#1203 tools: canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/issues/1203)
-- [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
-- _... and 721 more._
+- [#1276 fix(loader): RIPTIDE_PLANE_READBACK=1 panics the loader after PRESENT](https://github.com/Nixitov/Riptide-Native/issues/1276)
+- [#1308 \[claim\] define G-buffer and SV_CullDistance (#1256)](https://github.com/Nixitov/Riptide-Native/issues/1308)
+- [#1256 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/issues/1256)
+- [#1305 \[claim\] implement s_cmovk_i32 (#1226)](https://github.com/Nixitov/Riptide-Native/issues/1305)
+- [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
+- [#1297 \[claim\] implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/issues/1297)
+- [#1223 feat(shader): implement v_add_nc_i32](https://github.com/Nixitov/Riptide-Native/issues/1223)
+- [#1299 \[claim\] name console slots 142 and 56 (#1275)](https://github.com/Nixitov/Riptide-Native/issues/1299)
+- [#1275 fix(loader): stop treating console slot 142 (0x470) as an ignored sample mask](https://github.com/Nixitov/Riptide-Native/issues/1275)
+- [#1295 \[claim\] refuse a merge-manifest output that aliases a row container (#1233)](https://github.com/Nixitov/Riptide-Native/issues/1295)
+- _... and 733 more._
 <!-- dashboard:end -->
 
 ## The pipeline
