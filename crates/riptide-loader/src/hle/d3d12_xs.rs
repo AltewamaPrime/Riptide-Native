@@ -25309,6 +25309,8 @@ fn ui_manager_probe(frame: u64) {
         slot0.push(value as char);
     }
     let registered = dword(base + 0x764e680);
+    let callback = word(base + 0x77be560);
+    let callback1 = word(base + 0x77be568);
     let manager = word(base + 0xabbeef0);
     let host = if manager != 0 {
         word(manager + 0x20)
@@ -25321,7 +25323,7 @@ fn ui_manager_probe(frame: u64) {
         (0, 0)
     };
     eprintln!(
-        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
         slot0,
         dword(base + 0x7445f18),
         dword(base + 0x7445f1c),
