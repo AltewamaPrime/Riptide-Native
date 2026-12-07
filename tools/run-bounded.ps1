@@ -262,8 +262,11 @@ function New-RunBoundedLock {
         Write-Output "LOCK DIR MISSING: $directory"
         exit 5
     }
+    # `OpenOrCreate` with `FileShare.None` is the lock: a live holder excludes
+    # everyone, while a file left behind by a crash or a machine freeze does not
+    # block every later run (it cost one run to a stale lock after a freeze).
     try {
-        return [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+        return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None')
     } catch [System.IO.DirectoryNotFoundException] {
         # The directory can disappear between the check and the open.
         Write-Output "LOCK DIR MISSING: $directory"

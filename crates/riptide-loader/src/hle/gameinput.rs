@@ -19,6 +19,8 @@ use super::{HleExport, HleModule};
 
 pub const S_OK: i32 = 0;
 pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`.
+pub const E_NOTFOUND: i32 = 0x8007_0490_u32 as i32;
 pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 /// `GAMEINPUT_E_READING_NOT_FOUND`: no reading after the reference (the
@@ -135,7 +137,6 @@ missing_method!(stop_callback, "StopCallback", 0);
 missing_method!(unregister_callback, "UnregisterCallback", 0);
 missing_method!(create_dispatcher, "CreateDispatcher", MISSING_HRESULT);
 missing_method!(create_aggregate, "CreateAggregate", MISSING_HRESULT);
-missing_method!(find_by_id, "FindDeviceFromId", MISSING_HRESULT);
 missing_method!(find_by_object, "FindDeviceFromObject", 0);
 missing_method!(find_by_handle, "FindDeviceFromPlatformHandle", 0);
 missing_method!(find_by_string, "FindDeviceFromPlatformString", 0);
@@ -150,10 +151,16 @@ missing_method!(set_focus_policy, "SetFocusPolicy", 0);
 // reading's `GetGamepadState`. Off by default; nothing is injected otherwise.
 
 const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
-#[allow(dead_code)] // kept for the front-end menu button, not scripted yet
 const GAMEPAD_MENU: u32 = 0x0000_0001; // Start
+const GAMEPAD_VIEW: u32 = 0x0000_0002;
 const GAMEPAD_A: u32 = 0x0000_0004;
+const GAMEPAD_B: u32 = 0x0000_0008;
+const GAMEPAD_X: u32 = 0x0000_0010;
 const GAMEPAD_Y: u32 = 0x0000_0020;
+const GAMEPAD_DPAD_UP: u32 = 0x0000_0100;
+const GAMEPAD_DPAD_DOWN: u32 = 0x0000_0200;
+const GAMEPAD_DPAD_LEFT: u32 = 0x0000_0400;
+const GAMEPAD_DPAD_RIGHT: u32 = 0x0000_0800;
 const DEVICE_CONNECTED: u32 = 0x0000_0001;
 
 fn vinput() -> bool {
@@ -219,6 +226,42 @@ fn elapsed_ms() -> u64 {
 /// then nothing - so a poller that only starts minutes in still sees fresh
 /// down edges on both buttons.
 fn scripted_buttons(elapsed: u64) -> u32 {
+    if std::env::var_os("RIPTIDE_VINPUT_SWEEP").is_some() {
+        return sweep_buttons(elapsed);
+    }
+    scripted_buttons_with(elapsed, std::env::var_os("RIPTIDE_VINPUT_MENU").is_some())
+}
+
+/// `RIPTIDE_VINPUT_SWEEP=1`: press every pad button in turn, 2 s down and 2 s
+/// up each, so a screen dismissed by anything other than Y/A still sees it.
+fn sweep_buttons(elapsed: u64) -> u32 {
+    const SWEEP: [u32; 10] = [
+        GAMEPAD_MENU,
+        GAMEPAD_VIEW,
+        GAMEPAD_A,
+        GAMEPAD_B,
+        GAMEPAD_X,
+        GAMEPAD_Y,
+        GAMEPAD_DPAD_UP,
+        GAMEPAD_DPAD_DOWN,
+        GAMEPAD_DPAD_LEFT,
+        GAMEPAD_DPAD_RIGHT,
+    ];
+    if elapsed < 2000 {
+        return 0;
+    }
+    let step = (elapsed - 2000) % (SWEEP.len() as u64 * 4000);
+    if step % 4000 < 2000 {
+        SWEEP[(step / 4000) as usize]
+    } else {
+        0
+    }
+}
+
+/// The same cycle with the Start press made explicit, so the schedule can be
+/// tested without changing the process environment. `menu` adds `MENU` in the
+/// gap between `Y` and `A` (4-6 s), which is how a console skips the intro.
+fn scripted_buttons_with(elapsed: u64, menu: bool) -> u32 {
     if elapsed < 2000 {
         return 0;
     }
@@ -226,6 +269,8 @@ fn scripted_buttons(elapsed: u64) -> u32 {
     let phase = (elapsed - 2000) % 8000;
     if phase < 2000 {
         GAMEPAD_Y
+    } else if (2000..4000).contains(&phase) {
+        if menu { GAMEPAD_MENU } else { 0 }
     } else if (4000..6000).contains(&phase) {
         GAMEPAD_A
     } else {
@@ -540,6 +585,49 @@ fn device_object() -> *const Object {
             })
             .as_ptr(),
     })
+}
+
+/// `FindDeviceFromId`: the title may ask for a persisted 32-byte device id
+/// (content or user data) rather than the id we minted. With a virtual pad
+/// there is exactly one device, so any non-zero id resolves to it; answering
+/// NOT_FOUND leaves that user with no pad at all.
+fn find_by_id_pad(id: &[u8; 32], has_pad: bool) -> Option<*const Object> {
+    if !has_pad || id.iter().all(|byte| *byte == 0) {
+        return None;
+    }
+    Some(device_object())
+}
+
+extern "system" fn find_by_id(
+    this: *const Object,
+    value: *const u8,
+    out: *mut *const Object,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    if this.is_null() || out.is_null() || value.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the caller passes the documented 32-byte APP_LOCAL_DEVICE_ID.
+    let id = unsafe { std::ptr::read_unaligned(value as *const [u8; 32]) };
+    match find_by_id_pad(&id, vinput()) {
+        Some(device) => {
+            note_device_method("FindDeviceFromId");
+            // The scripted pad is a live object.
+            add_ref(device);
+            // SAFETY: checked non-null out pointer.
+            unsafe { *out = device };
+            S_OK as u32 as u64
+        }
+        None => {
+            note_missing("FindDeviceFromId(miss)");
+            // SAFETY: checked non-null out pointer.
+            unsafe { *out = std::ptr::null() };
+            E_NOTFOUND as u32 as u64
+        }
+    }
 }
 
 fn reading_vtable() -> &'static [usize; 25] {
@@ -1412,6 +1500,40 @@ mod tests {
         assert_eq!(scripted_buttons(8000), 0);
         assert_eq!(scripted_buttons(10_000), GAMEPAD_Y);
         assert_eq!(scripted_buttons(600_000), scripted_buttons(600_000));
+    }
+
+    #[test]
+    fn the_menu_press_fills_the_gap_only_when_asked() {
+        // The gap between Y and A is where a console skips the intro.
+        assert_eq!(scripted_buttons_with(4000, false), 0);
+        assert_eq!(scripted_buttons_with(4000, true), GAMEPAD_MENU);
+        assert_eq!(scripted_buttons_with(5999, true), GAMEPAD_MENU);
+        // Outside the gap the flag changes nothing.
+        assert_eq!(scripted_buttons_with(2000, true), GAMEPAD_Y);
+        assert_eq!(scripted_buttons_with(6000, true), GAMEPAD_A);
+        assert_eq!(scripted_buttons_with(8000, true), 0);
+    }
+
+    #[test]
+    fn the_sweep_presses_every_button_in_turn() {
+        assert_eq!(sweep_buttons(0), 0);
+        // 2 s: MENU down for 2 s, then up for 2 s.
+        assert_eq!(sweep_buttons(2000), GAMEPAD_MENU);
+        assert_eq!(sweep_buttons(3999), GAMEPAD_MENU);
+        assert_eq!(sweep_buttons(4000), 0);
+        // 6 s: VIEW, then B at 14 s, and so on through the table.
+        assert_eq!(sweep_buttons(6000), GAMEPAD_VIEW);
+        assert_eq!(sweep_buttons(14_000), GAMEPAD_B);
+        // The pattern repeats after 10 buttons * 4 s.
+        assert_eq!(sweep_buttons(2000 + 40_000), GAMEPAD_MENU);
+    }
+
+    #[test]
+    fn find_device_from_id_binds_any_non_zero_id_to_the_scripted_pad() {
+        let pad = [7u8; 32];
+        assert_eq!(find_by_id_pad(&pad, true), Some(device_object()));
+        assert_eq!(find_by_id_pad(&[0u8; 32], true), None);
+        assert_eq!(find_by_id_pad(&pad, false), None);
     }
 
     #[test]

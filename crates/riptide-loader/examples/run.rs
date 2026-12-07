@@ -61,13 +61,14 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 33] = [
+    const HOOK_RVAS: [usize; 39] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
+        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40,
     ];
-    const HOOK_NAMES: [&str; 33] = [
+    const HOOK_NAMES: [&str; 39] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -101,8 +102,20 @@ mod windows_impl {
         "stall-retry",
         "beat",
         "main-exit",
+        "movie-step",
+        "acct-tracker",
+        "acct-row",
+        "acct-init",
+        "ui-update",
+        "vfs-mount",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 33] = [
+    static HOOK_ADDRESS: [AtomicUsize; 39] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -137,7 +150,13 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 33] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 39] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -345,6 +364,9 @@ mod windows_impl {
         // `RIPTIDE_STALL_UNWIND` installs only the one-shot retry hook and the
         // table sampler, so no hot hook races another thread's single-step.
         let stall_unwind = std::env::var_os("RIPTIDE_STALL_UNWIND").is_some();
+        let movie_hook = std::env::var_os("RIPTIDE_MOVIE_HOOK").is_some();
+        let acct_hook = std::env::var_os("RIPTIDE_ACCT_HOOK").is_some();
+        let ui_hook = std::env::var_os("RIPTIDE_UI_HOOK").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -402,6 +424,15 @@ mod windows_impl {
                 continue;
             }
             if (index == 29 || index == 31 || index == 32) && !stall_probe {
+                continue;
+            }
+            if index == 33 && !movie_hook {
+                continue;
+            }
+            if (index == 34 || index == 35 || index == 36) && !acct_hook {
+                continue;
+            }
+            if (index == 37 || index == 38) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -905,6 +936,105 @@ mod windows_impl {
         1
     }
 
+    /// `RIPTIDE_UI_MASK=1`: force the third `gameconfig` platform mask to the
+    /// retail value `0x0B`, without changing the console device type.
+    ///
+    /// The mask ctor computes `edx = (mask & ~0x40) | ((registry==2)?0x40:0)` at
+    /// `0x5c8ffea` and stores it to `0x7445f20` at `0x5c8ffef`. Replacing those
+    /// five bytes with `mov edx,0x0B` makes the store write the retail mask; the
+    /// other two masks and every device-type branch are untouched. The ctor runs
+    /// at `0x2240eb0`, before the filter init at `0x2240ed9`.
+    fn install_ui_mask(base: usize) {
+        if std::env::var_os("RIPTIDE_UI_MASK").is_none() {
+            return;
+        }
+        let site = base + 0x5c8ffea;
+        let original = [0x83u8, 0xe2, 0xbf, 0x09, 0xca];
+        let patch = [0xbau8, 0x0b, 0x00, 0x00, 0x00]; // mov edx,0x0B
+        // SAFETY: the site is the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "UI-MASK refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make five bytes writable.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("UI-MASK refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the five bytes are writable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), site as *mut u8, patch.len());
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                old,
+                &mut old,
+            );
+        }
+        eprintln!("UI-MASK patched site={site:#x} -> 0x0B");
+    }
+
+    /// `RIPTIDE_UI_ALLOW=1`: make the `gameconfig` platform filter accept every
+    /// entry, so we learn whether the empty scene host is the filter or the load.
+    ///
+    /// The predicate `0x2224530` returns 1 for a surviving entry; patching its
+    /// entry with `mov eax,1; ret` removes the platform-mask decision without
+    /// touching the console device type (which crashed the title when the
+    /// registry returned `0x60`).
+    fn install_ui_allow(base: usize) {
+        if std::env::var_os("RIPTIDE_UI_ALLOW").is_none() {
+            return;
+        }
+        let site = base + 0x2224530;
+        // SAFETY: the site is the mapped title .text.
+        let before = unsafe { std::slice::from_raw_parts(site as *const u8, 6) }.to_vec();
+        let patch = [0xb8u8, 0x01, 0x00, 0x00, 0x00, 0xc3]; // mov eax,1; ret
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make six bytes writable.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("UI-ALLOW refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the six bytes are writable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), site as *mut u8, patch.len());
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                old,
+                &mut old,
+            );
+        }
+        eprintln!(
+            "UI-ALLOW patched site={site:#x} before={:02x?} after={:02x?}",
+            before, patch
+        );
+    }
+
     fn install_erase_metadata_guard(base: usize) {
         let guard = std::env::var_os("RIPTIDE_ERASE_GUARD").is_some();
         let noop = std::env::var_os("RIPTIDE_ERASE_NOOP").is_some();
@@ -1092,6 +1222,155 @@ mod windows_impl {
         eprintln!(
             "ERASE-GUARD installed id={} site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x} notfound={notfound:#x}",
             riptide_loader::hle::resource_container::SENTINEL_GUARD_ID,
+            code.len()
+        );
+    }
+
+    /// `RIPTIDE_ERASE_ARENA=1`: refuse a bucket head that does not belong to the
+    /// allocator, at the pop itself.
+    ///
+    /// `0x538d710` (`mov rax,[rcx+r8*8+8]`) loads the bucket head and
+    /// `0x538d715` stores the first unlink, so this is the only point before the
+    /// list is touched. Eight real nodes read from a live run give the rule:
+    /// `span = [node+0x10]`, `page = [span+0x18]`, and `[page] & ~0xf` equals
+    /// `node & ~0xf` (the observed word is `node | 5`). The #1415 `-1` markers
+    /// and the 4 KiB page base do **not** describe this allocator: the real
+    /// spans carry heap pointers at `[span]`/`[span+8]` and an unaligned page.
+    /// A title-image node cannot satisfy the rule, and a null return is the
+    /// caller's own not-found path (`0x538d444`).
+    extern "system" fn arena_guard_classify(node: usize) -> usize {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let read = |address: usize| -> usize {
+            if address >= 0x10000 && readable_len(address, 8) == 8 {
+                // SAFETY: checked readable.
+                unsafe { *(address as *const usize) }
+            } else {
+                0
+            }
+        };
+        let span = read(node.wrapping_add(0x10));
+        let page = if span != 0 {
+            read(span.wrapping_add(0x18))
+        } else {
+            0
+        };
+        let word = if page != 0 { read(page) } else { 0 };
+        // Two nodes can share one span and page, so the page word names only the
+        // first block of the span. The invariant every real sample obeys is that
+        // the page sits at or just below the node, within a megabyte.
+        let in_pool = node >= 0x10000
+            && page >= 0x10000
+            && node >= page
+            && node.wrapping_sub(page) < 0x10_0000;
+        let exact = word != 0 && (word & !0xf) == (node & !0xf);
+        let valid = span >= 0x10000 && (exact || in_pool);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 8 {
+            eprintln!(
+                "ERASE-ARENA n={n} node={node:#x} span={span:#x} page={page:#x} word={word:#x} valid={valid} tid={}",
+                unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+            );
+        }
+        usize::from(!valid)
+    }
+
+    fn install_arena_guard(base: usize) {
+        if std::env::var_os("RIPTIDE_ERASE_ARENA").is_none() {
+            return;
+        }
+        let site = base + 0x538d710;
+        let original = [0x4a, 0x8b, 0x44, 0xc1, 0x08];
+        let resume = base + 0x538d715;
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "ERASE-ARENA refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut page = 0usize;
+        for delta in [0x2000_0000usize, 0x3000_0000, 0x4000_0000, 0x1000_0000] {
+            let candidate = base.wrapping_add(delta);
+            // SAFETY: requests a private RWX page near the title.
+            let p = unsafe {
+                windows_sys::Win32::System::Memory::VirtualAlloc(
+                    candidate as *const _,
+                    0x1000,
+                    windows_sys::Win32::System::Memory::MEM_COMMIT
+                        | windows_sys::Win32::System::Memory::MEM_RESERVE,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                page = p as usize;
+                break;
+            }
+        }
+        if page == 0 {
+            eprintln!("ERASE-ARENA refused no page near {base:#x}");
+            return;
+        }
+        let helper = arena_guard_classify as *const () as usize;
+        let mut code: Vec<u8> = Vec::new();
+        code.extend_from_slice(&[0x4a, 0x8b, 0x44, 0xc1, 0x08]); // mov rax,[rcx+r8*8+8]
+        // `rcx` (table) and `r8` (bucket index) are still used after the resume
+        // point (`mov [rcx+r8*8+8],r9`), so they must survive the classify call.
+        code.push(0x51); // push rcx
+        code.extend_from_slice(&[0x41, 0x50]); // push r8
+        code.push(0x50); // push rax: the node
+        code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
+        code.extend_from_slice(&[0x48, 0xb8]); // mov rax,imm64
+        code.extend_from_slice(&helper.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        code.push(0x5a); // pop rdx: the node back
+        code.extend_from_slice(&[0x41, 0x58]); // pop r8
+        code.push(0x59); // pop rcx
+        code.extend_from_slice(&[0x84, 0xc0]); // test al,al
+        let je = code.len();
+        code.extend_from_slice(&[0x74, 0]); // je ok
+        code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // xor eax,eax; ret
+        let ok = code.len();
+        code.extend_from_slice(&[0x48, 0x89, 0xd0]); // mov rax,rdx
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+        code.extend_from_slice(&resume.to_le_bytes());
+        code[je + 1] = (ok as i32 - (je as i32 + 2)) as u8;
+        // SAFETY: the page is RWX and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        let relative = page as i64 - (site as i64 + 5);
+        if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
+            eprintln!("ERASE-ARENA refused trampoline out of rel32 range");
+            return;
+        }
+        let mut old = 0u32;
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                5,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("ERASE-ARENA refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the 5 bytes are writable and the trampoline page is mapped.
+        unsafe {
+            *(site as *mut u8) = 0xe9;
+            std::ptr::copy_nonoverlapping(
+                (relative as i32).to_le_bytes().as_ptr(),
+                (site + 1) as *mut u8,
+                4,
+            );
+            windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
+        }
+        eprintln!(
+            "ERASE-ARENA installed site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x}",
             code.len()
         );
     }
@@ -3554,6 +3833,96 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 38 {
+                    // 0x2574a40 is the mount/open API the boot platform init
+                    // calls with "platform:"; zero hits means no mount exists.
+                    static VM: AtomicUsize = AtomicUsize::new(0);
+                    let n = VM.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "VFS-MOUNT n={n} rcx={:#x} rdx={:#x}",
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                        );
+                    }
+                }
+                if index == 37 {
+                    // 0x5268650 receives the per-screen object in rcx; the
+                    // translator's gate is `cmp byte [rcx+0x42c],1`.
+                    static UIH: AtomicUsize = AtomicUsize::new(0);
+                    let n = UIH.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        let ctx = unsafe { (*context).Rcx as usize };
+                        let byte = |address: usize| -> u8 {
+                            if readable_len(address, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const u8) }
+                            } else {
+                                0xff
+                            }
+                        };
+                        let device = if readable_len(ctx + 0x10, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(ctx as *const usize).add(2) }
+                        } else {
+                            0
+                        };
+                        eprintln!(
+                            "UI-HIT n={n} ctx={ctx:#x} act={} v434={} v438={} dev={device:#x} dev63={:#x}",
+                            byte(ctx + 0x42c),
+                            byte(ctx + 0x434),
+                            byte(ctx + 0x438),
+                            byte(device + 0x63),
+                        );
+                    }
+                }
+                if index == 34 || index == 35 || index == 36 {
+                    // 0x27ee220 polls the account token and name; 0x27ee380
+                    // updates the row when the token differs.
+                    static ACCT: AtomicUsize = AtomicUsize::new(0);
+                    let n = ACCT.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        eprintln!(
+                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}",
+                            HOOK_NAMES[index],
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                        );
+                    }
+                }
+                if index == 33 {
+                    // The movie player step `0x2ef0e0` takes the player in rcx.
+                    // Clear the loop flag the descriptor wrote (+0x1c9) and the
+                    // cached copy (+0x1e5) so the movie ends instead of seeking.
+                    static MOVIE_STEP: AtomicUsize = AtomicUsize::new(0);
+                    let n = MOVIE_STEP.fetch_add(1, Ordering::Relaxed);
+                    let player = unsafe { (*context).Rcx as usize };
+                    let valid = player >= 0x1000 && readable_len(player, 0x210) == 0x210;
+                    let frames = if valid {
+                        unsafe { *((player + 0x208) as *const u32) }
+                    } else {
+                        0
+                    };
+                    let state = if valid {
+                        unsafe { *((player + 0x1c4) as *const u32) }
+                    } else {
+                        0xffff_ffff
+                    };
+                    let sane = valid && (1..100_000).contains(&frames) && state <= 0x10;
+                    if n < 8 {
+                        eprintln!(
+                            "MOVIE-STEP n={n} player={player:#x} valid={valid} frames={frames} state={state} sane={sane} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    if sane && std::env::var_os("RIPTIDE_MOVIE_NOLOOP").is_some() {
+                        // SAFETY: validated range inside the player object.
+                        unsafe {
+                            *((player + 0x1c9) as *mut u8) = 0;
+                            *((player + 0x1e5) as *mut u8) = 0;
+                        }
+                    }
+                }
                 if index != 2 && hits < 16 {
                     // SAFETY: the context and the title's registers are readable.
                     unsafe {
@@ -3673,6 +4042,24 @@ mod windows_impl {
                     "EXCEPTION first code={code:#010x} rip={at:#x} {} info0={info0:#x} info1={info1:#x}",
                     riptide_loader::boot::describe(at)
                 );
+                // The first-chance record names the faulting instruction; the
+                // stack above this handler still holds the frames that led
+                // there, so capture them once (the boot crash, #1277).
+                let mut frames = [std::ptr::null_mut(); 16];
+                // SAFETY: a 16-entry array and a null hash pointer.
+                let depth = unsafe {
+                    RtlCaptureStackBackTrace(
+                        1,
+                        frames.len() as u32,
+                        frames.as_mut_ptr(),
+                        std::ptr::null_mut(),
+                    )
+                };
+                let described: Vec<String> = frames[..depth as usize]
+                    .iter()
+                    .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                    .collect();
+                eprintln!("EXCEPTION stack depth={depth} frames={described:?}");
                 eprintln!(
                     "RESOURCE-ERASE-TRAMPOLINE counters skips={} normals={}",
                     TRAMPOLINE_SKIPS.load(Ordering::Relaxed),
@@ -4246,7 +4633,55 @@ mod windows_impl {
         run(&exe, &cache, no_entry, runner_hash)
     }
 
+    /// `RIPTIDE_WATCHDOG=<seconds>`: exit the process when the present count stops
+    /// advancing for that long.
+    ///
+    /// A title that wedges the GPU leaves a black window that only a reboot clears
+    /// (#1388: no bugcheck, no TDR event, the log just stops). A runner that is left
+    /// unattended must not do that to the machine, so this thread takes the process
+    /// down while the desktop is still usable.
+    fn spawn_watchdog() {
+        // Default on: a wedged title must not outlive the desktop. Boot reaches
+        // its first present inside ~20 s, so 60 s leaves room for a slow start
+        // while still catching a real wedge. `RIPTIDE_WATCHDOG=0` turns it off.
+        let seconds = std::env::var("RIPTIDE_WATCHDOG")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(60);
+        if seconds == 0 {
+            return;
+        }
+        if std::thread::Builder::new()
+            .name("riptide-watchdog".into())
+            .spawn(move || {
+                let limit = std::time::Duration::from_secs(seconds);
+                let mut count = riptide_loader::hle::d3d12_xs::presents();
+                let mut changed = std::time::Instant::now();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let now = riptide_loader::hle::d3d12_xs::presents();
+                    if now != count {
+                        count = now;
+                        changed = std::time::Instant::now();
+                        continue;
+                    }
+                    if changed.elapsed() >= limit {
+                        eprintln!(
+                            "WATCHDOG no present for {}s at presents={count}, exiting",
+                            limit.as_secs()
+                        );
+                        std::process::exit(70);
+                    }
+                }
+            })
+            .is_err()
+        {
+            eprintln!("WATCHDOG thread refused");
+        }
+    }
+
     fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) -> Result<()> {
+        spawn_watchdog();
         std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
         let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
         let prepared = prepare(&bytes)?;
@@ -4282,6 +4717,9 @@ mod windows_impl {
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
+        install_arena_guard(main.base());
+        install_ui_allow(main.base());
+        install_ui_mask(main.base());
         install_erase_delta_signed(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.

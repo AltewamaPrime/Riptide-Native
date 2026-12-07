@@ -2904,7 +2904,7 @@ fn probe_pso57_distinct(vs: &[u8], ps: &[u8], call: u64) {
     *total += 1;
     if set.insert(key) {
         let unique = set.len();
-        if unique <= 8 || unique % 100 == 0 {
+        if unique <= 8 || unique.is_multiple_of(100) {
             eprintln!(
                 "D3D12-PSO slot57 distinct unique={unique} total={total} call={call} vs={} ps={}",
                 vs.len(),
@@ -3405,12 +3405,18 @@ fn create_stream_inner(
     if let Some(folder) = std::env::var_os("RIPTIDE_PSO86_DUMP") {
         dump_pso86(std::path::Path::new(&folder), call, stream_desc);
     }
+    // The title submits the same pipeline many times a frame; the decoded
+    // identity cache below (in the creation path) hands back the object.
+    let host = if this.is_null() {
+        0
+    } else {
+        // SAFETY: checked non-null; the device lives for the call.
+        unsafe { (*this).host as usize }
+    };
     if std::env::var_os("RIPTIDE_PSO86_TRANSLATE").is_some() {
         probe_pso86_translation(call, stream_desc);
     }
-    // SAFETY: checked non-null; the device lives for the call.
-    let host = unsafe { (*this).host };
-    let status = stream_pipeline(host, iid, stream_desc, out);
+    let status = stream_pipeline(host as *mut c_void, iid, stream_desc, out);
     if status != S_OK {
         static FAILED: AtomicU64 = AtomicU64::new(0);
         if FAILED.fetch_add(1, Ordering::Relaxed) < 4 {
@@ -3770,6 +3776,7 @@ fn stream_pipeline(
     {
         return E_INVALIDARG;
     }
+    let pre_start = std::time::Instant::now();
     let parsed =
         parse_pipeline_stream(unsafe { std::slice::from_raw_parts(desc.stream, desc.size) });
     let stage_bytes = |stage: StreamShader| -> Option<&[u8]> {
@@ -3879,6 +3886,28 @@ fn stream_pipeline(
             }
         }
     }
+    // 56,204 pipelines are built from a few hundred shaders. A container's
+    // bytes decide its translation, so keep the result and clone it.
+    fn translate_stage_cached(
+        label: &str,
+        container: &[u8],
+    ) -> Result<riptide_shader::emit::HostShader, i32> {
+        let key = *blake3::hash(container).as_bytes();
+        if let Some(shader) = stage_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(shader);
+        }
+        let shader = translate_stream_stage(label, container)?;
+        stage_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(key, shader.clone());
+        Ok(shader)
+    }
     macro_rules! stage_or_return {
         ($result:expr) => {
             match $result {
@@ -3887,7 +3916,7 @@ fn stream_pipeline(
             }
         };
     }
-    let first = stage_or_return!(translate_stream_stage(first_label, first_container));
+    let first = stage_or_return!(translate_stage_cached(first_label, first_container));
     // A one-shot dump of the first-stage shader whose user data is a table:
     // this is the UI VS. It writes the title's console container and the
     // translated DXIL, so the bound container and its transform can be
@@ -3942,27 +3971,27 @@ fn stream_pipeline(
     // A depth-only pass (shadow/depth prepass) has no pixel shader.
     let ps = stage_or_return!(
         ps_container
-            .map(|bytes| translate_stream_stage("PS", bytes))
+            .map(|bytes| translate_stage_cached("PS", bytes))
             .transpose()
     );
     let ds = stage_or_return!(
         ds_container
-            .map(|bytes| translate_stream_stage("DS", bytes))
+            .map(|bytes| translate_stage_cached("DS", bytes))
             .transpose()
     );
     let hs = stage_or_return!(
         hs_container
-            .map(|bytes| translate_stream_stage("HS", bytes))
+            .map(|bytes| translate_stage_cached("HS", bytes))
             .transpose()
     );
     let gs = stage_or_return!(
         gs_container
-            .map(|bytes| translate_stream_stage("GS", bytes))
+            .map(|bytes| translate_stage_cached("GS", bytes))
             .transpose()
     );
     let as_shader = stage_or_return!(
         as_container
-            .map(|bytes| translate_stream_stage("AS", bytes))
+            .map(|bytes| translate_stage_cached("AS", bytes))
             .transpose()
     );
     static SHADER_LOGGED: AtomicU64 = AtomicU64::new(0);
@@ -3993,8 +4022,83 @@ fn stream_pipeline(
     {
         hosts.push(shader);
     }
-    let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
-        return E_FAIL;
+    PRE_ROOT_NS.fetch_add(
+        pre_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+        Ordering::Relaxed,
+    );
+    // A root signature depends only on the shaders' reflection, not on the
+    // fixed-function state, so the ~56k pipeline permutations share a few
+    // hundred of them. Measured: 2.20 ms each without reuse (~124 s a boot),
+    // 0.21 ms amortised with it. On by default; RIPTIDE_ROOT_CACHE=0 disables.
+    let use_root_cache = std::env::var("RIPTIDE_ROOT_CACHE")
+        .map(|value| value != "0")
+        .unwrap_or(true);
+    let stage_key = if !use_root_cache {
+        None
+    } else {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(blake3::hash(first_container).as_bytes());
+        for container in [
+            ps_container,
+            ds_container,
+            hs_container,
+            gs_container,
+            ms_container,
+            as_container,
+        ] {
+            match container {
+                Some(bytes) => {
+                    hasher.update(&[1]);
+                    hasher.update(blake3::hash(bytes).as_bytes());
+                }
+                None => {
+                    hasher.update(&[0]);
+                }
+            }
+        }
+        Some(*hasher.finalize().as_bytes())
+    };
+    let root = if let Some(stage_key) = stage_key {
+        let cached = root_signature_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&(host as usize, stage_key))
+            .copied();
+        match cached {
+            Some(root) => {
+                let add_ref = unsafe { host_method::<HostAddRef>(root as *mut c_void, 1) };
+                // SAFETY: a live host root signature.
+                unsafe { add_ref(root as *mut c_void) };
+                ROOT_REUSED.fetch_add(1, Ordering::Relaxed);
+                root as *mut c_void
+            }
+            None => {
+                let started = std::time::Instant::now();
+                let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts)
+                else {
+                    return E_FAIL;
+                };
+                ROOT_NS.fetch_add(
+                    started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                    Ordering::Relaxed,
+                );
+                root_signature_cache()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert((host as usize, stage_key), root as usize);
+                root
+            }
+        }
+    } else {
+        let started = std::time::Instant::now();
+        let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
+            return E_FAIL;
+        };
+        ROOT_NS.fetch_add(
+            started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+            Ordering::Relaxed,
+        );
+        root
     };
     let root_pointer = root;
     let topology = pso_topology(parsed.topology);
@@ -4021,9 +4125,94 @@ fn stream_pipeline(
         node_mask: 0,
         flags: 0,
     };
+    // Measured with the counters: 56,161 creations and 43 reuses. The cache is
+    // correct but nearly useless - those pipelines are distinct permutations
+    // (same shaders, different blend/depth/target state), not duplicates of a
+    // few. It stays opt-in; a host PSO disk cache is the real lever.
+    let cache_key = if std::env::var_os("RIPTIDE_PSO_CACHE").is_some() {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(blake3::hash(first_container).as_bytes());
+        for container in [
+            ps_container,
+            ds_container,
+            hs_container,
+            gs_container,
+            ms_container,
+            as_container,
+        ] {
+            match container {
+                Some(bytes) => {
+                    hasher.update(&[1]);
+                    hasher.update(blake3::hash(bytes).as_bytes());
+                }
+                None => {
+                    hasher.update(&[0]);
+                }
+            }
+        }
+        hasher.update(&(topology as u32).to_le_bytes());
+        hasher.update(&parsed.num_render_targets.to_le_bytes());
+        hasher.update(&parsed.sample_mask.to_le_bytes());
+        hasher.update(format!("{:?}", parsed.sample_desc).as_bytes());
+        hasher.update(format!("{:?}", parsed.blend).as_bytes());
+        hasher.update(format!("{:?}", parsed.rasterizer).as_bytes());
+        hasher.update(format!("{:?}", parsed.depth).as_bytes());
+        hasher.update(&[u8::from(parsed.depth_bounds_test_enable)]);
+        for format in &rtv_formats {
+            hasher.update(&format.0.to_le_bytes());
+        }
+        hasher.update(&dsv_format.0.to_le_bytes());
+        for element in &inputs {
+            hasher.update(&element.semantic_index.to_le_bytes());
+            hasher.update(&element.format.0.to_le_bytes());
+            hasher.update(&element.input_slot.to_le_bytes());
+            hasher.update(&element.aligned_byte_offset.to_le_bytes());
+            hasher.update(&element.input_slot_class.to_le_bytes());
+            hasher.update(&element.instance_data_step_rate.to_le_bytes());
+        }
+        Some((host as usize, *hasher.finalize().as_bytes()))
+    } else {
+        None
+    };
+    if let Some(key) = cache_key {
+        let cached = stream_pso_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .copied();
+        if let Some(object) = cached {
+            let add_ref = unsafe { host_method::<HostAddRef>(object as *mut c_void, 1) };
+            // SAFETY: a live host pipeline state.
+            unsafe { add_ref(object as *mut c_void) };
+            // SAFETY: the caller's out pointer is non-null and writable.
+            unsafe { *out = object as *mut c_void };
+            PSO_REUSED.fetch_add(1, Ordering::Relaxed);
+            static REUSED: AtomicU64 = AtomicU64::new(0);
+            let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
+            if reused <= 4 {
+                readback_note(format_args!(
+                    "D3D12-PSO reuse object={object:#x} stage={first_label} reused={reused}"
+                ));
+            }
+            return S_OK;
+        }
+    }
     let mut device = HostPipelineDevice { host, iid };
-    match device.create_graphics_pipeline(&pipeline) {
+    let create_start = std::time::Instant::now();
+    let created = device.create_graphics_pipeline(&pipeline);
+    PSO_HOST_NS.fetch_add(
+        create_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+        Ordering::Relaxed,
+    );
+    PSOCALL.fetch_add(1, Ordering::Relaxed);
+    match created {
         Ok(object) => {
+            if let Some(key) = cache_key {
+                stream_pso_cache()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(key, object as usize);
+            }
             let first_len = first.dxil.len();
             let ps_len = ps.as_ref().map_or(0, |ps| ps.dxil.len());
             // SAFETY: the caller's out pointer is non-null and writable.
@@ -4077,6 +4266,16 @@ fn stream_pipeline(
                     .collect(),
                 *blake3::hash(first_container).as_bytes(),
             );
+            pso_input_formats()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(
+                    object as usize,
+                    inputs
+                        .iter()
+                        .map(|element| (element.aligned_byte_offset, element.format.0))
+                        .collect(),
+                );
             {
                 let cache = LAST_GRAPHICS.get_or_init(|| Mutex::new(None));
                 let mut slot = cache.lock().unwrap_or_else(|error| error.into_inner());
@@ -4091,14 +4290,21 @@ fn stream_pipeline(
                     ps: ps_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
                 });
             }
-            eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
-                rtv_formats[0].0,
-                dsv_format.0,
-                parsed.num_render_targets,
-                topology,
-                describe_caller()
-            );
+            // 56k of these lines a run: format the first few, then a periodic
+            // count, so the hot creation path is not spent in stderr.
+            static CREATED: AtomicU64 = AtomicU64::new(0);
+            let created = CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+            PSO_CREATED.fetch_add(1, Ordering::Relaxed);
+            if created <= 16 || created.is_multiple_of(10_000) {
+                eprintln!(
+                    "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
+                    rtv_formats[0].0,
+                    dsv_format.0,
+                    parsed.num_render_targets,
+                    topology,
+                    describe_caller()
+                );
+            }
             if let Some(frames) = pso_backtrace(first_len, ps_len) {
                 let described: Vec<String> = frames
                     .iter()
@@ -10072,6 +10278,51 @@ fn readback_target_frame(value: Option<&str>) -> Option<u64> {
     value.and_then(|text| text.trim().parse::<u64>().ok())
 }
 
+/// Whether this present needs the frame copied back to the CPU.
+///
+/// The readback is pure diagnostics: two `Map`s of a 3840x2160 readback
+/// buffer, a 33 MB `to_vec`, several full-frame passes and two FNV hashes.
+/// Measured at ~60 ms of a ~137 ms frame, it never feeds the renderer, so it
+/// runs only when a probe or a dump asked for the pixels.
+fn present_stats_wanted() -> bool {
+    frame_probe_active()
+        || POST_DRAW_PENDING.load(Ordering::Relaxed)
+        || std::env::var_os("RIPTIDE_PRESENT_STATS").is_some()
+        || std::env::var_os("RIPTIDE_PRESENT_DUMP").is_some()
+        || std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_TARGETS").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_VA").is_some()
+}
+
+/// The frame a one-shot dump waits for, if `RIPTIDE_PRESENT_DUMP_AT` names one.
+fn present_dump_at() -> Option<u64> {
+    std::env::var("RIPTIDE_PRESENT_DUMP_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+/// Whether a one-shot dump needs the CPU readback on this frame.
+///
+/// The dump takes the first present at or after its target, so the readback is
+/// needed only in a three-frame window around it. Outside that window the
+/// ~60 ms diagnostic copy is skipped, which keeps a one-shot dump from paying
+/// the readback cost on every earlier present.
+fn dump_readback_needed(target: Option<u64>, frame: u64) -> bool {
+    match target {
+        Some(target) => frame.saturating_add(1) >= target && frame <= target.saturating_add(1),
+        None => true,
+    }
+}
+
+/// Keep the first present and the first few that carry any content at all.
+///
+/// The old test looked only at RGB, so a frame whose content sits in another
+/// channel (the UI plane is copied with alpha set on black) was never kept.
+fn dump_present_now(dumped: u64, any_nonzero: bool) -> bool {
+    dumped == 0 || any_nonzero
+}
+
 fn present_copy_and_readback(
     device: *mut c_void,
     queue: *mut c_void,
@@ -10084,7 +10335,20 @@ fn present_copy_and_readback(
         // The previous frame's class-erase deferred its destructors here: the
         // copy that referenced those owners has completed by now.
         flush_deferred_destroy();
-        let mut readback = present_readback_plan(source_desc);
+        let readback = present_readback_plan(source_desc);
+        // The plan can read the surface, but the CPU copy is diagnostic: it
+        // costs about 60 ms a frame at 4K and never feeds the renderer.
+        let mut cpu_readback = readback.enabled && present_stats_wanted();
+        // A one-shot dump asks for one frame's pixels. The readback is the
+        // expensive diagnostic, so it runs only around that frame unless full
+        // stats were requested.
+        if cpu_readback
+            && std::env::var_os("RIPTIDE_PRESENT_STATS").is_none()
+            && let Some(target) = present_dump_at()
+            && !dump_readback_needed(Some(target), frame_count())
+        {
+            cpu_readback = false;
+        }
         let (width, height, row_pitch, bytes) = (
             readback.width,
             readback.height,
@@ -10271,7 +10535,7 @@ fn present_copy_and_readback(
                 "D3D12-PRESENT readback skipped: plan bytes {} exceed the allocated {} (named; the present copy continues)",
                 readback.bytes, pipeline.readback_bytes
             ));
-            readback.enabled = false;
+            cpu_readback = false;
         }
         let reset_allocator =
             host_method::<HostAllocatorReset>(pipeline.allocator, pc::allocator::RESET);
@@ -10360,7 +10624,7 @@ fn present_copy_and_readback(
             // SAFETY: a live list, a READBACK buffer and a COPY_SOURCE texture.
             copy_region(pipeline.list, &destination, 0, 0, 0, &source, &region);
         };
-        if readback.enabled {
+        if cpu_readback {
             read_region(pipeline.plane_readback, plane);
         }
         transition(
@@ -10386,7 +10650,7 @@ fn present_copy_and_readback(
             .and_then(resource_at)
             .map(|pointer| (*pointer).host)
             .filter(|host| !host.is_null());
-        if readback.enabled {
+        if cpu_readback {
             // The offscreen the last draw bound is a separate resource; copy it
             // too when the readback probe is on, to separate "draws write nothing"
             // from "the composite is missing".
@@ -10496,7 +10760,7 @@ fn present_copy_and_readback(
             completed = get(pipeline.fence);
         }
         log_plane_probe();
-        if readback.enabled {
+        if cpu_readback {
             let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
                 let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
                 let range = ReadRange {
@@ -10764,17 +11028,15 @@ fn present_copy_and_readback(
                 // `RIPTIDE_PRESENT_DUMP_AT=<frame>` dumps exactly the first frame
                 // at/after that number, including an all-black one, so a specific
                 // variant can be inspected.
-                let at_target = std::env::var("RIPTIDE_PRESENT_DUMP_AT")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .is_some_and(|target| frame_count() >= target);
+                let at_target = present_dump_at().is_some_and(|target| frame_count() >= target);
+                let any_nonzero = nonzero > 0;
                 let should_dump = if at_target {
                     !AT_DONE.swap(true, Ordering::Relaxed)
                 } else {
-                    (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
+                    dump_present_now(DUMPED.load(Ordering::Relaxed), any_nonzero)
                         && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
                 };
-                // Keep the first frame and the first frames that carry RGB colour.
+                // Keep the first frame and the first frames that carry content.
                 if should_dump {
                     match std::fs::write(&path, &presented) {
                         Ok(()) => readback_note(format_args!(
@@ -11138,19 +11400,20 @@ extern "system" fn queue_present_x(
                 } else {
                     // SAFETY: the host device/queue and the title's plane outlive the call.
                     //
-                    // The console's scanout is the resource the GPU composited,
-                    // which is the target of the frame's last draw - not always
-                    // the resource named by the present plane. Presenting the
-                    // plane alone showed one triangle of one colour; the last
-                    // drawn target carries the whole frame, text included.
-                    // RIPTIDE_PRESENT_PLANE=1 restores the old behaviour.
+                    // The console's scanout is the resource the title presents.
+                    // An earlier workaround presented the frame's last drawn
+                    // target instead, because the plane showed one triangle of
+                    // one colour; that was the unexpanded rectangle list, fixed
+                    // in `draw_rectangles`, so the plane is the correct source
+                    // again. `RIPTIDE_PRESENT_OFFSCREEN=1` restores the
+                    // workaround for a screen that needs it.
                     let offscreen = LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
-                    let source = if std::env::var_os("RIPTIDE_PRESENT_PLANE").is_some()
-                        || offscreen.is_null()
+                    let source = if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some()
+                        && !offscreen.is_null()
                     {
-                        plane
-                    } else {
                         offscreen
+                    } else {
+                        plane
                     };
                     if std::env::var_os("RIPTIDE_PRESENT_SOURCE_LOG").is_some() {
                         readback_note(format_args!(
@@ -11207,6 +11470,33 @@ extern "system" fn queue_present_x(
         }
     });
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
+    if std::env::var_os("RIPTIDE_FPS").is_some() {
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        let start = *START.get_or_init(std::time::Instant::now);
+        let seconds = start.elapsed().as_secs_f64();
+        let frame = frame_count();
+        if seconds > 0.0 && frame.is_multiple_of(60) {
+            eprintln!(
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_host_ms={:.3} root_ms={:.3} root_reused={} pre_ms={:.3}",
+                frame as f64 / seconds,
+                PSO_CREATED.load(Ordering::Relaxed),
+                PSO_REUSED.load(Ordering::Relaxed),
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    PSO_HOST_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                },
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                },
+                ROOT_REUSED.load(Ordering::Relaxed),
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    PRE_ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                }
+            );
+        }
+    }
     crate::hle::census::note("Present");
     if status >= 0 {
         readback_note(format_args!(
@@ -12777,6 +13067,70 @@ fn note_root_constants(slot: usize, dest: usize, values: &[u32]) {
     }
 }
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+/// The console topology the title last set (before any host mapping). The
+/// console's `RECTANGLES` needs its three corners expanded by the loader.
+static LAST_CONSOLE_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
+/// The console's rectangle list: three corners per rectangle, the fourth is
+/// `v0 + v2 - v1` (the title's full-screen rectangles arrive top-left,
+/// bottom-left, bottom-right).
+const RECTANGLES_TOPOLOGY: u32 = 17;
+/// `(byte offset, DXGI format)` for each input element of a bound pipeline,
+/// keyed by the translated pipeline. Filled at `SetPipelineState` so a
+/// rectangle draw can complete the fourth corner in the title's formats.
+type RectFormatMap = std::collections::HashMap<usize, Vec<(u32, u32)>>;
+
+static RECT_FORMATS: OnceLock<Mutex<RectFormatMap>> = OnceLock::new();
+
+fn rect_formats() -> &'static Mutex<RectFormatMap> {
+    RECT_FORMATS.get_or_init(|| Mutex::new(RectFormatMap::new()))
+}
+
+/// The same list keyed by the title-visible PSO object, recorded when the
+/// pipeline is created (that is where the input elements are parsed).
+static PSO_INPUT_FORMATS: OnceLock<Mutex<RectFormatMap>> = OnceLock::new();
+
+fn pso_input_formats() -> &'static Mutex<RectFormatMap> {
+    PSO_INPUT_FORMATS.get_or_init(|| Mutex::new(RectFormatMap::new()))
+}
+
+/// Host graphics pipelines keyed by `(device host, blake3 of the stream)`.
+/// The title submits the same pipeline stream many times a frame; a stream's
+/// bytes decide its pipeline completely.
+type StreamPsoMap = std::collections::HashMap<(usize, [u8; 32]), usize>;
+
+static STREAM_PSO_CACHE: OnceLock<Mutex<StreamPsoMap>> = OnceLock::new();
+
+fn stream_pso_cache() -> &'static Mutex<StreamPsoMap> {
+    STREAM_PSO_CACHE.get_or_init(|| Mutex::new(StreamPsoMap::new()))
+}
+
+/// Total graphics-PSO creations and cache reuses, reported on the FPS line.
+static PSO_CREATED: AtomicU64 = AtomicU64::new(0);
+static PSO_REUSED: AtomicU64 = AtomicU64::new(0);
+/// Nanoseconds inside the host CreateGraphicsPipelineState call, and its count.
+static PSO_HOST_NS: AtomicU64 = AtomicU64::new(0);
+static PSOCALL: AtomicU64 = AtomicU64::new(0);
+/// Host root signatures by (device, shader set), and their counters.
+type RootSignatureMap = std::collections::HashMap<(usize, [u8; 32]), usize>;
+static ROOT_CACHE: OnceLock<Mutex<RootSignatureMap>> = OnceLock::new();
+
+fn root_signature_cache() -> &'static Mutex<RootSignatureMap> {
+    ROOT_CACHE.get_or_init(|| Mutex::new(RootSignatureMap::new()))
+}
+
+static ROOT_NS: AtomicU64 = AtomicU64::new(0);
+static ROOT_REUSED: AtomicU64 = AtomicU64::new(0);
+/// Nanoseconds from stream parse to root creation (parse, layout, translation).
+static PRE_ROOT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Translated shaders by container hash. A container's bytes decide its
+/// translation, and a few hundred shaders back 56k pipelines.
+type StageCacheMap = std::collections::HashMap<[u8; 32], riptide_shader::emit::HostShader>;
+static STAGE_CACHE: OnceLock<Mutex<StageCacheMap>> = OnceLock::new();
+
+fn stage_cache() -> &'static Mutex<StageCacheMap> {
+    STAGE_CACHE.get_or_init(|| Mutex::new(StageCacheMap::new()))
+}
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
@@ -14325,7 +14679,7 @@ fn trace_draw(
         pipeline.cull_mode,
         pipeline.host.user_data
     );
-    if vs_len == 2619 {
+    if vs_len == 2619 || std::env::var_os("RIPTIDE_DRAW_TRACE_IA").is_some() {
         dump_ia_reality(vertices as u32, first as u32);
     }
 }
@@ -15491,6 +15845,366 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     ));
 }
 
+/// Component kinds the console rectangles use for their vertex attributes.
+#[derive(Clone, Copy)]
+enum RectKind {
+    F32,
+    F16,
+    Unorm16,
+    Unorm8,
+    Snorm16,
+    Snorm8,
+}
+
+impl RectKind {
+    fn bytes(self) -> usize {
+        match self {
+            RectKind::F32 => 4,
+            RectKind::F16 | RectKind::Unorm16 | RectKind::Snorm16 => 2,
+            RectKind::Unorm8 | RectKind::Snorm8 => 1,
+        }
+    }
+
+    fn read(self, at: &[u8], c: usize) -> f32 {
+        let b = &at[c * self.bytes()..];
+        match self {
+            RectKind::F32 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            RectKind::F16 => rect_half_to_f32(u16::from_le_bytes([b[0], b[1]])),
+            RectKind::Unorm16 => f32::from(u16::from_le_bytes([b[0], b[1]])) / 65535.0,
+            RectKind::Unorm8 => f32::from(b[0]) / 255.0,
+            RectKind::Snorm16 => (f32::from(i16::from_le_bytes([b[0], b[1]])) / 32767.0).max(-1.0),
+            RectKind::Snorm8 => (f32::from(b[0] as i8) / 127.0).max(-1.0),
+        }
+    }
+
+    fn write(self, at: &mut [u8], c: usize, v: f32) {
+        let n = self.bytes();
+        let b = &mut at[c * n..(c + 1) * n];
+        match self {
+            RectKind::F32 => b.copy_from_slice(&v.to_le_bytes()),
+            RectKind::F16 => b.copy_from_slice(&rect_f32_to_half(v).to_le_bytes()),
+            RectKind::Unorm16 => {
+                b.copy_from_slice(&((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes())
+            }
+            RectKind::Unorm8 => b[0] = (v.clamp(0.0, 1.0) * 255.0).round() as u8,
+            RectKind::Snorm16 => {
+                b.copy_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes())
+            }
+            RectKind::Snorm8 => b[0] = (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8,
+        }
+    }
+}
+
+fn rect_components(format: u32) -> Option<(usize, RectKind)> {
+    Some(match format {
+        2 => (4, RectKind::F32),
+        6 => (3, RectKind::F32),
+        16 => (2, RectKind::F32),
+        41 => (1, RectKind::F32),
+        10 => (4, RectKind::F16),
+        34 => (2, RectKind::F16),
+        54 => (1, RectKind::F16),
+        11 => (4, RectKind::Unorm16),
+        35 => (2, RectKind::Unorm16),
+        56 => (1, RectKind::Unorm16),
+        28 | 29 | 87 | 91 => (4, RectKind::Unorm8),
+        49 => (2, RectKind::Unorm8),
+        61 => (1, RectKind::Unorm8),
+        13 => (4, RectKind::Snorm16),
+        37 => (2, RectKind::Snorm16),
+        58 => (1, RectKind::Snorm16),
+        31 => (4, RectKind::Snorm8),
+        51 => (2, RectKind::Snorm8),
+        63 => (1, RectKind::Snorm8),
+        _ => return None,
+    })
+}
+
+fn rect_half_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h >> 15) << 31;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let man = u32::from(h & 0x3ff);
+    let bits = match (exp, man) {
+        (0, 0) => sign,
+        (0, m) => {
+            let mut e = 127 - 15 + 1;
+            let mut m = m;
+            while m & 0x400 == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | ((e as u32) << 23) | ((m & 0x3ff) << 13)
+        }
+        (0x1f, _) => sign | 0x7f80_0000 | (man << 13),
+        _ => sign | ((exp + 127 - 15) << 23) | (man << 13),
+    };
+    f32::from_bits(bits)
+}
+
+fn rect_f32_to_half(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let man = bits & 0x7f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if man != 0 { 0x200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 0x1f {
+        return sign | 0x7c00;
+    }
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (man | 0x80_0000) >> (1 - e);
+        return sign | (m >> 13) as u16;
+    }
+    sign | ((e as u16) << 10) | (man >> 13) as u16
+}
+
+/// Expands each console rectangle (three corners, the fourth `v0 + v2 - v1`)
+/// into six vertices `(v0, v1, v2)` and `(v0, v2, v3)`, so both triangles turn
+/// the same way. `elements` are `(byte offset, format)`.
+pub(crate) fn expand_rects(src: &[u8], dst: &mut [u8], stride: usize, elements: &[(u32, u32)]) {
+    if stride == 0 {
+        return;
+    }
+    let Some(in_rect) = stride.checked_mul(3) else {
+        return;
+    };
+    let Some(out_rect) = stride.checked_mul(6) else {
+        return;
+    };
+    for (rect, out) in src
+        .chunks_exact(in_rect)
+        .zip(dst.chunks_exact_mut(out_rect))
+    {
+        let v = |i: usize| &rect[i * stride..(i + 1) * stride];
+        for (slot, i) in [0usize, 1, 2, 0, 2].into_iter().enumerate() {
+            out[slot * stride..(slot + 1) * stride].copy_from_slice(v(i));
+        }
+        let fourth = &mut out[5 * stride..];
+        fourth.copy_from_slice(v(0));
+        for &(offset, format) in elements {
+            let at = offset as usize;
+            let Some((n, kind)) = rect_components(format) else {
+                continue;
+            };
+            let inside = stride.saturating_sub(at) / kind.bytes();
+            for c in 0..n.min(inside) {
+                let get = |i: usize| kind.read(&v(i)[at..], c);
+                let value = get(0) + get(2) - get(1);
+                kind.write(&mut fourth[at..], c, value);
+            }
+        }
+    }
+}
+
+/// Uploads an expanded rectangle vertex buffer and returns its host GPU
+/// address, reusing the buffer for the same draw site.
+fn upload_rect_ia(this: *mut ListObject, key: u64, bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    {
+        let mut states = committed_ia()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(state) = states.iter_mut().find(|state| state.address == key)
+            && bytes.len() <= state.size as usize
+        {
+            // SAFETY: the persistent mapping holds `size` bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, bytes.len())
+            };
+            state.hash = fnv1a(bytes);
+            return Some(state.gpu);
+        }
+        if states.len() >= 4096 {
+            return None;
+        }
+    }
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller checked the list is non-null and live.
+    let device = unsafe { (*this).device };
+    if device.is_null() {
+        return None;
+    }
+    // SAFETY: the device is live.
+    let host_device = unsafe { (*device).host };
+    if host_device.is_null() {
+        return None;
+    }
+    let len = bytes.len();
+    let heap = HeapProperties {
+        heap_type: D3D12_HEAP_TYPE_UPLOAD,
+        cpu_page_property: 0,
+        memory_pool_preference: 0,
+        creation_node_mask: 0,
+        visible_node_mask: 0,
+    };
+    let staging_desc = ResourceDesc {
+        dimension: 1,
+        width: (len as u64).max(1).next_multiple_of(256),
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 1,
+        flags: 0,
+        ..ResourceDesc::default()
+    };
+    let create = unsafe {
+        host_method::<HostCreateCommittedResource>(
+            host_device,
+            pc::device::CREATE_COMMITTED_RESOURCE,
+        )
+    };
+    let mut staging: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a host device, an UPLOAD heap and buffer description, the
+    // GENERIC_READ initial state and the resource IID.
+    let hr = unsafe {
+        create(
+            host_device,
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &staging_desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            std::ptr::null(),
+            &IID_ID3D12_RESOURCE,
+            &mut staging,
+        )
+    };
+    if hr < 0 || staging.is_null() {
+        return None;
+    }
+    let map = unsafe { host_method::<HostResourceMap>(staging, pc::resource::MAP) };
+    let mut cpu: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live upload resource and subresource 0.
+    let map_hr = unsafe { map(staging, 0, std::ptr::null(), &mut cpu) };
+    if map_hr < 0 || cpu.is_null() {
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    // SAFETY: the mapping holds at least `len` bytes.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, len) };
+    let gpu = unsafe {
+        host_method::<HostResourceGpuAddress>(staging, pc::resource::GET_GPU_VIRTUAL_ADDRESS)(
+            staging,
+        )
+    };
+    if gpu == 0 {
+        // SAFETY: the resource we just created.
+        unsafe { host_release(staging) };
+        return None;
+    }
+    committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(CommittedIa {
+            address: key,
+            size: len as u32,
+            label: "rectangles",
+            hash: fnv1a(bytes),
+            _staging: staging as usize,
+            cpu: cpu as usize,
+            gpu,
+        });
+    Some(gpu)
+}
+
+/// Draws a console rectangle list: each rectangle's three corners become two
+/// triangles, with the fourth corner made here. Returns true when the draw was
+/// issued this way.
+fn draw_rectangles(
+    this: *mut ListObject,
+    host: *mut c_void,
+    native: &crate::hle::native_bind::ListNative,
+    vertices: usize,
+    instances: usize,
+    first: usize,
+) -> bool {
+    if LAST_CONSOLE_TOPOLOGY.load(Ordering::Relaxed) != RECTANGLES_TOPOLOGY
+        || vertices == 0
+        || !vertices.is_multiple_of(3)
+        || instances == 0
+    {
+        return false;
+    }
+    let Some((address, size, stride, location)) = IA_VIEWS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .first()
+        .copied()
+    else {
+        return false;
+    };
+    if address == 0 || location == 0 || stride == 0 {
+        return false;
+    }
+    let formats = rect_formats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(std::sync::Arc::as_ptr(&native.binding.pipeline) as usize))
+        .cloned();
+    let Some(formats) = formats else {
+        return false;
+    };
+    let Some(offset) = first.checked_mul(stride as usize) else {
+        return false;
+    };
+    let Some(len) = vertices.checked_mul(stride as usize) else {
+        return false;
+    };
+    if len == 0 || offset.saturating_add(len) > size as usize {
+        return false;
+    }
+    let Some((bytes, _)) = read_ia_bytes(address + offset as u64, len) else {
+        return false;
+    };
+    let rects = vertices / 3;
+    let mut expanded = vec![0u8; rects * 6 * stride as usize];
+    expand_rects(&bytes, &mut expanded, stride as usize, &formats);
+    let key = 0x8000_0000_0000_0000
+        | (fnv1a(&address.to_le_bytes()) ^ (u64::from(stride) << 32) ^ vertices as u64);
+    let Some(gpu) = upload_rect_ia(this, key, &expanded) else {
+        return false;
+    };
+    let set =
+        unsafe { host_method::<HostIASetVertexBuffers>(host, pc::list::IA_SET_VERTEX_BUFFERS) };
+    let expanded_view = HostVertexBufferView {
+        buffer_location: gpu,
+        size_in_bytes: expanded.len() as u32,
+        stride_in_bytes: stride,
+    };
+    // SAFETY: a live host list and a live upload buffer.
+    unsafe { set(host, 0, 1, &expanded_view) };
+    let draw = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
+    // SAFETY: a live host list with the bound graphics PSO.
+    unsafe { draw(host, expanded.len() as u32 / stride, instances as u32, 0, 0) };
+    let original = HostVertexBufferView {
+        buffer_location: location,
+        size_in_bytes: size,
+        stride_in_bytes: stride,
+    };
+    // SAFETY: the view the title bound is still live.
+    unsafe { set(host, 0, 1, &original) };
+    static EXPANDED: AtomicU64 = AtomicU64::new(0);
+    if EXPANDED.fetch_add(1, Ordering::Relaxed) < 4 {
+        eprintln!(
+            "RECT-EXPAND vertices={vertices} rects={rects} stride={stride} address={address:#x} gpu={gpu:#x} bytes={}",
+            expanded.len()
+        );
+    }
+    true
+}
+
 extern "system" fn list_draw(
     this: *mut ListObject,
     vertices: usize,
@@ -15818,20 +16532,22 @@ extern "system" fn list_draw(
         );
         return S_OK as u32 as u64;
     }
-    let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
-    // SAFETY: a live host list with the bound graphics PSO.
-    unsafe {
-        call(
-            host,
-            vertices as u32,
-            instances as u32,
-            first as u32,
-            // The console call carries no start-instance argument: the register a
-            // fifth parameter would read holds unrelated data (it is logged
-            // above, and it is garbage). Passing it through invalidates draws.
-            0u32,
-        )
-    };
+    if !draw_rectangles(this, host, native, vertices, instances, first) {
+        let call = unsafe { host_method::<HostDrawInstanced>(host, pc::list::DRAW_INSTANCED) };
+        // SAFETY: a live host list with the bound graphics PSO.
+        unsafe {
+            call(
+                host,
+                vertices as u32,
+                instances as u32,
+                first as u32,
+                // The console call carries no start-instance argument: the register a
+                // fifth parameter would read holds unrelated data (it is logged
+                // above, and it is garbage). Passing it through invalidates draws.
+                0u32,
+            )
+        };
+    }
     if native.binding.pipeline.dsv_format == 0
         || std::env::var_os("RIPTIDE_READBACK_PRODUCER").is_some()
     {
@@ -16702,6 +17418,17 @@ extern "system" fn list_pipeline(
             return E_NOTIMPL as u32 as u64;
         }
     };
+    if let Some(formats) = pso_input_formats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&host_pso)
+        .cloned()
+    {
+        rect_formats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(std::sync::Arc::as_ptr(&pipeline) as usize, formats);
+    }
     let call = unsafe { host_method::<HostSetPipelineState>(host, pc::list::SET_PIPELINE_STATE) };
     // SAFETY: a live host list and the registered host pipeline.
     unsafe { call(host, host_pso as *mut c_void) };
@@ -17601,6 +18328,7 @@ extern "system" fn list_topology(
 ) -> u64 {
     list_call(this, "IASetPrimitiveTopology");
     let topology = topology as u32;
+    LAST_CONSOLE_TOPOLOGY.store(topology, Ordering::Relaxed);
     let Some(host_topology) = host_topology(topology) else {
         eprintln!(
             "D3D12-LIST topology {topology} is not a console or host primitive topology -> E_INVALIDARG"
@@ -24230,6 +24958,709 @@ fn player_trace(frame: u64) {
     );
 }
 
+/// `RIPTIDE_ACCOUNT_PAGE_BUILD=1`: once, after the signed-in user exists, call
+/// the account page's UI-element build (`page->vt[0x80]` = `0x5af53b0`), which
+/// creates the picker at `page+0x78`.
+///
+/// **Result: the title crashed at the trigger frame (120) and never logged the
+/// picker fields.** Static follow-up shows why: `0x654f30` is a data table (the
+/// element class), reached as `page_vt + 0x80`; calling it as a function enters
+/// data. This stays behind its variable as a refusal record, not a fix.
+fn account_page_build_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ACCOUNT_PAGE_BUILD").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the title's .data singletons and player slot,
+    // then one call into the title's own page build with the page it owns.
+    unsafe {
+        let handle = std::ptr::read_volatile((base + 0x9ab3020 + 0x2a8 + 8) as *const u64);
+        if handle == 0 {
+            return;
+        }
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page == 0 || std::ptr::read_volatile(page as *const usize) != base + 0x654ceb0 {
+            return;
+        }
+        let build: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void) =
+            std::mem::transmute(base + 0x5af53b0);
+        build(
+            page as *mut core::ffi::c_void,
+            (page + 0x10) as *mut core::ffi::c_void,
+        );
+        let picker = std::ptr::read_volatile((page + 0x78) as *const usize);
+        let picker_vt = if picker != 0 {
+            std::ptr::read_volatile(picker as *const usize)
+        } else {
+            0
+        };
+        let rows = if picker != 0 && picker_vt == base + 0x654d200 {
+            std::ptr::read_volatile((picker + 0x300) as *const u32)
+        } else {
+            0
+        };
+        eprintln!(
+            "PAGE-BUILD frame={frame} page={page:#x} picker={picker:#x} picker_vt={picker_vt:#x} want_vt={:#x} rows={rows}",
+            base + 0x654d200
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_ACCOUNT_ATTACH=1`: once, after the signed-in user exists, make the
+/// account facade's platform provider itself (`0x3ec39e0(index)`) and attach it
+/// (`0x40eb410(facade)`), then read back the three links.
+///
+/// The attach is normally only reached from the refresh callback on event 5 and
+/// only when the mode CVar is 3; the default mode is 1, so `facade+8` stays 0
+/// for the whole run and the page never becomes ready.
+fn account_attach_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let at = std::env::var("RIPTIDE_ACCOUNT_ATTACH_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(120);
+    if std::env::var_os("RIPTIDE_ACCOUNT_ATTACH").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < at
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the two title functions are fixed image sites with the arguments
+    // the static analysis named; every read is of the title's own .data.
+    unsafe {
+        let facade = base + 0xaad5e08;
+        let current = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        if current != 0 {
+            DONE.store(true, Ordering::Relaxed);
+            return;
+        }
+        let make: unsafe extern "system" fn(u32) -> usize = std::mem::transmute(base + 0x3ec39e0);
+        // The attach re-checks the provider gate: a valid sign-in state, the
+        // platform ready flag, and the signed-in bit of the user record. Seed
+        // them so the call exercises the attach itself rather than the gate.
+        std::ptr::write_volatile((base + 0x6c31b50) as *mut u32, 0);
+        std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1);
+        let user_bit = (base + 0x98482b8 + 0x144) as *mut u8;
+        std::ptr::write_volatile(user_bit, std::ptr::read_volatile(user_bit) | 0x04);
+        let made = make(0);
+        if made != 0 {
+            let attach: unsafe extern "system" fn(*mut core::ffi::c_void) =
+                std::mem::transmute(base + 0x40eb410);
+            attach(facade as *mut core::ffi::c_void);
+            let attached_now = std::ptr::read_volatile((facade + 0x08) as *const usize);
+            if attached_now != 0 {
+                // The facade's model push, the second refresh site.
+                let push: unsafe extern "system" fn(*mut core::ffi::c_void) =
+                    std::mem::transmute(base + 0x40eb500);
+                push(facade as *mut core::ffi::c_void);
+                // The refresh entry only runs at mode 3; the default is 1.
+                std::ptr::write_volatile((base + 0x99aa5d0) as *mut u32, 3);
+                let refresh: unsafe extern "system" fn(*mut core::ffi::c_void, u32) =
+                    std::mem::transmute(base + 0x40eb360);
+                refresh(facade as *mut core::ffi::c_void, 16);
+            }
+        }
+        let attached = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        let linked = if attached != 0 {
+            std::ptr::read_volatile((attached + 0x2f0) as *const usize)
+        } else {
+            0
+        };
+        let singleton = std::ptr::read_volatile((base + 0x98f84d0) as *const usize);
+        eprintln!(
+            "ACCOUNT-ATTACH frame={frame} made={made:#x} attached={attached:#x} facade={facade:#x} linked={linked:#x} singleton={singleton:#x}"
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_ROW_PROBE=1`: report the account row node and its globals once
+/// every 60 frames.
+///
+/// The row is the static node `0xaad5e70`: `+0x48` armed, `+0x49` done,
+/// `+0x78` account id, `+0x80` gate, `+0x81`/`+0x82` pending pair, `+0x83`
+/// checked. Its globals are `0x78ace50` mode, `0x78ace98` pending id,
+/// `0x78acea0` pending flag and `0x78ace58` name (up to 32 bytes).
+fn account_row_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_ROW_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let word = |address: usize| -> u64 {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const u64) }
+        } else {
+            u64::MAX
+        }
+    };
+    let row = base + 0xaad5e70;
+    let mut name = String::new();
+    for index in 0..32 {
+        let at = base + 0x78ace58 + index;
+        let value = byte(at);
+        if value == 0 || value == 0xff {
+            break;
+        }
+        name.push(value as char);
+    }
+    // The sign-in bit the tracker reads is bit 0x02 of the user record the mode
+    // dword selects, gated by the platform ready byte (`0x5229610`).
+    let idx = word(base + 0x6c31b50) as u32 & 3;
+    let record = base + 0x98482b8 + idx as usize * 0x150;
+    eprintln!(
+        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} idx={idx} flags={:#x} ready={} pid={:#x} pflag={} sid={:#x} name={:?}",
+        byte(row + 0x48),
+        byte(row + 0x49),
+        word(row + 0x78),
+        byte(row + 0x80),
+        byte(row + 0x81),
+        byte(row + 0x82),
+        byte(row + 0x83),
+        word(base + 0x78ace50),
+        byte(record + 0x144),
+        byte(base + 0x98489c0),
+        word(base + 0x78ace98),
+        byte(base + 0x78acea0),
+        word(base + 0x98489c8),
+        name,
+    );
+}
+
+/// `RIPTIDE_ROW_SEED=1`: set the signed-in bit the tracker reads and the id it
+/// needs, once at `RIPTIDE_ROW_SEED_AT` (default frame 120).
+///
+/// The platform response the title expects from a signed-in XUser is bit `0x02`
+/// of the user record the mode dword selects (`0x98482b8 + idx*0x150 + 0x144`),
+/// gated by the platform ready byte, plus the account id at `0x98489c8`. This is
+/// a diagnostic seed to show whether that is the whole row gap, not a platform
+/// answer.
+fn row_seed_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ROW_SEED").is_none() || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_ROW_SEED_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(120);
+    if frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: fixed .data sites; the record index is the mode dword's low bits.
+    unsafe {
+        let idx = std::ptr::read_volatile((base + 0x6c31b50) as *const u32) & 3;
+        let record = base + 0x98482b8 + idx as usize * 0x150;
+        std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1);
+        let flags = std::ptr::read_volatile((record + 0x144) as *const u8);
+        std::ptr::write_volatile((record + 0x144) as *mut u8, flags | 0x02);
+        // `0x420350` is `lea rax,[rcx+0x90]; ret`, so the id is the field at
+        // `[0x98489c8 + 0x90]`; the base is written too because the chain reads
+        // through it.
+        std::ptr::write_volatile((base + 0x98489c8) as *mut u64, 0x0009_0000_0000_0001);
+        std::ptr::write_volatile((base + 0x98489c8 + 0x90) as *mut u64, 0x0009_0000_0000_0001);
+        // The gamertag is an inline C string at `user+0xba`; the tracker compares
+        // it with `_stricmp` against its cached name, so it must be non-empty.
+        let tag = base + 0x98489c8 + 0xba;
+        for (offset, byte) in b"Player\0".iter().enumerate() {
+            std::ptr::write_volatile((tag + offset) as *mut u8, *byte);
+        }
+        eprintln!(
+            "ROW-SEED frame={frame} idx={idx} flags={flags:#x}->{:#x}",
+            flags | 0x02
+        );
+    }
+    DONE.store(true, Ordering::Relaxed);
+}
+
+/// `RIPTIDE_UI_PROBE=1`: report the screen object's UI-input gates every 60
+/// frames.
+///
+/// `[0xaad3ce0]` is a 0x10-byte wrapper (`+8` inner); the screen object is
+/// `inner+0x848`. `0x5268890` emits pad action ids only when `[+0x42c]==1`,
+/// and `0x5268650` adds `[+0x434]==1`, `[+0x438]==1`, device `[+0x63]&2` and
+/// `[0x8011520]==1`. The ctor sets `+0x42c=2`, so an unactivated screen reads 2
+/// and the translator never runs.
+fn ui_gate_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_UI_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let wrapper = word(base + 0xaad3ce0);
+    let inner = if wrapper != 0 { word(wrapper + 8) } else { 0 };
+    let ctx = inner.wrapping_add(0x848);
+    let device = word(ctx + 0x10);
+    eprintln!(
+        "UI-GATE frame={frame} wrapper={wrapper:#x} inner={inner:#x} ctx={ctx:#x} act={} v434={} v438={} dev={device:#x} dev63={:#x} boot={}",
+        byte(ctx + 0x42c),
+        byte(ctx + 0x434),
+        byte(ctx + 0x438),
+        byte(device + 0x63),
+        byte(base + 0x8011520),
+    );
+}
+
+/// `RIPTIDE_UI_MGR=1`: report the scene manager, its host and the platform
+/// masks that filter `platform:/data/gameconfig` entries.
+///
+/// `[0xabbeef0]` is the 0x28-byte manager; `[[0xabbeef0]+0x20]` is the 0x550-byte
+/// scene host that receives the cloned config entries. `0x2224350` filters those
+/// entries through `0x7445f18`/`0x7445f1c`/`0x7445f20`, so a wrong mask value
+/// would leave the screen registry empty even though the manager ran.
+fn ui_manager_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_UI_MGR").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let dword = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the dword.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let vfs = word(base + 0x6846268);
+    let bound = if vfs != 0 {
+        dword(vfs + 0xc04)
+    } else {
+        u32::MAX
+    };
+    let default_slot = if vfs != 0 {
+        dword(vfs + 0xc00)
+    } else {
+        u32::MAX
+    };
+    let slot = vfs.wrapping_add(0x300);
+    let mut slot0 = String::new();
+    for index in 0..32 {
+        let address = slot + index;
+        if !desc_readable(address, 1) {
+            break;
+        }
+        // SAFETY: desc_readable checked the byte.
+        let value = unsafe { std::ptr::read_volatile(address as *const u8) };
+        if value == 0 {
+            break;
+        }
+        slot0.push(value as char);
+    }
+    let registered = dword(base + 0x764e680);
+    let callback = word(base + 0x77be560);
+    let callback1 = word(base + 0x77be568);
+    let manager = word(base + 0xabbeef0);
+    let host = if manager != 0 {
+        word(manager + 0x20)
+    } else {
+        0
+    };
+    let (list0, list1) = if host != 0 {
+        (word(host + 0x450), word(host + 0x460))
+    } else {
+        (0, 0)
+    };
+    eprintln!(
+        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        slot0,
+        dword(base + 0x7445f18),
+        dword(base + 0x7445f1c),
+        dword(base + 0x7445f20),
+    );
+}
+
+/// `RIPTIDE_TEXT_PROBE=1`: report the UI text object, the string pool and the
+/// default string table every 60 frames.
+///
+/// `[0x764b3f0]` is the 0x50-byte text object the init `0x5b555a0` creates; zero
+/// means the UI/text init `0x227b160` never ran. `[0x98d4b30]` is the 0x30-byte
+/// string pool (capacity at `+0`, count at `+0xc`, table at `+0x10`), created
+/// early and left empty when the text init is missing. `0xaad45b0 + 8 + kind*8`
+/// holds the default group's strings.
+fn text_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_TEXT_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let dword = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the dword.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let text = word(base + 0x764b3f0);
+    let pool = word(base + 0x98d4b30);
+    let (capacity, count, table) = if pool != 0 {
+        (dword(pool), dword(pool + 0xc), word(pool + 0x10))
+    } else {
+        (u32::MAX, u32::MAX, 0)
+    };
+    let mut strings = [0usize; 3];
+    for (kind, slot) in strings.iter_mut().enumerate() {
+        *slot = word(base + 0xaad45b0 + 8 + kind * 8);
+    }
+    eprintln!(
+        "TEXT frame={frame} text={text:#x} pool={pool:#x} cap={capacity} count={count} table={table:#x} s0={:#x} s1={:#x} s2={:#x}",
+        strings[0], strings[1], strings[2],
+    );
+}
+
+/// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
+/// `RIPTIDE_PLATFORM_READY_AT` (default frame 40).
+///
+/// `byte[0x98489c0]` is platform-owned: the image has only its clear (shutdown)
+/// and no title store sets it to 1, so the loader is the only source. The
+/// account attach checks it, which is why mode 3 alone never links.
+fn platform_ready_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PLATFORM_READY").is_none() || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_PLATFORM_READY_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(40);
+    if frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the flag is the title's own .data byte; the platform owns it.
+    unsafe { std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1) };
+    eprintln!("PLATFORM-READY frame={frame}");
+    DONE.store(true, Ordering::Relaxed);
+}
+
+/// `RIPTIDE_ACCOUNT_MODE=<n>`: write the account mode CVar (`0x99aa5d0`) once,
+/// at `RIPTIDE_ACCOUNT_MODE_AT` (default frame 40).
+///
+/// The attach is normally reached only from the refresh callback on event 5 and
+/// only when this CVar is 3; the shipped default is 1. Writing 3 lets the title
+/// attach its own provider instead of the loader calling the attach sites.
+fn account_mode_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Some(mode) = std::env::var("RIPTIDE_ACCOUNT_MODE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return;
+    };
+    let at = std::env::var("RIPTIDE_ACCOUNT_MODE_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(40);
+    if DONE.load(Ordering::Relaxed) || frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the CVar is the title's own .data dword, named by the account
+    // research; the write is one dword at a fixed image site.
+    unsafe { std::ptr::write_volatile((base + 0x99aa5d0) as *mut u32, mode) };
+    eprintln!("ACCOUNT-MODE frame={frame} mode={mode}");
+    DONE.store(true, Ordering::Relaxed);
+}
+
+/// `RIPTIDE_PAGE_READY=1`: once, mark the account page ready
+/// (`page+0x68=3`, `page+0x3c=0`, the predicate `0x3ddbdd0` reads) and report
+/// whether its picker appears.
+///
+/// Page init writes `+0x3c=1`, `+0x68=0`, and only an external state write
+/// clears the flag; nothing in our run supplies it, which is why the picker
+/// slot stays a sentinel.
+fn page_ready_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PAGE_READY").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the page pointer comes from the title's own singleton and the
+    // range is checked before the two fixed writes.
+    unsafe {
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page == 0
+            || std::ptr::read_volatile(page as *const usize) != base + 0x654ceb0
+            || !desc_readable(page, 0x80)
+        {
+            return;
+        }
+        std::ptr::write_volatile((page + 0x68) as *mut u32, 3);
+        std::ptr::write_volatile((page + 0x3c) as *mut u8, 0);
+        let picker = std::ptr::read_volatile((page + 0x78) as *const usize);
+        eprintln!("PAGE-READY frame={frame} page={page:#x} state=3 flag=0 picker={picker:#x}");
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_ACCOUNT_COMMIT=1`: install a thunk in this user manager's slot 6
+/// so the row's commit branch completes.
+///
+/// The shipped slot entry is the shared "return false" filler (`0x4810`,
+/// 100,069 references), so only this manager's own vtable qword is rewritten.
+/// The contract is `bool(this, key, *out, *name)`: success echoes the key as
+/// the account id and sets a name pointer; the caller's sibling reads `+8` as
+/// a bounded NUL-terminated string.
+fn account_commit_once(frame: u64) {
+    static NAME: &[u8] = b"Player\0";
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ACCOUNT_COMMIT").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    extern "system" fn thunk(_this: usize, key: u64, out: *mut u64, name: *mut u8) -> u8 {
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+        if calls <= 4 {
+            eprintln!("ACCOUNT-COMMIT thunk key={key:#x} calls={calls}");
+        }
+        // SAFETY: the caller passes writable `out` and a name value whose
+        // payload pointer sits at +8 (bounded copy, NUL-terminated).
+        unsafe {
+            if !out.is_null() {
+                *out = if key != 0 { key } else { 1 };
+            }
+            if !name.is_null() {
+                std::ptr::write_unaligned(name.add(8) as *mut usize, NAME.as_ptr() as usize);
+            }
+        }
+        1
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the manager is embedded at base+0x9ab3020 (its vptr is the first
+    // word there); the patch is one qword in that vtable, made writable for the
+    // write and restored after.
+    unsafe {
+        let vptr = std::ptr::read_volatile((base + 0x9ab3020) as *const usize);
+        if vptr == 0 || !desc_readable(vptr + 0x30, 8) {
+            return;
+        }
+        let slot = (vptr + 0x30) as *mut usize;
+        let before = std::ptr::read_volatile(slot);
+        // The shared "return false" filler is the only acceptable original.
+        if before != base + 0x4810 {
+            eprintln!("ACCOUNT-COMMIT refused: slot6={before:#x} is not the false filler");
+            return;
+        }
+        let mut old = 0u32;
+        let writable = windows_sys::Win32::System::Memory::VirtualProtect(
+            slot as *const c_void,
+            8,
+            windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+            &mut old,
+        );
+        if writable == 0 {
+            eprintln!("ACCOUNT-COMMIT refused: VirtualProtect");
+            return;
+        }
+        std::ptr::write_volatile(slot, thunk as *const () as usize);
+        windows_sys::Win32::System::Memory::VirtualProtect(slot as *const c_void, 8, old, &mut old);
+        eprintln!(
+            "ACCOUNT-COMMIT frame={frame} vptr={vptr:#x} slot6={before:#x} thunk={:#x}",
+            thunk as *const () as usize
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_ACCOUNT_PROBE=1`: read the account facade and page state once every
+/// 120 frames. `impl` is the platform provider the facade attaches; a zero
+/// there means the account content path never started, which would explain a
+/// static account row that no input can act on.
+fn account_probe(frame: u64) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if std::env::var_os("RIPTIDE_ACCOUNT_PROBE").is_none()
+        || frame < 120
+        || !frame.is_multiple_of(120)
+        || LOGGED.fetch_add(1, Ordering::Relaxed) >= 8
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: every read below is gated on the loader's readability check for
+    // the exact range; a wrong RVA is logged instead of faulting.
+    unsafe {
+        if !desc_readable(base + 0xaad5e08 + 0x08, 8) || !desc_readable(base + 0x98f84d8, 8) {
+            eprintln!("ACCOUNT-PROBE frame={frame} facade or page static is not readable");
+            return;
+        }
+        let facade = base + 0xaad5e08;
+        let impl_ = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page != 0 && !desc_readable(page, 0x80) {
+            eprintln!("ACCOUNT-PROBE frame={frame} page={page:#x} is not readable");
+            return;
+        }
+        let picker = if page != 0 {
+            std::ptr::read_volatile((page + 0x78) as *const usize)
+        } else {
+            0
+        };
+        let page_state = if page != 0 {
+            std::ptr::read_volatile((page + 0x68) as *const u32)
+        } else {
+            0
+        };
+        let page_flag = if page != 0 {
+            std::ptr::read_volatile((page + 0x3c) as *const u8)
+        } else {
+            0
+        };
+        eprintln!(
+            "ACCOUNT-PROBE frame={frame} impl={impl_:#x} page={page:#x} picker={picker:#x} page_state={page_state} page_flag={page_flag}"
+        );
+    }
+}
+
+/// `RIPTIDE_PICKER_REBUILD=1`: once, after the signed-in user exists, arm the
+/// account picker's one-shot rebuild latch and run its rebuild. The latch is
+/// set by the picker constructor and consumed by the first rebuild; nothing
+/// re-arms it, so a user who arrives later is never listed as a row.
+fn picker_rebuild_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PICKER_REBUILD").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the title's .data page singleton and player
+    // slot, then one rebuild call on the title's own picker object.
+    unsafe {
+        let handle = std::ptr::read_volatile((base + 0x9ab3020 + 0x2a8 + 8) as *const u64);
+        static PROBED: AtomicBool = AtomicBool::new(false);
+        let probe = !PROBED.swap(true, Ordering::Relaxed);
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        let page_vt = if page != 0 {
+            std::ptr::read_volatile(page as *const usize)
+        } else {
+            0
+        };
+        let picker = if page_vt == base + 0x654ceb0 {
+            std::ptr::read_volatile((page + 0x78) as *const usize)
+        } else {
+            0
+        };
+        let picker_vt = if picker != 0 {
+            std::ptr::read_volatile(picker as *const usize)
+        } else {
+            0
+        };
+        if probe {
+            eprintln!(
+                "PICKER-PROBE frame={frame} handle={handle:#x} page={page:#x} page_vt={page_vt:#x} want_page={:#x} picker={picker:#x} picker_vt={picker_vt:#x} want_picker={:#x}",
+                base + 0x654ceb0,
+                base + 0x654d200
+            );
+        }
+        if handle == 0 || page_vt != base + 0x654ceb0 {
+            return;
+        }
+        if picker == 0 || picker_vt != base + 0x654d200 {
+            return;
+        }
+        std::ptr::write_volatile((picker + 0x28) as *mut u32, 1);
+        let rebuild: unsafe extern "system" fn(*mut core::ffi::c_void) =
+            std::mem::transmute(base + 0x3db7d0);
+        rebuild(picker as *mut core::ffi::c_void);
+        DONE.store(true, Ordering::Relaxed);
+        eprintln!("PICKER-REBUILD frame={frame} picker={picker:#x} handle={handle:#x}");
+    }
+}
+
 /// `RIPTIDE_DEV_STATE=<frame>`: one read-only sample of the title's draw
 /// submission state. The draw emitters return without drawing when the
 /// render-state block pointer (`dev+0x32148`) is null, so this separates "the
@@ -24318,6 +25749,269 @@ fn movie_loop_job_valid(vtable: usize, base: usize) -> bool {
 
 fn movie_loop_clear_ready(state: u8, loop_flag: u8) -> bool {
     state == 9 && loop_flag == 1
+}
+
+/// A front-end page pool is live when it holds slots and its loop flag is set.
+fn page_pool_live(count: u32, flag: u8) -> bool {
+    count > 0 && flag == 1
+}
+
+/// The movie-page gate from the page's own fields: `+0x5f2` ready, `+0x515`
+/// path registered, the movie at `+8` in state 3, a nonzero asset, and that
+/// asset's loaded byte at `+0x100`.
+fn page_gate_verdict(
+    ready: u8,
+    path: u8,
+    movie_state: u8,
+    asset: usize,
+    asset_loaded: u8,
+) -> &'static str {
+    if ready != 1 {
+        return "no-ready";
+    }
+    if path != 1 {
+        return "no-path";
+    }
+    if movie_state != 3 {
+        return "no-state";
+    }
+    if asset == 0 {
+        return "no-asset";
+    }
+    if asset_loaded == 0 {
+        return "no-load";
+    }
+    "open"
+}
+
+/// `RIPTIDE_PAGE_PROBE=1`: once every 30 frames, report every live front-end
+/// page and its movie gate.
+///
+/// The pool `base+0x9165b98` holds 58 slots of `0x940`; `base+0x9187418` is the
+/// slot count and `base+0x91874b2` the loop flag. `base+0x9165908` is the count
+/// of the page-definition table the gate's filename is copied from. A slot is
+/// live when its id at `+0x4c8` is nonzero. The gate is the page's `+0x5f2`
+/// (ready), `+0x515` (movie path registered), the movie at `+8` in state 3,
+/// `+0x5e8` (asset), the asset's `+0x100` (loaded) and the descriptor's
+/// `+0x798` (first byte of the Bink filename). All reads are guarded
+/// diagnostics.
+fn page_gate_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_PAGE_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(30) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let pointer = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let count = word(base + 0x9187418);
+    let flag = byte(base + 0x91874b2);
+    let defs = word(base + 0x9165908);
+    if !page_pool_live(count, flag) {
+        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} live=false");
+        return;
+    }
+    let mut live = 0u32;
+    for index in 0..count.min(58) as usize {
+        let slot = base + 0x9165b98 + index * 0x940;
+        let id = word(slot + 0x4c8);
+        if id == 0 {
+            continue;
+        }
+        let b694 = byte(slot + 0x694);
+        let ready = byte(slot + 0x5f2);
+        let path = byte(slot + 0x515);
+        let asset = pointer(slot + 0x5e8);
+        let movie = pointer(slot + 8);
+        let movie_state = if movie != 0 {
+            byte(movie + 0x1c5)
+        } else {
+            0xff
+        };
+        let m1c4 = if movie != 0 {
+            byte(movie + 0x1c4)
+        } else {
+            0xff
+        };
+        let loaded = if asset != 0 { byte(asset + 0x100) } else { 0 };
+        let desc100 = word(slot + 0x798);
+        let e50e = byte(slot + 0x50e);
+        let f50f = byte(slot + 0x50f);
+        let k4cc = word(slot + 0x4cc);
+        let i5f4 = word(slot + 0x5f4);
+        let n578 = pointer(slot + 0x578);
+        eprintln!(
+            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} slot={index} id={id} key4cc={k4cc} i5f4={i5f4} n578={n578:#x} t50e={e50e} made50f={f50f} b694={b694} b5f2={ready} b515={path} movie={movie:#x} m1c4={m1c4} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
+            page_gate_verdict(ready, path, movie_state, asset, loaded)
+        );
+        live += 1;
+        if live == 8 {
+            eprintln!("PAGE-POOL frame={frame} more live slots suppressed");
+            break;
+        }
+    }
+    if live == 0 {
+        eprintln!(
+            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} live=true slots=0"
+        );
+    }
+}
+
+/// `RIPTIDE_MOVIE_NOLOOP=1`: clear the Bink player's loop flags once per frame.
+///
+/// The intro loops by design through two independent defaults: the controller
+/// ctor (`+0x78/+0x79`) and the movie descriptor, whose `desc+0x1b` is copied
+/// into `player+0x1c9` at `0x3a16802`. The effective restart is in the player
+/// step: with `+0x1e5 != 0` it seeks to frame 0 at the end; with 0 it sets the
+/// end-of-stream byte instead. Clear both on every live player.
+fn movie_noloop(frame: u64) {
+    if std::env::var_os("RIPTIDE_MOVIE_NOLOOP").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: every read is guarded by the loader's readability check; the
+    // writes are two bytes in a live player object owned by the title.
+    unsafe {
+        if !desc_readable(base + 0x7528458, 8) {
+            return;
+        }
+        let manager = std::ptr::read_volatile((base + 0x7528458) as *const usize);
+        if manager == 0 || !desc_readable(manager, 0x18) {
+            return;
+        }
+        let count = std::ptr::read_volatile((manager + 8) as *const u32).min(64);
+        let entries = std::ptr::read_volatile((manager + 0x10) as *const usize);
+        if entries == 0 {
+            return;
+        }
+        static LOGGED: AtomicU64 = AtomicU64::new(0);
+        let diag_enabled = std::env::var_os("RIPTIDE_MOVIE_NOLOOP_DIAG").is_some();
+        let diagnose =
+            diag_enabled && frame.is_multiple_of(120) && LOGGED.fetch_add(1, Ordering::Relaxed) < 6;
+        let mut cleared = 0u32;
+        // The lane's SetPlayerLoop path writes the *current* player at
+        // [[0x51b60]+8]; try it before the manager walk.
+        if desc_readable(base + 0x51b60, 8) {
+            let owner = std::ptr::read_volatile((base + 0x51b60) as *const usize);
+            if owner != 0 && desc_readable(owner, 0x10) {
+                let player = std::ptr::read_volatile((owner + 8) as *const usize);
+                if player != 0 && desc_readable(player, 0x210) {
+                    let frames = std::ptr::read_volatile((player + 0x208) as *const u32);
+                    let state = std::ptr::read_volatile((player + 0x1c4) as *const u32);
+                    std::ptr::write_volatile((player + 0x1c9) as *mut u8, 0);
+                    std::ptr::write_volatile((player + 0x1e5) as *mut u8, 0);
+                    cleared += 1;
+                    static LOGGED_GLOBAL: AtomicU64 = AtomicU64::new(0);
+                    if LOGGED_GLOBAL.fetch_add(1, Ordering::Relaxed) < 3 {
+                        eprintln!(
+                            "MOVIE-GLOBAL frame={frame} player={player:#x} frames={frames} state={state}"
+                        );
+                    }
+                }
+            }
+        }
+        for index in 0..count as usize {
+            let entry = entries + index * 0x110;
+            if !desc_readable(entry, 0x20) {
+                if diagnose {
+                    eprintln!("MOVIE-ENTRY i={index} entry={entry:#x} unreadable");
+                }
+                break;
+            }
+            let hash = std::ptr::read_volatile(entry as *const u64);
+            let owner = std::ptr::read_volatile((entry + 0x18) as *const usize);
+            if diagnose {
+                eprintln!(
+                    "MOVIE-ENTRY i={index} hash={hash:#x} owner={owner:#x} readable={}",
+                    owner == 0 || desc_readable(owner, 0x10)
+                );
+            }
+            if owner == 0 || !desc_readable(owner, 0x10) {
+                continue;
+            }
+            // The owner is a movie-side object; rather than trust one offset,
+            // scan its pointer fields for a Bink player: `+0x208` must be a sane
+            // frame count and `+0x1c4` a movie state (0 idle, 9 playing, 0xb done).
+            let mut player = 0usize;
+            for offset in (8usize..0x100).step_by(8) {
+                if !desc_readable(owner + offset, 8) {
+                    break;
+                }
+                let candidate = std::ptr::read_volatile((owner + offset) as *const usize);
+                if candidate == 0 || !desc_readable(candidate, 0x210) {
+                    continue;
+                }
+                let frames = std::ptr::read_volatile((candidate + 0x208) as *const u32);
+                let state = std::ptr::read_volatile((candidate + 0x1c4) as *const u32);
+                if (1..100_000).contains(&frames) && matches!(state, 0 | 9 | 0xb) {
+                    player = candidate;
+                    if diagnose {
+                        eprintln!(
+                            "MOVIE-PLAYER i={index} offset={offset:#x} player={candidate:#x} frames={frames} state={state}"
+                        );
+                    }
+                    break;
+                }
+            }
+            if player == 0 {
+                if diagnose {
+                    eprintln!("MOVIE-PLAYER i={index} none owner={owner:#x}");
+                    for offset in [8usize, 0x50, 0x68, 0x70, 0x78] {
+                        if !desc_readable(owner + offset, 8) {
+                            continue;
+                        }
+                        let raw = std::ptr::read_volatile((owner + offset) as *const usize);
+                        let (frames, state) = if raw != 0 && desc_readable(raw, 0x210) {
+                            (
+                                std::ptr::read_volatile((raw + 0x208) as *const u32),
+                                std::ptr::read_volatile((raw + 0x1c4) as *const u32),
+                            )
+                        } else {
+                            (0, 0)
+                        };
+                        eprintln!(
+                            "MOVIE-CAND i={index} off={offset:#x} p={raw:#x} frames={frames} state={state}"
+                        );
+                    }
+                }
+                continue;
+            }
+            std::ptr::write_volatile((player + 0x1c9) as *mut u8, 0);
+            std::ptr::write_volatile((player + 0x1e5) as *mut u8, 0);
+            cleared += 1;
+        }
+        if LOGGED.load(Ordering::Relaxed) <= 3 {
+            eprintln!("MOVIE-NOLOOP frame={frame} entries={count} cleared={cleared}");
+        }
+    }
 }
 
 fn movie_loop_probe(frame: u64) {
@@ -24569,9 +26263,24 @@ extern "system" fn wait_frame_event(
         title_rva_probe(frame);
         dev_state_probe(frame);
         player_trace(frame);
+        picker_rebuild_once(frame);
+        account_attach_once(frame);
+        account_mode_once(frame);
+        platform_ready_once(frame);
+        account_row_probe(frame);
+        ui_gate_probe(frame);
+        ui_manager_probe(frame);
+        text_probe(frame);
+        row_seed_once(frame);
+        page_ready_once(frame);
+        account_commit_once(frame);
+        account_page_build_once(frame);
+        account_probe(frame);
         crate::hle::xuser::deliver_user_change();
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
+        movie_noloop(frame);
+        page_gate_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -24923,6 +26632,46 @@ pub fn module() -> HleModule {
                 address: serialize_versioned_root_signature as *const () as usize,
             },
         ],
+    }
+}
+
+#[cfg(test)]
+mod page_gate_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_pool_is_live_only_with_slots_and_the_loop_flag() {
+        assert!(!page_pool_live(0, 0));
+        assert!(!page_pool_live(0, 1));
+        assert!(!page_pool_live(58, 0));
+        assert!(!page_pool_live(58, 2));
+        assert!(page_pool_live(58, 1));
+    }
+
+    #[test]
+    fn the_page_gate_names_the_first_clear_field() {
+        assert_eq!(page_gate_verdict(0, 1, 3, 0x1000, 1), "no-ready");
+        assert_eq!(page_gate_verdict(1, 0, 3, 0x1000, 1), "no-path");
+        assert_eq!(page_gate_verdict(1, 1, 2, 0x1000, 1), "no-state");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0, 1), "no-asset");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 0), "no-load");
+        assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 1), "open");
+    }
+}
+
+#[cfg(test)]
+mod dump_window_tests {
+    use super::*;
+
+    #[test]
+    fn a_one_shot_dump_reads_back_only_around_its_frame() {
+        assert!(dump_readback_needed(None, 5));
+        assert!(!dump_readback_needed(Some(900), 60));
+        assert!(!dump_readback_needed(Some(900), 898));
+        assert!(dump_readback_needed(Some(900), 899));
+        assert!(dump_readback_needed(Some(900), 900));
+        assert!(dump_readback_needed(Some(900), 901));
+        assert!(!dump_readback_needed(Some(900), 902));
     }
 }
 
@@ -30318,4 +32067,196 @@ fn prepare_plane_probe(
         depth_layout.bytes
     ));
     Some((probe, twin_format))
+}
+
+#[cfg(test)]
+mod present_stats_tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Serializes every test that changes one of the readback variables.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_env() -> MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Variables that make the CPU readback wanted.
+    const CONSUMERS: [&str; 6] = [
+        "RIPTIDE_PRESENT_STATS",
+        "RIPTIDE_PRESENT_DUMP",
+        "RIPTIDE_PRESENT_EXTENT",
+        "RIPTIDE_READBACK_TARGETS",
+        "RIPTIDE_READBACK_OFFSCREEN",
+        "RIPTIDE_READBACK_VA",
+    ];
+
+    fn all_keys() -> Vec<&'static str> {
+        let mut keys = CONSUMERS.to_vec();
+        keys.push("RIPTIDE_FRAME_PROBE");
+        keys
+    }
+
+    struct RestoreEnv(Vec<(&'static str, Option<OsString>)>);
+
+    impl RestoreEnv {
+        fn new() -> Self {
+            Self(
+                all_keys()
+                    .into_iter()
+                    .map(|key| (key, std::env::var_os(key)))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                // SAFETY: the env lock serializes the tests that touch these
+                // variables, and this guard drops before the lock is released.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear_all() {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            for key in all_keys() {
+                std::env::remove_var(key);
+            }
+        }
+    }
+
+    #[test]
+    fn the_readback_is_off_by_default() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        clear_all();
+
+        // The per-present CPU readback costs about 60 ms a frame at 4K and
+        // never feeds the renderer, so an unconfigured run must skip it.
+        assert!(!present_stats_wanted());
+    }
+
+    #[test]
+    fn every_diagnostic_consumer_turns_the_readback_on() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        for key in CONSUMERS {
+            clear_all();
+            // SAFETY: the caller holds ENV_LOCK.
+            unsafe { std::env::set_var(key, "1") };
+            assert!(present_stats_wanted(), "{key} must request the readback");
+        }
+    }
+
+    #[test]
+    fn the_first_frame_and_every_frame_with_any_content_are_dumped() {
+        assert!(
+            dump_present_now(0, false),
+            "the first present is always kept"
+        );
+        assert!(
+            dump_present_now(4, true),
+            "a frame with any non-zero byte is kept, even without RGB"
+        );
+        assert!(
+            !dump_present_now(4, false),
+            "later all-zero frames are not dumped"
+        );
+    }
+}
+
+#[cfg(test)]
+mod rect_tests {
+    use super::*;
+
+    fn push_f32(out: &mut Vec<u8>, values: &[f32]) {
+        for value in values {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    fn read_f32(bytes: &[u8], vertex: usize, component: usize, stride: usize) -> f32 {
+        let at = vertex * stride + component * 4;
+        f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_rectangle_gets_its_fourth_corner_and_six_vertices() {
+        let mut src = Vec::new();
+        push_f32(&mut src, &[0.0, 0.0, 0.0]);
+        push_f32(&mut src, &[0.0, 2160.0, 0.0]);
+        push_f32(&mut src, &[3840.0, 2160.0, 0.0]);
+        let mut dst = vec![0u8; 6 * 12];
+
+        expand_rects(&src, &mut dst, 12, &[(0, 6)]);
+
+        assert_eq!(read_f32(&dst, 0, 0, 12), 0.0);
+        assert_eq!(read_f32(&dst, 1, 1, 12), 2160.0);
+        assert_eq!(read_f32(&dst, 2, 0, 12), 3840.0);
+        assert_eq!(read_f32(&dst, 3, 0, 12), 0.0);
+        assert_eq!(read_f32(&dst, 4, 0, 12), 3840.0);
+        // v3 = v0 + v2 - v1 = (3840, 0, 0): the top-right corner.
+        assert_eq!(read_f32(&dst, 5, 0, 12), 3840.0);
+        assert_eq!(read_f32(&dst, 5, 1, 12), 0.0);
+        assert_eq!(read_f32(&dst, 5, 2, 12), 0.0);
+    }
+
+    #[test]
+    fn a_texture_coordinate_is_interpolated_like_the_hardware() {
+        let mut src = Vec::new();
+        push_f32(&mut src, &[0.0, 0.0]);
+        push_f32(&mut src, &[0.0, 1.0]);
+        push_f32(&mut src, &[1.0, 1.0]);
+        let mut dst = vec![0u8; 6 * 8];
+
+        expand_rects(&src, &mut dst, 8, &[(0, 16)]);
+
+        assert_eq!(read_f32(&dst, 5, 0, 8), 1.0);
+        assert_eq!(read_f32(&dst, 5, 1, 8), 0.0);
+    }
+
+    #[test]
+    fn two_rectangles_expand_in_sequence() {
+        let mut src = Vec::new();
+        for base in [0.0f32, 100.0] {
+            push_f32(&mut src, &[base, 0.0, 0.0]);
+            push_f32(&mut src, &[base, 10.0, 0.0]);
+            push_f32(&mut src, &[base + 10.0, 10.0, 0.0]);
+        }
+        let mut dst = vec![0u8; 12 * 12];
+
+        expand_rects(&src, &mut dst, 12, &[(0, 6)]);
+
+        assert_eq!(read_f32(&dst, 5, 0, 12), 10.0);
+        assert_eq!(read_f32(&dst, 11, 0, 12), 110.0);
+    }
+
+    #[test]
+    fn an_unorm8_colour_keeps_its_fourth_corner_exact() {
+        let mut src = Vec::new();
+        for _ in 0..3 {
+            src.extend_from_slice(&[32, 32, 44, 255]);
+        }
+        let mut dst = vec![0u8; 6 * 4];
+
+        expand_rects(&src, &mut dst, 4, &[(0, 28)]);
+
+        assert_eq!(&dst[20..24], &[32, 32, 44, 255]);
+    }
+
+    #[test]
+    fn the_rectangle_topology_is_the_console_value() {
+        assert_eq!(RECTANGLES_TOPOLOGY, 17);
+        assert_eq!(host_topology(RECTANGLES_TOPOLOGY), Some(4));
+    }
 }

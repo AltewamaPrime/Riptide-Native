@@ -44,7 +44,7 @@ const IID_IUNKNOWN: Guid = Guid::new(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-const XUID: u64 = 0x0001_0000_0000_0001;
+const XUID: u64 = 0x0009_0000_0000_0001;
 const LOCAL_ID: u64 = 1;
 
 fn gamertag() -> &'static [u8] {
@@ -94,14 +94,51 @@ fn close_handle(handle: *mut core::ffi::c_void) {
     if handle.is_null() {
         return;
     }
+    // The stable user is never retired: the reference keeps its single user
+    // valid for the life of the process.
+    if stable_user() == Some(handle) {
+        return;
+    }
     let removed = handles()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&(handle as usize));
     if removed {
+        // Do **not** free the allocation. The title keeps its own copy of the
+        // handle in the local-player record and can hand that pointer back to
+        // its allocator later; freeing it here leaves the copy dangling and the
+        // allocator walks the 8-byte block as a hash node (fault at handle+0x5ec).
+        // Retire validity only; eight bytes per user is a cheap leak.
         // SAFETY: we allocated it and just took it out of the live set.
-        unsafe { drop(Box::from_raw(handle as *mut UserHandle)) };
+        std::mem::forget(unsafe { Box::from_raw(handle as *mut UserHandle) });
     }
+}
+
+/// `RIPTIDE_USER_STABLE=1`: one handle for every add, still valid after close.
+///
+/// The reference implementation returns a single static user for every add, so
+/// a title that adds twice gets the same handle both times and never loses it.
+/// Our default allocates one per add and retires it on close, which changes the
+/// identity a caller sees.
+fn stable_user() -> Option<*mut core::ffi::c_void> {
+    std::env::var_os("RIPTIDE_USER_STABLE")?;
+    static STABLE: OnceLock<usize> = OnceLock::new();
+    let raw = *STABLE.get_or_init(|| {
+        let raw = Box::into_raw(Box::new(UserHandle {
+            magic: HANDLE_MAGIC,
+        }));
+        handles()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(raw as usize);
+        raw as usize
+    });
+    Some(raw as *mut core::ffi::c_void)
+}
+
+/// The handle an add or a duplicate hands out.
+fn user_handle() -> *mut core::ffi::c_void {
+    stable_user().unwrap_or_else(new_handle)
 }
 
 // ---- XUserAddAsync: complete through XAsync with a new handle ----
@@ -118,7 +155,19 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
     }
     // SAFETY: the runtime passes valid provider data.
     let data = unsafe { &*data };
+    // `RIPTIDE_USER_SYNC=1`: complete at BEGIN, as the reference does, so the
+    // add is already finished when the caller returns. Otherwise the completion
+    // runs on a worker after the schedule.
+    let sync = std::env::var_os("RIPTIDE_USER_SYNC").is_some();
     match op {
+        OP_BEGIN if sync => {
+            XAsyncComplete(
+                data.block,
+                S_OK,
+                std::mem::size_of::<*mut core::ffi::c_void>(),
+            );
+            S_OK
+        }
         OP_BEGIN => XAsyncSchedule(data.block, 0),
         OP_DO_WORK => {
             XAsyncComplete(
@@ -135,7 +184,7 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
                 return E_INVALIDARG;
             }
             // SAFETY: checked the buffer holds one pointer.
-            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = new_handle() };
+            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = user_handle() };
             S_OK
         }
         _ => S_OK,
@@ -158,7 +207,7 @@ extern "system" fn user_duplicate(
         return E_INVALIDARG;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -333,6 +382,9 @@ pub fn shim_player_slot() {
         let slot = base + 0x9ab3020 + 0x2a8;
         std::ptr::write_volatile((slot + 8) as *mut u64, user as u64);
         std::ptr::write_volatile((slot + 0x10) as *mut u64, 1u64);
+        // A picker slot exists when it holds an XUser handle (+8) **or** a
+        // device count (+0x24); the earlier shim wrote only the handle.
+        std::ptr::write_volatile((slot + 0x24) as *mut u32, 1u32);
         std::ptr::write_volatile((slot + 0x9c) as *mut u32, 0x101);
     }
 }
@@ -367,7 +419,7 @@ extern "system" fn user_find_by_local_id(
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -405,7 +457,7 @@ extern "system" fn user_find_by_id(
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -436,13 +488,20 @@ extern "system" fn user_state(
     if !valid(handle) {
         return E_INVALIDARG;
     }
-    // SAFETY: caller passes room for the enum. SignedIn = 0.
-    unsafe { *out = 0 };
+    // The GDK's `XUserState`: 0 is signed in. `RIPTIDE_USER_STATE` overrides it
+    // for the sign-in-state experiments (1 signed in to Live, 2 signed in
+    // locally) without a rebuild per value.
+    let state = std::env::var("RIPTIDE_USER_STATE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    // SAFETY: caller passes room for the enum.
+    unsafe { *out = state };
     crate::hle::census::note("XUserGetState");
-    crate::hle::census::sample("XUserGetState", 0);
+    crate::hle::census::sample("XUserGetState", u64::from(state));
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XUSER get-state first call -> SignedIn");
+        eprintln!("XUSER get-state first call -> {state}");
     }
     S_OK
 }
