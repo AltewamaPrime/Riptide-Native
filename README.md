@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 439** · **Closed issues: 741**
+**Merged PRs: 440** · **Closed issues: 743**
 
 **Merged PRs**
+- [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
 - [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
 - [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
 - [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
 - [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
-- [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
-- _... and 429 more._
+- _... and 430 more._
 
 **Closed issues**
+- [#1276 fix(loader): RIPTIDE_PLANE_READBACK=1 panics the loader after PRESENT](https://github.com/Nixitov/Riptide-Native/issues/1276)
+- [#1308 \[claim\] define G-buffer and SV_CullDistance (#1256)](https://github.com/Nixitov/Riptide-Native/issues/1308)
 - [#1256 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/issues/1256)
 - [#1305 \[claim\] implement s_cmovk_i32 (#1226)](https://github.com/Nixitov/Riptide-Native/issues/1305)
 - [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1299 \[claim\] name console slots 142 and 56 (#1275)](https://github.com/Nixitov/Riptide-Native/issues/1299)
 - [#1275 fix(loader): stop treating console slot 142 (0x470) as an ignored sample mask](https://github.com/Nixitov/Riptide-Native/issues/1275)
 - [#1295 \[claim\] refuse a merge-manifest output that aliases a row container (#1233)](https://github.com/Nixitov/Riptide-Native/issues/1295)
-- [#1233 fix(native_pack): refuse a merge-manifest output that aliases a manifest container](https://github.com/Nixitov/Riptide-Native/issues/1233)
-- [#1293 \[claim\] implement s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/issues/1293)
-- _... and 731 more._
+- _... and 733 more._
 <!-- dashboard:end -->
 
 ## The pipeline
