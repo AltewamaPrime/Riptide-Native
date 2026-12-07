@@ -1315,6 +1315,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "XTaskQueueCloseHandle",
     "XTaskQueueSubmitCallback",
     "XTaskQueueSubmitDelayedCallback",
+    "XTaskQueueRegisterWaiter",
+    "XTaskQueueUnregisterWaiter",
     "XTaskQueueTerminate",
     "XTaskQueueRegisterMonitor",
     "XTaskQueueUnregisterMonitor",
@@ -1336,6 +1338,13 @@ mod tests {
                 crate::bind::claim(name).is_some(),
                 "{name} has no signature claim"
             );
+        }
+        for (name, arity) in [
+            ("XTaskQueueRegisterWaiter", 6),
+            ("XTaskQueueUnregisterWaiter", 2),
+        ] {
+            let claim = crate::bind::claim(name).expect("waiter claim");
+            assert_eq!(claim.arity, arity, "{name} has the wrong arity");
         }
     }
 

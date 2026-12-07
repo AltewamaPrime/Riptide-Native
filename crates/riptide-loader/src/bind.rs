@@ -510,6 +510,18 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "XTaskQueueSubmitDelayedCallback(XTaskQueueHandle, uint32_t port, uint32_t delay, void* context, XTaskQueueCallback) -> HRESULT; victory-hle xasync.rs; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "XTaskQueueRegisterWaiter",
+        arity: 6,
+        convention: Convention::System,
+        checked_by: "XTaskQueueRegisterWaiter(XTaskQueueHandle, XTaskQueuePort, HANDLE, void*, XTaskQueueCallback*, XTaskQueueRegistrationToken*) -> HRESULT; victory-hle xasync.rs:549-572; header order from Microsoft XTaskQueue.h in docs/evidence/2026-12-07/2026-12-07-xasync-waiter-registration.md:30-52; hand-checked 2026-12-07",
+    },
+    SignatureClaim {
+        function: "XTaskQueueUnregisterWaiter",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XTaskQueueUnregisterWaiter(XTaskQueueHandle, XTaskQueueRegistrationToken); victory-hle xasync.rs:576-580; header order from Microsoft XTaskQueue.h in docs/evidence/2026-12-07/2026-12-07-xasync-waiter-registration.md:30-52; hand-checked 2026-12-07",
+    },
+    SignatureClaim {
         function: "XTaskQueueTerminate",
         arity: 4,
         convention: Convention::System,
