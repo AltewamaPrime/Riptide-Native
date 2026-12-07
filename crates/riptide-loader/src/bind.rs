@@ -144,6 +144,12 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "HINTERNET WinHttpConnect(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD); winhttp.h; the loader replaces only this import to refuse submit.backtrace.io and forwards every other host to WINHTTP.dll; host export checked 2026-12-02",
     },
     SignatureClaim {
+        function: "VirtualAlloc",
+        arity: 4,
+        convention: Convention::System,
+        checked_by: "LPVOID VirtualAlloc(LPVOID, SIZE_T, DWORD, DWORD); memoryapi.h; the loader retries without MEM_LARGE_PAGES when the host refuses the large-page request; hand-checked 2026-12-04",
+    },
+    SignatureClaim {
         function: "D3D12ConfigureVirtualMemoryX",
         arity: 1,
         convention: Convention::System,
@@ -336,6 +342,12 @@ pub const CLAIMS: &[SignatureClaim] = &[
         checked_by: "HANDLE CreateFileW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE); forwarded to host; hand-checked 2026-12-02",
     },
     SignatureClaim {
+        function: "ReadFile",
+        arity: 5,
+        convention: Convention::System,
+        checked_by: "BOOL ReadFile(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED); forwarded to host and logged for the content chain; hand-checked 2026-12-05",
+    },
+    SignatureClaim {
         function: "GetFileAttributesW",
         arity: 1,
         convention: Convention::System,
@@ -496,6 +508,18 @@ pub const CLAIMS: &[SignatureClaim] = &[
         arity: 5,
         convention: Convention::System,
         checked_by: "XTaskQueueSubmitDelayedCallback(XTaskQueueHandle, uint32_t port, uint32_t delay, void* context, XTaskQueueCallback) -> HRESULT; victory-hle xasync.rs; hand-checked 2026-12-02",
+    },
+    SignatureClaim {
+        function: "XTaskQueueRegisterWaiter",
+        arity: 6,
+        convention: Convention::System,
+        checked_by: "XTaskQueueRegisterWaiter(XTaskQueueHandle, XTaskQueuePort, HANDLE, void*, XTaskQueueCallback*, XTaskQueueRegistrationToken*) -> HRESULT; victory-hle xasync.rs:549-572; header order from Microsoft XTaskQueue.h in docs/evidence/2026-12-07/2026-12-07-xasync-waiter-registration.md:30-52; hand-checked 2026-12-07",
+    },
+    SignatureClaim {
+        function: "XTaskQueueUnregisterWaiter",
+        arity: 2,
+        convention: Convention::System,
+        checked_by: "XTaskQueueUnregisterWaiter(XTaskQueueHandle, XTaskQueueRegistrationToken); victory-hle xasync.rs:576-580; header order from Microsoft XTaskQueue.h in docs/evidence/2026-12-07/2026-12-07-xasync-waiter-registration.md:30-52; hand-checked 2026-12-07",
     },
     SignatureClaim {
         function: "XTaskQueueTerminate",

@@ -38,10 +38,25 @@
 *.appx
 *.msix
 
+# Game package and archive containers (rule #1)
+*.xex
+*.rpf
+*.pak
+*.pak2
+*.sga
+*.wad
+*.bik
+*.bk2
+
 # Capture / arena / frame artifacts (large, title-derived)
 *.bin
 *.hsh
+# native_pack's <pack>.hsh.fingerprint sidecar (derived build artifact)
+*.fingerprint
 *.dxil
+# The plane pass's own offline-compiled shaders (the reference's HLSL, not
+# game data). Everything else stays ignored.
+!/crates/riptide-loader/assets/plane-pass/*.dxil
 *.cso
 frame.bin
 capture-*/

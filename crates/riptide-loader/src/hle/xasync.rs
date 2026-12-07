@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
+use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
+use windows_sys::Win32::System::Threading::SetEvent;
+
 use super::xgameruntime::{Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing};
 
 /// The task-queue provider; it is also the interface id titles ask for.
@@ -203,11 +206,20 @@ impl Pool {
     }
 }
 
+/// A registered wait handle: signal it when a task is submitted to `port`.
+struct Waiter {
+    token: u64,
+    port: u32,
+    event: usize,
+}
+
 /// A queue handle is `Arc::into_raw` of this; duplicating and closing a
 /// handle add and drop a reference.
 pub struct Queue {
     ports: [Arc<Port>; 2],
     monitors: Mutex<Vec<(u64, usize, usize)>>,
+    /// Wait handles signalled when a task reaches their port.
+    waiters: Mutex<Vec<Waiter>>,
     terminated: AtomicBool,
     /// Delayed callbacks still waiting out their delay, in submission
     /// order: terminating the queue cancels them with the queued ones.
@@ -219,6 +231,7 @@ impl Queue {
         Arc::new(Queue {
             ports,
             monitors: Mutex::default(),
+            waiters: Mutex::default(),
             terminated: AtomicBool::new(false),
             delayed: Mutex::default(),
         })
@@ -268,13 +281,49 @@ impl Queue {
     }
 
     fn deliver(self: &Arc<Self>, port: u32, task: Task) {
-        self.ports[port as usize].submit(task);
+        let target = &self.ports[port as usize];
+        // An immediate port runs the task inside `submit`; signal first so the
+        // event is set while the task is being submitted, not after it returns.
+        if target.mode == Mode::Immediate {
+            self.signal_waiters(port);
+            target.submit(task);
+        } else {
+            target.submit(task);
+            self.signal_waiters(port);
+        }
         // Copied out: a monitor may unregister itself.
         let monitors = lock(&self.monitors).clone();
         for (_, context, callback) in monitors {
             // SAFETY: stored from a `MonitorCallback` in `register_monitor`.
             let callback: MonitorCallback = unsafe { std::mem::transmute(callback) };
             callback(context as *mut c_void, Arc::as_ptr(self), port);
+        }
+    }
+
+    /// Signals every wait handle registered for `port`.
+    fn signal_waiters(&self, port: u32) {
+        let tracing = trace_queue();
+        let mut failed = Vec::new();
+        {
+            let waiters = lock(&self.waiters);
+            for waiter in waiters.iter().filter(|waiter| waiter.port == port) {
+                // SAFETY: the title registered this handle and keeps it open;
+                // unregistering stops the signal but does not close it.
+                let signaled = unsafe { SetEvent(waiter.event as HANDLE) };
+                if signaled == 0 {
+                    // SAFETY: immediately after the failed Win32 call.
+                    let error = unsafe { GetLastError() };
+                    if tracing {
+                        failed.push((waiter.event, waiter.token, error));
+                    }
+                }
+            }
+        }
+        // Outside the lock: stderr is not part of the registration state.
+        for (event, token, error) in failed {
+            eprintln!(
+                "QUEUE-TRACE set-event failed handle={event:#x} token={token} port={port} error={error}"
+            );
         }
     }
 }
@@ -491,6 +540,45 @@ pub fn XTaskQueueUnregisterMonitor(handle: *const Queue, token: u64) {
     }
 }
 
+/// `XTaskQueueRegisterWaiter(queue, port, handle, context, callback, token)`
+/// (Microsoft's `XTaskQueue.h`): keeps `handle` and signals it whenever a
+/// task is submitted to `port`. The callback and context are accepted for
+/// the API's shape but never invoked. The handle must stay open until it is
+/// unregistered; closing the queue does not unregister it, and this never
+/// closes the title's handle.
+pub fn XTaskQueueRegisterWaiter(
+    handle: *const Queue,
+    port: u32,
+    wait_handle: HANDLE,
+    _context: *mut c_void,
+    _callback: Option<Callback>,
+    token: *mut u64,
+) -> HRESULT {
+    let Some(queue) = queue(handle) else {
+        return E_INVALIDARG;
+    };
+    if port > COMPLETION || wait_handle.is_null() || token.is_null() {
+        return E_INVALIDARG;
+    }
+    let id = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    lock(&queue.waiters).push(Waiter {
+        token: id,
+        port,
+        event: wait_handle as usize,
+    });
+    // SAFETY: checked non-null.
+    unsafe { token.write(id) };
+    S_OK
+}
+
+/// Stops signalling the handle registered under `token`. The handle
+/// belongs to the title, so this does not close it.
+pub fn XTaskQueueUnregisterWaiter(handle: *const Queue, token: u64) {
+    if let Some(queue) = queue(handle) {
+        lock(&queue.waiters).retain(|waiter| waiter.token != token);
+    }
+}
+
 /// A new handle to the process queue, if there is one.
 pub fn XTaskQueueGetCurrentProcessTaskQueue(out: *mut *const Queue) -> bool {
     let found = process_queue();
@@ -528,11 +616,11 @@ pub struct ProviderData {
     pub context: *mut c_void,
 }
 
-const OP_BEGIN: u32 = 0;
-const OP_DO_WORK: u32 = 1;
-const OP_GET_RESULT: u32 = 2;
+pub const OP_BEGIN: u32 = 0;
+pub const OP_DO_WORK: u32 = 1;
+pub const OP_GET_RESULT: u32 = 2;
 const OP_CANCEL: u32 = 3;
-const OP_CLEANUP: u32 = 4;
+pub const OP_CLEANUP: u32 = 4;
 
 /// One call in flight, until its result is taken or it fails.
 struct Call {
@@ -723,6 +811,9 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     if result == E_PENDING {
         return;
     }
+    if result < 0 && super::failure::enabled() {
+        super::failure::note("XAsyncComplete", result, crate::thunks::caller());
+    }
     if call.claimed.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -756,6 +847,11 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     }
 }
 
+fn note_status(hr: HRESULT) {
+    crate::hle::census::note("XAsyncGetStatus");
+    crate::hle::census::sample("XAsyncGetStatus", hr as u32 as u64);
+}
+
 pub fn XAsyncGetStatus(block: *mut AsyncBlock, wait: bool) -> HRESULT {
     if block.is_null() {
         return E_INVALIDARG;
@@ -766,12 +862,15 @@ pub fn XAsyncGetStatus(block: *mut AsyncBlock, wait: bool) -> HRESULT {
         tests::resume_cleanup_if_waiting();
         loop {
             if let Some(result) = *done {
+                note_status(result);
                 return result;
             }
             done = call.finished.wait(done).unwrap_or_else(|e| e.into_inner());
         }
     }
-    status(block)
+    let hr = status(block);
+    note_status(hr);
+    hr
 }
 
 pub fn XAsyncGetResultSize(block: *mut AsyncBlock, out: *mut usize) -> HRESULT {
@@ -1118,6 +1217,20 @@ extern "system" fn m_submit_delayed(
 ) -> HRESULT {
     XTaskQueueSubmitDelayedCallback(q, port, delay, context, callback)
 }
+extern "system" fn m_register_waiter(
+    _: This,
+    q: *const Queue,
+    port: u32,
+    wait: HANDLE,
+    context: *mut c_void,
+    callback: Option<Callback>,
+    token: *mut u64,
+) -> HRESULT {
+    XTaskQueueRegisterWaiter(q, port, wait, context, callback, token)
+}
+extern "system" fn m_unregister_waiter(_: This, q: *const Queue, token: u64) {
+    XTaskQueueUnregisterWaiter(q, token)
+}
 extern "system" fn m_terminate(
     _: This,
     q: *const Queue,
@@ -1170,8 +1283,8 @@ static VTABLE: Methods<31> = Methods([
     m_close as *const (),              // 0x88
     m_submit as *const (),             // 0x90
     m_submit_delayed as *const (),     // 0x98
-    missing::<20> as *const (),        // 0xa0 register a wait handle
-    missing::<21> as *const (),        // 0xa8 unregister it
+    m_register_waiter as *const (),    // 0xa0 register a wait handle
+    m_unregister_waiter as *const (),  // 0xa8 unregister it
     m_terminate as *const (),          // 0xb0
     m_register_monitor as *const (),   // 0xb8
     m_unregister_monitor as *const (), // 0xc0
@@ -1202,6 +1315,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "XTaskQueueCloseHandle",
     "XTaskQueueSubmitCallback",
     "XTaskQueueSubmitDelayedCallback",
+    "XTaskQueueRegisterWaiter",
+    "XTaskQueueUnregisterWaiter",
     "XTaskQueueTerminate",
     "XTaskQueueRegisterMonitor",
     "XTaskQueueUnregisterMonitor",
@@ -1213,6 +1328,9 @@ pub const METHOD_NAMES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
+
     #[test]
     fn every_provider_method_has_a_signature_claim() {
         for name in METHOD_NAMES {
@@ -1220,6 +1338,13 @@ mod tests {
                 crate::bind::claim(name).is_some(),
                 "{name} has no signature claim"
             );
+        }
+        for (name, arity) in [
+            ("XTaskQueueRegisterWaiter", 6),
+            ("XTaskQueueUnregisterWaiter", 2),
+        ] {
+            let claim = crate::bind::claim(name).expect("waiter claim");
+            assert_eq!(claim.arity, arity, "{name} has the wrong arity");
         }
     }
 
@@ -1622,6 +1747,330 @@ mod tests {
         XTaskQueueCloseHandle(q);
     }
 
+    /// What a test's provider and completion routine report back to it.
+    #[derive(Default)]
+    struct Pending {
+        completions: AtomicU32,
+        cancels: AtomicU32,
+        cleanups: AtomicU32,
+    }
+
+    impl Pending {
+        fn context(&self) -> *mut c_void {
+            std::ptr::from_ref(self).cast_mut().cast()
+        }
+    }
+
+    const RESULT: u32 = 0x5a17_c0de;
+
+    /// Counts completion routines.
+    extern "system" fn count_completion(block: *mut AsyncBlock) {
+        // SAFETY: the block's context is the test's `Pending`, still alive.
+        let pending = unsafe { &*(*block).context.cast::<Pending>() };
+        pending.completions.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Stays pending until the title completes it, and notes a cancel or a
+    /// cleanup. `OP_GET_RESULT` writes `RESULT`.
+    extern "system" fn pending_until_completed(op: u32, data: *const ProviderData) -> HRESULT {
+        // SAFETY: the runtime passes valid provider data; its context is the
+        // test's `Pending` for the call's lifetime.
+        let data = unsafe { &*data };
+        let pending = unsafe { &*(data.context.cast::<Pending>()) };
+        match op {
+            OP_CANCEL => {
+                pending.cancels.fetch_add(1, Ordering::SeqCst);
+            }
+            OP_CLEANUP => {
+                pending.cleanups.fetch_add(1, Ordering::SeqCst);
+            }
+            OP_GET_RESULT => {
+                // SAFETY: the runtime checked at least four bytes.
+                unsafe { data.buffer.cast::<u32>().write(RESULT) };
+            }
+            _ => {}
+        }
+        S_OK
+    }
+
+    fn pending_block(
+        queue: *const Queue,
+        pending: &Pending,
+        callback: Option<CompletionRoutine>,
+    ) -> AsyncBlock {
+        AsyncBlock {
+            queue,
+            context: pending.context(),
+            callback,
+            internal: [0; 4],
+        }
+    }
+
+    #[test]
+    fn a_second_complete_keeps_the_first_result_and_one_callback() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncComplete(&mut block, S_OK, 4);
+        // The call is claimed and published: a second completion is ignored.
+        XAsyncComplete(&mut block, E_ABORT, 0);
+
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the second complete queued another callback"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4), "the first result wins");
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        XTaskQueueCloseHandle(q);
+    }
+
+    /// `canceling_a_completed_call_leaves_it_alone` already pins the status
+    /// and result; this additionally pins that the cancel adds no completion.
+    #[test]
+    fn cancel_after_complete_adds_no_completion() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncComplete(&mut block, S_OK, 4);
+        XAsyncCancel(&mut block);
+        assert_eq!(
+            pending.cancels.load(Ordering::SeqCst),
+            0,
+            "a claimed call is not canceled"
+        );
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the cancel queued a completion"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4));
+        XTaskQueueCloseHandle(q);
+    }
+
+    #[test]
+    fn complete_after_cancel_does_not_revive_the_call() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, Some(count_completion));
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+
+        XAsyncCancel(&mut block);
+        assert_eq!(pending.cancels.load(Ordering::SeqCst), 1);
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(XAsyncGetStatus(&mut block, false), E_ABORT);
+        assert!(
+            call(&mut block).is_none(),
+            "a failed call is released at once"
+        );
+        let mut size = 0xdead_beef;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), E_ABORT);
+        assert_eq!(size, 0xdead_beef, "a failed status writes no size");
+
+        // The call is gone: a late completion neither publishes nor cleans up.
+        XAsyncComplete(&mut block, S_OK, 4);
+        assert_eq!(
+            XAsyncGetStatus(&mut block, false),
+            E_ABORT,
+            "the canceled result stands"
+        );
+        assert!(call(&mut block).is_none());
+        assert_eq!(pending.cleanups.load(Ordering::SeqCst), 1);
+        assert!(XTaskQueueDispatch(q, COMPLETION, 0));
+        assert!(
+            !XTaskQueueDispatch(q, COMPLETION, 0),
+            "the late complete queued a completion"
+        );
+        assert_eq!(pending.completions.load(Ordering::SeqCst), 1);
+
+        let mut value = 0u32;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                std::ptr::null_mut()
+            ),
+            E_ABORT
+        );
+        assert_eq!(value, 0, "an aborted call writes no result");
+        XTaskQueueCloseHandle(q);
+    }
+
+    /// The module's parameter errors: `E_INVALIDARG` for a null result size,
+    /// `E_NOT_SUFFICIENT_BUFFER` for a null result buffer. `XAsyncGetStatus`
+    /// takes no output pointer; a null block is `E_INVALIDARG`.
+    #[test]
+    fn null_parameters_are_rejected_without_touching_the_call() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, None);
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+        XAsyncComplete(&mut block, S_OK, 4);
+
+        assert_eq!(
+            XAsyncGetResultSize(&mut block, std::ptr::null_mut()),
+            E_INVALIDARG
+        );
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4, "the call still reports its result size");
+        assert!(call(&mut block).is_some(), "the result is still available");
+
+        let mut used = usize::MAX;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                std::ptr::null_mut(),
+                &mut used
+            ),
+            E_NOT_SUFFICIENT_BUFFER
+        );
+        assert_eq!(used, usize::MAX, "the rejected call wrote no used count");
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        assert!(call(&mut block).is_some());
+
+        assert_eq!(XAsyncGetStatus(std::ptr::null_mut(), false), E_INVALIDARG);
+
+        // The rejected calls left the result to be taken normally.
+        let mut value = 0u32;
+        let mut used = 0;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!((value, used), (RESULT, 4));
+        XTaskQueueCloseHandle(q);
+    }
+
+    #[test]
+    fn a_released_block_is_not_dispatchable() {
+        let pending = Pending::default();
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut block = pending_block(q, &pending, None);
+        assert_eq!(
+            begin(&mut block, pending.context(), pending_until_completed),
+            S_OK
+        );
+        XAsyncComplete(&mut block, S_OK, 4);
+        let mut value = 0u32;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                std::ptr::null_mut()
+            ),
+            S_OK
+        );
+        assert!(call(&mut block).is_none(), "the result releases the call");
+
+        assert_eq!(
+            XAsyncSchedule(&mut block, 0),
+            E_INVALIDARG,
+            "a released block is still dispatchable"
+        );
+        // The system area keeps the published status, but the call is gone:
+        // completing or canceling it changes nothing.
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4);
+        XAsyncComplete(&mut block, S_OK, 8);
+        XAsyncCancel(&mut block);
+        assert_eq!(pending.cancels.load(Ordering::SeqCst), 0);
+        assert_eq!(XAsyncGetStatus(&mut block, false), S_OK);
+        let mut size = 0;
+        assert_eq!(XAsyncGetResultSize(&mut block, &mut size), S_OK);
+        assert_eq!(size, 4, "the released block was completed again");
+
+        value = 0;
+        let mut used = usize::MAX;
+        assert_eq!(
+            XAsyncGetResult(
+                &mut block,
+                std::ptr::null(),
+                4,
+                (&mut value as *mut u32).cast(),
+                &mut used
+            ),
+            E_ILLEGAL_METHOD_CALL,
+            "a released call returned its result twice"
+        );
+        assert_eq!(used, usize::MAX);
+        assert_eq!(value, 0, "a released call wrote the result again");
+        XTaskQueueCloseHandle(q);
+    }
+
     // Only the regression test's waiter has a paused cleanup to release.
     thread_local! {
         static RESUME_CLEANUP: std::cell::Cell<Option<Arc<std::sync::Barrier>>> =
@@ -1844,6 +2293,317 @@ mod tests {
         // Its delay passes without it running.
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(*lock(&EVENTS), ["canceled", "terminated"]);
+        XTaskQueueCloseHandle(q);
+    }
+
+    type RegisterWaiter = extern "system" fn(
+        This,
+        *const Queue,
+        u32,
+        HANDLE,
+        *mut c_void,
+        Option<Callback>,
+        *mut u64,
+    ) -> HRESULT;
+    type UnregisterWaiter = extern "system" fn(This, *const Queue, u64);
+
+    /// Registration signals the title's event when work reaches its port;
+    /// unregistering stops that, and the callback it names never runs.
+    #[test]
+    fn a_waiter_signals_on_a_submission_until_it_is_unregistered() {
+        static CALLED: AtomicU32 = AtomicU32::new(0);
+        extern "system" fn waiter_callback(_: *mut c_void, _: bool) {
+            CALLED.fetch_add(1, Ordering::SeqCst);
+        }
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                std::ptr::null_mut(),
+                Some(waiter_callback),
+                &mut token,
+            ),
+            S_OK
+        );
+        assert_ne!(token, 0, "a registration token is nonzero");
+
+        let none = std::ptr::null_mut();
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_OBJECT_0);
+        assert_eq!(CALLED.load(Ordering::SeqCst), 0, "the callback ran");
+
+        // SAFETY: the event is ours and still open.
+        assert_ne!(unsafe { ResetEvent(event) }, 0, "ResetEvent failed");
+        slot::<UnregisterWaiter>(0xa8)(this, q, token);
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and no longer registered.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// An immediate port runs its callback inside `submit`, so the event
+    /// must already be set while that callback runs.
+    #[test]
+    fn an_immediate_port_signals_before_its_callback_runs() {
+        static SAW_OBJECT: AtomicBool = AtomicBool::new(false);
+        extern "system" fn observes(context: *mut c_void, _: bool) {
+            // SAFETY: the context is the test's event, open for the call.
+            SAW_OBJECT.store(
+                unsafe { WaitForSingleObject(context, 0) } == WAIT_OBJECT_0,
+                Ordering::SeqCst,
+            );
+        }
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        // 3 = Immediate for the work port.
+        assert_eq!(XTaskQueueCreate(3, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            S_OK
+        );
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, event, Some(observes)),
+            S_OK
+        );
+        assert!(
+            SAW_OBJECT.load(Ordering::SeqCst),
+            "the event was not set before the callback ran"
+        );
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and no longer registered.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// The queued modes beyond manual signal too; the wait is bounded so a
+    /// regression fails instead of hanging.
+    #[test]
+    fn waiters_signal_on_thread_pool_and_serialized_ports() {
+        extern "system" fn quiet(_: *mut c_void, _: bool) {}
+        let this: This = &OBJECT;
+        // 1 = ThreadPool, 2 = SerializedThreadPool for the work port.
+        for mode in [1, 2] {
+            let mut q = std::ptr::null();
+            assert_eq!(XTaskQueueCreate(mode, 0, &mut q), S_OK);
+            // SAFETY: a plain manual-reset event with no name.
+            let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+            assert!(!event.is_null(), "CreateEventW failed");
+            let mut token = 0;
+            assert_eq!(
+                slot::<RegisterWaiter>(0xa0)(
+                    this,
+                    q,
+                    WORK,
+                    event,
+                    std::ptr::null_mut(),
+                    Some(quiet),
+                    &mut token,
+                ),
+                S_OK
+            );
+            assert_eq!(
+                XTaskQueueSubmitDelayedCallback(q, WORK, 0, std::ptr::null_mut(), Some(quiet)),
+                S_OK
+            );
+            // SAFETY: the event is ours and still open.
+            assert_eq!(
+                unsafe { WaitForSingleObject(event, 5000) },
+                WAIT_OBJECT_0,
+                "mode {mode} did not signal its waiter"
+            );
+            slot::<UnregisterWaiter>(0xa8)(this, q, token);
+            XTaskQueueCloseHandle(q);
+            // SAFETY: the event is ours and no longer registered.
+            unsafe { CloseHandle(event) };
+        }
+    }
+
+    /// A submission signals only the handles on its port and only those still
+    /// registered, not every handle on the queue.
+    #[test]
+    fn waiters_signal_only_their_own_port_and_token() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: plain manual-reset events with no name.
+        let work_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        // SAFETY: as above.
+        let second_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        // SAFETY: as above.
+        let completion_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(
+            !work_event.is_null() && !second_event.is_null() && !completion_event.is_null(),
+            "CreateEventW failed"
+        );
+
+        let none = std::ptr::null_mut();
+        let mut work_token = 0;
+        let mut second_token = 0;
+        let mut completion_token = 0;
+        let register = |port, event, token: &mut u64| {
+            slot::<RegisterWaiter>(0xa0)(this, q, port, event, none, Some(count), token)
+        };
+        assert_eq!(register(WORK, work_event, &mut work_token), S_OK);
+        assert_eq!(register(WORK, second_event, &mut second_token), S_OK);
+        assert_eq!(
+            register(COMPLETION, completion_event, &mut completion_token),
+            S_OK
+        );
+
+        let submit = |port| XTaskQueueSubmitDelayedCallback(q, port, 0, none, Some(count));
+        assert_eq!(submit(WORK), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_TIMEOUT);
+            assert_ne!(ResetEvent(work_event), 0);
+            assert_ne!(ResetEvent(second_event), 0);
+        }
+
+        // Unregistering one token leaves the other waiter on the same port.
+        slot::<UnregisterWaiter>(0xa8)(this, q, work_token);
+        assert_eq!(submit(WORK), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_TIMEOUT);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_TIMEOUT);
+            assert_ne!(ResetEvent(second_event), 0);
+        }
+
+        assert_eq!(submit(COMPLETION), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_TIMEOUT);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_TIMEOUT);
+        }
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the events are ours and no longer registered.
+        unsafe {
+            CloseHandle(work_event);
+            CloseHandle(second_event);
+            CloseHandle(completion_event);
+        }
+    }
+
+    /// Only the two documented ports accept a registration.
+    #[test]
+    fn waiter_registration_on_an_unknown_port_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                2,
+                event,
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            E_INVALIDARG
+        );
+        assert_eq!(token, 0);
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and still open.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// A registration without a token has nowhere to put its identifier.
+    #[test]
+    fn waiter_registration_without_a_token_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+
+        let none = std::ptr::null_mut();
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                none,
+                Some(count),
+                std::ptr::null_mut(),
+            ),
+            E_INVALIDARG
+        );
+        // Nothing was registered, so the submission does not signal it.
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and still open.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// A registration without a handle has nothing to signal.
+    #[test]
+    fn waiter_registration_without_an_event_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            E_INVALIDARG
+        );
+        assert_eq!(token, 0);
         XTaskQueueCloseHandle(q);
     }
 }

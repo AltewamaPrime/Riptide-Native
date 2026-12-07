@@ -1,0 +1,17 @@
+# s_cmovk_i32 leaves D alone when SCC is clear and moves signext(SIMM16)
+# when SCC is set. s5 starts at 7; the immediate is -5 (0xfffb), so the
+# two outcomes differ and the sign extension is part of the assertion.
+case
+words: be850387 bf068483
+words: b105fffb bf810000
+text:  s_cmovk_i32 s5, 0xfffb
+value: 0x00000007
+scc:   untouched
+
+# The same program with a true compare: D takes the sign-extended immediate.
+case
+words: be850387 bf068585
+words: b105fffb bf810000
+text:  s_cmovk_i32 s5, 0xfffb
+value: 0xfffffffb
+scc:   untouched

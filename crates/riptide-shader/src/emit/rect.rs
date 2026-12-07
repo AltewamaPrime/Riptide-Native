@@ -240,7 +240,7 @@ fn build(mut outputs: Vec<SigElement>, ps_inputs: &[SigElement]) -> Result<Vec<u
         }
     }
     s.m.terminate(b, Term::Ret);
-    Ok(s.finish())
+    s.finish()
 }
 
 /// Column `col` of input `id` at vertex `vertex` of the triangle.

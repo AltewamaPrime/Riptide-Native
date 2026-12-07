@@ -59,6 +59,11 @@ pub(crate) struct Lowered {
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
     pub wave_size: Option<u32>,
+    /// The exact pair-mode choice (#854: host group 32, each thread runs console
+    /// lanes n and n+32). The body transform is WIP; until it lands only the
+    /// fixture reads the flag.
+    #[allow(dead_code)]
+    pub pair: bool,
     /// Heap handles made with a non-uniform index.
     #[cfg(test)]
     pub nonuniform_handles: u32,
@@ -69,6 +74,9 @@ pub(crate) struct Lowered {
     #[cfg(test)]
     #[allow(dead_code)]
     pub early_depth: bool,
+    /// The 32-bit constant each value lowers to, for the instruction fixtures.
+    #[cfg(test)]
+    pub scalar_values: HashMap<Value, Option<u32>>,
 }
 
 pub(crate) struct Parts<'a> {
@@ -371,6 +379,9 @@ struct Lower<'a> {
     /// handed to host waves (`wave_base`), and the base made in the entry block.
     halves: Option<u32>,
     wave_base: Option<V>,
+    /// The exact pair-mode choice (#854): a group over 32 threads with LDS on a
+    /// 32-lane host. Set in [`Lower::new`]; the body transform is WIP.
+    pair_mode: bool,
     /// The host waves of a console wave meet on their own ([`with_pair_meetings`]): the first
     /// of the LDS dwords that count each console wave's arrivals, and the dword of this
     /// thread's console wave (made in the entry block).
@@ -920,7 +931,7 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
                 firsts.extend(mask);
                 Wave::Plain
             }
-            ("v_add_nc_u32" | "s_add_i32", [a, b]) => match (*a, *b) {
+            ("v_add_nc_i32" | "v_add_nc_u32" | "s_add_i32", [a, b]) => match (*a, *b) {
                 (Wave::Prefix, Wave::Base) | (Wave::Base, Wave::Prefix) => Wave::Base,
                 (Wave::Prefix, Wave::Plain | Wave::Prefix) | (Wave::Plain, Wave::Prefix) => {
                     Wave::Prefix
@@ -934,10 +945,14 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
                 (Wave::Plain, y) if sum(y) && matches!(ops[0], Operand::Const(128)) => y,
                 _ => return Err(why(w)),
             },
-            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24", [a, b]) => match (*a, *b) {
-                (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
-                _ => return Err(why(w)),
-            },
+            // v_mul_lo_i32 is the signed alias of the same low product; its
+            // operand modifiers are refused by the lowering arm.
+            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24" | "v_mul_lo_i32", [a, b]) => {
+                match (*a, *b) {
+                    (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
+                    _ => return Err(why(w)),
+                }
+            }
             ("s_lshl_b32", [x, Wave::Plain]) | ("v_lshlrev_b32", [Wave::Plain, x])
                 if sum(*x) || *x == Wave::Prefix =>
             {
@@ -1891,6 +1906,8 @@ impl<'a> Lower<'a> {
         // its host waves meet per console wave (`with_pair_meetings`): the first counter's dword
         let mut pairs: Option<u32> = None;
         let mut pair_waves = 0;
+        // the exact pair-mode choice for a group over 32 with LDS (#854)
+        let mut pair_mode = false;
         // (and only around the LDS accesses whose order counts)
         let lds_order = {
             let all = if PAIR_MEETINGS.get() || loop_atomics_on() {
@@ -2059,6 +2076,17 @@ impl<'a> Lower<'a> {
                         why.join(", ")
                     );
                 }
+            }
+            // The exact pair-mode candidate (#854): a console wave64 group over
+            // 32 threads with LDS on a 32-lane host. The body transform is WIP;
+            // the flag records the choice for the fixture and the emitter.
+            if wave == 64
+                && x.native.wave64
+                && host_max_wave() == 32
+                && group > 32
+                && s.lds_dwords > 0
+            {
+                pair_mode = true;
             }
             if wave == 32 && x.native.wave64 {
                 // console threads go to host waves in the order the waves take them (`wave_base`)
@@ -2259,6 +2287,7 @@ impl<'a> Lower<'a> {
             pair: None,
             halves,
             wave_base: None,
+            pair_mode,
             pairs,
             meeting: None,
             lds_unordered: lds_order.unordered.clone(),
@@ -3044,8 +3073,28 @@ impl<'a> Lower<'a> {
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
+        // The fixture harness asks what each destination lowered to, not only
+        // what the IR traced it to, so a missing arm cannot hide behind an
+        // unused result.
+        #[cfg(test)]
+        let scalar_values = self
+            .vals
+            .iter()
+            .map(|(&v, val)| {
+                let constant = match val {
+                    Val::I32(x) => self
+                        .s
+                        .m
+                        .eval_int(*x)
+                        .and_then(|(width, value)| (width == 32).then_some(value as u32)),
+                    _ => None,
+                };
+                (v, constant)
+            })
+            .collect();
         Ok(Lowered {
             wave_size,
+            pair: self.pair_mode,
             cmp_samplers,
             root_cbvs,
             root_srvs,
@@ -3056,7 +3105,9 @@ impl<'a> Lower<'a> {
             wave_ops: self.s.flags & flags::WAVE_OPS != 0,
             #[cfg(test)]
             early_depth: self.s.flags & flags::EARLY_DEPTH_STENCIL != 0,
-            dxil: self.s.finish(),
+            #[cfg(test)]
+            scalar_values,
+            dxil: self.s.finish().map_err(Stop::Fail)?,
             user_data,
             samplers: self.samplers,
         })
@@ -3579,7 +3630,10 @@ impl<'a> Lower<'a> {
         let Source::Loaded { load, first } = src else {
             return None;
         };
-        let a = self.scalar.get(load).filter(|a| a.dynamic.is_none())?;
+        let a = self
+            .scalar
+            .get(load)
+            .filter(|a| a.dynamic.is_none() && a.dynamic2.is_none())?;
         Some((a.param, a.offset + 4 * u32::from(*first)))
     }
 
@@ -3648,6 +3702,7 @@ impl<'a> Lower<'a> {
                 let a = self.scalar.get(&site)?;
                 let buffer = used.dwords == 4
                     && a.dynamic.is_none()
+                    && a.dynamic2.is_none()
                     && used.table_offset_dwords == a.offset / 4
                     && matches!(used.kind, ResourceType::Srv | ResourceType::Uav)
                     && used.stride > 4
@@ -6922,6 +6977,20 @@ impl<'a> Lower<'a> {
             self.set(scc, Val::Bit(r));
             return Ok(());
         }
+        if name == "s_bitreplicate_b64_b32" {
+            // D.u64[2i + 1:2i] = S0.u32[i]. The low and high 16 source bits
+            // each spread into one destination dword. The destination is a
+            // pair even though the mnemonic ends in _b32; SCC is untouched.
+            let source = src32(self, 0)?;
+            let k16 = self.s.m.i32(16);
+            let high_source = self.s.m.bin(c, Bin::LShr, source, k16);
+            let low = self.bit_replicate16(source);
+            let high = self.bit_replicate16(high_source);
+            self.set(lo, Val::I32(low));
+            let hi = dst_code.and_then(|c| inst.write(Reg::S(c + 1)));
+            self.set(hi, Val::I32(high));
+            return Ok(());
+        }
         let wide = name.ends_with("_b64") || name.ends_with("_u64") || name.ends_with("_i64");
         if wide {
             let hi = dst_code.and_then(|c| inst.write(Reg::S(c + 1)));
@@ -6945,7 +7014,7 @@ impl<'a> Lower<'a> {
                     self.set(scc, Val::Bit(nonzero));
                     Ok(())
                 }
-                "s_bcnt1_i32_b64" => {
+                "s_bcnt1_i32_b64" | "s_bcnt0_i32_b64" => {
                     let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
                     let i32t = self.s.t.i32;
                     let na = self
@@ -6954,16 +7023,29 @@ impl<'a> Lower<'a> {
                     let nb = self
                         .s
                         .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 31, &[b]);
-                    let r = self.s.m.bin(c, Bin::Add, na, nb);
+                    let count = self.s.m.bin(c, Bin::Add, na, nb);
+                    let r = if name == "s_bcnt0_i32_b64" {
+                        // 64 minus the set bits of both dwords.
+                        let k64 = self.s.m.i32(64);
+                        self.s.m.bin(c, Bin::Sub, k64, count)
+                    } else {
+                        count
+                    };
                     self.set(lo, Val::I32(r));
                     let z = self.s.m.i32(0);
                     let s = self.s.m.cmp(c, pred::NE, r, z);
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
-                "s_ff1_i32_b64" => {
+                "s_ff0_i32_b64" | "s_ff1_i32_b64" => {
                     // The lowest set bit; -1 for none (as DXIL's first bit low).
-                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    // The first zero bit is the first set bit of the complement.
+                    let (mut a, mut b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    if name == "s_ff0_i32_b64" {
+                        let ones = self.s.m.i32(u32::MAX);
+                        a = self.s.m.bin(c, Bin::Xor, a, ones);
+                        b = self.s.m.bin(c, Bin::Xor, b, ones);
+                    }
                     let i32t = self.s.t.i32;
                     let fa = self
                         .s
@@ -6978,6 +7060,40 @@ impl<'a> Lower<'a> {
                     let low = self.s.m.cmp(c, pred::NE, a, z);
                     let r = self.s.m.select(c, low, fa, fb);
                     self.set(lo, Val::I32(r));
+                    Ok(())
+                }
+                "s_flbit_i32_b64" => {
+                    // The highest set bit, the high dword first; -1 for none
+                    // (as DXIL's first bit high). A low dword hit adds 32.
+                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let i32t = self.s.t.i32;
+                    let fa = self
+                        .s
+                        .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 33, &[a]);
+                    let fb = self
+                        .s
+                        .op(c, "unaryBits.i32", Attr::ReadNone, i32t, 33, &[b]);
+                    let (z, k32, neg1) =
+                        (self.s.m.i32(0), self.s.m.i32(32), self.s.m.i32(u32::MAX));
+                    let fa32 = self.s.m.bin(c, Bin::Add, fa, k32);
+                    // A zero low dword gives -1 + 32 = 31, which the select
+                    // below discards.
+                    let low = self.s.m.cmp(c, pred::NE, a, z);
+                    let low = self.s.m.select(c, low, fa32, neg1);
+                    let high = self.s.m.cmp(c, pred::NE, b, z);
+                    let r = self.s.m.select(c, high, fb, low);
+                    self.set(lo, Val::I32(r));
+                    Ok(())
+                }
+                "s_brev_b64" => {
+                    // The halves cross: the low result reverses the high
+                    // source, the high result the low source.
+                    let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let i32t = self.s.t.i32;
+                    let rl = self.s.op(c, "unary.i32", Attr::ReadNone, i32t, 30, &[b]);
+                    let rh = self.s.op(c, "unary.i32", Attr::ReadNone, i32t, 30, &[a]);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
                     Ok(())
                 }
                 "s_and_b64" | "s_or_b64" | "s_xor_b64" | "s_andn2_b64" | "s_orn2_b64"
@@ -7041,6 +7157,138 @@ impl<'a> Lower<'a> {
                     self.set(scc, Val::Bit(s));
                     Ok(())
                 }
+                "s_bfe_u64" | "s_bfe_i64" => {
+                    // src1: offset in bits 0-5, width in bits 16-22; the
+                    // offset is 6 bits here, unlike s_bfe_b32's 5. Widths
+                    // from 64 on take every bit; a signed field narrower
+                    // than 64 sign-extends from its top bit.
+                    let (a0, a1) = (half(self, 0, 0)?, half(self, 0, 1)?);
+                    let control = src32(self, 1)?;
+                    let i64t = self.s.m.int(64);
+                    self.s.flags |= flags::INT64;
+                    let a0 = self.s.m.cast(c, Cast::ZExt, a0, i64t);
+                    let a1 = self.s.m.cast(c, Cast::ZExt, a1, i64t);
+                    let k32 = self.s.m.int_const(i64t, 32);
+                    let a1 = self.s.m.bin(c, Bin::Shl, a1, k32);
+                    let a = self.s.m.bin(c, Bin::Or, a0, a1);
+                    let (k16, k63, k64, k127) = (
+                        self.s.m.i32(16),
+                        self.s.m.i32(63),
+                        self.s.m.i32(64),
+                        self.s.m.i32(0x7F),
+                    );
+                    let off = self.s.m.bin(c, Bin::And, control, k63);
+                    let off = self.s.m.cast(c, Cast::ZExt, off, i64t);
+                    let width = self.s.m.bin(c, Bin::LShr, control, k16);
+                    let width = self.s.m.bin(c, Bin::And, width, k127);
+                    let shift = if name == "s_bfe_i64" {
+                        Bin::AShr
+                    } else {
+                        Bin::LShr
+                    };
+                    let shifted = self.s.m.bin(c, shift, a, off);
+                    let full = self.s.m.cmp(c, pred::IUGE, width, k64);
+                    let w = self.s.m.bin(c, Bin::And, width, k63);
+                    let w64 = self.s.m.cast(c, Cast::ZExt, w, i64t);
+                    let one = self.s.m.int_const(i64t, 1);
+                    let mask = self.s.m.bin(c, Bin::Shl, one, w64);
+                    let mask = self.s.m.bin(c, Bin::Sub, mask, one);
+                    let ones = self.s.m.int_const(i64t, -1);
+                    let mask = self.s.m.select(c, full, ones, mask);
+                    let mut r = self.s.m.bin(c, Bin::And, shifted, mask);
+                    if name == "s_bfe_i64" {
+                        // Sign-extend a field narrower than 64 bits (none
+                        // for width 0).
+                        let k64_64 = self.s.m.int_const(i64t, 64);
+                        let k63_64 = self.s.m.int_const(i64t, 63);
+                        let left = self.s.m.bin(c, Bin::Sub, k64_64, w64);
+                        let left = self.s.m.bin(c, Bin::And, left, k63_64);
+                        let t = self.s.m.bin(c, Bin::Shl, r, left);
+                        let t = self.s.m.bin(c, Bin::AShr, t, left);
+                        let z = self.s.m.i32(0);
+                        let is0 = self.s.m.cmp(c, pred::EQ, w, z);
+                        let keep = self.s.m.bin(c, Bin::Or, full, is0);
+                        r = self.s.m.select(c, keep, r, t);
+                    }
+                    let rl = self.s.m.cast(c, Cast::Trunc, r, self.s.t.i32);
+                    let rh = self.s.m.bin(c, Bin::LShr, r, k32);
+                    let rh = self.s.m.cast(c, Cast::Trunc, rh, self.s.t.i32);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
+                    let s = nonzero(self, rl, rh);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
+                "s_bfm_b64" => {
+                    // D.u64 = ((1 << (S0 & 63)) - 1) << (S1 & 63), zero
+                    // when the width is 0: 6-bit source masks, unlike
+                    // s_bfm_b32's 5-bit ones.
+                    let (w, at) = (src32(self, 0)?, src32(self, 1)?);
+                    let i64t = self.s.m.int(64);
+                    self.s.flags |= flags::INT64;
+                    let k63 = self.s.m.i32(63);
+                    let one = self.s.m.int_const(i64t, 1);
+                    let w = self.s.m.bin(c, Bin::And, w, k63);
+                    let at = self.s.m.bin(c, Bin::And, at, k63);
+                    let w = self.s.m.cast(c, Cast::ZExt, w, i64t);
+                    let at = self.s.m.cast(c, Cast::ZExt, at, i64t);
+                    let m = self.s.m.bin(c, Bin::Shl, one, w);
+                    let m = self.s.m.bin(c, Bin::Sub, m, one);
+                    let r = self.s.m.bin(c, Bin::Shl, m, at);
+                    let k32 = self.s.m.int_const(i64t, 32);
+                    let rl = self.s.m.cast(c, Cast::Trunc, r, self.s.t.i32);
+                    let rh = self.s.m.bin(c, Bin::LShr, r, k32);
+                    let rh = self.s.m.cast(c, Cast::Trunc, rh, self.s.t.i32);
+                    self.set(lo, Val::I32(rl));
+                    self.set(hi, Val::I32(rh));
+                    let s = nonzero(self, rl, rh);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
+                "s_bitset0_b64" | "s_bitset1_b64" => {
+                    // Read the destination pair, then set (clear) bit S0 & 63
+                    // in the dword S0's bit 5 selects. The 32-bit form masks
+                    // the bit with 31; here the pair needs 63.
+                    let old_lo = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
+                    let code = dst_code.ok_or("a missing operand")?;
+                    let old_hi =
+                        self.i32_of(inst.read(Reg::S(code + 1)).ok_or("an unread operand")?)?;
+                    let a = src32(self, 0)?;
+                    let (k31, k32, k63, one, z) = (
+                        self.s.m.i32(31),
+                        self.s.m.i32(32),
+                        self.s.m.i32(63),
+                        self.s.m.i32(1),
+                        self.s.m.i32(0),
+                    );
+                    let a = self.s.m.bin(c, Bin::And, a, k63);
+                    let low = self.s.m.bin(c, Bin::And, a, k31);
+                    let bit = self.s.m.bin(c, Bin::Shl, one, low);
+                    let high_bit = self.s.m.bin(c, Bin::And, a, k32);
+                    let upper = self.s.m.cmp(c, pred::NE, high_bit, z);
+                    let ones = self.s.m.i32(u32::MAX);
+                    let (new_lo, new_hi) = if name == "s_bitset1_b64" {
+                        let mask_lo = self.s.m.select(c, upper, z, bit);
+                        let mask_hi = self.s.m.select(c, upper, bit, z);
+                        (
+                            self.s.m.bin(c, Bin::Or, old_lo, mask_lo),
+                            self.s.m.bin(c, Bin::Or, old_hi, mask_hi),
+                        )
+                    } else {
+                        let not_bit = self.s.m.bin(c, Bin::Xor, bit, ones);
+                        let mask_lo = self.s.m.select(c, upper, ones, not_bit);
+                        let mask_hi = self.s.m.select(c, upper, not_bit, ones);
+                        (
+                            self.s.m.bin(c, Bin::And, old_lo, mask_lo),
+                            self.s.m.bin(c, Bin::And, old_hi, mask_hi),
+                        )
+                    };
+                    self.set(lo, Val::I32(new_lo));
+                    self.set(hi, Val::I32(new_hi));
+                    let s = nonzero(self, new_lo, new_hi);
+                    self.set(scc, Val::Bit(s));
+                    Ok(())
+                }
                 "s_mov_b64" => {
                     // Each half by itself: two numbers that travel as a pair (two scalars
                     // parked in neighbouring VGPR lanes, say) need not both have a value.
@@ -7069,6 +7317,46 @@ impl<'a> Lower<'a> {
         let _ = m;
         let (r, carry): (V, Option<V>) = match name {
             "s_mov_b32" => (src32(self, 0)?, None),
+            "s_movrels_b32" => {
+                // M0 indexes the source from the encoded SGPR up to the last
+                // ordinary one; the IR names that whole range, as it does for
+                // the vector form.
+                let m0 = self.i32_of(inst.read(Reg::S(crate::ir::M0)).ok_or("M0")?)?;
+                let Operand::Scalar { code: sreg, .. } = *src.first().ok_or("a missing operand")?
+                else {
+                    return Err("an M0-relative scalar move");
+                };
+                // A constant M0 selects one register. Read only it: the other
+                // candidates may be unset (a graphics-stage SGPR input), and a
+                // read that cannot matter must not make the whole move Missing.
+                let constant = self
+                    .s
+                    .m
+                    .int_value(m0)
+                    .and_then(|index| u32::try_from(index).ok())
+                    .and_then(|index| u32::from(sreg).checked_add(index));
+                if let Some(selected) = constant {
+                    let r = if selected > u32::from(crate::ir::LAST_SGPR) {
+                        self.s.m.i32(0)
+                    } else {
+                        let x = inst.read(Reg::S(selected as u8)).ok_or("an indexed SGPR")?;
+                        self.i32_of(x)?
+                    };
+                    (r, None)
+                } else {
+                    let mut r = self.s.m.i32(0);
+                    for k in 0..=crate::ir::LAST_SGPR.saturating_sub(sreg) {
+                        let Some(x) = inst.read(Reg::S(sreg + k)) else {
+                            break;
+                        };
+                        let x = self.i32_of(x)?;
+                        let kk = self.s.m.i32(u32::from(k));
+                        let is = self.s.m.cmp(c, pred::EQ, m0, kk);
+                        r = self.s.m.select(c, is, x, r);
+                    }
+                    (r, None)
+                }
+            }
             "s_movk_i32" => (sext16(self), None),
             "s_quadmask_b32" => {
                 let pixels = src32(self, 0)?;
@@ -7078,6 +7366,22 @@ impl<'a> Lower<'a> {
                 let cond = self.scc_in(inst)?;
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
                 (self.s.m.select(c, cond, a, b), None)
+            }
+            "s_cmov_b32" => {
+                // D = SCC ? S0 : D: the destination keeps its old value when
+                // SCC is clear. The ISA leaves SCC untouched.
+                let cond = self.scc_in(inst)?;
+                let a = src32(self, 0)?;
+                let d = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
+                (self.s.m.select(c, cond, a, d), None)
+            }
+            "s_cmovk_i32" => {
+                // D = SCC ? signext(SIMM16) : D: the destination keeps its
+                // old value when SCC is clear. The ISA leaves SCC untouched.
+                let cond = self.scc_in(inst)?;
+                let a = sext16(self);
+                let d = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
+                (self.s.m.select(c, cond, a, d), None)
             }
             "s_brev_b32" => {
                 let a = src32(self, 0)?;
@@ -7141,14 +7445,34 @@ impl<'a> Lower<'a> {
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
                 (r, None)
             }
-            "s_ff1_i32_b32" | "s_bcnt1_i32_b32" => {
-                // First set bit (-1 for zero, as DXIL's), or the bit count.
-                let a = src32(self, 0)?;
-                let op = if name == "s_ff1_i32_b32" { 32 } else { 31 };
+            "s_ff0_i32_b32" | "s_ff1_i32_b32" | "s_bcnt0_i32_b32" | "s_bcnt1_i32_b32" => {
+                // First zero/set bit (-1 for none, as DXIL's), or the bit
+                // count; bcnt0 counts the clear bits.
+                let mut a = src32(self, 0)?;
+                if name == "s_ff0_i32_b32" {
+                    let ones = self.s.m.i32(u32::MAX);
+                    a = self.s.m.bin(c, Bin::Xor, a, ones);
+                }
+                let op = if name.starts_with("s_ff") { 32 } else { 31 };
                 let r = self
                     .s
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
+                let r = if name == "s_bcnt0_i32_b32" {
+                    let k32 = self.s.m.i32(32);
+                    self.s.m.bin(c, Bin::Sub, k32, r)
+                } else {
+                    r
+                };
                 (r, None)
+            }
+            "s_sext_i32_i16" => {
+                // D = {16{S0[15]}, S0[15:0]}: the low half shifted up and
+                // back down with an arithmetic shift. RDNA 1.0 Table 11
+                // marks it "Sets SCC? n", so the shared tail writes nothing.
+                let a = src32(self, 0)?;
+                let k16 = self.s.m.i32(16);
+                let high = self.s.m.bin(c, Bin::Shl, a, k16);
+                (self.s.m.bin(c, Bin::AShr, high, k16), None)
             }
             "s_bfe_u32" | "s_bfe_i32" => {
                 // src1: offset in bits 0-4, width in bits 16-22.
@@ -7157,6 +7481,28 @@ impl<'a> Lower<'a> {
                 let w = self.s.m.bin(c, Bin::LShr, b, k16);
                 let w = self.s.m.bin(c, Bin::And, w, k127);
                 (self.bfe(a, b, w, name == "s_bfe_i32"), None)
+            }
+            "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
+                // The low 16 bits of the first source (its high 16 bits for
+                // hh), then the low (ll) or high (lh, hh) 16 bits of the second.
+                let (a, b) = (src32(self, 0)?, src32(self, 1)?);
+                let (k16, low_mask, high_mask) = (
+                    self.s.m.i32(16),
+                    self.s.m.i32(0xFFFF),
+                    self.s.m.i32(0xFFFF_0000),
+                );
+                let low = if name == "s_pack_hh_b32_b16" {
+                    self.s.m.bin(c, Bin::LShr, a, k16)
+                } else {
+                    self.s.m.bin(c, Bin::And, a, low_mask)
+                };
+                let high = if name == "s_pack_ll_b32_b16" {
+                    let b = self.s.m.bin(c, Bin::And, b, low_mask);
+                    self.s.m.bin(c, Bin::Shl, b, k16)
+                } else {
+                    self.s.m.bin(c, Bin::And, b, high_mask)
+                };
+                (self.s.m.bin(c, Bin::Or, low, high), None)
             }
             "s_and_b32" | "s_or_b32" | "s_xor_b32" | "s_andn2_b32" | "s_orn2_b32"
             | "s_nand_b32" | "s_nor_b32" | "s_xnor_b32" => {
@@ -7211,6 +7557,20 @@ impl<'a> Lower<'a> {
                 let n = self.s.m.bin(c, Bin::Sub, z, a);
                 (self.s.m.select(c, neg, n, a), None)
             }
+            "s_absdiff_i32" => {
+                // |S0 - S1| of the wrapped 32-bit difference: the absolute
+                // value of INT_MIN stays INT_MIN. The sign bit becomes a mask
+                // (all ones when negative), so no signed compare is needed.
+                // The shared tail sets SCC to D != 0.
+                let (a, b) = (src32(self, 0)?, src32(self, 1)?);
+                let k31 = self.s.m.i32(31);
+                let d = self.s.m.bin(c, Bin::Sub, a, b);
+                let sign = self.s.m.bin(c, Bin::LShr, d, k31);
+                let z = self.s.m.i32(0);
+                let mask = self.s.m.bin(c, Bin::Sub, z, sign);
+                let x = self.s.m.bin(c, Bin::Xor, d, mask);
+                (self.s.m.bin(c, Bin::Sub, x, mask), None)
+            }
             "s_bitset0_b32" | "s_bitset1_b32" => {
                 // Sets (clears) bit src[4:0] of the destination it reads.
                 let old = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
@@ -7247,6 +7607,8 @@ impl<'a> Lower<'a> {
                     "s_mov_b32"
                         | "s_movk_i32"
                         | "s_cselect_b32"
+                        | "s_cmov_b32"
+                        | "s_cmovk_i32"
                         | "s_brev_b32"
                         | "s_mul_i32"
                         | "s_mulk_i32"
@@ -7288,6 +7650,29 @@ impl<'a> Lower<'a> {
             mask = self.s.m.bin(c, Bin::And, combined, keep);
         }
         mask
+    }
+
+    /// Replicates each bit of the low 16 bits of `x` twice: bit i to 2i and
+    /// 2i + 1.
+    fn bit_replicate16(&mut self, x: V) -> V {
+        let c = self.cur;
+        let k16 = self.s.m.i32(0xFFFF);
+        let mut v = self.s.m.bin(c, Bin::And, x, k16);
+        for (distance, keep) in [
+            (8, 0x00FF_00FF),
+            (4, 0x0F0F_0F0F),
+            (2, 0x3333_3333),
+            (1, 0x5555_5555),
+        ] {
+            let distance = self.s.m.i32(distance);
+            let shifted = self.s.m.bin(c, Bin::Shl, v, distance);
+            let combined = self.s.m.bin(c, Bin::Or, v, shifted);
+            let keep = self.s.m.i32(keep);
+            v = self.s.m.bin(c, Bin::And, combined, keep);
+        }
+        let one = self.s.m.i32(1);
+        let shifted = self.s.m.bin(c, Bin::Shl, v, one);
+        self.s.m.bin(c, Bin::Or, v, shifted)
     }
 
     /// `a + b (+ cin)` or `a - b (- cin)` with the carry (borrow) out, as the
@@ -9232,15 +9617,23 @@ impl<'a> Lower<'a> {
             return self.packed16(inst, op, guard);
         }
         match name {
-            "v_mad_u64_u32" => {
+            "v_mad_u64_u32" | "v_mad_i64_i32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
-                // of the sum is this lane's bit of the mask it names.
+                // of the sum is this lane's bit of the mask it names. The
+                // signed form differs only in extending a and b. CLRX
+                // documents the signed SDST as unknown, so it keeps the
+                // sibling's unsigned r < src2.
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
                 let i64t = self.s.m.int(64);
                 self.s.flags |= flags::INT64;
-                let a = self.s.m.cast(c, Cast::ZExt, a, i64t);
-                let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
+                let ext = if name == "v_mad_i64_i32" {
+                    Cast::SExt
+                } else {
+                    Cast::ZExt
+                };
+                let a = self.s.m.cast(c, ext, a, i64t);
+                let b = self.s.m.cast(c, ext, b, i64t);
                 let product = self.s.m.bin(c, Bin::Mul, a, b);
                 let r = self.s.m.bin(c, Bin::Add, product, x);
                 let carry = self.s.m.cmp(c, pred::IULT, r, x);
@@ -9879,6 +10272,25 @@ impl<'a> Lower<'a> {
                 let k16 = self.s.m.i32(16);
                 let hi = self.s.m.bin(c, Bin::Shl, halves[1], k16);
                 let r = self.s.m.bin(c, Bin::Or, halves[0], hi);
+                int(self, r)
+            }
+            "v_cvt_pk_u16_u32" => {
+                // RDNA 1.0 opcode 874: D.u16_lo = u32_to_u16(S0.u32),
+                // D.u16_hi = u32_to_u16(S1.u32). The GCN3 ISA defines that
+                // conversion as "Overflow clamped to 0xFFFF", so a source
+                // above 0xFFFF saturates rather than wrapping. src0 fills
+                // the low half, as with v_pack_b32_f16.
+                let (a, b) = (s(self, 0)?, s(self, 1)?);
+                let ffff = self.s.m.i32(0xFFFF);
+                let sat = |l: &mut Self, x: V| {
+                    let under = l.s.m.cmp(c, pred::IULT, x, ffff);
+                    l.s.m.select(c, under, x, ffff)
+                };
+                let lo = sat(self, a);
+                let hi = sat(self, b);
+                let sh = self.s.m.i32(16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                let r = self.s.m.bin(c, Bin::Or, lo, hi);
                 int(self, r)
             }
             "v_cvt_f32_f16" if v.opsel == 0 => {
@@ -11106,7 +11518,9 @@ impl<'a> Lower<'a> {
         };
         Ok(match name {
             "v_and_b32" | "v_or_b32" | "v_xor_b32" | "v_add_nc_u32" | "v_sub_nc_u32"
-            | "v_subrev_nc_u32" | "v_mul_lo_u32" => {
+            | "v_subrev_nc_u32" | "v_mul_lo_u32" | "v_mul_lo_i32" => {
+                // Signedness only changes the operand modifiers, which `src`
+                // refuses; the low 32 bits of the product are the same.
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let (op, a, b) = match name {
                     "v_and_b32" => (Bin::And, a, b),
@@ -11118,6 +11532,13 @@ impl<'a> Lower<'a> {
                     _ => (Bin::Mul, a, b),
                 };
                 self.s.m.bin(c, op, a, b)
+            }
+            "v_add_nc_i32" => {
+                // Signed or unsigned, the sum is the same 32-bit wrapping
+                // addition modulo 2^32; no carry-out leaves the instruction.
+                // The shared integer write refuses the saturating CLMP form.
+                let (a, b) = (s(self, 0)?, s(self, 1)?);
+                self.s.m.bin(c, Bin::Add, a, b)
             }
             "v_xnor_b32" => {
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
@@ -11266,6 +11687,26 @@ impl<'a> Lower<'a> {
                 let (sh, op) = (
                     k(self, 8),
                     if name == "v_mad_i32_i24" {
+                        Bin::AShr
+                    } else {
+                        Bin::LShr
+                    },
+                );
+                let a = self.s.m.bin(c, Bin::Shl, a, sh);
+                let a = self.s.m.bin(c, op, a, sh);
+                let b = self.s.m.bin(c, Bin::Shl, b, sh);
+                let b = self.s.m.bin(c, op, b, sh);
+                let m = self.s.m.bin(c, Bin::Mul, a, b);
+                self.s.m.bin(c, Bin::Add, m, d)
+            }
+            "v_mad_u32_u16" | "v_mad_i32_i16" => {
+                // Only the low 16 bits of the first two sources multiply;
+                // the product keeps the full 32 bits and adds the whole
+                // third operand. The signed form sign-extends both halves.
+                let (a, b, d) = (s(self, 0)?, s(self, 1)?, s(self, 2)?);
+                let (sh, op) = (
+                    k(self, 16),
+                    if name == "v_mad_i32_i16" {
                         Bin::AShr
                     } else {
                         Bin::LShr
@@ -11440,6 +11881,26 @@ impl<'a> Lower<'a> {
                 let m = self.s.m.bin(c, Bin::Shl, one, a);
                 let m = self.s.m.bin(c, Bin::Sub, m, one);
                 self.s.m.bin(c, Bin::Shl, m, b)
+            }
+            "v_cvt_pknorm_u16_f32" => {
+                // D3D's FLOAT -> UNORM16, which AMD's GCN3 ISA names "DX
+                // Float32 to UNORM16": NaN gives 0, the value clamps to
+                // [0,1] (saturate), scales by 65535, and 0.5 is added before
+                // the fraction is dropped. src0 fills the low half.
+                let (a, b) = (self.fsrc(inst, 0)?, self.fsrc(inst, 1)?);
+                let scale = self.s.m.f32(65535.0f32.to_bits());
+                let half = self.s.m.f32(0.5f32.to_bits());
+                let unorm = |l: &mut Self, f: V| {
+                    let f = l.unary(7, f);
+                    let f = l.s.m.bin(c, Bin::Mul, f, scale);
+                    let f = l.s.m.bin(c, Bin::Add, f, half);
+                    l.s.m.cast(c, Cast::FpToUi, f, l.s.t.i32)
+                };
+                let lo = unorm(self, a);
+                let hi = unorm(self, b);
+                let sh = k(self, 16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                self.s.m.bin(c, Bin::Or, lo, hi)
             }
             "v_cvt_pk_u8_f32" => {
                 // src0 rounded to nearest even and saturated to a byte, into
@@ -14162,7 +14623,7 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lowered, Numeric, Parts, buffer_format, half_shift, lower};
+    use super::{Lowered, Numeric, Parts, TEST_HOST_WAVE, buffer_format, half_shift, lower};
     use crate::native::{
         ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
     };
@@ -14325,6 +14786,35 @@ mod tests {
         .map(|_| ())
     }
 
+    #[test]
+    fn a_clamped_v_add_nc_i32_is_not_computed() {
+        // CLMP=1 (w0 bit 15): v0 = 1 + 2 in the signed saturating domain.
+        let plain = [0xD77F_0000, 0x0001_0481, S_ENDPGM];
+        let clamped = [0xD77F_8000, 0x0001_0481, S_ENDPGM];
+        let value = |words: &[u32]| {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let p = ir::build(&code, false, 256).unwrap();
+            let inst = p
+                .blocks
+                .iter()
+                .flat_map(|b| &b.insts)
+                .find(|i| i.name() == "v_add_nc_i32")
+                .unwrap();
+            inst.write(crate::ir::Reg::V(0)).unwrap()
+        };
+        let (plain_value, clamped_value) = (value(&plain), value(&clamped));
+        let plain = lower_with(&plain, vec![], vec![]).unwrap();
+        let clamped = lower_with(&clamped, vec![], vec![]).unwrap();
+        assert_eq!(
+            plain.scalar_values.get(&plain_value).copied().flatten(),
+            Some(3)
+        );
+        assert_eq!(
+            clamped.scalar_values.get(&clamped_value).copied().flatten(),
+            None
+        );
+    }
+
     /// Lowers a compute program with the root parameters `layout` (in user
     /// SGPRs from s0 on) and the used resources `used`.
     fn lower_with(
@@ -14333,6 +14823,40 @@ mod tests {
         used: Vec<UsedResource>,
     ) -> Result<Lowered, crate::ShaderError> {
         lower_wave(words, layout, used, false)
+    }
+
+    /// [`lower_wave`] as a pixel program (the slot-57 Ps stage).
+    fn lower_ps(words: &[u32], wave64: bool) -> Result<Lowered, crate::ShaderError> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Ps,
+            wave64,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Ps {
+                inputs: vec![],
+                input_addr: 0,
+                db_shader_control: 0,
+                patches: vec![],
+            },
+            code,
+        };
+        let p = ir::build(&native.code, wave64, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
+        let io = io::raise(&p, &native).unwrap();
+        lower(&Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: vec![],
+            outputs: vec![],
+            prims: vec![],
+            mesh_stride: 0,
+        })
     }
 
     /// [`lower_with`] in wave64 if `wave64`.
@@ -14372,6 +14896,116 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
         })
+    }
+
+    /// Lowers a compute program with an explicit thread-group size (for the
+    /// group>32 wave64 LDS fixtures).
+    fn lower_group(
+        words: &[u32],
+        threads: [u32; 3],
+        wave64: bool,
+    ) -> Result<Lowered, crate::ShaderError> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let constants = RootParam {
+            sgprs: 4,
+            ..root(RootType::Constants, 0, 0)
+        };
+        let buffer = UsedResource {
+            kind: ResourceType::Uav,
+            root: RootType::Table,
+            table_offset_dwords: 0,
+            lower_bound: 0,
+            stride: 0,
+            dwords: 4,
+            user_data: 4,
+            slot: 1,
+        };
+        let layout = vec![constants, root(RootType::Table, 4, 1)];
+        let used = vec![buffer];
+        let sgprs: u32 = layout.iter().map(|p| p.sgprs).sum();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64,
+            vgprs: 256,
+            layout,
+            used,
+            io: StageIo::Cs(ComputeIo {
+                // One 512-byte LDS granule, three thread-id VGPRs, the user SGPRs.
+                rsrc2: 1 << 15 | 2 << 11 | sgprs.max(2) << 1,
+                threads,
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, wave64, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
+        let io = io::raise(&p, &native).unwrap();
+        lower(&Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: vec![],
+            outputs: vec![],
+            prims: vec![],
+            mesh_stride: 0,
+        })
+    }
+
+    /// A group 8x8x1 wave64 compute in the `#854` shape: an LDS write and read
+    /// inside one lane-branch region (no barrier between them, legal within a
+    /// console wave64) and one UAV store. The console group is 64 threads, so
+    /// the host cannot split it into two barrier-safe 32-lane waves.
+    const GROUP_64_LDS_WORDS: [u32; 14] = [
+        0xBE85_0380, // 0: s_mov_b32 s5, 0
+        0xF408_0202, // 1: s_load_dwordx4 s[8:11], s[4:5], 0
+        0xFA00_0000, // 2
+        0x7D88_0000, // 3: v_cmp_gt_u32 vcc, v0, s0   (lane dependent)
+        0xBE8C_246A, // 4: s_and_saveexec_b64 s[12:13], vcc
+        0xBF88_0004, // 5: s_cbranch_execz -> 10 (past the LDS pair)
+        0xD834_0000, // 6: ds_write_b32 v3, v0
+        0x0000_0300, // 7
+        0xD8D8_0000, // 8: ds_read_b32 v0, v3
+        0x0000_0003, // 9
+        0xBEFE_040C, // 10: s_mov_b64 exec, s[12:13]
+        0xE070_0000, // 11: buffer_store_dword v0, off, s[8:11], 0
+        0x8002_0000, // 12
+        S_ENDPGM,    // 13
+    ];
+
+    /// Baseline: a group>32 wave64 program with an LDS pair in one lane-branch
+    /// region cannot be split into two barrier-safe host waves of 32, so the
+    /// lowering keeps a 64-lane wave. `emit::supported` then refuses that on a
+    /// 32-lane host (`#854`). The pair-mode candidate is recorded; the body
+    /// transform that would make it exact is WIP.
+    #[test]
+    fn a_group_64_wave64_lds_kernel_keeps_64_lanes_on_a_32_lane_host() {
+        TEST_HOST_WAVE.set(Some(32));
+        let result = lower_group(&GROUP_64_LDS_WORDS, [8, 8, 1], true);
+        TEST_HOST_WAVE.set(None);
+        let lowered = result.expect("lowered");
+        assert_eq!(
+            lowered.wave_size,
+            Some(64),
+            "the LDS pair in one lane branch keeps a console wave"
+        );
+        assert!(lowered.pair, "the pair-mode candidate is recorded");
+    }
+
+    /// The exact pair mode: host group 32, each thread runs console lanes n and
+    /// n+32, the halves exchange in LDS. WIP: the body transform is not emitted
+    /// yet, so this stays ignored until it is.
+    #[test]
+    #[ignore = "WIP: the exact pair-mode body transform is not emitted yet"]
+    fn a_group_64_wave64_lds_kernel_uses_the_pair_form_on_a_32_lane_host() {
+        TEST_HOST_WAVE.set(Some(32));
+        let result = lower_group(&GROUP_64_LDS_WORDS, [8, 8, 1], true);
+        TEST_HOST_WAVE.set(None);
+        let lowered = result.expect("pair-lowered");
+        assert_eq!(lowered.wave_size, Some(32));
+        assert!(lowered.pair, "the pair mode records its choice");
+        // TODO(pair): assert the two-iteration loop and the two exchange dwords.
     }
 
     /// Root parameter `slot` in user SGPRs from `user_data` on.
@@ -14425,6 +15059,59 @@ mod tests {
         .map(|_| ())
     }
 
+    /// Runs the wave-local classifier on a wave64 compute program.
+    fn wave_local_of(words: &[u32]) -> Result<(), (usize, &'static str)> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 0,
+                threads: [1, 1, 1],
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, true, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        super::wave_local(&p, &st)
+    }
+
+    /// The allocation idiom's wave total scaled by the signed low multiply:
+    /// the first lane reserves that many slots on a shared counter. The two
+    /// low-multiply mnemonics produce the same 32-bit product, so the
+    /// classifier must take either one and keep the exact local-waves form.
+    #[test]
+    fn a_wave_total_scaled_by_the_signed_low_multiply_is_the_allocation_idiom() {
+        let words = [
+            0xBE82_107E, // s_bcnt1_i32_b64 s2, exec
+            0xBE83_147E, // s_ff1_i32_b64 s3, exec
+            0xD56B_0001, // v_mul_lo_i32 v1, s2, 2
+            0x0001_0402,
+            0x7D24_0003, // v_cmpx_eq_i32 exec, s3, v0
+            0xE0C8_0000, // buffer_atomic_add v1, off, s[8:11], 0
+            0x8002_0100,
+            S_ENDPGM,
+        ];
+        let with_opcode = |op: u32| {
+            let mut copy = words;
+            copy[2] = op;
+            copy
+        };
+        assert_eq!(
+            wave_local_of(&with_opcode(0xD569_0001)),
+            Ok(()),
+            "the unsigned control keeps the allocation idiom"
+        );
+        assert_eq!(
+            wave_local_of(&words),
+            Ok(()),
+            "the signed low multiply keeps the wave total"
+        );
+    }
+
     #[test]
     fn the_24_bit_multiplies_lower_both_halves() {
         // VOP2 `op v0, v1, v2`: v_mul_i32_i24 and v_mul_u32_u24 (the low
@@ -14433,6 +15120,50 @@ mod tests {
             let word = op << 25 | 2 << 9 | 0x101;
             lowers_valu(&[word]).unwrap_or_else(|e| panic!("VOP2 {op:#x}: {e}"));
         }
+    }
+
+    #[test]
+    fn a_constant_m0_selects_one_sgpr_in_a_pixel_program() {
+        // s5..s7 hold 17, 34 and 51; M0 = 2 selects s7. The other SGPRs are
+        // not initialized in a Ps program, so reading the whole range would
+        // leave this move Missing even though M0 names a known register.
+        let words = [
+            0xBE85_0391, // s_mov_b32 s5, 17
+            0xBE86_03A2, // s_mov_b32 s6, 34
+            0xBE87_03B3, // s_mov_b32 s7, 51
+            0xBEFC_0382, // s_mov_b32 m0, 2
+            0xBE80_2E05, // s_movrels_b32 s0, s5
+            S_ENDPGM,
+        ];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let p = ir::build(&code, false, 256).unwrap();
+        let target = p.blocks[0]
+            .insts
+            .iter()
+            .find(|i| i.name() == "s_movrels_b32")
+            .unwrap();
+        let value = target.write(ir::Reg::S(0)).unwrap();
+        let lowered = lower_ps(&words, false).expect("constant M0 selects s7");
+        assert_eq!(
+            lowered.scalar_values.get(&value).copied().flatten(),
+            Some(51)
+        );
+    }
+
+    #[test]
+    fn wqm_of_the_current_exec_lowers_on_a_32_lane_wave() {
+        // The slot-57 Ps shape: `s_wqm_b64 exec, exec` in a program the record
+        // marks wave32. The 64-bit scalar op writes the console's EXEC pair;
+        // on the host's 32 lane wave only the low half is the mask. The
+        // closing `s_cbranch_execz` tests whether a lane is still active.
+        let words = [
+            0xBEFE_0A7E, // s_wqm_b64 exec, exec
+            0x7E02_0280, // v_mov_b32 v1, 0 (guarded by EXEC)
+            0xBF88_0001, // s_cbranch_execz -> end
+            0x7E04_0280, // v_mov_b32 v2, 0
+            S_ENDPGM,
+        ];
+        lower_ps(&words, false).unwrap_or_else(|e| panic!("s_wqm_b64 exec, exec: {e}"));
     }
 
     #[test]
@@ -14456,6 +15187,143 @@ mod tests {
         for op in [0x15Au32, 0x15B, 0x15C, 0x15D, 0x171] {
             let words = [0xD400_0000 | op << 16, 0x101 | 0x102 << 9 | 0x103 << 18];
             lowers_valu(&words).unwrap_or_else(|e| panic!("VOP3 {op:#x}: {e}"));
+        }
+    }
+
+    /// `s_bfm_b64` with constant operands: the 6-bit source masks, not the
+    /// 5-bit ones of `s_bfm_b32`. Eight bits from bit 40 are the high dword
+    /// `0x0000ff00`; a 32-bit mask would put `0x0000ff00` in the low dword.
+    #[test]
+    fn bfm_b64_constant_operands_fold_to_the_sixty_four_bit_mask() {
+        let words = [
+            0x9282_A888u32, // s_bfm_b64 s[2:3], 8, 40
+            S_ENDPGM,
+        ];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 0,
+                threads: [1, 1, 1],
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, false, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+        let io = io::raise(&p, &native).unwrap();
+        let parts = Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: vec![],
+            outputs: vec![],
+            prims: vec![],
+            mesh_stride: 0,
+        };
+        let bad = std::collections::HashMap::new();
+        let mut l = super::Lower::new(&parts, &bad);
+        let bfm = &p.blocks[0].insts[0];
+        l.sop(bfm).unwrap();
+        let value = |l: &super::Lower, reg: u8| match l.vals[&bfm.write(ir::Reg::S(reg)).unwrap()] {
+            super::Val::I32(v) => v,
+            _ => panic!("s_bfm_b64 s{reg} is not an integer value"),
+        };
+        assert_eq!(l.s.m.eval_int(value(&l, 2)), Some((32, 0)));
+        assert_eq!(l.s.m.eval_int(value(&l, 3)), Some((32, 0x0000_FF00)));
+        assert_ne!(l.s.flags & super::flags::INT64, 0);
+        assert!(matches!(
+            l.vals[&bfm.write(ir::Reg::Scc).unwrap()],
+            super::Val::Bit(_)
+        ));
+    }
+
+    /// `s_bfe_u64` / `s_bfe_i64` with constant operands: the 64-bit forms'
+    /// 6-bit offset. All ones from bit 40, eight bits wide, is `0xff` in the
+    /// low dword and the signed form sign-extends it; `-16` shifted by 63 is
+    /// `1`, where a 5-bit offset (31) leaves `0xffff_ffff`; width 0 is zero
+    /// with SCC clear. The fold in `resource.rs` uses the same formula, and
+    /// each case asserts the SCC bit the lowering computes.
+    #[test]
+    fn bfe_64_constant_operands_fold_to_the_same_field() {
+        let cases: [(&[u32], u32, u32, bool); 5] = [
+            (&[0x9482_C1D0, S_ENDPGM], 1, 0, true),
+            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0, true),
+            (
+                &[0x9502_FFC1, 0x0008_0028, S_ENDPGM],
+                0xFFFF_FFFF,
+                0xFFFF_FFFF,
+                true,
+            ),
+            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF, true),
+            (&[0x9502_80D0, S_ENDPGM], 0, 0, false),
+        ];
+        for (words, low, high, scc_nonzero) in cases {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let native = NativeProgram {
+                stage: HwStage::Cs,
+                wave64: false,
+                vgprs: 256,
+                layout: vec![],
+                used: vec![],
+                io: StageIo::Cs(ComputeIo {
+                    rsrc2: 0,
+                    threads: [1, 1, 1],
+                }),
+                code,
+            };
+            let p = ir::build(&native.code, false, 256).unwrap();
+            let st = structure::structure(&p).unwrap();
+            let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+            let io = io::raise(&p, &native).unwrap();
+            let parts = Parts {
+                native: &native,
+                p: &p,
+                st: &st,
+                io: &io,
+                res: &res,
+                inputs: vec![],
+                outputs: vec![],
+                prims: vec![],
+                mesh_stride: 0,
+            };
+            let bad = std::collections::HashMap::new();
+            let mut l = super::Lower::new(&parts, &bad);
+            let bfe = &p.blocks[0].insts[0];
+            l.sop(bfe).unwrap();
+            let value =
+                |l: &super::Lower, reg: u8| match l.vals[&bfe.write(ir::Reg::S(reg)).unwrap()] {
+                    super::Val::I32(v) => v,
+                    _ => panic!("s_bfe s{reg} is not an integer value"),
+                };
+            assert_eq!(
+                l.s.m.eval_int(value(&l, 2)),
+                Some((32, u64::from(low))),
+                "{:#010x} low",
+                words[0]
+            );
+            assert_eq!(
+                l.s.m.eval_int(value(&l, 3)),
+                Some((32, u64::from(high))),
+                "{:#010x} high",
+                words[0]
+            );
+            assert_ne!(l.s.flags & super::flags::INT64, 0);
+            let super::Val::Bit(bit) = l.vals[&bfe.write(ir::Reg::Scc).unwrap()] else {
+                panic!("s_bfe {:#010x} SCC is not a bit", words[0]);
+            };
+            assert_eq!(
+                l.s.m.eval_int(bit),
+                Some((1, u64::from(scc_nonzero))),
+                "{:#010x} SCC",
+                words[0]
+            );
         }
     }
 

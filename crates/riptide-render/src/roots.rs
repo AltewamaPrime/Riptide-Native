@@ -5,7 +5,8 @@
 //! offsets: it walks the declarations, resolves each against the title's root
 //! state, and fails by name when a declaration cannot be expressed.
 
-use riptide_pack::{PipelineKey, Stage};
+use crate::host::{self, HostWaves};
+use riptide_pack::{PackBuilder, PackError, PipelineKey, Stage};
 use riptide_shader::RootType;
 use riptide_shader::emit::HostShader;
 use riptide_shader::native::HwStage;
@@ -47,6 +48,40 @@ pub fn native_pack_key(
         container,
         &native_pack_flags(node_mask, flags),
     ))
+}
+
+/// Apply `profile` and derive the pack key a merge row is stored under.
+///
+/// The translator's fingerprint includes the host wave cap, so the profile is
+/// part of the key. The runtime applies its adapter's profile
+/// ([`host::configure_vendor`]) before it derives the lookup key; a row keyed
+/// under another profile is not found. The unknown-host profile (wave 0) is its
+/// own profile and matches neither a 32-lane nor a 64-lane host.
+pub fn native_pack_key_for_profile(
+    profile: HostWaves,
+    stage: HwStage,
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+) -> Option<PipelineKey> {
+    host::apply(profile);
+    native_pack_key(stage, container, node_mask, flags)
+}
+
+/// Apply `profile` and merge one translated row into `builder`. This is the
+/// single row-key path `native_pack --merge` and `--merge-manifest` use, so a
+/// pack built for one host profile cannot be keyed for another.
+pub fn native_pack_add_for_profile(
+    builder: &mut PackBuilder,
+    profile: HostWaves,
+    stage: Stage,
+    container: &[u8],
+    node_mask: u32,
+    flags: u32,
+    blob: Vec<u8>,
+) -> Result<PipelineKey, PackError> {
+    host::apply(profile);
+    builder.add(stage, container, &native_pack_flags(node_mask, flags), blob)
 }
 
 /// What the title bound at one root parameter, in the terms the translated
@@ -267,6 +302,33 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_user_data_dword_fails_by_name() {
+        let host = host_shader(vec![
+            data(4, 0, RootType::Table, 0),
+            data(4, 0, RootType::Table, 0),
+        ]);
+        let error = map_user_data(&host, &[Some(TitleRoot::Table { offset: 0x60 })]).unwrap_err();
+        assert_eq!(error, RootMapError::Duplicate { index: 4 });
+        assert!(error.to_string().contains("declared twice"));
+    }
+
+    #[test]
+    fn a_constants_dword_past_the_binding_fails_with_its_length() {
+        let host = host_shader(vec![data(0, 1, RootType::Constants, 2)]);
+        let error = map_user_data(&host, &[None, Some(TitleRoot::Constants(vec![7]))]).unwrap_err();
+        assert_eq!(
+            error,
+            RootMapError::DwordOutOfRange {
+                index: 0,
+                slot: 1,
+                dword: 2,
+                len: 1,
+            }
+        );
+        assert!(error.to_string().contains("has only 1"));
+    }
+
+    #[test]
     fn a_mismatched_title_binding_fails_by_name() {
         let host = host_shader(vec![data(4, 0, RootType::Table, 0)]);
         let error = map_user_data(&host, &[Some(TitleRoot::Constants(vec![0]))]).unwrap_err();
@@ -297,6 +359,20 @@ mod tests {
             }
         );
         assert!(error.to_string().contains("cannot be expressed"));
+    }
+
+    #[test]
+    fn an_oversized_table_offset_fails_without_a_remap() {
+        let host = host_shader(vec![data(4, 3, RootType::Table, 0)]);
+        let offset = u64::from(u32::MAX) + 1;
+        let roots = [None, None, None, Some(TitleRoot::Table { offset })];
+        let result = map_user_data(&host, &roots);
+        assert_eq!(
+            result,
+            Err(RootMapError::TableOffsetTooLarge { slot: 3, offset })
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("does not fit 32 bits"));
     }
 
     #[test]

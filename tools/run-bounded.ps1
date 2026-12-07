@@ -11,17 +11,38 @@
   A stale `run.exe` cannot masquerade as a result: the build is part of the launch,
   and the hash of the exact file launched is written beside the logs.
 
+  A real-device run refuses to start unless `RIPTIDE_NATIVE_PACK` names an
+  existing shader pack file, because a run without the pack makes zero draws;
+  the value is forwarded to the runner. Both `RIPTIDE_NATIVE_PACK` and
+  `RIPTIDE_SHADER_DUMP` must live outside the repository: a relative path is
+  resolved against the repository root, refused when it lands in the tree, and
+  forwarded to the runner as an absolute path.
+
 .EXAMPLE
   powershell -File tools\run-bounded.ps1 `
     -Exe C:\Users\Nix\Desktop\gta6\GTA6.Xbox.v1.0.2.1\game_scarlett_master.exe `
     -Cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5
+
+.EXAMPLE
+  powershell -File tools\run-bounded.ps1 `
+    -Exe C:\path\to\game_scarlett_master.exe `
+    -Cache C:\Users\Nix\AppData\Local\Temp\opencode\riptide-live-5 `
+    -LockPath ..\..\public-v082\tools\game.lock -ValidateOnly
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Cache,
     [int]$TimeoutSeconds = 120,
+    # Lock file. Default: <repo>\..\..\public-v082\tools\game.lock. A relative
+    # path is resolved against the repository root.
+    [string]$LockPath = '',
+    # Validate the executable, cache path and lock path, and take and release
+    # the lock, without building or launching anything.
+    [switch]$ValidateOnly,
     # Run the real host device/queue path (`RIPTIDE_D3D12_REAL=1`). The boot
-    # instrument stays the default so runs remain comparable.
+    # instrument stays the default so runs remain comparable. Requires
+    # RIPTIDE_NATIVE_PACK to name an existing pack file; the value is forwarded
+    # to the runner.
     [switch]$RealDevice,
     # Keep the breakpad minidump for offline analysis. Default: delete it after
     # the run; the crash handler writes ~21.8 MB per fatal throw and uploads it.
@@ -29,14 +50,274 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent $PSScriptRoot
-$runner = Join-Path $repo 'target\release\examples\run.exe'
-$lockPath = 'C:\Users\Nix\Desktop\VIctory-research\public-v082\tools\game.lock'
-$cacheFull = [IO.Path]::GetFullPath($Cache)
 
-if ($cacheFull.StartsWith([IO.Path]::GetFullPath($repo), [StringComparison]::OrdinalIgnoreCase)) {
+# Resolve the final DOS path of an existing file or directory, with junctions,
+# subst drives and symlinks resolved. This is a thin P/Invoke call, not a path
+# library dependency: it only names the object the kernel already resolved.
+if (-not ('RiptideRunBoundedPath' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class RiptideRunBoundedPath
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder buffer, uint chars, uint flags);
+
+    public static string GetFinalPath(string path)
+    {
+        using (SafeFileHandle handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (handle.IsInvalid) { return null; }
+            uint needed = GetFinalPathNameByHandleW(handle, null, 0, 0);
+            if (needed == 0) { return null; }
+            StringBuilder buffer = new StringBuilder((int)needed + 1);
+            if (GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0) == 0) { return null; }
+            string final = buffer.ToString();
+            if (final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                return @"\\" + final.Substring(8);
+            }
+            if (final.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+            {
+                return final.Substring(4);
+            }
+            return final;
+        }
+    }
+}
+'@
+}
+
+function Resolve-RunBoundedFinalPath {
+    param([string]$Path)
+
+    # Walk up to the nearest existing ancestor, resolve it, and append the rest.
+    $candidate = $Path
+    $suffix = @()
+    while (-not [string]::IsNullOrEmpty($candidate)) {
+        $final = [RiptideRunBoundedPath]::GetFinalPath($candidate)
+        if (-not [string]::IsNullOrEmpty($final)) {
+            if ($suffix.Count -eq 0) { return $final }
+            return [IO.Path]::GetFullPath((Join-Path $final ($suffix -join '\')))
+        }
+        $parent = Split-Path -Parent $candidate
+        if ([string]::IsNullOrEmpty($parent) -or $parent -eq $candidate) { break }
+        $suffix = @((Split-Path -Leaf $candidate)) + $suffix
+        $candidate = $parent
+    }
+    return $Path
+}
+
+function Resolve-RunBoundedPath {
+    param([string]$Path, [string]$Base)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $candidate = $Path.Trim()
+    # Normalize separators first so the prefix checks also catch //?/ forms.
+    $candidate = $candidate.Replace('/', '\')
+    # Extended-length paths are valid input, but GetFullPath keeps the `\\?\`
+    # prefix verbatim, so strip it before the repository comparison.
+    if ($candidate.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = '\\' + $candidate.Substring(8)
+    } elseif ($candidate.StartsWith('\\?\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = $candidate.Substring(4)
+    } elseif ($candidate.StartsWith('\\.\', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidate = $candidate.Substring(4)
+    }
+    # \\localhost\C$\... and \\<machine>\C$\... name a local drive, not a share.
+    $candidate = Convert-RunBoundedLocalUncPath -Path $candidate
+    if ([IO.Path]::IsPathRooted($candidate)) {
+        $full = [IO.Path]::GetFullPath($candidate)
+    } else {
+        $full = [IO.Path]::GetFullPath((Join-Path $Base $candidate))
+    }
+    if ($full.Length -gt 3) {
+        $full = $full.TrimEnd([char[]]@('\', '/'))
+    }
+    # A non-local UNC path cannot name the local checkout, and opening it here
+    # could stall on an unreachable server. Leave it as the caller wrote it.
+    if ($full.StartsWith('\\', [StringComparison]::Ordinal)) {
+        return $full
+    }
+    # A mapped drive or symlink can resolve to a local admin share. Map the
+    # resolved spelling too, not just the caller's input.
+    return Convert-RunBoundedLocalUncPath -Path (Resolve-RunBoundedFinalPath -Path $full)
+}
+
+# Names and addresses that can spell \\<host>\C$\... for a local drive. The
+# machine's own name, every local interface address, loopback and an IPv4
+# loopback alias are local admin-share aliases, not remote shares.
+$localUncHosts = @('localhost', '127.0.0.1', '::1', '[::1]')
+foreach ($name in @([Environment]::MachineName, $env:COMPUTERNAME, [System.Net.Dns]::GetHostName())) {
+    if (-not [string]::IsNullOrWhiteSpace($name)) { $localUncHosts += $name }
+}
+try {
+    $ipProperties = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $localUncHosts += $ipProperties.HostName
+    if (-not [string]::IsNullOrWhiteSpace($ipProperties.DomainName)) {
+        $localUncHosts += ($ipProperties.HostName + '.' + $ipProperties.DomainName)
+    }
+    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($address in $nic.GetIPProperties().UnicastAddresses) {
+            $ip = $address.Address.IPAddressToString
+            $localUncHosts += $ip
+            if ($ip.Contains(':')) { $localUncHosts += ('[' + $ip + ']') }
+        }
+    }
+} catch { }
+$localUncHosts = @($localUncHosts | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+$localUncHostPattern = ($localUncHosts | ForEach-Object { [regex]::Escape($_) }) -join '|'
+$localUncHostPattern += '|127\.\d{1,3}\.\d{1,3}\.\d{1,3}'
+
+function Convert-RunBoundedLocalUncPath {
+    param([string]$Path)
+
+    if ($Path -match ('^\\\\(?:' + $localUncHostPattern + ')\\([A-Za-z])\$(?=\\|$)')) {
+        $rest = $Path.Substring($Matches[0].Length)
+        if ([string]::IsNullOrEmpty($rest)) { $rest = '\' }
+        return $Matches[1].ToUpperInvariant() + ':' + $rest
+    }
+    return $Path
+}
+
+$repo = Split-Path -Parent $PSScriptRoot
+$repoFull = Resolve-RunBoundedPath -Path $repo -Base $repo
+# Compare against the repository with a trailing separator so a sibling path
+# that shares the prefix is not refused.
+$repoPrefix = $repoFull.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
+$runner = Join-Path $repo 'target\release\examples\run.exe'
+# The measurement lock lives outside the checkout. Keep the documented
+# public-v082 location while making it repo-relative and overridable.
+if ([string]::IsNullOrWhiteSpace($LockPath)) {
+    $lockPath = [IO.Path]::GetFullPath((Join-Path $repoFull '..\..\public-v082\tools\game.lock'))
+} elseif ([IO.Path]::IsPathRooted($LockPath)) {
+    $lockPath = [IO.Path]::GetFullPath($LockPath)
+} else {
+    $lockPath = [IO.Path]::GetFullPath((Join-Path $repoFull $LockPath))
+}
+$cacheFull = Resolve-RunBoundedPath -Path $Cache -Base $repoFull
+# The guard and the launch must use the same base for a relative path. Resolve
+# both variables once here, forward the absolute values to the runner, and put
+# the caller's values back in `finally`.
+$dumpWas = $env:RIPTIDE_SHADER_DUMP
+$packWas = $env:RIPTIDE_NATIVE_PACK
+$shaderDump = $null
+$nativePack = $null
+
+if ($cacheFull.Equals($repoFull, [StringComparison]::OrdinalIgnoreCase) -or
+    $cacheFull.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
     Write-Output 'CACHE INSIDE REPO: refusing to write derived data there'
     exit 8
+}
+
+# Refuse a dump path inside the checkout before the lock so a later
+# `git add -A` cannot capture the dump.
+if (-not [string]::IsNullOrWhiteSpace($env:RIPTIDE_SHADER_DUMP)) {
+    $dumpFull = Resolve-RunBoundedPath -Path $env:RIPTIDE_SHADER_DUMP -Base $repoFull
+    if ($dumpFull.Equals($repoFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $dumpFull.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Output "RIPTIDE_SHADER_DUMP INSIDE REPO: choose a path outside $repoFull; dumped containers are game-derived"
+        exit 8
+    }
+    $shaderDump = $dumpFull
+}
+
+# The pack is built from the title's shaders. Refuse a path inside the checkout
+# before the lock so a later `git add -A` cannot capture game-derived bytes.
+# A missing pack keeps its exit-9 behavior below.
+if (-not [string]::IsNullOrWhiteSpace($env:RIPTIDE_NATIVE_PACK)) {
+    $packFull = Resolve-RunBoundedPath -Path $env:RIPTIDE_NATIVE_PACK -Base $repoFull
+    if ($packFull.Equals($repoFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $packFull.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Output "RIPTIDE_NATIVE_PACK INSIDE REPO: choose a path outside $repoFull; packs are game-derived"
+        exit 8
+    }
+    $nativePack = $packFull
+}
+
+# The caller supplies the shader pack. A real-device run without it, or with a
+# path that does not exist, starts the title with no pack, creates zero graphics
+# PSOs and makes zero draws while the presents and dispatches still look healthy.
+# Refuse before the lock; never invent a default path.
+if ($RealDevice -and [string]::IsNullOrWhiteSpace($env:RIPTIDE_NATIVE_PACK)) {
+    Write-Output 'RIPTIDE_NATIVE_PACK MISSING: -RealDevice requires RIPTIDE_NATIVE_PACK; a run without it starts the title with no shader pack and makes zero draws'
+    exit 9
+}
+if ($RealDevice -and -not (Test-Path -LiteralPath $nativePack -PathType Leaf)) {
+    Write-Output "RIPTIDE_NATIVE_PACK not found: $($env:RIPTIDE_NATIVE_PACK)"
+    exit 9
+}
+
+function New-RunBoundedLock {
+    param([string]$Path)
+
+    $directory = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+        Write-Output "LOCK DIR MISSING: $directory"
+        exit 5
+    }
+    try {
+        return [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+    } catch [System.IO.DirectoryNotFoundException] {
+        # The directory can disappear between the check and the open.
+        Write-Output "LOCK DIR MISSING: $directory"
+        exit 5
+    } catch [System.IO.IOException] {
+        Write-Output "LOCK HELD: $Path"
+        exit 5
+    } catch {
+        Write-Output "LOCK ERROR: $($_.Exception.Message)"
+        exit 5
+    }
+}
+
+function Test-RunBoundedCachePath {
+    param([string]$Path)
+
+    $parent = Split-Path -Parent $Path
+    if (-not $parent) {
+        Write-Output "CACHE PARENT NOT A DIRECTORY: $Path"
+        exit 2
+    }
+    while ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        $parent = Split-Path -Parent $parent
+    }
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        Write-Output "CACHE PARENT NOT A DIRECTORY: $parent"
+        exit 2
+    }
+}
+
+if ($ValidateOnly) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
+        Write-Output "EXE MISSING: $Exe"
+        exit 2
+    }
+    Test-RunBoundedCachePath -Path $cacheFull
+    $validateLock = $null
+    try {
+        $validateLock = New-RunBoundedLock -Path $lockPath
+    } finally {
+        if ($null -ne $validateLock) {
+            try {
+                $validateLock.Dispose()
+            } finally {
+                Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    $packShown = 'unset'
+    if (-not [string]::IsNullOrEmpty($nativePack)) { $packShown = $nativePack }
+    $dumpShown = 'unset'
+    if (-not [string]::IsNullOrEmpty($shaderDump)) { $dumpShown = $shaderDump }
+    Write-Output "VALIDATE OK: exe=$Exe cache=$cacheFull lock=$lockPath pack=$packShown dump=$dumpShown"
+    exit 0
 }
 
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
@@ -84,12 +365,7 @@ if (Test-Path -LiteralPath $runnerPdb) {
     Set-Content -LiteralPath (Join-Path $cacheFull 'runner-pdb-sha256.txt') -Value $pdbHash -Encoding ascii
 }
 
-try {
-    $lockStream = [IO.File]::Open($lockPath, 'CreateNew', 'Write', 'None')
-} catch {
-    Write-Output "LOCK HELD: $lockPath"
-    exit 5
-}
+$lockStream = New-RunBoundedLock -Path $lockPath
 
 try {
     $atLaunch = (Get-FileHash -LiteralPath $runner -Algorithm SHA256).Hash
@@ -98,7 +374,16 @@ try {
     }
 
     $realWas = $env:RIPTIDE_D3D12_REAL
-    if ($RealDevice) { $env:RIPTIDE_D3D12_REAL = '1' } else { Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue }
+    if ($RealDevice) {
+        $env:RIPTIDE_D3D12_REAL = '1'
+    } else {
+        Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue
+    }
+    # The guard resolved both paths against the repository root. Forward the
+    # absolute values so the runner cannot resolve a relative path against a
+    # different cwd at launch.
+    if ($null -ne $nativePack) { $env:RIPTIDE_NATIVE_PACK = $nativePack }
+    if ($null -ne $shaderDump) { $env:RIPTIDE_SHADER_DUMP = $shaderDump }
     Write-Output "real-device=$([bool]$RealDevice)"
 
     $process = Start-Process -FilePath $runner -ArgumentList @(
@@ -135,6 +420,16 @@ try {
         Remove-Item Env:RIPTIDE_D3D12_REAL -ErrorAction SilentlyContinue
     } else {
         $env:RIPTIDE_D3D12_REAL = $realWas
+    }
+    if ($null -eq $packWas) {
+        Remove-Item Env:RIPTIDE_NATIVE_PACK -ErrorAction SilentlyContinue
+    } else {
+        $env:RIPTIDE_NATIVE_PACK = $packWas
+    }
+    if ($null -eq $dumpWas) {
+        Remove-Item Env:RIPTIDE_SHADER_DUMP -ErrorAction SilentlyContinue
+    } else {
+        $env:RIPTIDE_SHADER_DUMP = $dumpWas
     }
     # The title can call ExitProcess, so the runner's drop guard may not run. Remove
     # the fixed DOS devices the loader owns. Flags 3 = REMOVE_DEFINITION | RAW_TARGET_PATH.

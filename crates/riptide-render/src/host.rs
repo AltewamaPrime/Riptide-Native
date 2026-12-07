@@ -152,8 +152,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// The translator's host settings are process-wide. This is the only test in
-    /// this binary that changes them, and it holds this lock for the whole test.
+    /// The translator's host settings are process-wide. Tests here that change
+    /// them hold this lock for the whole test.
     static HOST: Mutex<()> = Mutex::new(());
 
     /// Puts the process-wide wave cap back even when an assertion fails.
@@ -200,6 +200,36 @@ mod tests {
         assert_ne!(
             nvidia_key.hash, amd_key.hash,
             "the pack builder and the runtime must derive the same host"
+        );
+    }
+
+    #[test]
+    fn an_unknown_vendor_clears_the_wave_cap_and_restores_the_pack_key() {
+        let _guard = HOST.lock().unwrap_or_else(|error| error.into_inner());
+        let before = riptide_shader::emit::host_settings()[0];
+        let _restore = Restore(before);
+        // Start from the no-host-specific default, as a fresh process does.
+        apply(waves_for_vendor(0xffff));
+        assert_eq!(riptide_shader::emit::host_settings()[0], 0);
+        let unknown = riptide_shader::emit::translation_fingerprint();
+        apply(waves_for_vendor(VENDOR_NVIDIA));
+        assert_eq!(riptide_shader::emit::host_settings()[0], 32);
+        assert_ne!(
+            riptide_shader::emit::translation_fingerprint(),
+            unknown,
+            "an NVIDIA pack must not be served on an unknown-vendor host"
+        );
+        let profile = apply(waves_for_vendor(0xffff));
+        assert_eq!(profile.max, 0);
+        assert_eq!(
+            riptide_shader::emit::host_settings()[0],
+            0,
+            "an unknown vendor must clear the previous host's wave cap"
+        );
+        assert_eq!(
+            riptide_shader::emit::translation_fingerprint(),
+            unknown,
+            "the pack key must return to its pre-NVIDIA value"
         );
     }
 }

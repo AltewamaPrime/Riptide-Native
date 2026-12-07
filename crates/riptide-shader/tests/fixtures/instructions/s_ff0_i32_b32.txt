@@ -1,0 +1,13 @@
+case
+words: be8003c2 be821100
+words: bf810000
+text:  s_ff0_i32_b32 s2, s0
+value: 0x00000000
+scc:   untouched
+
+case
+words: be8003c1 be821100
+words: bf810000
+text:  s_ff0_i32_b32 s2, s0
+value: 0xffffffff
+scc:   untouched

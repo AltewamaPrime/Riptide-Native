@@ -18,18 +18,25 @@ pub enum PipelineKind<'a> {
     Compute(ComputeState),
 }
 
-/// Fields for a graphics PSO. `ms` maps to the mesh shader stream subobject.
+/// Fields for a graphics PSO. `ms` maps to the mesh shader stream subobject;
+/// `ds`, `hs`, `gs` and `as_` carry the remaining stream stages. `as_` is the
+/// amplification shader (`as` is a Rust keyword).
 #[derive(Debug, PartialEq)]
 pub struct GraphicsPipelineDesc<'a, R> {
     pub root_signature: &'a R,
     pub vs: Option<&'a [u8]>,
     pub ps: Option<&'a [u8]>,
+    pub ds: Option<&'a [u8]>,
+    pub hs: Option<&'a [u8]>,
+    pub gs: Option<&'a [u8]>,
     pub ms: Option<&'a [u8]>,
+    pub as_: Option<&'a [u8]>,
     pub input_layout: &'a [InputElementDesc<'a>],
     pub blend_state: BlendDesc,
     pub sample_mask: u32,
     pub rasterizer_state: RasterizerDesc,
     pub depth_stencil_state: DepthStencilDesc,
+    pub depth_bounds_test_enable: bool,
     pub primitive_topology_type: PrimitiveTopologyType,
     pub num_render_targets: u32,
     pub rtv_formats: [Format; MAX_RENDER_TARGETS],
@@ -113,6 +120,20 @@ pub enum PsoError<E> {
         forced_sample_count: u32,
         depth_enable: bool,
         stencil_enable: bool,
+    },
+    #[error(
+        "render_target[0].logic_op_enable requires render_target[0].blend_enable and independent_blend_enable to be false (blend_enable={blend_enable}, independent_blend_enable={independent_blend_enable})"
+    )]
+    TargetZeroLogicOpBlendConflict {
+        blend_enable: bool,
+        independent_blend_enable: bool,
+    },
+    #[error(
+        "input_layout[{index}] is per-vertex and requires instance_data_step_rate 0, got {instance_data_step_rate}"
+    )]
+    PerVertexStepRate {
+        index: usize,
+        instance_data_step_rate: u32,
     },
     #[error("could not create root signature: {0}")]
     RootSignature(#[source] E),
@@ -221,6 +242,32 @@ where
                 .into());
             }
 
+            let target_zero = state.blend_state.render_target[0];
+            let independent_blend_enable = state.blend_state.independent_blend_enable;
+            if count != 0
+                && target_zero.logic_op_enable
+                && (target_zero.blend_enable || independent_blend_enable)
+            {
+                return Err(PsoError::TargetZeroLogicOpBlendConflict {
+                    blend_enable: target_zero.blend_enable,
+                    independent_blend_enable,
+                }
+                .into());
+            }
+
+            const PER_VERTEX_DATA: u32 = 0; // D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA
+            for (index, element) in state.input_layout.iter().enumerate() {
+                if element.input_slot_class == PER_VERTEX_DATA
+                    && element.instance_data_step_rate != 0
+                {
+                    return Err(PsoError::PerVertexStepRate {
+                        index,
+                        instance_data_step_rate: element.instance_data_step_rate,
+                    }
+                    .into());
+                }
+            }
+
             let root_signature = device
                 .create_root_signature(root_desc)
                 .map_err(PsoError::RootSignature)?;
@@ -229,12 +276,17 @@ where
                     root_signature: &root_signature,
                     vs: vs.as_ref().map(AsRef::as_ref),
                     ps: ps.as_ref().map(AsRef::as_ref),
+                    ds: None,
+                    hs: None,
+                    gs: None,
                     ms: ms.as_ref().map(AsRef::as_ref),
+                    as_: None,
                     input_layout: state.input_layout,
                     blend_state: state.blend_state,
                     sample_mask: state.sample_mask,
                     rasterizer_state: state.rasterizer_state,
                     depth_stencil_state: state.depth_stencil_state,
+                    depth_bounds_test_enable: false,
                     primitive_topology_type: state.primitive_topology_type,
                     num_render_targets: count as u32,
                     rtv_formats,

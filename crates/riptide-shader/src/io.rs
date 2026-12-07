@@ -512,6 +512,24 @@ pub fn raise(p: &Program, native: &NativeProgram) -> Result<Io, ShaderError> {
     Ok(io)
 }
 
+/// The `SPI_PS_INPUT_ADDR` bits whose barycentric VGPR range covers `max_vgpr`:
+/// the prefix of the hardware order. A synthesis input (Run 499), not a decode.
+pub(crate) fn barycentric_mask(max_vgpr: u16) -> u32 {
+    let mut mask = 0u32;
+    let mut next = 0u16;
+    for (bit, &(count, kind)) in PS_VGPRS.iter().enumerate() {
+        if kind.is_none() {
+            continue;
+        }
+        mask |= 1 << bit;
+        next += u16::from(count);
+        if next > max_vgpr {
+            break;
+        }
+    }
+    mask
+}
+
 /// The pixel input VGPRs that `addr` enables, with their meaning.
 fn ps_vgprs(addr: u32) -> Vec<(u8, Input)> {
     let mut out = Vec::new();

@@ -1,3 +1,8 @@
+command: cargo test -p riptide-dxil-writer
+date: 2026-12-02
+host: Linux; LLVM 23.1.5; no GPU
+result: the ported DXIL 3.7 writer passes 8 tests; clippy, fmt, build and the Linux CI commands are clean.
+
 # DXIL 3.7 writer (#91, #77) — 2026-12-02
 
 ## Port and public interface

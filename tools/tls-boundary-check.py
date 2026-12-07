@@ -3,11 +3,14 @@
 
 Usage:
     python3 tools/tls-boundary-check.py --binary <user-supplied.exe>
+        [--objdump <command>] [--objdump-arg <arg>] ...
 
 The binary stays outside this repository. The checker scans the exact
 `65 REX 8B ModRM 25 58 00 00 00` pattern in `.text`, then streams
 `objdump -d -j .text --no-show-raw-insn` and requires every hit address to be
 the address of a decoded instruction. Exit 0 only when all hits are starts.
+The disassembler is `objdump` from `PATH` unless `--objdump` gives another
+command; repeat `--objdump-arg` for each of its arguments.
 """
 
 from __future__ import annotations
@@ -22,9 +25,9 @@ SECTION_RE = re.compile(r"^\s*\d+\s+\.text\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+\
 ADDRESS_RE = re.compile(r"^\s*([0-9a-fA-F]+):")
 
 
-def text_range(binary: Path) -> tuple[int, int]:
+def text_range(binary: Path, objdump: list[str]) -> tuple[int, int]:
     out = subprocess.run(
-        ["objdump", "-h", str(binary)],
+        [*objdump, "-h", str(binary)],
         check=True,
         capture_output=True,
         text=True,
@@ -59,13 +62,13 @@ def scan_hits(data: bytes, base: int) -> list[int]:
     return hits
 
 
-def check(binary: Path) -> int:
+def check(binary: Path, objdump: list[str]) -> int:
     data = binary.read_bytes()
-    vma, end = text_range(binary)
+    vma, end = text_range(binary, objdump)
     # objdump's section end is a file offset only when the section is last;
     # derive the byte count from the matching .text size instead.
     out = subprocess.run(
-        ["objdump", "-h", str(binary)],
+        [*objdump, "-h", str(binary)],
         check=True,
         capture_output=True,
         text=True,
@@ -91,7 +94,7 @@ def check(binary: Path) -> int:
     index = 0
     instructions = 0
     process = subprocess.Popen(
-        ["objdump", "-d", "-j", ".text", "--no-show-raw-insn", str(binary)],
+        [*objdump, "-d", "-j", ".text", "--no-show-raw-insn", str(binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -120,9 +123,23 @@ def check(binary: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument(
+        "--objdump",
+        default="objdump",
+        metavar="CMD",
+        help="disassembler command (default: objdump)",
+    )
+    parser.add_argument(
+        "--objdump-arg",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help="argument for --objdump; repeat as needed; use --objdump-arg=-c "
+        "for values starting with '-'",
+    )
     args = parser.parse_args()
     try:
-        return check(args.binary)
+        return check(args.binary, [args.objdump, *args.objdump_arg])
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"tls-boundary-check: {exc}", file=sys.stderr)
         return 2

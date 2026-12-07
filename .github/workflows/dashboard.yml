@@ -27,33 +27,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Refresh the generated README blocks
+      # The script re-runs the generators after a rejected push and rebases
+      # onto the new tip before retrying; its conflict and failure paths are
+      # covered by tools/dashboard-commit.test.sh.
+      - name: Refresh and commit the generated README blocks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 tools/dashboard.py --readme README.md
-          SNAPSHOT_DATE=$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)
-          python3 tools/status-refresh.py --snapshot-date "$SNAPSHOT_DATE"
-          python3 tools/progress.py --status docs/STATUS.md --svg docs/status.svg --readme README.md --snapshot-date "$SNAPSHOT_DATE"
-
-      - name: Commit if changed
-        run: |
-          if git diff --quiet -- docs/STATUS.md README.md docs/status.svg; then
-            echo "generated README blocks are current"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/STATUS.md README.md docs/status.svg
-          git commit -m "docs: refresh README dashboard and progress"
-          # A PR merge can advance master between checkout and this push. Retry
-          # after rebasing the bot commit onto the new tip.
-          for attempt in 1 2 3; do
-            if git push; then
-              exit 0
-            fi
-            echo "dashboard push rejected (attempt $attempt); rebasing onto origin/master"
-            git pull --rebase origin master
-          done
-          echo "dashboard push failed after 3 attempts" >&2
-          exit 1
+        run: bash tools/dashboard-commit.sh

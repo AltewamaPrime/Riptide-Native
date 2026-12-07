@@ -11,15 +11,16 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 [![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
 [![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
 
-> **Status: N0 complete; nothing renders yet.** The title boots with our loader and
-> creates its own host `ID3D12Device`, real queues, fences, allocators, command lists,
-> descriptor heaps and resources. The generated progress panel below records the
-> current PSO/draw/present counts and the next wall.
+> **Status: N3 in progress; native pack live.** The title creates its own host
+> `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
+> and resources, and its submitted work reaches real draws and presents. The generated
+> [STATUS scoreboard](docs/STATUS.md) records
+> **60735 PSO objects, 19499 draws, 1837 presents**; the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60145; draws: 223; presents: 74; tests: not measured. Snapshot: 2026-12-04.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-05.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
@@ -27,41 +28,63 @@ This is **not** a fork of the Riptide translator. It is the successor project th
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
 
+## Milestone: the front end renders and accepts a controller press (2026-12-07)
+
+For the first time the title reaches its account-picker screen with real pixels and reacts
+to input.
+
+| What | Measured |
+|---|---|
+| Frame | 3840x2160, **244 colours**; background `(32,32,44)`, UI text white, one `(255,255,255)` highlight |
+| Text | the picker label renders at x 3348..3756, y 2050..2097 of the 4K frame |
+| Input | the scripted pad is polled (`GetGamepadState`), and the picker highlights on the button its own label names (Y) |
+| Presentation | the swapchain receives the frame's **last drawn target**; presenting the resource named by PresentX showed one triangle of one colour |
+| Stability | 1,871 presents in a 400 s run, no fault |
+
+Reproduce with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_DEVICE=gamepad RIPTIDE_PRESENT_WINDOW=1`,
+`RIPTIDE_NO_PRESERVE_HEADER=1` (works around a loader hook race) and a pack built by
+`native_pack`.
+
+Known gaps: the `PLAYER (A)` entry is missing from the picker row, so the game cannot be
+started from it yet ([#1291](https://github.com/Nixitov/Riptide-Native/issues/1291)), and
+roughly half of the bounded runs end in an intermittent early fault before the menu
+([#1290](https://github.com/Nixitov/Riptide-Native/issues/1290)).
+
 **Live:** [issues](https://github.com/Nixitov/Riptide-Native/issues) ·
 [pull requests](https://github.com/Nixitov/Riptide-Native/pulls) ·
 [work board #12](https://github.com/Nixitov/Riptide-Native/issues/12) ·
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-27..2026-12-04)
+### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 244** · **Closed issues: 409**
+**Merged PRs: 492** · **Closed issues: 849**
 
 **Merged PRs**
-- [#708 chore(loader): remove the dead record and submit modules (#463)](https://github.com/Nixitov/Riptide-Native/pull/708)
-- [#707 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/pull/707)
-- [#705 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/pull/705)
-- [#702 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/pull/702)
-- [#692 docs(status): publish the run-142 counters (60145 PSOs, 223 draws, 74 presents)](https://github.com/Nixitov/Riptide-Native/pull/692)
-- [#699 fix(tools): require PSNR for non-exact capture reports](https://github.com/Nixitov/Riptide-Native/pull/699)
-- [#691 research(loader): specify CBV upload lifetime and refresh (#563)](https://github.com/Nixitov/Riptide-Native/pull/691)
-- [#689 feat(loader): select the XMem LowMemory profile and report usage (#578)](https://github.com/Nixitov/Riptide-Native/pull/689)
-- [#687 research(loader): table all console view-descriptor shapes (#558)](https://github.com/Nixitov/Riptide-Native/pull/687)
-- [#685 research(verify): census root-signature versions and kinds (#562)](https://github.com/Nixitov/Riptide-Native/pull/685)
-- _... and 234 more._
+- [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
+- [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
+- [#1303 docs(live-runs): keep the gate table in one block](https://github.com/Nixitov/Riptide-Native/pull/1303)
+- [#1419 fix(shader): accept v_mul_lo_i32 in the wave-local idiom](https://github.com/Nixitov/Riptide-Native/pull/1419)
+- [#1422 feat(bind): add the XTaskQueue waiter signature claims](https://github.com/Nixitov/Riptide-Native/pull/1422)
+- [#1415 feat(loader): add allocator bucket-node predicates](https://github.com/Nixitov/Riptide-Native/pull/1415)
+- [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
+- [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
+- [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
+- [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
+- _... and 482 more._
 
 **Closed issues**
-- [#706 \[claim\] remove or wire the dead record/submit modules (#463)](https://github.com/Nixitov/Riptide-Native/issues/706)
-- [#704 \[claim\] Check N5 summary mean histogram bounds (#703)](https://github.com/Nixitov/Riptide-Native/issues/704)
-- [#703 fix(tools): check N5 summary means against histogram bounds](https://github.com/Nixitov/Riptide-Native/issues/703)
-- [#698 \[claim\] Check PSO forced sampling and depth-stencil compatibility (#697)](https://github.com/Nixitov/Riptide-Native/issues/698)
-- [#697 fix(render): reject forced sampling with depth or stencil enabled](https://github.com/Nixitov/Riptide-Native/issues/697)
-- [#690 \[claim\] specify CBV upload lifetime and submit refresh (#563)](https://github.com/Nixitov/Riptide-Native/issues/690)
-- [#688 \[claim\] select and honour the XMem LowMemory profile (#578)](https://github.com/Nixitov/Riptide-Native/issues/688)
-- [#686 \[claim\] full console view-descriptor width/field table (#558)](https://github.com/Nixitov/Riptide-Native/issues/686)
-- [#701 \[claim\] Record repeat report working directory and timeout (#700)](https://github.com/Nixitov/Riptide-Native/issues/701)
-- [#700 fix(tools): record run settings in repeated wall reports](https://github.com/Nixitov/Riptide-Native/issues/700)
-- _... and 399 more._
+- [#1413 docs(specs): re-anchor the instruction INDEX lowering links (27 of 29 rows are stale)](https://github.com/Nixitov/Riptide-Native/issues/1413)
+- [#1423 \[claim\] fix the XGameSave stub note (#1414)](https://github.com/Nixitov/Riptide-Native/issues/1423)
+- [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
+- [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
+- [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
+- [#1291 research(loader): the account page and picker are unreachable in this build](https://github.com/Nixitov/Riptide-Native/issues/1291)
+- [#1371 research(live): find what restarts the intro movie every 216 frames (loop flag disproved)](https://github.com/Nixitov/Riptide-Native/issues/1371)
+- [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
+- [#1418 \[claim\] accept v_mul_lo_i32 in the wave-local idiom (#1416)](https://github.com/Nixitov/Riptide-Native/issues/1418)
+- [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
+- _... and 839 more._
 <!-- dashboard:end -->
 
 ## The pipeline
@@ -79,50 +102,34 @@ flowchart LR
   classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
   classDef todo fill:#57606a,color:#fff,stroke:#57606a;
   class A,B done;
-  class C,D,E active;
-  class F,G todo;
+  class C,D,E,F,G active;
 ```
 
-## Shader chain (current frontier)
+## Current state
 
-```mermaid
-flowchart LR
-  S[Console DXBC / XDAT] --> R[LLVM 3.7 reader]
-  R --> T[Typed module]
-  T --> W[DXIL 3.7 writer #91]
-  W --> P[Host-valid 49th PSO]
-
-  classDef done fill:#1f883d,color:#fff,stroke:#1f883d;
-  classDef active fill:#9a6700,color:#fff,stroke:#9a6700;
-  classDef blocked fill:#cf222e,color:#fff,stroke:#cf222e;
-  class S,R done;
-  class T active;
-  class W,P blocked;
-```
-
-| wall | issue | state |
-|---|---|---|
-| LLVM 3.7 bitstream reader | #77 | **done** — the real 24,804-byte module parses end to end |
-| typed module (types, constants, functions, `!dx.*`) | #77 | **active** |
-| generic DXIL 3.7 writer | #91 | **open for a contributor** |
-| record / indirect / census modules | #100, #97, #99 | **merged**, ready to wire |
-| first `ExecuteCommandLists` | #56 | **blocked** on the writer |
-| first draw | — | after the submit |
+N3 is the active milestone. The native pack is live: the loader looks up each
+translated pipeline by key, decodes and verifies it, and does not translate at runtime
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-pack-live.md)). Queue submit and
+present are real
+([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)).
+The [STATUS scoreboard](docs/STATUS.md) records the same snapshot:
+**60735 PSO objects, 19499 draws, 1837 presents**, with evidence for each line linked there.
 
 ## Progress
 
 The progress panel above is generated from [`docs/STATUS.md`](docs/STATUS.md). The
 detailed milestone acceptance criteria and evidence remain in [`docs/PLAN.md`](docs/PLAN.md)
-and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block below is generated from
-GitHub. Nothing in this README is a hand-maintained counter.
+and [`docs/STATUS.md`](docs/STATUS.md); the 7-day activity block above is generated from
+GitHub. The counters in the headline are quoted from the same STATUS snapshot.
 
 ## How to help
 
 - Read the pinned **[work board #12](https://github.com/Nixitov/Riptide-Native/issues/12)**.
 - Every slice is **claimed first**: a `[claim]` issue with the `claim` label, owner, scope,
   files, acceptance and a stop condition. Check the claims before starting.
-- Good offline first tasks: the parser, cache and barrier modules; the writer port (#91)
-  is the big one.
+- Good offline first tasks: the parser, cache and barrier modules; the open
+  [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  name the current slices.
 - No game files, no derived binaries, no assets; no DRM circumvention.
 
 Contributors so far: [@Quat3rnion](https://github.com/Quat3rnion),
@@ -159,6 +166,7 @@ a content-addressed pack, and replay the frame through our own D3D12 renderer.
 | `docs/ARCHITECTURE.md` | components, ownership, data flow from title call to GPU |
 | `docs/journal.md` | append-only record of what was tried, measured, rejected |
 | `docs/decisions/` | architecture decision records (ADRs) |
+| `docs/glossary.md` | plain-language definitions of the HLE, PSO, shader, run and milestone terms |
 | `docs/evidence/` | logs and screenshots by date, each with the command that made it |
 | `docs/plans/` | slice plans, including the shader writer/converter split |
 | `CONTRIBUTING.md` | how to build, how to pick a task, the evidence rule |

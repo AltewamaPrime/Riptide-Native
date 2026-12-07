@@ -1,3 +1,8 @@
+command: cargo test -p riptide-bcpack
+date: 2026-12-02
+host: Windows GNU target under Wine (WINEDEBUG=-all); Rust 1.98.1; no GPU
+result: the BCPack decoder tests are GREEN (9 passed); the loader BCPack test is GREEN, 117 loader tests and 1 example pass with two Wine PAGE_GUARD tests skipped, and clippy, fmt and builds are clean.
+
 # DirectStorage BCPack: offline evidence
 
 Date: 2026-12-02. Claim #48, slice 2 of #4. Base: `a4ac595`.

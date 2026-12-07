@@ -12,9 +12,11 @@
 //! instruction reads. A write to a VGPR also reads the register's old value,
 //! because lanes disabled in EXEC keep it.
 //!
-//! M0-relative VGPR access (`v_movrels/d/sd_b32`, `v_swaprel_b32`) names its
-//! operand's whole possible range: from the encoded register up to the
-//! program's VGPR count, all read (and all written, for a destination).
+//! M0-relative access names its operand's whole possible range: the VOP1 forms
+//! (`v_movrels/d/sd_b32`, `v_swaprel_b32`) cover the VGPRs from the encoded
+//! register up to the program's VGPR count, and `s_movrels_b32` covers the
+//! ordinary SGPRs from its encoded base through s105. All are read (and all
+//! written, for a destination).
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +42,8 @@ pub const MAX_VGPRS: u16 = 512;
 pub const VCC: u8 = 106;
 pub const M0: u8 = 124;
 pub const EXEC: u8 = 126;
+/// The last ordinary SGPR, s105; 106 and up are VCC and the other specials.
+pub const LAST_SGPR: u8 = 105;
 /// The first scalar code past the machine's (0-127): see [`Reg`].
 pub const PARKED: u8 = 128;
 
@@ -1652,14 +1656,30 @@ fn effects(
     );
     match fields {
         Fields::Sop { dst, src, .. } => {
-            if name.starts_with("s_movrel")
+            // s_movrels_b32 reads SGPR[S0 + M0], so it names every SGPR from
+            // the encoded base up to the last one M0 can select; the other
+            // relative moves stay unsupported.
+            let indexed = name == "s_movrels_b32";
+            if (name.starts_with("s_movrel") && !indexed)
                 || name.starts_with("s_subvector_loop")
                 || matches!(name, "s_call_b64" | "s_rfe_b64")
             {
                 return Err(unsupported());
             }
-            for s in src {
-                regs(s, &mut r)?;
+            for (i, s) in src.iter().enumerate() {
+                if i == 0 && indexed {
+                    match *s {
+                        Operand::Scalar { code, .. } if code <= LAST_SGPR => {
+                            r.extend((code..=LAST_SGPR).map(Reg::S));
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                } else {
+                    regs(s, &mut r)?;
+                }
+            }
+            if indexed {
+                r.push(Reg::S(M0));
             }
             if let Some(d) = dst {
                 regs(d, &mut w)?;
@@ -1912,6 +1932,7 @@ fn writes_scc(encoding: gfx10::Encoding, name: &str) -> bool {
             let stem = name.split('_').nth(1).unwrap_or("");
             name.contains("saveexec")
                 || name.contains("wrexec")
+                || name == "s_bfm_b64"
                 || matches!(
                     stem,
                     "add"
@@ -1932,6 +1953,7 @@ fn writes_scc(encoding: gfx10::Encoding, name: &str) -> bool {
                         | "lshr"
                         | "ashr"
                         | "bfe"
+                        | "pack"
                         | "absdiff"
                         | "lshl1"
                         | "lshl2"
@@ -2196,17 +2218,49 @@ mod tests {
 
     #[test]
     fn reports_what_it_cannot_express() {
-        let code: Vec<u8> = [0xBE80_2E01_u32, S_ENDPGM] // s_movrels_b32 s0, s1
+        for (word, what) in [
+            (0xBE80_3001_u32, "s_movreld_b32"), // s_movreld_b32 s0, s1
+            (0xBE80_2F01, "s_movrels_b64"),     // s_movrels_b64 s[0:1], s[1:2]
+        ] {
+            let code: Vec<u8> = [word, S_ENDPGM]
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect();
+            assert_eq!(
+                build(&code, false, 256),
+                Err(ShaderError::Unsupported { offset: 0, what })
+            );
+        }
+    }
+
+    #[test]
+    fn relative_scalar_read_spans_up_to_the_last_sgpr() {
+        let code: Vec<u8> = [
+            0xBEFC_0382_u32, // s_mov_b32 m0, 2
+            0xBE80_2E05,     // s_movrels_b32 s0, s5
+            S_ENDPGM,
+        ]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+        let p = build(&code, false, 256).unwrap();
+        let [m0, movrels, _] = &p.blocks[0].insts[..] else {
+            panic!()
+        };
+        assert!(m0.write(Reg::S(M0)).is_some());
+        assert_eq!(movrels.read(Reg::S(M0)), m0.write(Reg::S(M0)));
+        // s5 through s105 are the registers M0 can select, in order.
+        let sgprs: Vec<u8> = movrels
+            .reads
             .iter()
-            .flat_map(|w| w.to_le_bytes())
-            .collect();
-        assert_eq!(
-            build(&code, false, 256),
-            Err(ShaderError::Unsupported {
-                offset: 0,
-                what: "s_movrels_b32"
+            .filter_map(|r| match r.0 {
+                Reg::S(c @ 0..=LAST_SGPR) => Some(c),
+                _ => None,
             })
-        );
+            .collect();
+        assert_eq!(LAST_SGPR, 105);
+        assert_eq!(sgprs, (5..=105).collect::<Vec<u8>>());
+        assert!(movrels.read(Reg::S(105)).is_some());
     }
 
     #[test]

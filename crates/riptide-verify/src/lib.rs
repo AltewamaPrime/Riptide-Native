@@ -12,6 +12,7 @@ use riptide_dxbc::{
     Container as Dxbc, ErrorKind,
     psv0::{Psv0, ResourceBinding, ResourceBindingInfo1, RuntimeVersion},
 };
+use riptide_dxil::module::ValueKind;
 use riptide_dxil::{ConstKind, MdDef, Module, TyId, TypeDef};
 
 const BITCODE_MAGIC: &[u8; 4] = b"BC\xc0\xde";
@@ -88,6 +89,7 @@ pub enum DiagnosticKind {
     BitcodeMagic,
     ModuleParse,
     ShaderModelMetadata,
+    EntryPointMissing,
     ValidatorVersionMetadata,
     PsvRuntimeInfoSize,
     Psv0Missing,
@@ -121,7 +123,8 @@ pub fn verify(bytes: &[u8]) -> Result<Report, Vec<Diagnostic>> {
     verify_module(bytes).map(|(report, _)| report)
 }
 
-/// Also check compute PSV0 structure and compare its bindings to `!dx.resources`.
+/// Also check PSV0 structure and compare its bindings to `!dx.resources` for
+/// compute and the Vs/Ps/Gs/Hs/Ds/Ms/As graphics stages.
 pub fn verify_with_psv0(bytes: &[u8]) -> Result<Report, Vec<Diagnostic>> {
     verify_module_with_psv0(bytes, true).map(|(report, _)| report)
 }
@@ -252,15 +255,13 @@ fn verify_module_with_psv0(
                 ValidatorVersionMetadata,
                 "PSV0 is present, but the module has no readable !dx.valver.",
             ),
-            (_, Some((_, version)))
-                if check_psv0
-                    && let Some((summary, parsed)) = &module
-                    && summary
-                        .shader_model
-                        .as_ref()
-                        .is_some_and(|m| m.stage == "cs") =>
-            {
-                check_compute_psv0(payload, version, parsed, &mut errors);
+            (_, Some((_, version))) if check_psv0 => {
+                if let Some((summary, parsed)) = &module
+                    && let Some(model) = &summary.shader_model
+                    && let Some(stage) = psv_stage(&model.stage)
+                {
+                    check_psv0_resources(payload, version, parsed, stage, &mut errors);
+                }
             }
             _ => {}
         }
@@ -293,10 +294,35 @@ fn verify_module_with_psv0(
     }
 }
 
-fn check_compute_psv0(
+#[derive(Clone, Copy)]
+struct PsvStage {
+    kind: u8,
+    name: &'static str,
+}
+
+/// The PSV0 stage tag is `DXIL::ShaderKind`/`PSVShaderKind`. The check maps the
+/// compute and graphics stages it verifies; other PSV0-bearing kinds stay
+/// unchecked.
+fn psv_stage(stage: &str) -> Option<PsvStage> {
+    let (kind, name) = match stage {
+        "ps" => (0, "pixel"),
+        "vs" => (1, "vertex"),
+        "gs" => (2, "geometry"),
+        "hs" => (3, "hull"),
+        "ds" => (4, "domain"),
+        "cs" => (5, "compute"),
+        "ms" => (13, "mesh"),
+        "as" => (14, "amplification"),
+        _ => return None,
+    };
+    Some(PsvStage { kind, name })
+}
+
+fn check_psv0_resources(
     payload: &[u8],
     version: RuntimeVersion,
     module: &Module,
+    stage: PsvStage,
     errors: &mut Vec<Diagnostic>,
 ) {
     use DiagnosticKind::*;
@@ -306,18 +332,24 @@ fn check_compute_psv0(
         push(
             errors,
             PsvResourceCountMissing,
-            "The compute PSV0 resource-count word is missing or truncated.",
+            format!(
+                "The {} PSV0 resource-count word is missing or truncated.",
+                stage.name
+            ),
         );
         return;
     };
     // V0 has no stage tag. In V1+ it is the first byte after the V0 prefix.
     if version != RuntimeVersion::V0 {
-        let stage = payload[4 + RuntimeVersion::V0.size() as usize];
-        if stage != 5 {
+        let tag = payload[4 + RuntimeVersion::V0.size() as usize];
+        if tag != stage.kind {
             push(
                 errors,
                 PsvStageMismatch,
-                format!("PSV0 declares shader kind {stage}, but the module declares compute (5)."),
+                format!(
+                    "PSV0 declares shader kind {tag}, but the module declares {} ({}).",
+                    stage.name, stage.kind
+                ),
             );
             return;
         }
@@ -346,7 +378,10 @@ fn check_compute_psv0(
         push(
             errors,
             ResourceMetadata,
-            "The compute module has unreadable !dx.resources binding metadata.",
+            format!(
+                "The {} module has unreadable !dx.resources binding metadata.",
+                stage.name
+            ),
         );
         return;
     };
@@ -569,14 +604,69 @@ fn read_program(program: &[u8], errors: &mut Vec<Diagnostic>) -> Option<(ModuleS
         );
     }
     let validator_version = metadata_version(&module, "dx.valver");
-    let entry_points = named(&module, "dx.entryPoints")
-        .iter()
-        .filter_map(|&id| {
-            let node = md_node(&module, id)?;
-            md_string(&module, *node.get(1)?)
-        })
-        .map(str::to_owned)
-        .collect();
+    let is_library = matches!(&shader_model, Some(model) if model.stage == "lib");
+    let entry_points = {
+        let mut names = Vec::new();
+        for (index, &id) in named(&module, "dx.entryPoints").iter().enumerate() {
+            let Some(node) = md_node(&module, id) else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!("The !dx.entryPoints entry {index} has no readable node."),
+                );
+                continue;
+            };
+            let function = node.first().copied().flatten();
+            let name = md_string(&module, node.get(1).copied().flatten());
+            if is_library && function.is_none() && name == Some("") {
+                // DXC writes the library global entry as !{null, !""}.
+                continue;
+            }
+            let Some(name) = name.filter(|name| !name.is_empty()) else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!("The !dx.entryPoints entry {index} has no readable name."),
+                );
+                continue;
+            };
+            let Some(function) = function else {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but the entry has no function."
+                    ),
+                );
+                continue;
+            };
+            if !is_defined_function(&module, function) {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but the entry does not reference a defined function."
+                    ),
+                );
+                continue;
+            }
+            if !module
+                .functions
+                .iter()
+                .any(|function| !function.declaration && function.name == name)
+            {
+                push(
+                    errors,
+                    EntryPointMissing,
+                    format!(
+                        "The !dx.entryPoints entry {index} names \"{name}\", but no defined function has that name."
+                    ),
+                );
+            }
+            names.push(name.to_owned());
+        }
+        names
+    };
     let xbox_declarations = module
         .functions
         .iter()
@@ -591,6 +681,22 @@ fn read_program(program: &[u8], errors: &mut Vec<Diagnostic>) -> Option<(ModuleS
         xbox_declarations,
     };
     Some((summary, module))
+}
+
+fn is_defined_function(module: &Module, id: u32) -> bool {
+    let Some(MdDef::Value { value, .. }) = module.metadata.defs.get(id as usize) else {
+        return false;
+    };
+    let Some(value) = module.values.get(*value as usize) else {
+        return false;
+    };
+    let ValueKind::Function(index) = value.kind else {
+        return false;
+    };
+    module
+        .functions
+        .get(index as usize)
+        .is_some_and(|function| !function.declaration)
 }
 
 fn named<'a>(module: &'a Module, name: &str) -> &'a [u32] {

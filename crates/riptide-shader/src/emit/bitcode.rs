@@ -326,6 +326,151 @@ impl Module {
         }
     }
 
+    /// What an integer `v` computes to when every operand it reads is a
+    /// constant: the lowering emits its arithmetic even for constant
+    /// operands, and a test needs the value the module will fold to. `None`
+    /// for a value this evaluator does not cover.
+    #[cfg(test)]
+    pub(crate) fn eval_int(&self, v: V) -> Option<(u32, u64)> {
+        fn mask(bits: u32) -> u64 {
+            if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            }
+        }
+        if let Some(k) = self.int_k(v) {
+            return Some(k);
+        }
+        let V::Inst(i) = v else { return None };
+        let inst = self.insts.get(i as usize)?;
+        let bits = match self.types.get(inst.ty.0 as usize)? {
+            TypeDef::Int(bits) => *bits,
+            _ => return None,
+        };
+        let value = match inst.op {
+            Op::Bin(op, a, b) => {
+                let (_, x) = self.eval_int(a)?;
+                let (_, y) = self.eval_int(b)?;
+                match op {
+                    Bin::Add => x.wrapping_add(y),
+                    Bin::Sub => x.wrapping_sub(y),
+                    Bin::Mul => x.wrapping_mul(y),
+                    Bin::UDiv if y != 0 => x / y,
+                    Bin::URem if y != 0 => x % y,
+                    Bin::Shl if y < 64 => x << y,
+                    Bin::LShr if y < 64 => x >> y,
+                    Bin::AShr if y < 64 => {
+                        let shift = 64 - bits;
+                        (((x << shift) as i64) >> shift >> y) as u64
+                    }
+                    Bin::And => x & y,
+                    Bin::Or => x | y,
+                    Bin::Xor => x ^ y,
+                    _ => return None,
+                }
+            }
+            Op::Cast(Cast::Trunc, a) => self.eval_int(a)?.1,
+            Op::Cast(Cast::ZExt, a) => self.eval_int(a)?.1,
+            Op::Cast(Cast::FpToUi, a) => {
+                // DXIL's ftou: NaN gives 0, out-of-range saturates, and the
+                // fraction is dropped (D3D11.3 section 22.13.4).
+                let x = self.eval_float(a)?;
+                if x.is_nan() {
+                    0
+                } else {
+                    u64::from(x.clamp(0.0, u32::MAX as f32) as u32)
+                }
+            }
+            Op::Cast(Cast::SExt, a) => {
+                let (from, x) = self.eval_int(a)?;
+                let shift = 64 - from;
+                (((x << shift) as i64) >> shift) as u64
+            }
+            Op::Cmp(p, a, b) => {
+                let (_, x) = self.eval_int(a)?;
+                let (_, y) = self.eval_int(b)?;
+                let r = match p {
+                    pred::EQ => x == y,
+                    pred::NE => x != y,
+                    pred::IUGT => x > y,
+                    pred::IUGE => x >= y,
+                    pred::IULT => x < y,
+                    pred::IULE => x <= y,
+                    _ => return None,
+                };
+                u64::from(r)
+            }
+            Op::Select(c, t, f) => {
+                let (_, c) = self.eval_int(c)?;
+                return self.eval_int(if c != 0 { t } else { f });
+            }
+            Op::Call(f, ref args) => {
+                let name = self.funcs.get(f as usize)?.name.as_str();
+                let opcode = self.eval_int(*args.first()?)?.1 as u32;
+                let x = self.eval_int(*args.get(1)?)?.1 as u32;
+                match (name, opcode) {
+                    ("dx.op.unary.i32" | "dx.op.unaryBits.i32", 30) => u64::from(x.reverse_bits()),
+                    ("dx.op.unaryBits.i32", 31) => u64::from(x.count_ones()),
+                    ("dx.op.unaryBits.i32", 32) => {
+                        u64::from(if x == 0 { u32::MAX } else { x.trailing_zeros() })
+                    }
+                    ("dx.op.unaryBits.i32", 33) => {
+                        u64::from(if x == 0 { u32::MAX } else { x.leading_zeros() })
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some((bits, value & mask(bits)))
+    }
+
+    /// What a float `v` computes to when every operand it reads is a
+    /// constant, the float half of [`Self::eval_int`]'s fold.
+    #[cfg(test)]
+    fn eval_float(&self, v: V) -> Option<f32> {
+        if let V::Const(i) = v {
+            return match self.consts[i as usize].1 {
+                Const::Float(bits) => Some(f32::from_bits(bits)),
+                _ => None,
+            };
+        }
+        let V::Inst(i) = v else { return None };
+        let inst = self.insts.get(i as usize)?;
+        match inst.op {
+            Op::Cast(Cast::Bitcast, a) => {
+                let (bits, x) = self.eval_int(a)?;
+                (bits == 32).then(|| f32::from_bits(x as u32))
+            }
+            Op::Bin(op, a, b) => {
+                let (x, y) = (self.eval_float(a)?, self.eval_float(b)?);
+                match op {
+                    Bin::Add => Some(x + y),
+                    Bin::Sub => Some(x - y),
+                    Bin::Mul => Some(x * y),
+                    Bin::SDiv | Bin::UDiv => Some(x / y),
+                    _ => None,
+                }
+            }
+            Op::Call(f, ref args) => {
+                let name = self.funcs.get(f as usize)?.name.as_str();
+                let opcode = self.eval_int(*args.first()?)?.1 as u32;
+                let x = self.eval_float(*args.get(1)?)?;
+                match (name, opcode) {
+                    ("dx.op.unary.f32", 6) => Some(x.abs()),
+                    // _sat is min(1, max(0, x)), and sat(NaN) is 0
+                    // (D3D11.3 section 22.19.1).
+                    ("dx.op.unary.f32", 7) => {
+                        Some(if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Gives constant `old` the content of `new` (both stay valid).
     pub fn replace_const(&mut self, old: V, new: V) {
         if let (V::Const(o), V::Const(n)) = (old, new) {

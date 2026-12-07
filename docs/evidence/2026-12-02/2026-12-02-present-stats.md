@@ -1,3 +1,8 @@
+command: cargo test -p riptide-render
+date: 2026-12-02
+host: Linux; Rust 1.98.1; no GPU
+result: the present-interval statistics pass 48 render tests; clippy, fmt and build are clean.
+
 # Offline present-interval statistics
 
 Refs #120 and #116. The tests use synthetic timestamps only. They do not use a

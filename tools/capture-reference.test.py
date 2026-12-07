@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 import zlib
+from decimal import Decimal
+from pathlib import Path
 
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -56,11 +58,11 @@ def _compare(root, exact=True, psnr=None, width=1, height=1, report_id=None, *, 
     }
     if report_id is not None:
         payload["id"] = report_id
-    path = os.path.join(root, "run/menu-idle-1440p.compare.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
+    path = Path(root, "run", "menu-idle-1440p.compare.json").resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle)
-    return path
+    return str(path)
 
 
 def _images(root, reference=None, actual=None):
@@ -139,13 +141,32 @@ class ManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             _images(root, actual=_png((255, 0, 0)))
             _compare(root, exact=False, psnr=40.0)
-            passed, errors = _mod.build_manifest(root, [_entry(mode="psnr", threshold_db=35.0)])
+            passed, errors = _mod.build_manifest(root, [_entry(mode="psnr", threshold_db=40.0)])
             failed, errors2 = _mod.build_manifest(root, [_entry(mode="psnr", threshold_db=45.0)])
         self.assertEqual(errors, [])
         self.assertEqual(errors2, [])
         self.assertTrue(passed["captures"][0]["pass"])
+        self.assertEqual(passed["captures"][0]["reason"], "PSNR 40.00 dB >= 40.00 dB")
         self.assertFalse(failed["captures"][0]["pass"])
-        self.assertIn("40.00 dB < 45.00 dB", failed["captures"][0]["reason"])
+        self.assertEqual(failed["captures"][0]["reason"], "PSNR 40.00 dB < 45.00 dB")
+
+    def test_psnr_failure_reason_shows_the_order_of_close_values(self):
+        for score, threshold in (
+            (40.0, 40.00000000000001),
+            (1_000_000_000_000_000_127, 1_000_000_000_000_000_128.0),
+        ):
+            with self.subTest(score=score, threshold=threshold), tempfile.TemporaryDirectory() as root:
+                _images(root, actual=_png((255, 0, 0)))
+                _compare(root, exact=False, psnr=score)
+                manifest, errors = _mod.build_manifest(root, [_entry(mode="psnr", threshold_db=threshold)])
+                self.assertEqual(errors, [])
+                record = manifest["captures"][0]
+                self.assertFalse(record["pass"])
+                self.assertEqual(record["compare"]["psnr_db"], score)
+                self.assertEqual(record["rule"]["threshold_db"], threshold)
+                label, actual, unit1, relation, limit, unit2 = record["reason"].split()
+                self.assertEqual((label, unit1, relation, unit2), ("PSNR", "dB", "<", "dB"))
+                self.assertLess(Decimal(actual), Decimal(limit), record["reason"])
 
     def test_psnr_matching_id_passes(self):
         with tempfile.TemporaryDirectory() as root:

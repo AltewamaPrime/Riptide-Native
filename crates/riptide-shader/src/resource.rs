@@ -31,6 +31,10 @@ pub struct Address {
     /// descriptor's address).
     pub offset: u32,
     pub dynamic: Option<Value>,
+    /// A second register-derived term: the console forms an address from a
+    /// base and up to two computed terms (an SGPR index and a VGPR offset).
+    /// Both are byte offsets added to the same base.
+    pub dynamic2: Option<Value>,
 }
 
 /// [`Address::param`] of the program's own code: a constant table the
@@ -626,6 +630,9 @@ impl<'a> Tracer<'a> {
         if base.root != RootType::Table {
             return None;
         }
+        if address.dynamic2.is_some() {
+            return None;
+        }
         let dynamic = address.dynamic?;
         let (input, shift) = match self.sop2(dynamic, &["s_lshl_b32"]) {
             Some((_, [Term::Value(input), Term::Const(shift)])) => (input, (shift & 31) as u8),
@@ -833,21 +840,25 @@ impl<'a> Tracer<'a> {
             .then_some(inst)
     }
 
-    /// The operands of a VALU addition (`v_add_co_u32`, `v_add_nc_u32`)
-    /// writing `v`, through VGPR copies of scalars.
+    /// The operands of a VALU addition (`v_add_co_u32`, `v_add_nc_u32`,
+    /// `v_add_nc_i32`) writing `v`, through VGPR copies of scalars.
     fn vadd(&self, v: Value) -> Option<[Term; 2]> {
         let inst = self.def(v)?;
         let Fields::Valu(f) = &inst.fields else {
             return None;
         };
-        if !matches!(inst.name(), "v_add_co_u32" | "v_add_nc_u32")
-            || f.dst.is_none_or(|d| !matches!(d, Operand::Vector { .. }))
+        if !matches!(
+            inst.name(),
+            "v_add_co_u32" | "v_add_nc_u32" | "v_add_nc_i32"
+        ) || f.dst.is_none_or(|d| !matches!(d, Operand::Vector { .. }))
             || inst.write(Reg::V(match f.dst? {
                 Operand::Vector { reg, .. } => reg,
                 _ => return None,
             })) != Some(v)
             || f.abs != 0
             || f.neg != 0
+            || f.clamp
+            || f.omod != 0
             || f.sdwa.is_some()
             || f.dpp.is_some()
         {
@@ -892,6 +903,7 @@ impl<'a> Tracer<'a> {
                 param: MEMORY,
                 offset: 0,
                 dynamic: None,
+                dynamic2: None,
             })
         } else {
             Err(why)
@@ -955,11 +967,33 @@ impl<'a> Tracer<'a> {
             Term::Value(v) if self.inputs[v.0 as usize].is_some() => Term::Value(v),
             _ => hi,
         };
-        let s = self.sum(lo);
-        if s.dynamic.is_some() && extra.dynamic.is_some() {
-            return Err("an address with two computed terms");
+        let mut s = self.sum(lo);
+        // A root-constants dword used as an address base is a descriptor-table
+        // pointer: the title passes the table's heap offset in its root
+        // constants and the code reads a descriptor from it. Promote it to the
+        // base only when the value is provably a constants parameter's dword;
+        // any other register term keeps the named `why_no_base` reason.
+        if s.base.is_none()
+            && let Some(v) = s.dynamic
+            && self.inputs[v.0 as usize].is_some_and(|reg| {
+                self.param_of(reg)
+                    .and_then(|(param, _)| self.layout.get(param))
+                    .is_some_and(|p| p.root == RootType::Constants)
+            })
+        {
+            s = Sum {
+                base: Some(v),
+                offset: s.offset,
+                dynamic: None,
+            };
         }
         let base = s.base.ok_or_else(|| self.why_no_base(s.dynamic))?;
+        // A base plus two register-derived terms: both are byte offsets added
+        // to the same base, so the address keeps both (Run 500).
+        let (dynamic, dynamic2) = match (s.dynamic, extra.dynamic) {
+            (Some(first), Some(second)) => (Some(first), Some(second)),
+            (first, second) => (first.or(second), None),
+        };
         if let Some(pc) = self.getpc(base) {
             // A table in the code: the base is the next instruction's offset.
             let high = pc.writes.get(1).map(|w| w.1);
@@ -977,7 +1011,8 @@ impl<'a> Tracer<'a> {
             return Ok(Address {
                 param: CODE,
                 offset: first.wrapping_add(s.offset).wrapping_add(extra.offset),
-                dynamic: s.dynamic.or(extra.dynamic),
+                dynamic,
+                dynamic2,
             });
         }
         let reg = self.inputs[base.0 as usize].ok_or("an address not from a root parameter")?;
@@ -985,7 +1020,15 @@ impl<'a> Tracer<'a> {
             .param_of(reg)
             .ok_or("an address not from a root parameter")?;
         let high = match self.layout[param].root {
-            RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap => None,
+            RootType::Table | RootType::SamplerHeap | RootType::Constants => None,
+            // A two-SGPR heap entry is the 64-bit heap base the console packs
+            // (the directly indexed CBV/SRV/UAV heap): its high half is the
+            // second user SGPR, like a root descriptor.
+            RootType::ResourceHeap if self.layout[param].sgprs >= 2 => {
+                let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
+                self.p.inputs.iter().find(|i| i.0 == high).map(|i| i.1)
+            }
+            RootType::ResourceHeap => None,
             RootType::Descriptor => {
                 let high = Reg::S(self.stage.user_sgpr(self.layout[param].user_data) + 1);
                 let input = self.p.inputs.iter().find(|i| i.0 == high);
@@ -995,16 +1038,17 @@ impl<'a> Tracer<'a> {
         };
         // shortcut: with a computed term, a high half that adds anything to the
         // base's is taken as the carry of that term (offsets below 4 GB).
-        let dynamic = s.dynamic.or(extra.dynamic);
         if !self.high_half(hi, high)
-            && !(dynamic.is_some() && high.is_some_and(|h| self.carried(hi, h)))
+            && !((dynamic.is_some() || dynamic2.is_some())
+                && high.is_some_and(|h| self.carried(hi, h)))
         {
             return Err("an address with an untracked high half");
         }
         Ok(Address {
             param,
             offset: s.offset.wrapping_add(extra.offset),
-            dynamic: s.dynamic.or(extra.dynamic),
+            dynamic,
+            dynamic2,
         })
     }
 
@@ -1014,6 +1058,14 @@ impl<'a> Tracer<'a> {
         hi == want
             || matches!(hi, Term::Value(v) if self.sop2(v, &["s_addc_u32"]).is_some_and(
                 |(_, [a, b])| a == want && b == Term::Const(0) || b == want && a == Term::Const(0)
+            ))
+            // A field extracted from the high half's own word is still the same
+            // address: the console packs the directly indexed CBV/SRV/UAV heap
+            // base and its programs do `s_bfe_u32 s13, s13, lit` before using
+            // `s[12:13]`. Treating it as unattributable refused every such
+            // pipeline, so a bitfield extract of the expected half passes.
+            || matches!(hi, Term::Value(v) if self.sop2(v, &["s_bfe_u32"]).is_some_and(
+                |(_, [a, _])| a == want
             ))
     }
 
@@ -1278,7 +1330,9 @@ impl<'a> Tracer<'a> {
     fn anywhere(&self, source: &Source) -> bool {
         match source {
             Source::Constant(_) => true,
-            Source::Built { address, .. } => address.dynamic.is_none(),
+            Source::Built { address, .. } => {
+                address.dynamic.is_none() && address.dynamic2.is_none()
+            }
             Source::Loaded { load, .. } => {
                 let inst = self.inst(*load);
                 match &inst.fields {
@@ -1289,7 +1343,7 @@ impl<'a> Tracer<'a> {
                         ..
                     } => self
                         .smem_address(inst, base, *offset, soffset)
-                        .is_ok_and(|a| a.dynamic.is_none()),
+                        .is_ok_and(|a| a.dynamic.is_none() && a.dynamic2.is_none()),
                     _ => false,
                 }
             }
@@ -1565,7 +1619,11 @@ impl<'a> Tracer<'a> {
         self.read_first_lane.set(true);
         let address = self.smem_address(inst, base, *offset, soffset);
         self.read_first_lane.set(false);
-        match self.origin(address.ok()?.dynamic?) {
+        let address = address.ok()?;
+        if address.dynamic2.is_some() {
+            return None;
+        }
+        match self.origin(address.dynamic?) {
             Term::Value(v) if self.first_lane_source(v).is_some() => Some(v),
             _ => None,
         }
@@ -1775,7 +1833,7 @@ impl<'a> Tracer<'a> {
             self.runs(site, known)?;
             let a = address(site)?;
             let want = a0.offset.wrapping_add(4 * (first + k) as u32);
-            if (a.param, a.dynamic) != (a0.param, a0.dynamic)
+            if (a.param, a.dynamic, a.dynamic2) != (a0.param, a0.dynamic, a0.dynamic2)
                 || a.offset.wrapping_add(4 * dword as u32) != want
             {
                 return Err("a descriptor read from the first lane of loads that do not line up");
@@ -2219,7 +2277,10 @@ impl<'a> Tracer<'a> {
             }
         };
         let a = address(*loads.first()?)?;
-        if a.dynamic.is_some() || loads.iter().any(|&l| address(l) != Some(a)) {
+        if a.dynamic.is_some()
+            || a.dynamic2.is_some()
+            || loads.iter().any(|&l| address(l) != Some(a))
+        {
             return None;
         }
         // The handle is made where the descriptor is used, from the load's
@@ -2425,9 +2486,39 @@ fn lane_of(op: Operand) -> Option<u32> {
     }
 }
 
+/// The constant a one-dword scalar operand is, if the instruction encodes one.
+fn scalar_constant(op: Operand) -> Option<u32> {
+    match op {
+        Operand::Scalar { code: NULL, .. } => Some(0),
+        Operand::Const(c) => inline(c),
+        Operand::Literal(x) => Some(x),
+        _ => None,
+    }
+}
+
+/// The constant a 64-bit scalar pair operand is, if the instruction encodes
+/// one. Inline integers sign-extend; a literal's high dword is its sign when
+/// `signed` and zero when not, as the lowering reads it.
+fn pair_constant(op: Operand, signed: bool) -> Option<u64> {
+    match op {
+        Operand::Scalar { code: NULL, .. } => Some(0),
+        Operand::Const(c @ 128..=208) => {
+            let value = inline(c)?;
+            Some(if c >= 193 {
+                ((value as i32) as i64) as u64
+            } else {
+                u64::from(value)
+            })
+        }
+        Operand::Literal(x) if signed => Some(((x as i32) as i64) as u64),
+        Operand::Literal(x) => Some(u64::from(x)),
+        _ => None,
+    }
+}
+
 /// What dword `k` of a move's result copies.
 fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
-    let Fields::Sop { src, imm, .. } = &inst.fields else {
+    let Fields::Sop { dst, src, imm } = &inst.fields else {
         return None;
     };
     if inst.name() == "s_movk_i32" {
@@ -2438,6 +2529,71 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     if let ("s_bfm_b32", 0, [Operand::Const(w), Operand::Const(at)]) = (inst.name(), k, &src[..]) {
         let (w, at) = (inline(*w)? & 31, inline(*at)? & 31);
         return Some(Moved::Const(((1u32 << w) - 1) << at));
+    }
+    // The 64-bit mask the same compiler makes for a sampler word
+    // (`s_bfm_b64 s[76:77], 2, 54`): fold the word this copy asks for. The
+    // source masks are 6 bits, unlike `s_bfm_b32`'s 5.
+    if inst.name() == "s_bfm_b64"
+        && k < 2
+        && let [first, second] = &src[..]
+        && let (Some(w), Some(at)) = (scalar_constant(*first), scalar_constant(*second))
+    {
+        let mask = ((1u64 << (w & 63)).wrapping_sub(1)) << (at & 63);
+        return Some(Moved::Const((mask >> (32 * k)) as u32));
+    }
+    // `s_bfe_u64` / `s_bfe_i64` with an encoded constant pair: offset in
+    // bits 5:0, width in 22:16, and the same mask and sign extension as the
+    // lowering. The pair is two dwords, so only an encoded constant (null,
+    // inline or literal) can fold here.
+    if matches!(inst.name(), "s_bfe_u64" | "s_bfe_i64")
+        && k < 2
+        && let [field, control] = &src[..]
+        && let Some(field) = pair_constant(*field, inst.name() == "s_bfe_i64")
+        && let Some(control) = scalar_constant(*control)
+    {
+        let offset = control & 63;
+        let width = (control >> 16) & 0x7F;
+        let signed = inst.name() == "s_bfe_i64";
+        let shifted = if signed {
+            ((field as i64) >> offset) as u64
+        } else {
+            field >> offset
+        };
+        let value = if width >= 64 {
+            shifted
+        } else if width == 0 {
+            0
+        } else {
+            shifted & ((1u64 << width) - 1)
+        };
+        let value = if signed && (1..64).contains(&width) {
+            let shift = 64 - width;
+            (((value << shift) as i64) >> shift) as u64
+        } else {
+            value
+        };
+        return Some(Moved::Const((value >> (32 * k)) as u32));
+    }
+    let scalar_destination = matches!(
+        dst,
+        Some(Operand::Scalar { code, .. }) if *code != NULL
+    );
+    if scalar_destination
+        && let ("s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16", 0, [a, b]) =
+            (inst.name(), k, &src[..])
+    {
+        let (a, b) = (scalar_constant(*a)?, scalar_constant(*b)?);
+        let low = if inst.name() == "s_pack_hh_b32_b16" {
+            a >> 16
+        } else {
+            a & 0xFFFF
+        };
+        let high = if inst.name() == "s_pack_ll_b32_b16" {
+            (b & 0xFFFF) << 16
+        } else {
+            b & 0xFFFF_0000
+        };
+        return Some(Moved::Const(low | high));
     }
     let src = src.first()?;
     match (inst.name(), *src) {
@@ -2522,6 +2678,7 @@ pub(crate) mod tests {
             param,
             offset,
             dynamic: None,
+            dynamic2: None,
         }
     }
 
@@ -2862,6 +3019,31 @@ pub(crate) mod tests {
         assert!(a.dynamic.is_some(), "the lane's index is the computed term");
     }
 
+    /// The signed no-carry add is the same 32-bit sum as the unsigned one
+    /// when a lane index is added to a code table's base.
+    #[test]
+    fn a_signed_add_into_a_code_table_is_a_32_bit_sum() {
+        let r = track_words(
+            &[
+                0xBE82_1F00, // 0x00: s_getpc_b64 s[2:3]
+                0xD77F_0057,
+                0x0000_054A, // 0x08: v_add_nc_i32 v87, v74, s2
+                0x7EB0_0203, // 0x10: v_mov_b32 v88, s3
+                0x7E0C_0557, // 0x14: v_readfirstlane_b32 s6, v87
+                0x7E0E_0558, // 0x18: v_readfirstlane_b32 s7, v88
+                0xF400_0203,
+                0xFA00_0000, // 0x20: s_load_dword s8, s[6:7], 0x0
+                S_ENDPGM,
+            ],
+            &[],
+            HwStage::Cs,
+        );
+        assert_eq!(r.scalar.len(), 1);
+        let a = r.scalar[0].1;
+        assert_eq!((a.param, a.offset), (CODE, 4));
+        assert!(a.dynamic.is_some(), "the lane's index is the computed term");
+    }
+
     #[test]
     fn a_descriptor_kept_per_lane_is_its_load_and_needs_no_waterfall() {
         // The console compiler's way with a descriptor it joins per lane:
@@ -3037,6 +3219,98 @@ pub(crate) mod tests {
         assert_eq!(value(2, 1), Term::Const(0));
     }
 
+    /// The packed words of the `s_pack_*_b16` trio fold to constants and a
+    /// following move carries that constant.
+    #[test]
+    fn pack_b16_words_fold_to_constants_through_moves() {
+        for (pack, literal, expected) in [
+            (0x9902_80FF, 0x1122_3344, 0x0000_3344), // s_pack_ll s2, lit, 0
+            (0x9982_FF80, 0x1122_3344, 0x1122_0000), // s_pack_lh s2, 0, lit
+            (0x9A02_FFC1, 0x1122_3344, 0x1122_FFFF), // s_pack_hh s2, -1, lit
+            (0x9902_FF7D, 0x1122_3344, 0x3344_0000), // s_pack_ll s2, null, lit
+        ] {
+            let code: Vec<u8> = [
+                pack,
+                literal,
+                0xBE84_0302, // s_mov_b32 s4, s2
+                S_ENDPGM,
+            ]
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+            let p = crate::ir::build(&code, false, 256).unwrap();
+            let layout = [param(Table, 4, 1)];
+            let t = Tracer::new(&p, &layout, HwStage::Cs, None).unwrap();
+            let mov = &p.blocks[0].insts[1];
+            assert_eq!(t.origin(mov.writes[0].1), Term::Const(expected));
+        }
+    }
+
+    /// `s_bfm_b64` folds with its two 6-bit source masks: eight bits from
+    /// bit 40 are the high dword `0x0000ff00`. A 32-bit mask puts the same
+    /// word in the low dword instead.
+    #[test]
+    fn a_64_bit_bit_mask_folds_with_six_bit_source_masks() {
+        let code: Vec<u8> = [
+            0x9282_A888, // s_bfm_b64 s[2:3], 8, 40
+            S_ENDPGM,
+        ]
+        .iter()
+        .flat_map(|w: &u32| w.to_le_bytes())
+        .collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+        let block = &p.blocks[0];
+        let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+        assert_eq!(value(0), Term::Const(0));
+        assert_eq!(value(1), Term::Const(0x0000_FF00));
+    }
+
+    /// `s_bfe_u64` / `s_bfe_i64` fold with the 64-bit forms' 6-bit offset.
+    /// All ones from bit 40, eight bits wide, is `0xff` in the low dword and
+    /// the signed form sign-extends that field; `-16` shifted by 63 is `1`,
+    /// where a 5-bit offset (31) would leave `0xffff_ffff`.
+    #[test]
+    fn a_64_bit_field_extract_folds_with_a_six_bit_offset() {
+        let cases: [(&[u32], u32, u32); 4] = [
+            (&[0x9482_C1D0, S_ENDPGM], 1, 0),
+            (&[0x9482_FFC1, 0x0008_0028, S_ENDPGM], 0x0000_00FF, 0),
+            (
+                &[0x9502_FFC1, 0x0008_0028, S_ENDPGM],
+                0xFFFF_FFFF,
+                0xFFFF_FFFF,
+            ),
+            (&[0x9502_C1D0, S_ENDPGM], 0xFFFF_FFFF, 0xFFFF_FFFF),
+        ];
+        for (words, low, high) in cases {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let p = crate::ir::build(&code, false, 256).unwrap();
+            let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+            let block = &p.blocks[0];
+            let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+            assert_eq!(value(0), Term::Const(low), "{:#010x} low", words[0]);
+            assert_eq!(value(1), Term::Const(high), "{:#010x} high", words[0]);
+        }
+    }
+
+    #[test]
+    fn a_64_bit_bit_mask_word_is_a_constant() {
+        // `s_bfm_b64 s[76:77], 2, 54` (Ps `5b57ba1b153299c1`): the sampler
+        // word the console builds with a bit mask. Unfolded, the low dword is
+        // read as an address base and the descriptor refuses; folded, it is a
+        // constant and the sampler is a `Source::Constant`.
+        let code: Vec<u8> = [0x92CC_B682, S_ENDPGM] // s_bfm_b64 s[76:77], 2, 54
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        let t = Tracer::new(&p, &[], HwStage::Cs, None).unwrap();
+        let block = &p.blocks[0];
+        let value = |k: usize| t.origin(block.insts[0].writes[k].1);
+        assert_eq!(value(0), Term::Const(0));
+        assert_eq!(value(1), Term::Const(0x00C0_0000));
+    }
+
     #[test]
     fn a_selection_that_mixes_two_descriptors_fails() {
         // The high half picked from the first load whatever SCC is: when
@@ -3066,6 +3340,33 @@ pub(crate) mod tests {
                 offset: 36,
                 what: "a descriptor changed after loading"
             }
+        );
+    }
+
+    #[test]
+    fn a_constants_dword_used_as_an_address_base_is_the_table_base() {
+        // Ps `008016ddcc47b045`: the address base is a root-constants dword
+        // (`s_mov_b32 s10, s11` with `s11` a constants dword) and the index a
+        // scaled constants dword. The title passes a descriptor-table pointer
+        // in its root constants, so that dword is the address's base.
+        let r = track_words(
+            &[
+                0xBE8A_030B, // 0x00: s_mov_b32 s10, s11
+                0xBE8B_0380, // 0x04: s_mov_b32 s11, 0
+                0x8F09_8409, // 0x08: s_lshl_b32 s9, s9, 4
+                0xF408_0405,
+                0x1200_0000, // 0x0c: s_load_dwordx4 s[16:19], s[10:11], s9
+                S_ENDPGM,
+            ],
+            &[param(Constants, 8, 4)],
+            HwStage::Ps,
+        );
+        assert_eq!(r.scalar.len(), 1);
+        let a = r.scalar[0].1;
+        assert_eq!(a.param, 0, "the base is the root-constants parameter");
+        assert!(
+            a.dynamic.is_some(),
+            "the scaled constants dword is the computed index"
         );
     }
 

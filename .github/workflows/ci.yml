@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -44,11 +46,54 @@ jobs:
         shell: pwsh
         run: ./tools/dxil-validate.tests.ps1
 
+      - name: Self-test claims
+        shell: pwsh
+        run: ./tools/claims.tests.ps1
+
+      - name: Self-test run-bounded
+        shell: pwsh
+        run: ./tools/run-bounded.tests.ps1
+
+      - name: Self-test citation-check
+        run: python tools/citation-check.test.py
+
+      # docs/citation-allowlist.txt holds known-broken references (currently
+      # empty); a repaired reference must have its line removed or the
+      # stale-entry check fails (#1062, #500).
+      - name: Check the documentation citations
+        run: python tools/citation-check.py
+
+      - name: Self-test anchor-check
+        run: python tools/anchor-check.test.py
+
+      # Same-file, docs-relative and repo-relative anchors are checked against
+      # a heading; external and out-of-repo links are skipped (#1175).
+      - name: Check the documentation anchors
+        run: python tools/anchor-check.py
+
       # New and modified entries meet the strict contract; unchanged legacy notes
       # are not rewritten (#566).
       - name: Check changed evidence entries
         shell: pwsh
         run: ./tools/evidence-check.ps1 -Changed origin/master -Strict
+
+      # The full strict check uses header-allowlist.txt: a new entry missing a
+      # field fails, and a listed entry that has been completed fails as stale (#978).
+      - name: Check evidence headers
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: ./tools/evidence-check.ps1 -Check -Strict
+
+      # The Python tool self-tests run on Linux only (#976), with two exceptions:
+      # the citation checker's self-test (#1062) and the anchor checker's
+      # self-test (#1159) also run here, beside the PowerShell tool self-tests.
+      # The payload guard's PR check stays here: it is a gate, not a self-test.
+
+      # The guard rejects game/derived extensions, files over 5 MB and
+      # renamed PE/archive blobs in the changed paths (#942).
+      - name: Check this PR's changed files
+        if: github.event_name == 'pull_request'
+        run: python tools/payload-guard.py --diff-from origin/master
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
@@ -82,19 +127,47 @@ jobs:
       - name: Self-test DXIL validator gates
         run: bash tools/dxil-validate.tests.sh
 
+      - name: Self-test dashboard-commit
+        run: bash tools/dashboard-commit.test.sh
+
+      # The Proton runner's full path needs Proton, a title and a GPU, but
+      # --selftest exercises the offline pack- and dump-location guards (#1193, #1203).
+      - name: Self-test run-bounded-proton
+        run: bash tools/run-bounded-proton.sh --selftest
+
       - name: Install the Python test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/python-venv"
           "$RUNNER_TEMP/python-venv/bin/python" -m pip install -r tools/requirements-ci.txt
 
-      # One loop over every tools/*.test.py, so a new test file runs without a
-      # hand edit here (#564).
+      # The only job that runs the Python tool self-tests: one loop over every
+      # tools/*.test.py, so a new test file runs without a hand edit here
+      # (#564, #976).
       - name: Self-test the offline tools
         run: |
           for test in tools/*.test.py; do
             echo "== $test"
             "$RUNNER_TEMP/python-venv/bin/python" "$test" || exit 1
           done
+
+      # Advisory at first: the audit covers every open PR, so one unrelated
+      # PR can make the step exit 1. The tool prints one line per row and
+      # exits 1 on CONFLICT or NO-CLOSE (#957). Remove continue-on-error once
+      # the open set is clean.
+      - name: Check claim conflicts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/claim-conflicts.py --check --repo "${{ github.repository }}"
+
+      # Advisory like the conflict check: a claim's parent can close in another
+      # lane, so the report is reviewed before anyone closes the claim (#962).
+      # The tool never closes anything; --check exits 1 only on a STALE row.
+      - name: Check stale claims
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/stale-claims.py --check --repo "${{ github.repository }}"
 
       - name: Check README progress
         run: python3 tools/progress.py --check --snapshot-date "$(date -u -d "@$(git log -1 --format=%ct -- docs/STATUS.md)" +%F)"
@@ -147,3 +220,18 @@ jobs:
 
       - name: Clippy host-buildable crates
         run: cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings
+
+  # `rust-toolchain.toml` pins 1.98.1, so the 1.88 declared in Cargo.toml is
+  # only exercised here (#1236).
+  msrv:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.88.0
+        run: rustup toolchain install 1.88.0 --profile minimal
+
+      - name: Check the workspace on the declared MSRV
+        run: cargo +1.88.0 check --locked --workspace --all-targets

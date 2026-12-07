@@ -563,8 +563,8 @@ impl Shader {
         self.annotate(block, h, props.0, props.1)
     }
 
-    /// The finished container.
-    pub fn finish(mut self) -> Vec<u8> {
+    /// The finished container; a failed #526 hop is an error, not the unhopped bytes.
+    pub fn finish(mut self) -> Result<Vec<u8>, crate::ShaderError> {
         if self.pixel {
             // Reading a per-vertex value with attributeAtVertex needs a
             // constant input, even when the source declaration was smooth.
@@ -918,15 +918,7 @@ impl Shader {
         self.m.named_md("dx.entryPoints", vec![entry]);
 
         let bitcode = self.m.write();
-        super::bitcode::census::note(&self.m, &bitcode);
-        let mut dxil = Vec::with_capacity(24 + bitcode.len());
-        dxil.extend((kind << 16 | 0x66).to_le_bytes());
-        dxil.extend((((24 + bitcode.len()) / 4) as u32).to_le_bytes());
-        dxil.extend(b"DXIL");
-        dxil.extend(0x106u32.to_le_bytes());
-        dxil.extend(16u32.to_le_bytes());
-        dxil.extend((bitcode.len() as u32).to_le_bytes());
-        dxil.extend(&bitcode);
+        let dxil = dxil_part(&self.m, bitcode, kind)?;
 
         let mut features = 0u64;
         if self.flags & flags::DOUBLES != 0 {
@@ -993,7 +985,7 @@ impl Shader {
             parts.push((b"PSG1", &psg1));
         }
         parts.extend([(b"PSV0", &psv0[..]), (b"HASH", &hash), (b"DXIL", &dxil)]);
-        container::build(&parts)
+        Ok(container::build(&parts))
     }
 
     /// The user-data buffer's annotation carries its size, known only now.
@@ -1043,5 +1035,173 @@ impl Shader {
             list.push(Some(self.m.md_node(ops)));
         }
         Some(self.m.md_node(list))
+    }
+}
+
+/// The DXIL part of `m`'s written form, with the #526 hop and the census row
+/// that [`super::bitcode::census::take`] looks up in the final bytes.
+///
+/// The row's counts are `m`'s instruction kinds before the hop. The hop adds
+/// only an alloca, store and load, so the `dx.op` counts stay the same.
+fn dxil_part(m: &Module, bitcode: Vec<u8>, kind: u32) -> Result<Vec<u8>, crate::ShaderError> {
+    let bitcode = hop_bitcode(bitcode)?;
+    super::bitcode::census::note(m, &bitcode);
+    let mut dxil = Vec::with_capacity(24 + bitcode.len());
+    dxil.extend((kind << 16 | 0x66).to_le_bytes());
+    dxil.extend((((24 + bitcode.len()) / 4) as u32).to_le_bytes());
+    dxil.extend(b"DXIL");
+    dxil.extend(0x106u32.to_le_bytes());
+    dxil.extend(16u32.to_le_bytes());
+    dxil.extend((bitcode.len() as u32).to_le_bytes());
+    dxil.extend(&bitcode);
+    Ok(dxil)
+}
+
+/// Apply the hop, or refuse the translation when a recognised pattern cannot
+/// be hopped. The error itself is logged by the hop; the translation never
+/// falls back to the bytes the hop was meant to replace.
+fn hop_bitcode(bitcode: Vec<u8>) -> Result<Vec<u8>, crate::ShaderError> {
+    hop_bitcode_with(bitcode, super::workaround::dependency_hop)
+}
+
+fn hop_bitcode_with(
+    bitcode: Vec<u8>,
+    hop: impl FnOnce(&[u8]) -> Result<Option<Vec<u8>>, super::workaround::HopError>,
+) -> Result<Vec<u8>, crate::ShaderError> {
+    match hop(&bitcode) {
+        Ok(Some(hopped)) => Ok(hopped),
+        Ok(None) => Ok(bitcode),
+        Err(_) => Err(crate::ShaderError::Malformed(
+            "SHADER-HOP: the volatile hop failed; refusing the unhopped module",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::workaround::HopError;
+    use super::*;
+    use crate::emit::bitcode::{Bin, Cast, Rmw, Term};
+
+    #[test]
+    fn a_failed_hop_is_a_named_error_not_the_unhopped_module() {
+        let bitcode = vec![0xde, 0xad, 0xbe, 0xef];
+        let error =
+            hop_bitcode_with(bitcode, |_| Err(HopError::MissingOne)).expect_err("hop failure");
+        assert!(
+            matches!(
+                error,
+                crate::ShaderError::Malformed(message) if message.starts_with("SHADER-HOP")
+            ),
+            "a failed hop must name SHADER-HOP: {error}"
+        );
+    }
+
+    /// A module with the #526 pattern when `hop`: a raw load feeding the
+    /// atomic through a bitcast and a subtraction. Without it the atomic takes
+    /// a constant, so [`super::super::workaround::dependency_hop`] does not fire.
+    fn module(hop: bool) -> Module {
+        let mut m = Module::default();
+        let (void, i32t) = (m.void(), m.int(32));
+        let main_ty = m.func_ty(void, vec![]);
+        m.function("main", main_ty, None, true);
+        let block = m.new_block();
+        let zero = m.i32(0);
+        let value = if hop {
+            let f32t = m.float();
+            let ret = m.named_struct("dx.types.ResRet.f32", vec![f32t, f32t, f32t, f32t, i32t]);
+            let raw_ty = m.func_ty(ret, vec![i32t, i32t, i32t, i32t]);
+            m.ptr(raw_ty);
+            let raw = m.function(
+                "dx.op.rawBufferLoad.f32",
+                raw_ty,
+                Some(Attr::ReadOnly),
+                false,
+            );
+            let loaded = m.call(block, raw, vec![zero, zero, zero, zero]);
+            let data = m.extract(block, loaded, 0);
+            let bits = m.cast(block, Cast::Bitcast, data, i32t);
+            let one = m.i32(1);
+            m.bin(block, Bin::Sub, one, bits)
+        } else {
+            m.i32(7)
+        };
+        let arr = m.array(1, i32t);
+        let lds = m.global("lds", arr, 3);
+        let at = m.element(block, lds, zero);
+        let _ = m.atomic(block, Rmw::Add, at, value);
+        m.terminate(block, Term::Ret);
+        m
+    }
+
+    /// Calls in `bitcode`, and of those the `dx.op` ones.
+    fn calls(bitcode: &[u8]) -> (usize, usize) {
+        let m = riptide_dxil::Module::parse(bitcode).expect("parse");
+        let mut all = 0;
+        let mut dx = 0;
+        for function in &m.functions {
+            let Some(body) = &function.body else {
+                continue;
+            };
+            for inst in &body.insts {
+                let riptide_dxil::Op::Call { callee, .. } = &inst.op else {
+                    continue;
+                };
+                all += 1;
+                if let riptide_dxil::module::ValueKind::Function(i) =
+                    m.values[callee.id as usize].kind
+                    && m.functions[i as usize].name.starts_with("dx.op.")
+                {
+                    dx += 1;
+                }
+            }
+        }
+        (all, dx)
+    }
+
+    fn instructions(bitcode: &[u8]) -> usize {
+        let m = riptide_dxil::Module::parse(bitcode).expect("parse");
+        m.functions
+            .iter()
+            .filter_map(|function| function.body.as_ref())
+            .flat_map(|body| &body.insts)
+            .filter(|inst| !matches!(inst.op, riptide_dxil::Op::Terminator))
+            .count()
+    }
+
+    #[test]
+    fn hop_and_non_hop_modules_keep_a_census_row() {
+        crate::emit::bitcode::census::enable_for_test();
+        let buffer_load = crate::emit::bitcode::census::KINDS
+            .iter()
+            .position(|kind| *kind == "buffer_load")
+            .expect("kind");
+        for hop in [false, true] {
+            let m = module(hop);
+            let pre = m.write();
+            let before = calls(&pre);
+            let pre_instructions = instructions(&pre);
+            let dxil = dxil_part(&m, pre, 5).expect("dxil part");
+            let after = calls(&dxil[24..]);
+            let after_instructions = instructions(&dxil[24..]);
+            assert_eq!(before, after, "hop={hop}: the hop must add no call");
+            assert_eq!(
+                before.1,
+                usize::from(hop),
+                "hop={hop}: only the raw load is a dx.op call"
+            );
+            if hop {
+                assert_eq!(
+                    after_instructions,
+                    pre_instructions + 3,
+                    "the hop adds one alloca, store and load"
+                );
+            }
+            let container = container::build(&[(b"DXIL", &dxil)]);
+            let row = crate::emit::bitcode::census::take(&container)
+                .unwrap_or_else(|| panic!("hop={hop}: no census row for the final container"));
+            assert_eq!(row.counts[0], pre_instructions as u32, "hop={hop}");
+            assert_eq!(row.counts[buffer_load], u32::from(hop), "hop={hop}");
+        }
     }
 }
