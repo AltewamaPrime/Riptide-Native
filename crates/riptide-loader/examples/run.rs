@@ -3673,6 +3673,24 @@ mod windows_impl {
                     "EXCEPTION first code={code:#010x} rip={at:#x} {} info0={info0:#x} info1={info1:#x}",
                     riptide_loader::boot::describe(at)
                 );
+                // The first-chance record names the faulting instruction; the
+                // stack above this handler still holds the frames that led
+                // there, so capture them once (the boot crash, #1277).
+                let mut frames = [std::ptr::null_mut(); 16];
+                // SAFETY: a 16-entry array and a null hash pointer.
+                let depth = unsafe {
+                    RtlCaptureStackBackTrace(
+                        1,
+                        frames.len() as u32,
+                        frames.as_mut_ptr(),
+                        std::ptr::null_mut(),
+                    )
+                };
+                let described: Vec<String> = frames[..depth as usize]
+                    .iter()
+                    .map(|frame| riptide_loader::boot::describe(*frame as usize))
+                    .collect();
+                eprintln!("EXCEPTION stack depth={depth} frames={described:?}");
                 eprintln!(
                     "RESOURCE-ERASE-TRAMPOLINE counters skips={} normals={}",
                     TRAMPOLINE_SKIPS.load(Ordering::Relaxed),
