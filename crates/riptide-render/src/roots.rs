@@ -302,6 +302,33 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_user_data_dword_fails_by_name() {
+        let host = host_shader(vec![
+            data(4, 0, RootType::Table, 0),
+            data(4, 0, RootType::Table, 0),
+        ]);
+        let error = map_user_data(&host, &[Some(TitleRoot::Table { offset: 0x60 })]).unwrap_err();
+        assert_eq!(error, RootMapError::Duplicate { index: 4 });
+        assert!(error.to_string().contains("declared twice"));
+    }
+
+    #[test]
+    fn a_constants_dword_past_the_binding_fails_with_its_length() {
+        let host = host_shader(vec![data(0, 1, RootType::Constants, 2)]);
+        let error = map_user_data(&host, &[None, Some(TitleRoot::Constants(vec![7]))]).unwrap_err();
+        assert_eq!(
+            error,
+            RootMapError::DwordOutOfRange {
+                index: 0,
+                slot: 1,
+                dword: 2,
+                len: 1,
+            }
+        );
+        assert!(error.to_string().contains("has only 1 dwords"));
+    }
+
+    #[test]
     fn a_mismatched_title_binding_fails_by_name() {
         let host = host_shader(vec![data(4, 0, RootType::Table, 0)]);
         let error = map_user_data(&host, &[Some(TitleRoot::Constants(vec![0]))]).unwrap_err();
