@@ -4154,14 +4154,20 @@ fn stream_pipeline(
                     ps: ps_container.map(|bytes| bytes.to_vec()).unwrap_or_default(),
                 });
             }
-            eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
-                rtv_formats[0].0,
-                dsv_format.0,
-                parsed.num_render_targets,
-                topology,
-                describe_caller()
-            );
+            // 56k of these lines a run: format the first few, then a periodic
+            // count, so the hot creation path is not spent in stderr.
+            static CREATED: AtomicU64 = AtomicU64::new(0);
+            let created = CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+            if created <= 16 || created.is_multiple_of(10_000) {
+                eprintln!(
+                    "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
+                    rtv_formats[0].0,
+                    dsv_format.0,
+                    parsed.num_render_targets,
+                    topology,
+                    describe_caller()
+                );
+            }
             if let Some(frames) = pso_backtrace(first_len, ps_len) {
                 let described: Vec<String> = frames
                     .iter()
