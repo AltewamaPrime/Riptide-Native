@@ -58,10 +58,11 @@ or print the translation profile.
   --merge                  Merge translated containers into an existing pack.
 
   --merge-manifest rows are tab-separated: <container> <node_mask> <flags>
-  [<expected-key>]. By default a row that cannot be read, translated or
+  [<expected-key>]. A row that cannot be parsed, read, translated or
   verified, or whose key does not match the expected column, makes the merge
   exit nonzero and no pack is written. --allow-partial writes the pack and
-  exits 0 so a historical partial merge can be reproduced.
+  exits 0 for a row that was parsed but failed or mismatched, so a historical
+  partial merge can be reproduced; it does not rescue a malformed row.
 
 Options:
   -h, --help               Print this help.
@@ -555,20 +556,21 @@ fn reject_aliases(command: &Command) -> Result<(), String> {
             let text = std::fs::read_to_string(manifest).map_err(|error| {
                 format!("NATIVE-PACK read manifest {}: {error}", manifest.display())
             })?;
-            // A row that cannot be resolved is reported by the merge itself;
-            // only an existing container can be overwritten by the output.
-            for line in text.lines() {
-                let Some((row, _, _, _)) = manifest_row(line) else {
-                    continue;
-                };
-                let Ok(row_path) = canonical(&row) else {
+            // A malformed row is a named error here too, before the merge reads
+            // any container or can write an output pack.
+            let rows = parse_manifest(&text).map_err(|error| format!("NATIVE-PACK {error}"))?;
+            // A row that cannot be canonicalized is reported by the merge
+            // itself; only an existing container can be overwritten by the
+            // output.
+            for row in rows {
+                let Ok(row_path) = canonical(&row.input) else {
                     continue;
                 };
                 if output_path == row_path {
                     return Err(format!(
                         "NATIVE-PACK output {} resolves to input {}",
                         output_path.display(),
-                        row.display()
+                        row.input.display()
                     ));
                 }
             }
@@ -842,20 +844,83 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
     );
 }
 
-fn manifest_row(line: &str) -> Option<(PathBuf, u32, u32, Option<String>)> {
+#[derive(Debug, PartialEq, Eq)]
+struct ManifestRow {
+    input: PathBuf,
+    node_mask: u32,
+    pso_flags: u32,
+    expected: Option<String>,
+    line: usize,
+}
+
+/// Parse one manifest line. `Ok(None)` is a blank line, a `#` comment or the
+/// `container` header row. A data row that cannot be parsed is a named error
+/// carrying its 1-based line number, so it cannot be skipped while the summary
+/// still reports `failed=0`.
+fn manifest_row(line: &str, line_number: usize) -> Result<Option<ManifestRow>, String> {
     let line = line.trim_end_matches(['\r', '\n']);
-    if line.is_empty() || line.starts_with('#') || line.starts_with("container\t") {
-        return None;
+    // A UTF-8 BOM or leading whitespace before a comment or the header would
+    // otherwise turn a valid Windows-authored manifest's first line into a
+    // data row.
+    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
+    let start = line.trim_start();
+    if start.is_empty() || start.starts_with('#') {
+        return Ok(None);
     }
-    let mut fields = line.split('\t');
-    let container = fields.next()?;
-    let node_mask = number(fields.next()?)?;
-    let pso_flags = number(fields.next()?)?;
+    let labels: Vec<&str> = start.split('\t').collect();
+    // The documented header is `container<TAB>node_mask<TAB>pso_flags
+    // [<TAB>expected-key]`. Match its labels, not the `container` word alone:
+    // a data row may legitimately name a file `container`.
+    if labels.len() >= 3
+        && labels[0] == "container"
+        && labels[1] == "node_mask"
+        && labels[2] == "pso_flags"
+    {
+        return Ok(None);
+    }
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() != 3 && fields.len() != 4 {
+        return Err(format!(
+            "manifest line {line_number}: expected 3 or 4 tab-separated columns, found {}",
+            fields.len()
+        ));
+    }
+    let node_mask = number(fields[1]).ok_or_else(|| {
+        format!(
+            "manifest line {line_number}: node mask {:?} is not a number",
+            fields[1]
+        )
+    })?;
+    let pso_flags = number(fields[2]).ok_or_else(|| {
+        format!(
+            "manifest line {line_number}: flags {:?} is not a number",
+            fields[2]
+        )
+    })?;
     let expected = fields
-        .next()
-        .map(str::to_owned)
+        .get(3)
+        .map(|value| (*value).to_owned())
         .filter(|value| !value.is_empty());
-    Some((PathBuf::from(container), node_mask, pso_flags, expected))
+    Ok(Some(ManifestRow {
+        input: PathBuf::from(fields[0]),
+        node_mask,
+        pso_flags,
+        expected,
+        line: line_number,
+    }))
+}
+
+/// Parse the whole manifest before the merge touches the builder. A malformed
+/// data row is a usage error, not a `RowResult`, so it is reported by name and
+/// is not rescued by `--allow-partial`.
+fn parse_manifest(text: &str) -> Result<Vec<ManifestRow>, String> {
+    let mut rows = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if let Some(row) = manifest_row(line, index + 1)? {
+            rows.push(row);
+        }
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -994,7 +1059,8 @@ fn manifest_row_outcome(
 /// A failed or mismatched row closes the merge by default: the summary still
 /// names the counters, but the output pack is not written and the exit status
 /// is nonzero. `--allow-partial` writes it and exits 0 for historical
-/// reproduction.
+/// reproduction. A row that cannot be parsed is a named error with its 1-based
+/// line number and closes the merge regardless of `--allow-partial`.
 fn merge_manifest(
     output: PathBuf,
     existing: PathBuf,
@@ -1048,6 +1114,15 @@ fn merge_manifest(
             std::process::exit(2);
         }
     };
+    // Parse every row before the merge loop: a malformed row is a named usage
+    // error and no pack is written, whether or not `--allow-partial` is set.
+    let rows = match parse_manifest(&text) {
+        Ok(rows) => rows,
+        Err(error) => {
+            eprintln!("NATIVE-PACK {error}");
+            return ExitCode::from(1);
+        }
+    };
     let mut counts = MergeCounts::default();
     let mut translate_row =
         |container: &[u8]| translate(container).map_err(|error| error.to_string());
@@ -1061,17 +1136,14 @@ fn merge_manifest(
                     .collect()
             })
     };
-    for (index, line) in text.lines().enumerate() {
-        let Some((input, node_mask, pso_flags, expected)) = manifest_row(line) else {
-            continue;
-        };
+    for row in rows {
         counts.record(manifest_row_outcome(
             &mut builder,
-            &input,
-            node_mask,
-            pso_flags,
-            expected.as_deref(),
-            index + 1,
+            &row.input,
+            row.node_mask,
+            row.pso_flags,
+            row.expected.as_deref(),
+            row.line,
             &mut translate_row,
             &mut verify_row,
         ));
@@ -1178,9 +1250,10 @@ fn single_pack(input: PathBuf, output: PathBuf, node_mask: u32, pso_flags: u32) 
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, ExitCode, FINGERPRINT_TAIL, HostShader, MergeCounts, PackBuilder, PackLine,
-        ProfileLine, RowResult, escape_switch, fingerprint_parts, first_pack_key,
-        manifest_row_outcome, merge_exit, parse_args, parse_key_args, profile_line, run,
+        Command, ExitCode, FINGERPRINT_TAIL, HostShader, ManifestRow, MergeCounts, PackBuilder,
+        PackLine, ProfileLine, RowResult, escape_switch, fingerprint_parts, first_pack_key,
+        manifest_row_outcome, merge_exit, parse_args, parse_key_args, parse_manifest, profile_line,
+        run,
     };
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -1730,6 +1803,121 @@ mod tests {
                 super::hex(&riptide_shader::emit::translation_fingerprint())
             )
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn manifest_parser_accepts_three_and_four_columns() {
+        let text = concat!(
+            "  # indented comment\n",
+            "\n",
+            "\u{feff}container\tnode_mask\tpso_flags\texpected-key\n",
+            "a.xsc\t0\t0\n",
+            "b.xsc\t0x7\t19\tdeadbeef\n",
+            "c.xsc\t1\t2\t\n",
+            "container\t0\t0\n",
+        );
+        assert_eq!(
+            parse_manifest(text).unwrap(),
+            vec![
+                ManifestRow {
+                    input: "a.xsc".into(),
+                    node_mask: 0,
+                    pso_flags: 0,
+                    expected: None,
+                    line: 4,
+                },
+                ManifestRow {
+                    input: "b.xsc".into(),
+                    node_mask: 7,
+                    pso_flags: 19,
+                    expected: Some("deadbeef".into()),
+                    line: 5,
+                },
+                ManifestRow {
+                    input: "c.xsc".into(),
+                    node_mask: 1,
+                    pso_flags: 2,
+                    expected: None,
+                    line: 6,
+                },
+                ManifestRow {
+                    input: "container".into(),
+                    node_mask: 0,
+                    pso_flags: 0,
+                    expected: None,
+                    line: 7,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_a_non_numeric_node_mask() {
+        assert_eq!(
+            parse_manifest("# comment\ncontainer\tnotanumber\t0\n").unwrap_err(),
+            "manifest line 2: node mask \"notanumber\" is not a number"
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_a_non_numeric_flag() {
+        assert_eq!(
+            parse_manifest("container\t0\tnope\n").unwrap_err(),
+            "manifest line 1: flags \"nope\" is not a number"
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_a_two_column_row() {
+        assert_eq!(
+            parse_manifest("container\t0\n").unwrap_err(),
+            "manifest line 1: expected 3 or 4 tab-separated columns, found 2"
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_a_five_column_row() {
+        assert_eq!(
+            parse_manifest("container\t0\t0\tabc\textra\n").unwrap_err(),
+            "manifest line 1: expected 3 or 4 tab-separated columns, found 5"
+        );
+    }
+
+    #[test]
+    fn merge_manifest_rejects_a_malformed_row_before_writing() {
+        let dir = merge_dir("manifest-malformed");
+        let existing = existing_empty_pack(&dir);
+        riptide_render::host::configure_default();
+        std::fs::write(
+            super::fingerprint_path(&existing),
+            format!(
+                "{}\n",
+                super::hex(&riptide_shader::emit::translation_fingerprint())
+            ),
+        )
+        .unwrap();
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(&manifest, "container\tnotanumber\t0\n").unwrap();
+        let output = dir.join("merged.hsh");
+
+        for allow_partial in [false, true] {
+            let exit = super::merge_manifest(
+                output.clone(),
+                existing.clone(),
+                manifest.clone(),
+                allow_partial,
+            );
+            assert_eq!(
+                exit,
+                ExitCode::from(1),
+                "allow_partial={allow_partial}: a malformed row is not a row failure"
+            );
+            assert!(
+                !output.exists(),
+                "allow_partial={allow_partial}: output pack was written"
+            );
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
