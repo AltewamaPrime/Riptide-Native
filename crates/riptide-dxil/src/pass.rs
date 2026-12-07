@@ -21,6 +21,10 @@ pub fn drop_calls(module: &mut Module, names: &[&str]) -> Result<usize, Error> {
 /// Drop only the `limit` calls (or all when `None`) after skipping `skip`
 /// matching calls, in instruction order. The extracts of a dropped call's
 /// result go with it.
+///
+/// A surviving use of a dropped result is reported after the selected
+/// instructions have been removed; callers must not reuse a module that
+/// returned an error.
 pub fn drop_calls_window(
     module: &mut Module,
     names: &[&str],
@@ -59,13 +63,14 @@ pub fn drop_calls_window(
     let body_index = bodies[0];
 
     let names: HashSet<&str> = names.iter().copied().collect();
-    let (selected, call_results, replace) = {
+    let (selected, call_results, extract_results, replace) = {
         let body = module.functions[body_index]
             .body
             .as_ref()
             .expect("body checked above");
         let mut selected: HashSet<u32> = HashSet::new();
         let mut call_results: HashMap<u32, u32> = HashMap::new();
+        let mut extract_results: HashSet<u32> = HashSet::new();
         let mut matched = 0usize;
         for (index, inst) in body.insts.iter().enumerate() {
             let Op::Call { callee, .. } = &inst.op else {
@@ -97,6 +102,9 @@ pub fn drop_calls_window(
                 && call_results.contains_key(&aggregate.id)
             {
                 selected.insert(index as u32);
+                if let Some(value) = inst.value {
+                    extract_results.insert(value);
+                }
             }
         }
         let mut replace: HashMap<u32, u32> = HashMap::new();
@@ -112,7 +120,7 @@ pub fn drop_calls_window(
                 replace.insert(value, replacement);
             }
         }
-        (selected, call_results, replace)
+        (selected, call_results, extract_results, replace)
     };
     if selected.is_empty() {
         return Ok(0);
@@ -134,9 +142,17 @@ pub fn drop_calls_window(
         }
     }
 
-    // A dropped result with no float replacement must be fully consumed by the
-    // selected extracts; any surviving use would be a dangling value.
-    for &value in call_results.keys() {
+    // A dropped call or extract result with no float replacement must be fully
+    // consumed by the selected group; any surviving use would be a dangling
+    // value. Sort the values so a multi-result module names the same escape on
+    // every run.
+    let mut dropped: Vec<u32> = call_results
+        .keys()
+        .chain(extract_results.iter())
+        .copied()
+        .collect();
+    dropped.sort_unstable();
+    for value in dropped {
         if replace.contains_key(&value) {
             continue;
         }
