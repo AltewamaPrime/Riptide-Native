@@ -476,6 +476,10 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                     operand_constant(program, instruction, dst, depth)
                 }
             }
+            "s_sext_i32_i16" => {
+                let a = operand_constant(program, instruction, src.first()?, depth)?;
+                Some((a as u16 as i16 as i32) as u32)
+            }
             "s_bfe_u32" | "s_bfe_i32" => {
                 let field = operand_constant(program, instruction, src.first()?, depth)?;
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
