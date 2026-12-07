@@ -24799,6 +24799,109 @@ fn account_page_build_once(frame: u64) {
     }
 }
 
+/// `RIPTIDE_ACCOUNT_ATTACH=1`: once, after the signed-in user exists, make the
+/// account facade's platform provider itself (`0x3ec39e0(index)`) and attach it
+/// (`0x40eb410(facade)`), then read back the three links.
+///
+/// The attach is normally only reached from the refresh callback on event 5 and
+/// only when the mode CVar is 3; the default mode is 1, so `facade+8` stays 0
+/// for the whole run and the page never becomes ready.
+fn account_attach_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ACCOUNT_ATTACH").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the two title functions are fixed image sites with the arguments
+    // the static analysis named; every read is of the title's own .data.
+    unsafe {
+        let facade = base + 0xaad5e08;
+        let current = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        if current != 0 {
+            DONE.store(true, Ordering::Relaxed);
+            return;
+        }
+        let make: unsafe extern "system" fn(u32) -> usize = std::mem::transmute(base + 0x3ec39e0);
+        // The attach re-checks the provider gate: a valid sign-in state, the
+        // platform ready flag, and the signed-in bit of the user record. Seed
+        // them so the call exercises the attach itself rather than the gate.
+        std::ptr::write_volatile((base + 0x6c31b50) as *mut u32, 0);
+        std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1);
+        let user_bit = (base + 0x98482b8 + 0x144) as *mut u8;
+        std::ptr::write_volatile(user_bit, std::ptr::read_volatile(user_bit) | 0x04);
+        let made = make(0);
+        if made != 0 {
+            let attach: unsafe extern "system" fn(*mut core::ffi::c_void) =
+                std::mem::transmute(base + 0x40eb410);
+            attach(facade as *mut core::ffi::c_void);
+            let attached_now = std::ptr::read_volatile((facade + 0x08) as *const usize);
+            if attached_now != 0 {
+                // The facade's model push, the second refresh site.
+                let push: unsafe extern "system" fn(*mut core::ffi::c_void) =
+                    std::mem::transmute(base + 0x40eb500);
+                push(facade as *mut core::ffi::c_void);
+                // The refresh entry only runs at mode 3; the default is 1.
+                std::ptr::write_volatile((base + 0x99aa5d0) as *mut u32, 3);
+                let refresh: unsafe extern "system" fn(*mut core::ffi::c_void, u32) =
+                    std::mem::transmute(base + 0x40eb360);
+                refresh(facade as *mut core::ffi::c_void, 16);
+            }
+        }
+        let attached = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        let linked = if attached != 0 {
+            std::ptr::read_volatile((attached + 0x2f0) as *const usize)
+        } else {
+            0
+        };
+        let singleton = std::ptr::read_volatile((base + 0x98f84d0) as *const usize);
+        eprintln!(
+            "ACCOUNT-ATTACH frame={frame} made={made:#x} attached={attached:#x} facade={facade:#x} linked={linked:#x} singleton={singleton:#x}"
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_PAGE_READY=1`: once, mark the account page ready
+/// (`page+0x68=3`, `page+0x3c=0`, the predicate `0x3ddbdd0` reads) and report
+/// whether its picker appears.
+///
+/// Page init writes `+0x3c=1`, `+0x68=0`, and only an external state write
+/// clears the flag; nothing in our run supplies it, which is why the picker
+/// slot stays a sentinel.
+fn page_ready_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PAGE_READY").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the page pointer comes from the title's own singleton and the
+    // range is checked before the two fixed writes.
+    unsafe {
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page == 0
+            || std::ptr::read_volatile(page as *const usize) != base + 0x654ceb0
+            || !desc_readable(page, 0x80)
+        {
+            return;
+        }
+        std::ptr::write_volatile((page + 0x68) as *mut u32, 3);
+        std::ptr::write_volatile((page + 0x3c) as *mut u8, 0);
+        let picker = std::ptr::read_volatile((page + 0x78) as *const usize);
+        eprintln!("PAGE-READY frame={frame} page={page:#x} state=3 flag=0 picker={picker:#x}");
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
 /// `RIPTIDE_ACCOUNT_PROBE=1`: read the account facade and page state once every
 /// 120 frames. `impl` is the platform provider the facade attaches; a zero
 /// there means the account content path never started, which would explain a
@@ -25249,6 +25352,8 @@ extern "system" fn wait_frame_event(
         dev_state_probe(frame);
         player_trace(frame);
         picker_rebuild_once(frame);
+        account_attach_once(frame);
+        page_ready_once(frame);
         account_page_build_once(frame);
         account_probe(frame);
         crate::hle::xuser::deliver_user_change();
