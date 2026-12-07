@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 449** · **Closed issues: 762**
+**Merged PRs: 450** · **Closed issues: 764**
 
 **Merged PRs**
+- [#1329 fix(native_pack): reject malformed manifest rows by line](https://github.com/Nixitov/Riptide-Native/pull/1329)
 - [#1327 feat(shader): implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/pull/1327)
 - [#1325 docs(evidence): backfill 2026-12-02 headers (#1260)](https://github.com/Nixitov/Riptide-Native/pull/1325)
 - [#1323 feat(shader): implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/pull/1323)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
 - [#1314 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/pull/1314)
 - [#1312 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/pull/1312)
-- [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
-- _... and 439 more._
+- _... and 440 more._
 
 **Closed issues**
+- [#1326 \[claim\] implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/issues/1326)
 - [#1228 feat(shader): implement s_sext_i32_i16](https://github.com/Nixitov/Riptide-Native/issues/1228)
 - [#1324 \[claim\] backfill the 2026-12-02 evidence headers (#1260)](https://github.com/Nixitov/Riptide-Native/issues/1324)
 - [#1260 docs(evidence): backfill the 2026-12-02 allowlist headers](https://github.com/Nixitov/Riptide-Native/issues/1260)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1253 docs(glossary): distinguish the UMA shadow from the model shadow](https://github.com/Nixitov/Riptide-Native/issues/1253)
 - [#1316 \[claim\] implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/issues/1316)
 - [#1225 feat(shader): establish and implement v_cvt_pknorm_u16_f32](https://github.com/Nixitov/Riptide-Native/issues/1225)
-- [#1318 \[claim\] define the UI-STATE line in the glossary (#1255)](https://github.com/Nixitov/Riptide-Native/issues/1318)
-- _... and 752 more._
+- _... and 754 more._
 <!-- dashboard:end -->
 
 ## The pipeline
