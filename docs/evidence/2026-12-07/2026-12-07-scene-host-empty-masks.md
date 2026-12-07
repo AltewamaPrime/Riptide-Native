@@ -78,6 +78,26 @@ are non-null. So the crash under `RIPTIDE_UI_ALLOW` was caused by admitting
 missing text init. That makes the correct fix the selective one: `mask20 = 0x0B`
 so the console-tagged entries survive and the others do not.
 
+## The mask is not the gate after all
+
+`RIPTIDE_UI_MASK=1` patches the mask ctor to write the retail value, and the run
+confirms it:
+
+```
+UI-MASK patched site=0x7ff8f0b3ffea -> 0x0B
+UI-MGR frame=780 manager=0xd0153a9a0 host=0xd01604a90 list0=0x0 list1=0x0
+        mask18=0x41 mask1c=0x83 mask20=0xb
+```
+
+The run reached frame 803 with no fault and the third mask was `0x0B` for the
+whole run - and both host lists stayed **zero**. So the platform filter is not
+what emptied the registry; the `gameconfig` load (`0x5b61000`, key string RVA
+`0x6781365`) produced no entries to filter.
+
+That retires the registry/mask theory. The next target is the load itself: what
+`platform:/data/gameconfig` resolves to in our mounts and whether the section is
+present and parsed.
+
 ## State
 
 Both experiments are gated and off by default (`RIPTIDE_CONSOLE_REG`,
