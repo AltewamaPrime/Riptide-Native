@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 434** · **Closed issues: 731**
+**Merged PRs: 435** · **Closed issues: 733**
 
 **Merged PRs**
+- [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
 - [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
 - [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
 - [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
 - [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
 - [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
-- [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
-- _... and 424 more._
+- _... and 425 more._
 
 **Closed issues**
+- [#1233 fix(native_pack): refuse a merge-manifest output that aliases a manifest container](https://github.com/Nixitov/Riptide-Native/issues/1233)
+- [#1293 \[claim\] implement s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/issues/1293)
 - [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
 - [#1289 \[claim\] parse all slot-86 pipeline stages (#1274)](https://github.com/Nixitov/Riptide-Native/issues/1289)
 - [#1274 fix(loader): parse all stages in the slot-86 pipeline stream (DS/HS/GS/AS/MS)](https://github.com/Nixitov/Riptide-Native/issues/1274)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1284 \[claim\] IA fallback log line for a committed address (#1280)](https://github.com/Nixitov/Riptide-Native/issues/1284)
 - [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
 - [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
-- [#1203 tools: canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/issues/1203)
-- [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
-- _... and 721 more._
+- _... and 723 more._
 <!-- dashboard:end -->
 
 ## The pipeline
