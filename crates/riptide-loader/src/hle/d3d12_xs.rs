@@ -25463,8 +25463,9 @@ fn page_gate_probe(frame: u64) {
             0xff
         };
         let loaded = if asset != 0 { byte(asset + 0x100) } else { 0 };
+        let desc100 = word(slot + 0x798);
         eprintln!(
-            "PAGE-POOL frame={frame} count={count} flag={flag} slot={index} id={id} b694={b694} b5f2={ready} b515={path} movie={movie:#x} mstate={movie_state} asset={asset:#x} load={loaded} gate={}",
+            "PAGE-POOL frame={frame} count={count} flag={flag} slot={index} id={id} b694={b694} b5f2={ready} b515={path} movie={movie:#x} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
             page_gate_verdict(ready, path, movie_state, asset, loaded)
         );
         live += 1;
