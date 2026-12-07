@@ -3886,6 +3886,28 @@ fn stream_pipeline(
             }
         }
     }
+    // 56,204 pipelines are built from a few hundred shaders. A container's
+    // bytes decide its translation, so keep the result and clone it.
+    fn translate_stage_cached(
+        label: &str,
+        container: &[u8],
+    ) -> Result<riptide_shader::emit::HostShader, i32> {
+        let key = *blake3::hash(container).as_bytes();
+        if let Some(shader) = stage_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(shader);
+        }
+        let shader = translate_stream_stage(label, container)?;
+        stage_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(key, shader.clone());
+        Ok(shader)
+    }
     macro_rules! stage_or_return {
         ($result:expr) => {
             match $result {
@@ -3894,7 +3916,7 @@ fn stream_pipeline(
             }
         };
     }
-    let first = stage_or_return!(translate_stream_stage(first_label, first_container));
+    let first = stage_or_return!(translate_stage_cached(first_label, first_container));
     // A one-shot dump of the first-stage shader whose user data is a table:
     // this is the UI VS. It writes the title's console container and the
     // translated DXIL, so the bound container and its transform can be
@@ -3949,27 +3971,27 @@ fn stream_pipeline(
     // A depth-only pass (shadow/depth prepass) has no pixel shader.
     let ps = stage_or_return!(
         ps_container
-            .map(|bytes| translate_stream_stage("PS", bytes))
+            .map(|bytes| translate_stage_cached("PS", bytes))
             .transpose()
     );
     let ds = stage_or_return!(
         ds_container
-            .map(|bytes| translate_stream_stage("DS", bytes))
+            .map(|bytes| translate_stage_cached("DS", bytes))
             .transpose()
     );
     let hs = stage_or_return!(
         hs_container
-            .map(|bytes| translate_stream_stage("HS", bytes))
+            .map(|bytes| translate_stage_cached("HS", bytes))
             .transpose()
     );
     let gs = stage_or_return!(
         gs_container
-            .map(|bytes| translate_stream_stage("GS", bytes))
+            .map(|bytes| translate_stage_cached("GS", bytes))
             .transpose()
     );
     let as_shader = stage_or_return!(
         as_container
-            .map(|bytes| translate_stream_stage("AS", bytes))
+            .map(|bytes| translate_stage_cached("AS", bytes))
             .transpose()
     );
     static SHADER_LOGGED: AtomicU64 = AtomicU64::new(0);
@@ -13073,6 +13095,15 @@ static ROOT_NS: AtomicU64 = AtomicU64::new(0);
 static ROOT_REUSED: AtomicU64 = AtomicU64::new(0);
 /// Nanoseconds from stream parse to root creation (parse, layout, translation).
 static PRE_ROOT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Translated shaders by container hash. A container's bytes decide its
+/// translation, and a few hundred shaders back 56k pipelines.
+type StageCacheMap = std::collections::HashMap<[u8; 32], riptide_shader::emit::HostShader>;
+static STAGE_CACHE: OnceLock<Mutex<StageCacheMap>> = OnceLock::new();
+
+fn stage_cache() -> &'static Mutex<StageCacheMap> {
+    STAGE_CACHE.get_or_init(|| Mutex::new(StageCacheMap::new()))
+}
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
