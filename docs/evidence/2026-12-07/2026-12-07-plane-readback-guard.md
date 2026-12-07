@@ -96,8 +96,9 @@ test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 396 filtered out
 ```text
 $ cargo test --locked -p riptide-loader a_refused_readback_plan -- --nocapture
 running 1 test
-D3D12-PRESENT readback skipped: surface width=3839 stride=15356 is not 256-byte aligned; D3D12 needs 15360 (named; the present copy continues)
-test hle::d3d12_xs::tests::a_refused_readback_plan_keeps_the_present_copy_and_uses_a_placeholder ... ok
+D3D12-PRESENT readback surface width=3840 height=2160 format=67 stride=15360 requested=33177600
+D3D12-PRESENT readback skipped: surface console_format=67 host_format=67 is not 4-byte RGBA; the present readback reads 4-byte texels (named; the present copy continues)
+test hle::d3d12_xs::tests::a_refused_readback_plan_allocates_for_a_later_enable ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out
 ```
 
@@ -112,9 +113,16 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out
   copy footprint must name.
 - `present_readback_plan` separates that guard from the present copy: a
   refused surface logs `D3D12-PRESENT readback skipped: ... (named; the present
-  copy continues)` and returns a disabled plan with a 1-byte placeholder. The
-  `CopyResource` call below it runs either way; only the readback copies and
-  reads are inside `if plan.enabled`.
+  copy continues)` and returns a disabled plan. The fallback allocation is the
+  full 4-byte extent (`present_fallback_bytes`), so if the same present state
+  later becomes enabled the cached buffers are large enough; a stored
+  `readback_bytes` check refuses any plan that still exceeds the allocation.
+  The `CopyResource` call below it runs either way; only the readback copies
+  and reads are inside `if plan.enabled`.
+- The readback plan and footprint use the resource actually copied
+  (`source_desc`), resolved from the present source host pointer with
+  `resource_by_host`; the present plane's descriptor still drives the swapchain
+  state check and the `CopyResource`.
 - `plane_probe_layout` rejects a surface smaller than the fixed 64x64 region
   and a row wider than the fixed 512-byte pitch. `prepare_plane_probe` logs
   `D3D12-TWIN plane probe readback surface=WxH depth_format=... depth_stride=...
@@ -127,8 +135,11 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out
   8; the twin uses 2 or 4 bytes.
 - `readback_note` writes through `writeln!(stderr(), ...)` and ignores the
   result. Every present, readback, target, dump, frame-probe and plane-probe
-  line in this path uses it, so a full stderr no longer turns a diagnostic into
-  a Rust panic.
+  line in this path uses it, including the helpers `log_resource_identity`,
+  `arm_post_draw_readback`, `flush_deferred_destroy`, `host_view_resource` and
+  `host_resource_desc`, so a full stderr no longer turns a diagnostic into a
+  Rust panic. The unaligned-stride error uses `checked_next_multiple_of` so its
+  own message cannot overflow.
 
 ## Gates
 

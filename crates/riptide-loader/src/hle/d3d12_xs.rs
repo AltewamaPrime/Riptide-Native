@@ -4722,7 +4722,9 @@ fn host_view_resource(label: &'static str, resource: *mut ResourceObject) -> Opt
         return Some(std::ptr::null_mut());
     }
     if let Err(reason) = title_pointer(resource as usize, std::mem::size_of::<ResourceObject>()) {
-        eprintln!("D3D12-VIEW {label} refuse resource={resource:p}: {reason}");
+        readback_note(format_args!(
+            "D3D12-VIEW {label} refuse resource={resource:p}: {reason}"
+        ));
         return None;
     }
     // SAFETY: `title_pointer` checked the whole wrapper is a readable committed
@@ -4730,10 +4732,10 @@ fn host_view_resource(label: &'static str, resource: *mut ResourceObject) -> Opt
     let object = unsafe { &*resource };
     let expected = resource_vtable().0.as_ptr();
     if object.vtable != expected || object.host.is_null() {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-VIEW {label} reject resource={resource:p} vtable={:p} expected={expected:p} host={:#x}",
             object.vtable, object.host as usize
-        );
+        ));
         return None;
     }
     Some(object.host)
@@ -4746,15 +4748,17 @@ fn host_view_resource(label: &'static str, resource: *mut ResourceObject) -> Opt
 /// writing the neighbour.
 fn view_handle(label: &'static str, handle: u64) -> Option<(u64, HeapRecord)> {
     let Some(record) = heap_for_handle(handle) else {
-        eprintln!("D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)");
+        readback_note(format_args!(
+            "D3D12-VIEW {label} reject handle={handle:#x} (no descriptor heap owns it)"
+        ));
         return None;
     };
     let stride = u64::from(record.stride.max(1));
     let offset = handle - record.start;
     if !offset.is_multiple_of(stride) {
-        eprintln!(
+        readback_note(format_args!(
             "DESC-SHADOW-BOUNDS {label} handle={handle:#x} offset={offset:#x} stride={stride} (unaligned)"
-        );
+        ));
         return None;
     }
     let index = offset / stride;
@@ -5761,11 +5765,11 @@ fn try_upload_root_srv(this: *mut ListObject) {
 /// description and whether it is registered at all.
 fn log_resource_identity(label: &str, host: *mut c_void) {
     if host.is_null() {
-        eprintln!("RESOURCE-IDENTITY {label} host=null");
+        readback_note(format_args!("RESOURCE-IDENTITY {label} host=null"));
         return;
     }
     match resource_by_host(host as usize) {
-        Some((title, gpu, desc)) => eprintln!(
+        Some((title, gpu, desc)) => readback_note(format_args!(
             "RESOURCE-IDENTITY {label} host={host:p} registered=true title={title:#x} gpu={gpu:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x}",
             desc.dimension,
             desc.width,
@@ -5774,8 +5778,10 @@ fn log_resource_identity(label: &str, host: *mut c_void) {
             desc.mip_levels,
             desc.format,
             desc.flags
-        ),
-        None => eprintln!("RESOURCE-IDENTITY {label} host={host:p} registered=false"),
+        )),
+        None => readback_note(format_args!(
+            "RESOURCE-IDENTITY {label} host={host:p} registered=false"
+        )),
     }
 }
 
@@ -5792,9 +5798,9 @@ fn dump_bound_table_srv(label: &'static str, record: HeapRecord, offset: u64) {
     let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
     let gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
     let Some((title_va, _host, desc, inner)) = bound_table_resource(record, offset) else {
-        eprintln!(
+        readback_note(format_args!(
             "DESC-TABLE-SRV {label} offset={offset:#x} gpu={gpu:#x} words={words:08x?} no-resource"
-        );
+        ));
         dump_nearest_table_resource(label, offset, gpu);
         return;
     };
@@ -9872,6 +9878,7 @@ struct PresentPipeline {
     list: *mut c_void,
     fence: *mut c_void,
     fence_value: u64,
+    readback_bytes: usize,
     readback: *mut c_void,
     plane_readback: *mut c_void,
     offscreen_readback: *mut c_void,
@@ -10052,7 +10059,9 @@ fn flush_deferred_destroy() {
         // after the copy completed.
         let destroy: Destructor = unsafe { std::mem::transmute(destructor) };
         unsafe { destroy(object as *mut c_void, 1) };
-        eprintln!("DEFER-DESTROY object={object:#x} vtable={vtable:#x} destructor={destructor:#x}");
+        readback_note(format_args!(
+            "DEFER-DESTROY object={object:#x} vtable={vtable:#x} destructor={destructor:#x}"
+        ));
     }
 }
 
@@ -10069,12 +10078,13 @@ fn present_copy_and_readback(
     state: &mut PresentState,
     plane: *mut c_void,
     plane_desc: &ResourceDesc,
+    source_desc: &ResourceDesc,
 ) -> Result<(), String> {
     unsafe {
         // The previous frame's class-erase deferred its destructors here: the
         // copy that referenced those owners has completed by now.
         flush_deferred_destroy();
-        let readback = present_readback_plan(plane_desc);
+        let mut readback = present_readback_plan(source_desc);
         let (width, height, row_pitch, bytes) = (
             readback.width,
             readback.height,
@@ -10248,6 +10258,7 @@ fn present_copy_and_readback(
                 list,
                 fence,
                 fence_value: 0,
+                readback_bytes: bytes,
                 readback,
                 plane_readback,
                 offscreen_readback,
@@ -10255,6 +10266,13 @@ fn present_copy_and_readback(
             });
         }
         let pipeline = state.pipeline.as_mut().expect("created above");
+        if readback.enabled && readback.bytes > pipeline.readback_bytes {
+            readback_note(format_args!(
+                "D3D12-PRESENT readback skipped: plan bytes {} exceed the allocated {} (named; the present copy continues)",
+                readback.bytes, pipeline.readback_bytes
+            ));
+            readback.enabled = false;
+        }
         let reset_allocator =
             host_method::<HostAllocatorReset>(pipeline.allocator, pc::allocator::RESET);
         probe_device_removed(device, "Present.Reset allocator.before");
@@ -11139,9 +11157,17 @@ extern "system" fn queue_present_x(
                             "PRESENT-SOURCE frame={frame} plane={plane:p} offscreen={offscreen:p} source={source:p}"
                         ));
                     }
-                    if let Err(error) =
-                        present_copy_and_readback(device, host, state, source, &desc)
-                    {
+                    let source_desc = resource_by_host(source as usize)
+                        .map(|(_, _, desc)| desc)
+                        .unwrap_or(desc);
+                    if let Err(error) = present_copy_and_readback(
+                        device,
+                        host,
+                        state,
+                        source,
+                        &desc,
+                        &source_desc,
+                    ) {
                         readback_note(format_args!(
                             "D3D12-PRESENT image copy failed: {error} (named; present continues)"
                         ));
@@ -15338,9 +15364,9 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
         return;
     }
     let Some((_title, _gpu, desc)) = resource_by_host(resource as usize) else {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-POST-DRAW skip resource={resource:p} (no resource description in the registry)"
-        );
+        ));
         return;
     };
     let host_desc = host_resource_desc(&desc);
@@ -15405,7 +15431,9 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
         )
     };
     if hr < 0 || readback.is_null() {
-        eprintln!("D3D12-POST-DRAW readback create failed hr={hr:#x}");
+        readback_note(format_args!(
+            "D3D12-POST-DRAW readback create failed hr={hr:#x}"
+        ));
         return;
     }
     let barrier = unsafe { host_method::<HostResourceBarrier>(list, pc::list::RESOURCE_BARRIER) };
@@ -15457,10 +15485,10 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     POST_DRAW_PENDING.store(true, Ordering::Relaxed);
     POST_DRAW_SOURCE.store(resource as u64, Ordering::Relaxed);
     POST_DRAW_FORMAT.store(host_desc.format, Ordering::Relaxed);
-    eprintln!(
+    readback_note(format_args!(
         "D3D12-POST-DRAW-ARM resource={resource:p} width={width} height={height} format={} row_pitch={row_pitch} bytes={bytes} readback={readback:p}",
         host_desc.format
-    );
+    ));
 }
 
 extern "system" fn list_draw(
@@ -19705,9 +19733,9 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     if host.flags & 0x2 != 0 && host.flags & 0x4 != 0 {
         static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
-            eprintln!(
+            readback_note(format_args!(
                 "D3D12-RESOURCE depth target drops unordered access for the host (colour twin not implemented)"
-            );
+            ));
         });
         host.flags &= !0x4;
     }
@@ -19730,10 +19758,10 @@ fn host_resource_desc(desc: &ResourceDesc) -> ResourceDesc {
     {
         static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
-            eprintln!(
+            readback_note(format_args!(
                 "D3D12-RESOURCE depth format {} -> host {stand_in} (D32_FLOAT; named stand-in)",
                 desc.format
-            );
+            ));
         });
         host.format = stand_in;
     }
@@ -26441,17 +26469,19 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_readback_plan_keeps_the_present_copy_and_uses_a_placeholder() {
-        let refused = present_readback_plan(&present_surface(3839, 2160, 28, 0));
+    fn a_refused_readback_plan_allocates_for_a_later_enable() {
+        // Console 67 with no target flag maps to host 67, which the RGBA
+        // readback refuses; the same 3840x2160 state with host 28 is enabled.
+        let refused = present_readback_plan(&present_surface(3840, 2160, 67, 0));
         assert!(!refused.enabled, "the readback is what is refused");
         assert_eq!(refused.stride, 0);
-        assert_eq!(
-            refused.bytes, 1,
-            "the unused readback buffers are not sized from the surface"
-        );
         let accepted = present_readback_plan(&present_surface(3840, 2160, 28, 0));
         assert!(accepted.enabled);
         assert_eq!(accepted.bytes, 33_177_600);
+        assert!(
+            refused.bytes >= accepted.bytes,
+            "the refused allocation must fit a later enabled plan"
+        );
     }
 
     #[test]
@@ -30109,7 +30139,9 @@ fn present_readback_layout(desc: &ResourceDesc) -> Result<PresentReadbackLayout,
     if stride % READBACK_ROW_PITCH_ALIGNMENT != 0 {
         return Err(format!(
             "surface width={width} stride={stride} is not {READBACK_ROW_PITCH_ALIGNMENT}-byte aligned; D3D12 needs {}",
-            stride.next_multiple_of(READBACK_ROW_PITCH_ALIGNMENT)
+            stride
+                .checked_next_multiple_of(READBACK_ROW_PITCH_ALIGNMENT)
+                .unwrap_or(u32::MAX)
         ));
     }
     Ok(PresentReadbackLayout {
@@ -30148,16 +30180,30 @@ fn present_readback_plan(desc: &ResourceDesc) -> PresentReadbackPlan {
             readback_note(format_args!(
                 "D3D12-PRESENT readback skipped: {error} (named; the present copy continues)"
             ));
+            let width = u32::try_from(desc.width).unwrap_or(0);
+            let height = desc.height;
             PresentReadbackPlan {
-                width: u32::try_from(desc.width).unwrap_or(0),
-                height: desc.height,
+                width,
+                height,
                 format: 0,
                 stride: 0,
-                bytes: 1,
+                bytes: present_fallback_bytes(width, height),
                 enabled: false,
             }
         }
     }
+}
+
+/// A refused plan still allocates the full 4-byte extent. The same present
+/// state can later become enabled (for example a console 86/115 stand-in whose
+/// target flag appears) and its copy must fit; if the extent itself is
+/// unusable, a 1-byte placeholder keeps the resource creation valid.
+fn present_fallback_bytes(width: u32, height: u32) -> usize {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(READBACK_BYTES_PER_TEXEL as usize))
+        .filter(|&bytes| bytes != 0)
+        .unwrap_or(1)
 }
 
 /// The surface extent and copy geometry the plane probe needs. A surface
