@@ -25084,6 +25084,93 @@ fn account_attach_once(frame: u64) {
     }
 }
 
+/// `RIPTIDE_ROW_PROBE=1`: report the account row node and its globals once
+/// every 60 frames.
+///
+/// The row is the static node `0xaad5e70`: `+0x48` armed, `+0x49` done,
+/// `+0x78` account id, `+0x80` gate, `+0x81`/`+0x82` pending pair, `+0x83`
+/// checked. Its globals are `0x78ace50` mode, `0x78ace98` pending id,
+/// `0x78acea0` pending flag and `0x78ace58` name (up to 32 bytes).
+fn account_row_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_ROW_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let word = |address: usize| -> u64 {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const u64) }
+        } else {
+            u64::MAX
+        }
+    };
+    let row = base + 0xaad5e70;
+    let mut name = String::new();
+    for index in 0..32 {
+        let at = base + 0x78ace58 + index;
+        let value = byte(at);
+        if value == 0 || value == 0xff {
+            break;
+        }
+        name.push(value as char);
+    }
+    eprintln!(
+        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} pid={:#x} pflag={} name={:?}",
+        byte(row + 0x48),
+        byte(row + 0x49),
+        word(row + 0x78),
+        byte(row + 0x80),
+        byte(row + 0x81),
+        byte(row + 0x82),
+        byte(row + 0x83),
+        word(base + 0x78ace50),
+        word(base + 0x78ace98),
+        byte(base + 0x78acea0),
+        name,
+    );
+}
+
+/// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
+/// `RIPTIDE_PLATFORM_READY_AT` (default frame 40).
+///
+/// `byte[0x98489c0]` is platform-owned: the image has only its clear (shutdown)
+/// and no title store sets it to 1, so the loader is the only source. The
+/// account attach checks it, which is why mode 3 alone never links.
+fn platform_ready_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PLATFORM_READY").is_none() || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_PLATFORM_READY_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(40);
+    if frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the flag is the title's own .data byte; the platform owns it.
+    unsafe { std::ptr::write_volatile((base + 0x98489c0) as *mut u8, 1) };
+    eprintln!("PLATFORM-READY frame={frame}");
+    DONE.store(true, Ordering::Relaxed);
+}
+
 /// `RIPTIDE_ACCOUNT_MODE=<n>`: write the account mode CVar (`0x99aa5d0`) once,
 /// at `RIPTIDE_ACCOUNT_MODE_AT` (default frame 40).
 ///
@@ -25940,6 +26027,8 @@ extern "system" fn wait_frame_event(
         picker_rebuild_once(frame);
         account_attach_once(frame);
         account_mode_once(frame);
+        platform_ready_once(frame);
+        account_row_probe(frame);
         page_ready_once(frame);
         account_commit_once(frame);
         account_page_build_once(frame);
