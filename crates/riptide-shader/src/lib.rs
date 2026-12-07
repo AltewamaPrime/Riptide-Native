@@ -58,15 +58,19 @@ pub enum ShaderError {
 mod build_output_tests {
     /// The scan must reach the sources that read switches. The translator
     /// reads `VICTORY_SHADER_CENSUS` in `emit/bitcode/census.rs`.
+    ///
+    /// The switch names are split because `build.rs` scans this file too: a
+    /// contiguous `"VICTORY_` literal here would satisfy the assertion even
+    /// when a real source read was swallowed.
     #[test]
     fn the_build_script_emits_a_known_translator_switch() {
-        let switches = env!("VICTORY_SHADER_SWITCHES");
-        assert!(!switches.is_empty(), "empty VICTORY_SHADER_SWITCHES");
+        let switches = env!(concat!("VICTORY", "_SHADER_SWITCHES"));
+        assert!(!switches.is_empty(), "empty switch list");
         assert!(
             switches
                 .split(',')
-                .any(|name| name == "VICTORY_SHADER_CENSUS"),
-            "VICTORY_SHADER_CENSUS missing from {switches}"
+                .any(|name| name == concat!("VICTORY", "_SHADER_CENSUS")),
+            "census switch missing from {switches}"
         );
     }
 }
