@@ -76,6 +76,16 @@ The title queries the provider, registers a change callback, calls AddAsync, get
 the result handle and calls GetId — and stops there. It never asks our object for
 state or gamertag, so the manager's sign-in slot does not reach this object.
 
+## Completion timing is not it
+
+`RIPTIDE_USER_SYNC=1` completes `XUserAddAsync` at BEGIN, as the reference does
+(the log shows `add-provider op=0`, then `op=2`/`op=4` and `add-result`, with no
+worker phase). The row still reads `id=0`, `name=""`, `uf` bit `0x02` clear at
+frame 600, and `GetState`/`GetGamertag` are still never called.
+
+So the title's cached sign-in state is not fed by the completion's timing, by
+`GetState`, by the handle identity, by the facade, or by any provider we serve.
+
 ## The sign-in chain
 
 ```
