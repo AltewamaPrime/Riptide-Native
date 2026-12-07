@@ -96,9 +96,17 @@ $ git diff upstream/master --check
 (exit 0)
 ```
 
-## Scope
+## CI
 
-Changed:
+The first run for head `27420f39` (run 47905632390) passed `msrv` and
+`windows` but failed `linux` in `Install the pinned Rust toolchain` before
+any Rust step ran. GitHub reported a critical Actions disruption at the
+same time (https://stspg.io/cnznxb68y8n8, updated 2026-12-07 19:58 UTC).
+The failure is an infrastructure failure, not the xmem parallel-test flake
+and not a docs or evidence failure. This evidence-only refresh re-runs CI
+after the incident was mitigated.
+
+## Scope
 
 - `docs/hle/README.md` (the XGameSave slot note only; the row counts and
   citations are unchanged)
