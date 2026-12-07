@@ -242,7 +242,7 @@ a redaction the evidence itself uses.
 | --- | --- | --- | --- |
 | `NATIVE-PACK` | Loader pack load and parse, including the fingerprint-sidecar check and its refusal | `crates/riptide-loader/src/hle/native_pack.rs:85` | `NATIVE-PACK loaded 2915 bytes from ...\riptide-native-53-release.hsh` |
 | `NATIVE-BIND` | Console wrapper, root and descriptor-table binding, and refusals that return `E_NOTIMPL` | `crates/riptide-loader/src/hle/d3d12_xs.rs:16292` | `NATIVE-BIND heap host_gpu_start=0x5678a01000000` |
-| `D3D12-STREAM` | Per-interval and per-frame list, draw, dispatch and copy counters, with skipped views and draws | `crates/riptide-loader/src/hle/d3d12_xs.rs:12744` | `D3D12-STREAM after close: lists=581 ... calls=591 draws=0 dispatches=0 copies=0` |
+| `D3D12-STREAM` | Per-interval and per-frame list, draw, dispatch and copy counters, with skipped views and draws | `crates/riptide-loader/src/hle/d3d12_xs.rs:12867` | `D3D12-STREAM after close: lists=581 ... calls=591 draws=0 dispatches=0 copies=0` |
 | `D3D12-PRESENT` | Swapchain copy and present, with the image readback fields | `crates/riptide-loader/src/hle/d3d12_xs.rs:10299` | `D3D12-PRESENT image width=3840 height=2160 bytes=33177600 nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325` |
 | `D3D12-PSO` | Graphics and compute pipeline creation, including failures | `crates/riptide-loader/src/hle/d3d12_xs.rs:4095` | `D3D12-PSO graphics object=0x299fbbe5ef0 root=0x2995cb1ab70 stage=Vs first=3532 ps=3829 rtv=87 dsv=0 targets=1 topology=Triangle` |
 | `D3D12-LIST` | Command-list calls, first-call names, and clear and barrier lines | `crates/riptide-loader/src/hle/d3d12_xs.rs:12443` | `D3D12-LIST first-list call 1 Unknown from game_scarlett_master.exe+0x2478ba4` |
@@ -273,8 +273,7 @@ date: 2026-12-06
 | --- | --- | --- |
 | Command and wall | the launcher invocation and its `timeout=` line | The exact command, the timeout value, and `timeout=true/false`. |
 | Presents | the last `D3D12-PRESENT accepted presents=N` line, or the last `D3D12-PRESENT presents=N failed hr=` line | `N`. |
-| Draws | the last `D3D12-STREAM after submit:` line, field `draws=` | `N`. |
-| Dispatches | the same `D3D12-STREAM` line, field `dispatches=` | `N`. |
+| `D3D12-STREAM` | the last `D3D12-STREAM after submit:` line | These seven required counters, each `N`: `lists=`, `frames=`, `draws=`, `dispatches=`, `copies=`, `skipped_views=` and `skipped_draws=`. |
 | Present hash and nonzero | the last `D3D12-PRESENT image` line: `nonzero=N`, `hash=0x...` and `plane_hash=0x...` | The count and both hashes; if there is no image line, say so and quote the named copy failure. |
 | `stage=` | the last `FENCE-ORACLE stage=...` line with `RIPTIDE_FENCE_ORACLE=1` | The stage, `completed=`, and `removed=`. |
 | `Game State` | the title's crash log under `<cache>\temp\*.crash.log`; run with `-KeepDump` so the launcher does not delete it | The `Game State:` and `Frame:` lines; record `absent` only when a run with `-KeepDump` produced no crash log. |
