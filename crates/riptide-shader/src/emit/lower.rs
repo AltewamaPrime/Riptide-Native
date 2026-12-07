@@ -11785,6 +11785,26 @@ impl<'a> Lower<'a> {
                 let m = self.s.m.bin(c, Bin::Sub, m, one);
                 self.s.m.bin(c, Bin::Shl, m, b)
             }
+            "v_cvt_pknorm_u16_f32" => {
+                // D3D's FLOAT -> UNORM16, which AMD's GCN3 ISA names "DX
+                // Float32 to UNORM16": NaN gives 0, the value clamps to
+                // [0,1] (saturate), scales by 65535, and 0.5 is added before
+                // the fraction is dropped. src0 fills the low half.
+                let (a, b) = (self.fsrc(inst, 0)?, self.fsrc(inst, 1)?);
+                let scale = self.s.m.f32(65535.0f32.to_bits());
+                let half = self.s.m.f32(0.5f32.to_bits());
+                let unorm = |l: &mut Self, f: V| {
+                    let f = l.unary(7, f);
+                    let f = l.s.m.bin(c, Bin::Mul, f, scale);
+                    let f = l.s.m.bin(c, Bin::Add, f, half);
+                    l.s.m.cast(c, Cast::FpToUi, f, l.s.t.i32)
+                };
+                let lo = unorm(self, a);
+                let hi = unorm(self, b);
+                let sh = k(self, 16);
+                let hi = self.s.m.bin(c, Bin::Shl, hi, sh);
+                self.s.m.bin(c, Bin::Or, lo, hi)
+            }
             "v_cvt_pk_u8_f32" => {
                 // src0 rounded to nearest even and saturated to a byte, into
                 // byte src1[1:0] of src2.

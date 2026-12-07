@@ -582,6 +582,11 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
         },
         Fields::Valu(fields) => match instruction.name() {
             "v_mov_b32" => operand_constant(program, instruction, fields.src.first()?, depth),
+            "v_cvt_pknorm_u16_f32" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                Some(pknorm_u16(a) | pknorm_u16(b) << 16)
+            }
             "v_mad_u32_u16" => {
                 let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
@@ -699,6 +704,19 @@ fn constant64(
         }),
         _ => None,
     }
+}
+
+/// D3D11.3's FLOAT -> UNORM16 for one source: NaN gives 0, the value clamps
+/// to [0,1], scales by 65535, and 0.5 is added before the fraction is dropped
+/// (section 3.2.3.6, the conversion AMD's GCN3 ISA names "DX Float32 to
+/// UNORM16").
+fn pknorm_u16(bits: u32) -> u32 {
+    let f = f32::from_bits(bits);
+    if f.is_nan() {
+        return 0;
+    }
+    let c = f.clamp(0.0, 1.0);
+    ((c * 65535.0 + 0.5) as u32) & 0xFFFF
 }
 
 /// `s_bitreplicate_b64_b32`: each source bit twice, bit i at 2i and 2i + 1.
