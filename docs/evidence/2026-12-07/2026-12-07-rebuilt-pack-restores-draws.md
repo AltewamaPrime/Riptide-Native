@@ -70,3 +70,18 @@ into a pack without that sidecar is refused by design.
   resource with content.
 - Fractional frame rate (~1.7 fps) is now real pipeline translation work, not a
   spin.
+
+## The pack is tied to the translator fingerprint
+
+Merging master (contributor shader changes: `s_cmov_b32`, `s_cmovk_i32`, ...)
+changed `translation_fingerprint()`, and the loader then logged:
+
+```text
+NATIVE-PACK STALE FINGERPRINT pack=...pack-new-2.hsh sidecar=...
+```
+
+With the pack refused, every compute pipeline fell back to on-the-fly
+translation, the binds failed and the title returned to the compute-only loop
+(0 draws, 1,094 `Dispatch without a bound host pipeline`). The pack has to be
+rebuilt against the same binary that will load it; the sidecar exists exactly to
+make that mismatch loud instead of silent.

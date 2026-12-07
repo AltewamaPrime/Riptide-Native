@@ -11177,19 +11177,20 @@ extern "system" fn queue_present_x(
                 } else {
                     // SAFETY: the host device/queue and the title's plane outlive the call.
                     //
-                    // The console's scanout is the resource the GPU composited,
-                    // which is the target of the frame's last draw - not always
-                    // the resource named by the present plane. Presenting the
-                    // plane alone showed one triangle of one colour; the last
-                    // drawn target carries the whole frame, text included.
-                    // RIPTIDE_PRESENT_PLANE=1 restores the old behaviour.
+                    // The console's scanout is the resource the title presents.
+                    // An earlier workaround presented the frame's last drawn
+                    // target instead, because the plane showed one triangle of
+                    // one colour; that was the unexpanded rectangle list, fixed
+                    // in `draw_rectangles`, so the plane is the correct source
+                    // again. `RIPTIDE_PRESENT_OFFSCREEN=1` restores the
+                    // workaround for a screen that needs it.
                     let offscreen = LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
-                    let source = if std::env::var_os("RIPTIDE_PRESENT_PLANE").is_some()
-                        || offscreen.is_null()
+                    let source = if std::env::var_os("RIPTIDE_PRESENT_OFFSCREEN").is_some()
+                        && !offscreen.is_null()
                     {
-                        plane
-                    } else {
                         offscreen
+                    } else {
+                        plane
                     };
                     if std::env::var_os("RIPTIDE_PRESENT_SOURCE_LOG").is_some() {
                         readback_note(format_args!(
