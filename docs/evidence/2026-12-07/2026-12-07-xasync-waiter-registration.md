@@ -169,7 +169,7 @@ test hle::xasync::tests::terminate_ends_a_waiting_dispatch ... ok
 test hle::xasync::tests::terminate_cancels_what_is_queued ... ok
 test hle::xasync::tests::terminate_cancels_delayed_callbacks ... ok
 
-test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; finished in 0.22s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 404 filtered out; finished in 0.22s
 ```
 
 ## Gates
