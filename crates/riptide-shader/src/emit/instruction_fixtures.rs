@@ -445,6 +445,16 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                     operand_constant(program, instruction, dst, depth)
                 }
             }
+            "s_cmovk_i32" => {
+                if scc_constant(program, instruction, depth)? {
+                    Some(((*imm)? as i16) as u32)
+                } else {
+                    let Fields::Sop { dst: Some(dst), .. } = &instruction.fields else {
+                        return None;
+                    };
+                    operand_constant(program, instruction, dst, depth)
+                }
+            }
             "s_bfe_u32" | "s_bfe_i32" => {
                 let field = operand_constant(program, instruction, src.first()?, depth)?;
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
@@ -592,8 +602,8 @@ fn operand_constant(
     }
 }
 
-/// Whether the SCC an instruction reads is set, for the compare the
-/// `s_cmov_b32` fixture uses to produce both outcomes.
+/// Whether the SCC an instruction reads is set, for the compares the
+/// `s_cmov_b32` and `s_cmovk_i32` fixtures use to produce both outcomes.
 fn scc_constant(program: &Program, instruction: &Inst, depth: u32) -> Option<bool> {
     let scc = instruction.read(Reg::Scc)?;
     let compare = program
