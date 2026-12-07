@@ -1133,11 +1133,15 @@ mod windows_impl {
             0
         };
         let word = if page != 0 { read(page) } else { 0 };
-        let valid = node >= 0x10000
-            && span >= 0x10000
+        // Two nodes can share one span and page, so the page word names only the
+        // first block of the span. The invariant every real sample obeys is that
+        // the page sits at or just below the node, within a megabyte.
+        let in_pool = node >= 0x10000
             && page >= 0x10000
-            && word != 0
-            && (word & !0xf) == (node & !0xf);
+            && node >= page
+            && node.wrapping_sub(page) < 0x10_0000;
+        let exact = word != 0 && (word & !0xf) == (node & !0xf);
+        let valid = span >= 0x10000 && (exact || in_pool);
         let n = N.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
             eprintln!(
