@@ -549,6 +549,10 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                     (!a).trailing_zeros()
                 })
             }
+            "s_flbit_i32_b64" => {
+                let a = constant64(program, instruction, src.first()?, depth, false)?;
+                Some(if a == 0 { u32::MAX } else { a.leading_zeros() })
+            }
             "s_brev_b64" => {
                 let a = constant64(program, instruction, src.first()?, depth, false)?;
                 let half = instruction

@@ -415,6 +415,9 @@ impl Module {
                     ("dx.op.unaryBits.i32", 32) => {
                         u64::from(if x == 0 { u32::MAX } else { x.trailing_zeros() })
                     }
+                    ("dx.op.unaryBits.i32", 33) => {
+                        u64::from(if x == 0 { u32::MAX } else { x.leading_zeros() })
+                    }
                     _ => return None,
                 }
             }
