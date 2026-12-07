@@ -76,6 +76,22 @@ The title queries the provider, registers a change callback, calls AddAsync, get
 the result handle and calls GetId — and stops there. It never asks our object for
 state or gamertag, so the manager's sign-in slot does not reach this object.
 
+## The sign-in chain
+
+```
+row id/name <- tracker 0x27ee2a0
+  -> signed-in branch only when 0x388490 bit 0x02 is set
+  -> user fill 0x1b13380 returns 0 because 0x1b13400 returns 0
+  -> 0x1b13400: call 0x502b2e0 -> service registry 0x98c0f20
+     -> [registry+0x40] user service -> call [vtable+0x28] (sign-in state)
+     -> test al; je -> return 0
+```
+
+The service registry is built at `0x3da1b1c` from `0x19db790`, its user service is
+initialised at `0x3da1b9a`, and the state it reads is **cached from the
+XUserAddAsync result** — not from `XUserGetState` or `XUserGetGamertag`, which
+the title never calls. Recording it as #1427.
+
 ## Counters
 
 | metric | value |
