@@ -25249,6 +25249,59 @@ fn ui_gate_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_UI_MGR=1`: report the scene manager, its host and the platform
+/// masks that filter `platform:/data/gameconfig` entries.
+///
+/// `[0xabbeef0]` is the 0x28-byte manager; `[[0xabbeef0]+0x20]` is the 0x550-byte
+/// scene host that receives the cloned config entries. `0x2224350` filters those
+/// entries through `0x7445f18`/`0x7445f1c`/`0x7445f20`, so a wrong mask value
+/// would leave the screen registry empty even though the manager ran.
+fn ui_manager_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_UI_MGR").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let dword = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the dword.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let manager = word(base + 0xabbeef0);
+    let host = if manager != 0 {
+        word(manager + 0x20)
+    } else {
+        0
+    };
+    let (list0, list1) = if host != 0 {
+        (word(host + 0x450), word(host + 0x460))
+    } else {
+        (0, 0)
+    };
+    eprintln!(
+        "UI-MGR frame={frame} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        dword(base + 0x7445f18),
+        dword(base + 0x7445f1c),
+        dword(base + 0x7445f20),
+    );
+}
+
 /// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
 /// `RIPTIDE_PLATFORM_READY_AT` (default frame 40).
 ///
@@ -26135,6 +26188,7 @@ extern "system" fn wait_frame_event(
         platform_ready_once(frame);
         account_row_probe(frame);
         ui_gate_probe(frame);
+        ui_manager_probe(frame);
         row_seed_once(frame);
         page_ready_once(frame);
         account_commit_once(frame);
