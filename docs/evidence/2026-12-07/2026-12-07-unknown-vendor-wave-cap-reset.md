@@ -171,3 +171,17 @@ The reviewer also noted a pre-existing, very low-probability race:
 `translation_fingerprint()` through `native_pack_key` without the `HOST` lock.
 That file is outside this claim's scope and this change does not introduce or
 widen the race, so it is reported here rather than fixed.
+
+## Upstream merge
+
+`upstream/master` moved from `f245dea` to `35e4c44` before the push, so the
+branch merged `upstream/master` rather than rebasing. The first suite run after
+the merge hit a transient empty `riptide-shader` build-script scan: the build
+output held the empty FNV seed as `VICTORY_SHADER_SOURCE_HASH` and an empty
+`VICTORY_SHADER_SWITCHES`, which failed `native_pack`'s
+`fingerprint_parts_matches_the_real_fingerprint_layout` at
+`!switches.is_empty()`. `cargo clean -p riptide-shader` and a full rerun
+regenerated the switch list and every test passed. The build script treats a
+`read_dir` error as an empty source tree (`crates/riptide-shader/build.rs:9-12`);
+that is pre-existing and outside this claim. The repository checks above were
+re-run on the merged tree and reported the same counts.
