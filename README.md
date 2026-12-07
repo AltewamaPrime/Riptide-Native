@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 431** · **Closed issues: 727**
+**Merged PRs: 432** · **Closed issues: 728**
 
 **Merged PRs**
+- [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
 - [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
 - [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
 - [#1272 feat(census): frame-range and value-sampling census; Run 563 finds no pending/0 success poll, the loop is title-side](https://github.com/Nixitov/Riptide-Native/pull/1272)
 - [#1271 feat(dstorage): CONTENT-PENDING maps E_PENDING indices to requests; Run 562 all 17 arrays complete by ~frame 670](https://github.com/Nixitov/Riptide-Native/pull/1271)
-- [#1270 feat(gameinput): RIPTIDE_VINPUT_KEYS=sweep 13-key sweep; Run 561 reads every key during the loop and ignores them](https://github.com/Nixitov/Riptide-Native/pull/1270)
-- _... and 421 more._
+- _... and 422 more._
 
 **Closed issues**
+- [#1286 \[claim\] reject repeated --node-mask/--flags in native_pack_coverage (#1237)](https://github.com/Nixitov/Riptide-Native/issues/1286)
 - [#1237 fix(native_pack_coverage): reject a repeated --node-mask or --flags](https://github.com/Nixitov/Riptide-Native/issues/1237)
 - [#1284 \[claim\] IA fallback log line for a committed address (#1280)](https://github.com/Nixitov/Riptide-Native/issues/1284)
 - [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1139 \[claim\] define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/issues/1139)
 - [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
 - [#1201 fix(render): restore the pack fingerprint sidecar writer and merge check](https://github.com/Nixitov/Riptide-Native/issues/1201)
-- [#1205 \[claim\] explain first-time-contributor CI approval (#1200)](https://github.com/Nixitov/Riptide-Native/issues/1205)
-- _... and 717 more._
+- _... and 718 more._
 <!-- dashboard:end -->
 
 ## The pipeline
