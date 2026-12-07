@@ -1,0 +1,19 @@
+# The low 32 bits of a product are identical for the signed and unsigned
+# mnemonics; signedness only selects the operand modifiers, and this case
+# applies none. -2 * 3 is -6, 0xfffffffa in two's complement.
+case
+words: d56b0000 000106c2
+words: bf810000
+text:  v_mul_lo_i32 v0, -2, 3
+value: 0xfffffffa
+scc:   untouched
+
+# 0x80000000 * 2 is 2^32, which wraps to zero in the low dword. The signed
+# reading, -2147483648 * 2, has the same low 32 bits.
+case
+words: be8503ff 80000000
+words: d56b0000 00010405
+words: bf810000
+text:  v_mul_lo_i32 v0, s5, 2
+value: 0x00000000
+scc:   untouched

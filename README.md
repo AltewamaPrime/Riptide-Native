@@ -58,33 +58,33 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 468** · **Closed issues: 800**
+**Merged PRs: 481** · **Closed issues: 824**
 
 **Merged PRs**
-- [#1369 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/pull/1369)
-- [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
-- [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
-- [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
-- [#1362 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/pull/1362)
-- [#1353 ci(msrv): pin the Rust 1.88 check and fix the verify guard (#1236)](https://github.com/Nixitov/Riptide-Native/pull/1353)
-- [#1355 test(render): prove an unknown vendor resets the wave cap](https://github.com/Nixitov/Riptide-Native/pull/1355)
-- [#1356 fix(shader): finish volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/pull/1356)
-- [#1352 docs(hle): add the env-gated provider registry (#930)](https://github.com/Nixitov/Riptide-Native/pull/1352)
-- [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
-- _... and 458 more._
+- [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
+- [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
+- [#1396 feat(xgameruntime): answer QueryInterface on the identity objects](https://github.com/Nixitov/Riptide-Native/pull/1396)
+- [#1394 test(xgamesave): land the final named-order read fixes](https://github.com/Nixitov/Riptide-Native/pull/1394)
+- [#1392 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/pull/1392)
+- [#1389 feat(shader): lower v_mul_lo_i32 as the unsigned low product](https://github.com/Nixitov/Riptide-Native/pull/1389)
+- [#1391 docs(hle): refresh the XGameSave, XUser and XNetworking rows (#1383, claim #1384)](https://github.com/Nixitov/Riptide-Native/pull/1391)
+- [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
+- [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
+- [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
+- _... and 471 more._
 
 **Closed issues**
-- [#1243 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/issues/1243)
-- [#1367 \[claim\] pin every pack stage name before the round-trip (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1367)
-- [#1366 \[claim\] make the shader switch sentinel prove a source read (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1366)
-- [#1360 \[claim\] round-trip every pack stage name through from_name (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1360)
-- [#1359 \[claim\] fail the shader build loudly on unreadable sources (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1359)
-- [#1358 fix(shader): fail the build loudly when the build script cannot read a shader source](https://github.com/Nixitov/Riptide-Native/issues/1358)
-- [#1239 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/issues/1239)
-- [#1351 \[claim\] pin a Rust 1.88 MSRV check in CI (#1236)](https://github.com/Nixitov/Riptide-Native/issues/1351)
-- [#1236 ci: check the declared Rust 1.88 MSRV with a pinned toolchain](https://github.com/Nixitov/Riptide-Native/issues/1236)
-- [#1354 \[claim\] prove an unknown vendor resets the wave cap (#1240)](https://github.com/Nixitov/Riptide-Native/issues/1354)
-- _... and 790 more._
+- [#1250 feat(xasync): register wait handles on a task-queue port (0xa0/0xa8)](https://github.com/Nixitov/Riptide-Native/issues/1250)
+- [#1397 \[claim\] implement xgamesave submit async slots 28/29 (#1245)](https://github.com/Nixitov/Riptide-Native/issues/1397)
+- [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
+- [#1395 \[claim\] give the xgameruntime identity objects a real QueryInterface (#1249)](https://github.com/Nixitov/Riptide-Native/issues/1395)
+- [#1249 feat(xgameruntime): give the identity objects a real QueryInterface](https://github.com/Nixitov/Riptide-Native/issues/1249)
+- [#1393 \[claim\] land the final xgamesave named-order review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1393)
+- [#1390 \[claim\] report last_modified_time in xgamesave container info (#1248)](https://github.com/Nixitov/Riptide-Native/issues/1390)
+- [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
+- [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
+- [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
+- _... and 814 more._
 <!-- dashboard:end -->
 
 ## The pipeline
