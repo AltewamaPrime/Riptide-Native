@@ -28,6 +28,26 @@ This is **not** a fork of the Riptide translator. It is the successor project th
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
 
+## Milestone: the front end renders and accepts a controller press (2026-12-07)
+
+For the first time the title reaches its account-picker screen with real pixels and reacts
+to input.
+
+| What | Measured |
+|---|---|
+| Frame | 3840x2160, **244 colours**; background `(32,32,44)`, UI text white, one `(255,255,255)` highlight |
+| Text | the picker label renders at x 3348..3756, y 2050..2097 of the 4K frame |
+| Input | the scripted pad is polled (`GetGamepadState`), and the picker highlights on the button its own label names (Y) |
+| Presentation | the swapchain receives the frame's **last drawn target**; presenting the resource named by PresentX showed one triangle of one colour |
+| Stability | 1,871 presents in a 400 s run, no fault |
+
+Reproduce with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_DEVICE=gamepad RIPTIDE_PRESENT_WINDOW=1`,
+`RIPTIDE_NO_PRESERVE_HEADER=1` (works around a loader hook race) and a pack built by
+`native_pack`.
+
+Known gap: the `PLAYER (A)` entry is missing from the picker row, so the game cannot be
+started from it yet; the open work is the local-player record that adds that entry.
+
 **Live:** [issues](https://github.com/Nixitov/Riptide-Native/issues) ·
 [pull requests](https://github.com/Nixitov/Riptide-Native/pulls) ·
 [work board #12](https://github.com/Nixitov/Riptide-Native/issues/12) ·
