@@ -44,7 +44,7 @@ const IID_IUNKNOWN: Guid = Guid::new(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-const XUID: u64 = 0x0001_0000_0000_0001;
+const XUID: u64 = 0x0009_0000_0000_0001;
 const LOCAL_ID: u64 = 1;
 
 fn gamertag() -> &'static [u8] {
@@ -441,13 +441,20 @@ extern "system" fn user_state(
     if !valid(handle) {
         return E_INVALIDARG;
     }
-    // SAFETY: caller passes room for the enum. SignedIn = 0.
-    unsafe { *out = 0 };
+    // The GDK's `XUserState`: 0 is signed in. `RIPTIDE_USER_STATE` overrides it
+    // for the sign-in-state experiments (1 signed in to Live, 2 signed in
+    // locally) without a rebuild per value.
+    let state = std::env::var("RIPTIDE_USER_STATE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    // SAFETY: caller passes room for the enum.
+    unsafe { *out = state };
     crate::hle::census::note("XUserGetState");
-    crate::hle::census::sample("XUserGetState", 0);
+    crate::hle::census::sample("XUserGetState", u64::from(state));
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XUSER get-state first call -> SignedIn");
+        eprintln!("XUSER get-state first call -> {state}");
     }
     S_OK
 }

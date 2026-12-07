@@ -25129,7 +25129,7 @@ fn account_row_probe(frame: u64) {
         name.push(value as char);
     }
     eprintln!(
-        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} pid={:#x} pflag={} name={:?}",
+        "ROW-PROBE frame={frame} armed={} done={} id={:#x} gate={} pending={}/{} checked={} mode={} pid={:#x} pflag={} uf={:#x} sid={:#x} name={:?}",
         byte(row + 0x48),
         byte(row + 0x49),
         word(row + 0x78),
@@ -25140,6 +25140,8 @@ fn account_row_probe(frame: u64) {
         word(base + 0x78ace50),
         word(base + 0x78ace98),
         byte(base + 0x78acea0),
+        word(base + 0x388490),
+        word(base + 0x98489c8),
         name,
     );
 }
