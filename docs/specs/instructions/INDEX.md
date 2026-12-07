@@ -37,6 +37,7 @@ instruction has been taken.
 | `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_add_nc_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_add_nc_i32.txt) | yes, [`lower.rs:11422`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `v_mul_lo_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mul_lo_i32.txt) | yes, [`lower.rs:11477`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_i64_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i64_i32.txt) | yes, [`lower.rs:9544`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_cvt_pknorm_u16_f32` | [yes](v_cvt_pknorm_u16_f32.md) | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_cvt_pknorm_u16_f32.txt) | yes, [`lower.rs:11807`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_cvt_pk_u16_u32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_cvt_pk_u16_u32.txt) | yes, [`lower.rs:10201`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
