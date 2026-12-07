@@ -10074,15 +10074,17 @@ fn present_copy_and_readback(
         // The previous frame's class-erase deferred its destructors here: the
         // copy that referenced those owners has completed by now.
         flush_deferred_destroy();
-        let layout = present_readback_layout(plane_desc)?;
-        let (width, height, row_pitch, bytes) =
-            (layout.width, layout.height, layout.stride, layout.bytes);
-        // present_readback_layout logs the surface size, stride and requested
-        // readback bytes once, before the first copy. It refuses a surface the
-        // 4-byte RGBA readback cannot represent (wrong texel size or a stride
-        // that is not 256-byte aligned) with a named error instead of recording
-        // an invalid copy; the caller reports that error and still presents.
-        // width, height, row_pitch and bytes are the accepted copy geometry.
+        let readback = present_readback_plan(plane_desc);
+        let (width, height, row_pitch, bytes) = (
+            readback.width,
+            readback.height,
+            readback.stride,
+            readback.bytes,
+        );
+        let readback_format = readback.format;
+        // present_readback_plan logs the surface size, stride and requested
+        // bytes once, before the first copy. A refused surface is named, but
+        // the present copy below still runs; only the readback is skipped.
         let target_frame =
             readback_target_frame(std::env::var("RIPTIDE_READBACK_TARGETS").ok().as_deref());
         static TARGET_READBACK_DONE: AtomicBool = AtomicBool::new(false);
@@ -10315,7 +10317,7 @@ fn present_copy_and_readback(
                 placed: PlacedFootprint {
                     offset: 0,
                     footprint: SubresourceFootprint {
-                        format: plane_desc.format,
+                        format: readback_format,
                         width,
                         height,
                         depth: 1,
@@ -10340,26 +10342,15 @@ fn present_copy_and_readback(
             // SAFETY: a live list, a READBACK buffer and a COPY_SOURCE texture.
             copy_region(pipeline.list, &destination, 0, 0, 0, &source, &region);
         };
-        read_region(pipeline.plane_readback, plane);
+        if readback.enabled {
+            read_region(pipeline.plane_readback, plane);
+        }
         transition(
             plane,
             D3D12_RESOURCE_STATE_COPY_SOURCE,
             D3D12_RESOURCE_STATE_COMMON,
         );
-        // The offscreen the last draw bound is a separate resource; copy it
-        // too when the readback probe is on, to separate "draws write nothing"
-        // from "the composite is missing".
         let offscreen = LAST_OFFSCREEN_TARGET.load(Ordering::Relaxed) as *mut c_void;
-        if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
-            let before = *rtv_states()
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .get(&(offscreen as usize))
-                .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
-            transition(offscreen, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            read_region(pipeline.offscreen_readback, offscreen);
-            transition(offscreen, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
-        }
         // `RIPTIDE_READBACK_VA` (a title VA, hex or decimal): read one named
         // resource at present, independent of the last offscreen target.
         let probe_host = std::env::var("RIPTIDE_READBACK_VA")
@@ -10377,56 +10368,77 @@ fn present_copy_and_readback(
             .and_then(resource_at)
             .map(|pointer| (*pointer).host)
             .filter(|host| !host.is_null());
-        if let Some(host) = probe_host {
-            let before = *rtv_states()
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .get(&(host as usize))
-                .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
-            transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            read_region(pipeline.offscreen_readback, host);
-            transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
-        }
-        if read_targets {
-            // A is not read: its frame-1000 copy preceded a title Breakpad
-            // (Run 537) and the A fallback was reverted; only B and the present
-            // plane are safe.
-            for (label, title) in [("B", 0x1062120000u64)] {
-                let Some(pointer) = resource_at(title) else {
-                    continue;
-                };
-                // SAFETY: the registry holds live resource objects.
-                let host = (*pointer).host;
-                if host.is_null() {
-                    continue;
-                }
+        if readback.enabled {
+            // The offscreen the last draw bound is a separate resource; copy it
+            // too when the readback probe is on, to separate "draws write nothing"
+            // from "the composite is missing".
+            if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
+                let before = *rtv_states()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(&(offscreen as usize))
+                    .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(offscreen, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                read_region(pipeline.offscreen_readback, offscreen);
+                transition(offscreen, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+            }
+            if let Some(host) = probe_host {
                 let before = *rtv_states()
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
                     .get(&(host as usize))
                     .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
                 transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                let destination = if label == "A" {
-                    pipeline.offscreen_readback
-                } else {
-                    pipeline.targetb_readback
-                };
-                read_region(destination, host);
+                read_region(pipeline.offscreen_readback, host);
                 transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
-                target_hosts.push((label, title, host));
             }
+            if read_targets {
+                // A is not read: its frame-1000 copy preceded a title Breakpad
+                // (Run 537) and the A fallback was reverted; only B and the present
+                // plane are safe.
+                for (label, title) in [("B", 0x1062120000u64)] {
+                    let Some(pointer) = resource_at(title) else {
+                        continue;
+                    };
+                    // SAFETY: the registry holds live resource objects.
+                    let host = (*pointer).host;
+                    if host.is_null() {
+                        continue;
+                    }
+                    let before = *rtv_states()
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .get(&(host as usize))
+                        .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    let destination = if label == "A" {
+                        pipeline.offscreen_readback
+                    } else {
+                        pipeline.targetb_readback
+                    };
+                    read_region(destination, host);
+                    transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+                    target_hosts.push((label, title, host));
+                }
+            }
+            transition(
+                back,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            );
+            read_region(pipeline.readback, back);
+            transition(
+                back,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+                D3D12_RESOURCE_STATE_COMMON,
+            );
+        } else {
+            transition(
+                back,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COMMON,
+            );
         }
-        transition(
-            back,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_SOURCE,
-        );
-        read_region(pipeline.readback, back);
-        transition(
-            back,
-            D3D12_RESOURCE_STATE_COPY_SOURCE,
-            D3D12_RESOURCE_STATE_COMMON,
-        );
         // The copy moved the title's plane out of RENDER_TARGET. Forget the
         // clear's tracked state so the next clear emits its own barrier.
         rtv_states()
@@ -10466,321 +10478,328 @@ fn present_copy_and_readback(
             completed = get(pipeline.fence);
         }
         log_plane_probe();
-        let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
-            let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
-            let range = ReadRange {
-                begin: 0,
-                end: bytes,
+        if readback.enabled {
+            let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
+                let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
+                let range = ReadRange {
+                    begin: 0,
+                    end: bytes,
+                };
+                let mut pointer: *mut c_void = std::ptr::null_mut();
+                // SAFETY: a readback resource, subresource 0 and a read range in bounds.
+                let hr = map(
+                    resource,
+                    0,
+                    &range as *const _ as *const c_void,
+                    &mut pointer,
+                );
+                if hr < 0 || pointer.is_null() {
+                    return Err(format!("present readback map failed hr={hr:#x}"));
+                }
+                // SAFETY: the map returned `bytes` readable bytes; `bytes` matches the
+                // readback texture, whose row pitch is width*4 here (3840*4 is 256-aligned).
+                let pixels = std::slice::from_raw_parts(pointer as *const u8, bytes).to_vec();
+                let unmap = host_method::<HostResourceUnmap>(resource, pc::resource::UNMAP);
+                unmap(resource, 0, std::ptr::null());
+                Ok(pixels)
             };
-            let mut pointer: *mut c_void = std::ptr::null_mut();
-            // SAFETY: a readback resource, subresource 0 and a read range in bounds.
-            let hr = map(
-                resource,
-                0,
-                &range as *const _ as *const c_void,
-                &mut pointer,
-            );
-            if hr < 0 || pointer.is_null() {
-                return Err(format!("present readback map failed hr={hr:#x}"));
+            let presented = read(pipeline.readback)?;
+            let plane_pixels = read(pipeline.plane_readback)?;
+            if read_targets {
+                let sample = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] {
+                    let w = (width as usize).max(1);
+                    let h = (height as usize).max(1);
+                    let x = x.min(w - 1);
+                    let y = y.min(h - 1);
+                    let index = (y * w + x) * 4;
+                    [
+                        pixels[index],
+                        pixels[index + 1],
+                        pixels[index + 2],
+                        pixels[index + 3],
+                    ]
+                };
+                let log_target = |label: &str, title: u64, host: *mut c_void, pixels: &[u8]| {
+                    let w = (width as usize).max(1);
+                    let h = (height as usize).max(1);
+                    let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                    let p00 = sample(pixels, 0, 0);
+                    let centre = sample(pixels, w / 2, h / 2);
+                    let last = sample(pixels, w - 1, h - 1);
+                    let known = sample(pixels, w / 4, h * 3 / 4);
+                    readback_note(format_args!(
+                        "D3D12-TARGET-READBACK label={label} title={title:#x} resource={host:p} format={} width={width} height={height} bytes={} nonzero={nonzero} hash={:#x} samples=[p00={p00:?}, centre={centre:?}, last={last:?}, known={known:?}]",
+                        plane_desc.format,
+                        pixels.len(),
+                        fnv1a(pixels)
+                    ));
+                };
+                for &(label, title, host) in &target_hosts {
+                    let pixels = if label == "A" {
+                        read(pipeline.offscreen_readback)?
+                    } else {
+                        read(pipeline.targetb_readback)?
+                    };
+                    log_target(label, title, host, &pixels);
+                }
+                let plane_title = resource_by_host(plane as usize)
+                    .map(|(title, _, _)| title)
+                    .unwrap_or(0);
+                log_target("present", plane_title, plane, &plane_pixels);
+                TARGET_READBACK_DONE.store(true, Ordering::Relaxed);
             }
-            // SAFETY: the map returned `bytes` readable bytes; `bytes` matches the
-            // readback texture, whose row pitch is width*4 here (3840*4 is 256-aligned).
-            let pixels = std::slice::from_raw_parts(pointer as *const u8, bytes).to_vec();
-            let unmap = host_method::<HostResourceUnmap>(resource, pc::resource::UNMAP);
-            unmap(resource, 0, std::ptr::null());
-            Ok(pixels)
-        };
-        let presented = read(pipeline.readback)?;
-        let plane_pixels = read(pipeline.plane_readback)?;
-        if read_targets {
-            let sample = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] {
-                let w = (width as usize).max(1);
-                let h = (height as usize).max(1);
-                let x = x.min(w - 1);
-                let y = y.min(h - 1);
-                let index = (y * w + x) * 4;
-                [
-                    pixels[index],
-                    pixels[index + 1],
-                    pixels[index + 2],
-                    pixels[index + 3],
-                ]
-            };
-            let log_target = |label: &str, title: u64, host: *mut c_void, pixels: &[u8]| {
-                let w = (width as usize).max(1);
-                let h = (height as usize).max(1);
+            if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
+                let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
+                if !resource.is_null() {
+                    let first_ui = FIRST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                    let last_ui = LAST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
+                    let first_ui_gpu = FIRST_UI_TARGET_GPU.load(Ordering::Relaxed);
+                    let first_ui_title = FIRST_UI_TARGET_TITLE.load(Ordering::Relaxed);
+                    let plane_identity =
+                        resource_by_host(plane as usize).map(|(title, gpu, _)| (title, gpu));
+                    let offscreen_identity = if offscreen.is_null() {
+                        None
+                    } else {
+                        resource_by_host(offscreen as usize).map(|(title, gpu, _)| (title, gpu))
+                    };
+                    readback_note(format_args!(
+                        "D3D12-TARGET-IDENTITY first_ui={first_ui:p} first_title={first_ui_title:#x} first_gpu={first_ui_gpu:#x} last_ui={last_ui:p} plane={plane:p} plane_identity={plane_identity:?} offscreen={offscreen:p} offscreen_identity={offscreen_identity:?} same_plane={} same_last_plane={} same_offscreen={}",
+                        first_ui == plane,
+                        last_ui == plane,
+                        last_ui == offscreen
+                    ));
+                    log_resource_identity("first_ui", first_ui);
+                    log_resource_identity("plane", plane);
+                    log_resource_identity("offscreen", offscreen);
+                    let title_of = |host: *mut c_void| {
+                        resource_by_host(host as usize)
+                            .map(|(title, _, _)| title)
+                            .filter(|title| *title != 0)
+                    };
+                    let titles = [
+                        ("first_ui", title_of(first_ui)),
+                        ("plane", title_of(plane)),
+                        ("offscreen", title_of(offscreen)),
+                    ];
+                    readback_note(format_args!(
+                        "RESOURCE-IDENTITY shared_nonzero_title={:?} (title 0 = no console VA)",
+                        titles
+                    ));
+                    match read(resource) {
+                        Ok(pixels) => {
+                            let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                            let rgb_nonzero = pixels
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .filter(|pixel| pixel[0] | pixel[1] | pixel[2] != 0)
+                                .count();
+                            let (mut max_r, mut max_g, mut max_b) = (0u8, 0u8, 0u8);
+                            for pixel in pixels.as_chunks::<4>().0 {
+                                max_r = max_r.max(pixel[0]);
+                                max_g = max_g.max(pixel[1]);
+                                max_b = max_b.max(pixel[2]);
+                            }
+                            let first_rgba =
+                                pixels.iter().position(|&byte| byte != 0).map(|index| {
+                                    let start = index & !3;
+                                    [
+                                        pixels[start],
+                                        pixels[start + 1],
+                                        pixels[start + 2],
+                                        pixels[start + 3],
+                                    ]
+                                });
+                            let source = POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
+                            let source_format = POST_DRAW_FORMAT.load(Ordering::Relaxed);
+                            let sample_uv = |u: f32, v: f32| -> [u8; 4] {
+                                let w = (width as usize).max(1);
+                                let h = (height as usize).max(1);
+                                let x = ((u * w as f32) as usize).min(w - 1);
+                                let y = ((v * h as f32) as usize).min(h - 1);
+                                let index = (y * w + x) * 4;
+                                [
+                                    pixels[index],
+                                    pixels[index + 1],
+                                    pixels[index + 2],
+                                    pixels[index + 3],
+                                ]
+                            };
+                            let uv00 = sample_uv(0.0, 0.0);
+                            let uv01 = sample_uv(0.0, 1.0);
+                            let uv11 = sample_uv(1.0, 1.0);
+                            let uv_nonzero = [uv00, uv01, uv11]
+                                .iter()
+                                .filter(|pixel| pixel.iter().any(|&byte| byte != 0))
+                                .count();
+                            readback_note(format_args!(
+                                "D3D12-POST-DRAW probe={} resource={resource:p} source={source:p} format={source_format} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} uv_nonzero={uv_nonzero}/3 uv00={uv00:?} uv01={uv01:?} uv11={uv11:?} hash={:#x} grid={:?}",
+                                frame_probe_active(),
+                                pixels.len(),
+                                fnv1a(&pixels),
+                                sample_grid(&pixels, width as usize, height as usize)
+                            ));
+                        }
+                        Err(error) => {
+                            readback_note(format_args!("D3D12-POST-DRAW map failed: {error}"))
+                        }
+                    }
+                    POST_DRAW_READBACK.store(0, Ordering::Relaxed);
+                }
+            }
+            if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
+                let pixels = read(pipeline.offscreen_readback)?;
                 let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
-                let p00 = sample(pixels, 0, 0);
-                let centre = sample(pixels, w / 2, h / 2);
-                let last = sample(pixels, w - 1, h - 1);
-                let known = sample(pixels, w / 4, h * 3 / 4);
-                eprintln!(
-                    "D3D12-TARGET-READBACK label={label} title={title:#x} resource={host:p} format={} width={width} height={height} bytes={} nonzero={nonzero} hash={:#x} samples=[p00={p00:?}, centre={centre:?}, last={last:?}, known={known:?}]",
-                    plane_desc.format,
+                let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
+                    let start = index & !3;
+                    [
+                        pixels[start],
+                        pixels[start + 1],
+                        pixels[start + 2],
+                        pixels[start + 3],
+                    ]
+                });
+                let sample_rgba = |u: f32, v: f32| {
+                    let x = ((u * width as f32) as usize).min(width as usize - 1);
+                    let y = ((v * height as f32) as usize).min(height as usize - 1);
+                    let index = (y * width as usize + x) * 4;
+                    [
+                        pixels[index],
+                        pixels[index + 1],
+                        pixels[index + 2],
+                        pixels[index + 3],
+                    ]
+                };
+                let covered = sample_rgba(0.25, 0.75);
+                let uncovered = sample_rgba(0.75, 0.25);
+                let mut upper = 0u64;
+                let mut lower = 0u64;
+                for y in 0..height as usize {
+                    let row = y * width as usize;
+                    for x in 0..width as usize {
+                        if pixels[(row + x) * 4 + 3] != 0 {
+                            if (x as u64) * (height as u64) > (y as u64) * (width as u64) {
+                                upper += 1;
+                            } else {
+                                lower += 1;
+                            }
+                        }
+                    }
+                }
+                readback_note(format_args!(
+                    "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?} covered={covered:?} uncovered={uncovered:?} upper_u_gt_v={upper} lower_u_le_v={lower}",
                     pixels.len(),
-                    fnv1a(pixels)
-                );
-            };
-            for &(label, title, host) in &target_hosts {
-                let pixels = if label == "A" {
-                    read(pipeline.offscreen_readback)?
-                } else {
-                    read(pipeline.targetb_readback)?
-                };
-                log_target(label, title, host, &pixels);
+                    fnv1a(&pixels)
+                ));
             }
-            let plane_title = resource_by_host(plane as usize)
-                .map(|(title, _, _)| title)
-                .unwrap_or(0);
-            log_target("present", plane_title, plane, &plane_pixels);
-            TARGET_READBACK_DONE.store(true, Ordering::Relaxed);
-        }
-        if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
-            let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
-            if !resource.is_null() {
-                let first_ui = FIRST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
-                let last_ui = LAST_UI_TARGET.load(Ordering::Relaxed) as *mut c_void;
-                let first_ui_gpu = FIRST_UI_TARGET_GPU.load(Ordering::Relaxed);
-                let first_ui_title = FIRST_UI_TARGET_TITLE.load(Ordering::Relaxed);
-                let plane_identity =
-                    resource_by_host(plane as usize).map(|(title, gpu, _)| (title, gpu));
-                let offscreen_identity = if offscreen.is_null() {
-                    None
-                } else {
-                    resource_by_host(offscreen as usize).map(|(title, gpu, _)| (title, gpu))
-                };
-                eprintln!(
-                    "D3D12-TARGET-IDENTITY first_ui={first_ui:p} first_title={first_ui_title:#x} first_gpu={first_ui_gpu:#x} last_ui={last_ui:p} plane={plane:p} plane_identity={plane_identity:?} offscreen={offscreen:p} offscreen_identity={offscreen_identity:?} same_plane={} same_last_plane={} same_offscreen={}",
-                    first_ui == plane,
-                    last_ui == plane,
-                    last_ui == offscreen
-                );
-                log_resource_identity("first_ui", first_ui);
-                log_resource_identity("plane", plane);
-                log_resource_identity("offscreen", offscreen);
-                let title_of = |host: *mut c_void| {
-                    resource_by_host(host as usize)
-                        .map(|(title, _, _)| title)
-                        .filter(|title| *title != 0)
-                };
-                let titles = [
-                    ("first_ui", title_of(first_ui)),
-                    ("plane", title_of(plane)),
-                    ("offscreen", title_of(offscreen)),
-                ];
-                eprintln!(
-                    "RESOURCE-IDENTITY shared_nonzero_title={:?} (title 0 = no console VA)",
-                    titles
-                );
-                match read(resource) {
-                    Ok(pixels) => {
-                        let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
-                        let rgb_nonzero = pixels
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .filter(|pixel| pixel[0] | pixel[1] | pixel[2] != 0)
-                            .count();
-                        let (mut max_r, mut max_g, mut max_b) = (0u8, 0u8, 0u8);
-                        for pixel in pixels.as_chunks::<4>().0 {
-                            max_r = max_r.max(pixel[0]);
-                            max_g = max_g.max(pixel[1]);
-                            max_b = max_b.max(pixel[2]);
-                        }
-                        let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
-                            let start = index & !3;
-                            [
-                                pixels[start],
-                                pixels[start + 1],
-                                pixels[start + 2],
-                                pixels[start + 3],
-                            ]
-                        });
-                        let source = POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
-                        let source_format = POST_DRAW_FORMAT.load(Ordering::Relaxed);
-                        let sample_uv = |u: f32, v: f32| -> [u8; 4] {
-                            let w = (width as usize).max(1);
-                            let h = (height as usize).max(1);
-                            let x = ((u * w as f32) as usize).min(w - 1);
-                            let y = ((v * h as f32) as usize).min(h - 1);
-                            let index = (y * w + x) * 4;
-                            [
-                                pixels[index],
-                                pixels[index + 1],
-                                pixels[index + 2],
-                                pixels[index + 3],
-                            ]
-                        };
-                        let uv00 = sample_uv(0.0, 0.0);
-                        let uv01 = sample_uv(0.0, 1.0);
-                        let uv11 = sample_uv(1.0, 1.0);
-                        let uv_nonzero = [uv00, uv01, uv11]
-                            .iter()
-                            .filter(|pixel| pixel.iter().any(|&byte| byte != 0))
-                            .count();
-                        eprintln!(
-                            "D3D12-POST-DRAW probe={} resource={resource:p} source={source:p} format={source_format} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} uv_nonzero={uv_nonzero}/3 uv00={uv00:?} uv01={uv01:?} uv11={uv11:?} hash={:#x} grid={:?}",
-                            frame_probe_active(),
-                            pixels.len(),
-                            fnv1a(&pixels),
-                            sample_grid(&pixels, width as usize, height as usize)
-                        );
+            if let Some(host) = probe_host {
+                let pixels = read(pipeline.offscreen_readback)?;
+                let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
+                    let start = index & !3;
+                    [
+                        pixels[start],
+                        pixels[start + 1],
+                        pixels[start + 2],
+                        pixels[start + 3],
+                    ]
+                });
+                readback_note(format_args!(
+                    "D3D12-READBACK-VA resource={host:p} bytes={} nonzero={nonzero} first_rgba={first_rgba:?} hash={:#x}",
+                    pixels.len(),
+                    fnv1a(&pixels)
+                ));
+            }
+            let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
+            if std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some() {
+                let w = (width as usize).max(1);
+                let h = (height as usize).max(1);
+                let mut first = None;
+                let mut last = None;
+                let mut rows = 0usize;
+                for y in 0..h {
+                    let start = (y * w * 4).min(presented.len());
+                    let end = (start + w * 4).min(presented.len());
+                    if presented[start..end].iter().any(|&byte| byte != 0) {
+                        first.get_or_insert(y);
+                        last = Some(y);
+                        rows += 1;
                     }
-                    Err(error) => eprintln!("D3D12-POST-DRAW map failed: {error}"),
                 }
-                POST_DRAW_READBACK.store(0, Ordering::Relaxed);
+                let viewport = *LAST_VIEWPORT
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                readback_note(format_args!(
+                    "D3D12-PRESENT extent width={w} height={h} first_row={} last_row={} nonzero_rows={rows} viewport={viewport:?}",
+                    first.unwrap_or(0),
+                    last.unwrap_or(0)
+                ));
             }
-        }
-        if std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some() && !offscreen.is_null() {
-            let pixels = read(pipeline.offscreen_readback)?;
-            let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
-            let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
-                let start = index & !3;
-                [
-                    pixels[start],
-                    pixels[start + 1],
-                    pixels[start + 2],
-                    pixels[start + 3],
-                ]
-            });
-            let sample_rgba = |u: f32, v: f32| {
-                let x = ((u * width as f32) as usize).min(width as usize - 1);
-                let y = ((v * height as f32) as usize).min(height as usize - 1);
-                let index = (y * width as usize + x) * 4;
-                [
-                    pixels[index],
-                    pixels[index + 1],
-                    pixels[index + 2],
-                    pixels[index + 3],
-                ]
-            };
-            let covered = sample_rgba(0.25, 0.75);
-            let uncovered = sample_rgba(0.75, 0.25);
-            let mut upper = 0u64;
-            let mut lower = 0u64;
-            for y in 0..height as usize {
-                let row = y * width as usize;
-                for x in 0..width as usize {
-                    if pixels[(row + x) * 4 + 3] != 0 {
-                        if (x as u64) * (height as u64) > (y as u64) * (width as u64) {
-                            upper += 1;
-                        } else {
-                            lower += 1;
+            if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
+                static DUMPED: AtomicU64 = AtomicU64::new(0);
+                static AT_DONE: AtomicBool = AtomicBool::new(false);
+                let rgb_nonzero = presented
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
+                // `RIPTIDE_PRESENT_DUMP_AT=<frame>` dumps exactly the first frame
+                // at/after that number, including an all-black one, so a specific
+                // variant can be inspected.
+                let at_target = std::env::var("RIPTIDE_PRESENT_DUMP_AT")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .is_some_and(|target| frame_count() >= target);
+                let should_dump = if at_target {
+                    !AT_DONE.swap(true, Ordering::Relaxed)
+                } else {
+                    (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
+                        && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
+                };
+                // Keep the first frame and the first frames that carry RGB colour.
+                if should_dump {
+                    match std::fs::write(&path, &presented) {
+                        Ok(()) => readback_note(format_args!(
+                            "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height} rgb_nonzero={rgb_nonzero}",
+                            presented.len()
+                        )),
+                        Err(error) => {
+                            readback_note(format_args!("D3D12-PRESENT dump failed: {error}"))
                         }
                     }
                 }
             }
-            eprintln!(
-                "D3D12-PRESENT offscreen resource={offscreen:p} nonzero={nonzero} bytes={} hash={:#x} first_rgba={first_rgba:?} covered={covered:?} uncovered={uncovered:?} upper_u_gt_v={upper} lower_u_le_v={lower}",
-                pixels.len(),
-                fnv1a(&pixels)
-            );
-        }
-        if let Some(host) = probe_host {
-            let pixels = read(pipeline.offscreen_readback)?;
-            let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
-            let first_rgba = pixels.iter().position(|&byte| byte != 0).map(|index| {
-                let start = index & !3;
-                [
-                    pixels[start],
-                    pixels[start + 1],
-                    pixels[start + 2],
-                    pixels[start + 3],
-                ]
-            });
-            eprintln!(
-                "D3D12-READBACK-VA resource={host:p} bytes={} nonzero={nonzero} first_rgba={first_rgba:?} hash={:#x}",
-                pixels.len(),
-                fnv1a(&pixels)
-            );
-        }
-        let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
-        if std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some() {
-            let w = (width as usize).max(1);
-            let h = (height as usize).max(1);
-            let mut first = None;
-            let mut last = None;
-            let mut rows = 0usize;
-            for y in 0..h {
-                let start = (y * w * 4).min(presented.len());
-                let end = (start + w * 4).min(presented.len());
-                if presented[start..end].iter().any(|&byte| byte != 0) {
-                    first.get_or_insert(y);
-                    last = Some(y);
-                    rows += 1;
-                }
+            if frame_probe_active() {
+                let plane_nonzero = plane_pixels.iter().filter(|&&byte| byte != 0).count();
+                readback_note(format_args!(
+                    "FRAME-PROBE present frame={} presents={} width={width} height={height} nonzero={nonzero} plane_nonzero={plane_nonzero} grid={:?} plane_grid={:?} hash={:#x} plane_hash={:#x}",
+                    frame_count(),
+                    PRESENTS.load(Ordering::Relaxed) + 1,
+                    sample_grid(&presented, width as usize, height as usize),
+                    sample_grid(&plane_pixels, width as usize, height as usize),
+                    fnv1a(&presented),
+                    fnv1a(&plane_pixels)
+                ));
             }
-            let viewport = *LAST_VIEWPORT
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            eprintln!(
-                "D3D12-PRESENT extent width={w} height={h} first_row={} last_row={} nonzero_rows={rows} viewport={viewport:?}",
-                first.unwrap_or(0),
-                last.unwrap_or(0)
-            );
-        }
-        if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
-            static DUMPED: AtomicU64 = AtomicU64::new(0);
-            static AT_DONE: AtomicBool = AtomicBool::new(false);
-            let rgb_nonzero = presented
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
-            // `RIPTIDE_PRESENT_DUMP_AT=<frame>` dumps exactly the first frame
-            // at/after that number, including an all-black one, so a specific
-            // variant can be inspected.
-            let at_target = std::env::var("RIPTIDE_PRESENT_DUMP_AT")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_some_and(|target| frame_count() >= target);
-            let should_dump = if at_target {
-                !AT_DONE.swap(true, Ordering::Relaxed)
+            let equal = presented == plane_pixels;
+            let mut squared = 0.0f64;
+            for (&a, &b) in presented.iter().zip(plane_pixels.iter()) {
+                let delta = f64::from(a) - f64::from(b);
+                squared += delta * delta;
+            }
+            let mse = squared / presented.len().max(1) as f64;
+            let psnr = if mse <= f64::EPSILON {
+                f64::INFINITY
             } else {
-                (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
-                    && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
+                10.0 * (255.0 * 255.0 / mse).log10()
             };
-            // Keep the first frame and the first frames that carry RGB colour.
-            if should_dump {
-                match std::fs::write(&path, &presented) {
-                    Ok(()) => eprintln!(
-                        "D3D12-PRESENT dump path={path:?} bytes={} width={width} height={height} rgb_nonzero={rgb_nonzero}",
-                        presented.len()
-                    ),
-                    Err(error) => eprintln!("D3D12-PRESENT dump failed: {error}"),
-                }
-            }
-        }
-        if frame_probe_active() {
-            let plane_nonzero = plane_pixels.iter().filter(|&&byte| byte != 0).count();
-            eprintln!(
-                "FRAME-PROBE present frame={} presents={} width={width} height={height} nonzero={nonzero} plane_nonzero={plane_nonzero} grid={:?} plane_grid={:?} hash={:#x} plane_hash={:#x}",
-                frame_count(),
-                PRESENTS.load(Ordering::Relaxed) + 1,
-                sample_grid(&presented, width as usize, height as usize),
-                sample_grid(&plane_pixels, width as usize, height as usize),
+            readback_note(format_args!(
+                "D3D12-PRESENT image tid={} width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
+                GetCurrentThreadId(),
                 fnv1a(&presented),
                 fnv1a(&plane_pixels)
-            );
+            ));
         }
-        let equal = presented == plane_pixels;
-        let mut squared = 0.0f64;
-        for (&a, &b) in presented.iter().zip(plane_pixels.iter()) {
-            let delta = f64::from(a) - f64::from(b);
-            squared += delta * delta;
-        }
-        let mse = squared / presented.len().max(1) as f64;
-        let psnr = if mse <= f64::EPSILON {
-            f64::INFINITY
-        } else {
-            10.0 * (255.0 * 255.0 / mse).log10()
-        };
-        readback_note(format_args!(
-            "D3D12-PRESENT image tid={} width={width} height={height} bytes={bytes} nonzero={nonzero} equal={equal} psnr_db={psnr:.3} hash={:#x} plane_hash={:#x}",
-            GetCurrentThreadId(),
-            fnv1a(&presented),
-            fnv1a(&plane_pixels)
-        ));
         Ok(())
     }
 }
@@ -10890,10 +10909,10 @@ fn show_present_window(hwnd: HWND, swap_width: u32, swap_height: u32) {
         GetClientRect(hwnd, &mut actual);
     }
     if !LOGGED.swap(true, Ordering::Relaxed) {
-        eprintln!(
+        readback_note(format_args!(
             "PRESENT-WINDOW shown hwnd={hwnd:p} client={}x{} requested={client_width}x{client_height} swap={swap_width}x{swap_height}",
             actual.right, actual.bottom
-        );
+        ));
     }
 }
 
@@ -10930,14 +10949,17 @@ fn dump_present_planes(planes: u32, plane_parameters: *const c_void) {
     if LOGGED.fetch_add(1, Ordering::Relaxed) >= 4 {
         return;
     }
-    eprintln!("D3D12-PRESENT planes={planes} from={}", describe_caller());
+    readback_note(format_args!(
+        "D3D12-PRESENT planes={planes} from={}",
+        describe_caller()
+    ));
     for index in 0..planes as usize {
         // SAFETY: the title passes `planes` plane prefixes.
         let plane = unsafe { &*((plane_parameters as *const PresentPlane).add(index)) };
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT plane[{index}] token={:#x} count={} resources={:p}",
             plane.token, plane.count, plane.resources
-        );
+        ));
         for resource_index in 0..(plane.count as usize).min(8) {
             if plane.resources.is_null() {
                 break;
@@ -10954,9 +10976,9 @@ fn dump_present_planes(planes: u32, plane_parameters: *const c_void) {
             } else {
                 None
             };
-            eprintln!(
+            readback_note(format_args!(
                 "D3D12-PRESENT plane[{index}].resource[{resource_index}]={wrapper:p} host={host:?} desc={desc:?}"
-            );
+            ));
         }
     }
 }
@@ -10994,10 +11016,10 @@ extern "system" fn queue_present_x(
     // SAFETY: checked non-null; the queue lives for the call.
     let (kind, host) = unsafe { ((*this).kind, (*this).host) };
     if kind != 0 {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT present on queue kind={kind} ({}) is not DIRECT -> E_INVALIDARG",
             queue_kind_name(kind)
-        );
+        ));
         return E_INVALIDARG;
     }
     let device = queue_device_host(this);
@@ -11018,7 +11040,7 @@ extern "system" fn queue_present_x(
         None
     };
     if let (Some(plane_host), Some(desc)) = (plane_host, plane_desc) {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT plane wrapper={resource:p} host={plane_host:p} dim={} width={} height={} format={} flags={:#x} from={}",
             desc.dimension,
             desc.width,
@@ -11026,12 +11048,12 @@ extern "system" fn queue_present_x(
             desc.format,
             desc.flags,
             describe_caller()
-        );
+        ));
     } else {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT plane wrapper={resource:p} has no host backing (named deviation; not copied) from={}",
             describe_caller()
-        );
+        ));
     }
     let frame = frame_count();
     let status = PRESENT_STATE.with(|cell| {
@@ -11039,10 +11061,10 @@ extern "system" fn queue_present_x(
         if slot.is_none() {
             let hwnd = create_hidden_window();
             if hwnd.is_null() {
-                eprintln!(
+                readback_note(format_args!(
                     "D3D12-PRESENT CreateWindowExW failed error={:?}",
                     std::io::Error::last_os_error()
-                );
+                ));
                 return E_FAIL;
             }
             let swap_width = plane_desc.map_or(256, |desc| desc.width as u32);
@@ -11058,9 +11080,9 @@ extern "system" fn queue_present_x(
             // DIRECT queue outlive the swapchain.
             match unsafe { riptide_render::Swapchain::new(hwnd, device, host, desc) } {
                 Ok(swapchain) => {
-                    eprintln!(
+                    readback_note(format_args!(
                         "D3D12-PRESENT swapchain created width={swap_width} height={swap_height} format={swap_format} buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
-                    );
+                    ));
                     show_present_window(hwnd, swap_width, swap_height);
                     *slot = Some(PresentState {
                         window: hwnd,
@@ -11074,18 +11096,18 @@ extern "system" fn queue_present_x(
                 Err(hr) => {
                     // SAFETY: the window was just created on this thread.
                     unsafe { DestroyWindow(hwnd) };
-                    eprintln!("D3D12-PRESENT swapchain creation failed hr={hr:#010x}");
+                    readback_note(format_args!("D3D12-PRESENT swapchain creation failed hr={hr:#010x}"));
                     return hr;
                 }
             }
         }
         let state = slot.as_mut().expect("present state created above");
         if let (Some(plane), Some(desc)) = (plane_host, plane_desc) {
-            eprintln!(
+            readback_note(format_args!(
                 "PLANE-PAIR frame={frame} last_ui={:#x} plane={plane:p} same={}",
                 LAST_UI_TARGET.load(Ordering::Relaxed),
                 LAST_UI_TARGET.load(Ordering::Relaxed) == plane as u64
-            );
+            ));
             if state.width == desc.width as u32
                 && state.height == desc.height
                 && state.format == desc.format
@@ -11093,7 +11115,7 @@ extern "system" fn queue_present_x(
                 if std::env::var_os("RIPTIDE_SKIP_PRESENT_COPY").is_some() {
                     static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
                     LOGGED.get_or_init(|| {
-                        eprintln!("D3D12-PRESENT copy skipped on the host (diagnostic)");
+                        readback_note(format_args!("D3D12-PRESENT copy skipped on the host (diagnostic)"));
                     });
                 } else {
                     // SAFETY: the host device/queue and the title's plane outlive the call.
@@ -11113,9 +11135,9 @@ extern "system" fn queue_present_x(
                         offscreen
                     };
                     if std::env::var_os("RIPTIDE_PRESENT_SOURCE_LOG").is_some() {
-                        eprintln!(
+                        readback_note(format_args!(
                             "PRESENT-SOURCE frame={frame} plane={plane:p} offscreen={offscreen:p} source={source:p}"
-                        );
+                        ));
                     }
                     if let Err(error) =
                         present_copy_and_readback(device, host, state, source, &desc)
@@ -11126,34 +11148,34 @@ extern "system" fn queue_present_x(
                     }
                 }
             } else {
-                eprintln!(
+                readback_note(format_args!(
                     "D3D12-PRESENT image plane {}x{} format {} != swapchain {}x{} format {} (named deviation; not copied)",
                     desc.width, desc.height, desc.format, state.width, state.height, state.format
-                );
+                ));
             }
         }
-        eprintln!(
+        readback_note(format_args!(
             "OFFSCREEN-PRODUCER frame={frame} title={:#x} rtv_draws={} clears={}",
             OFFSCREEN_TITLE.load(Ordering::Relaxed),
             OFFSCREEN_RTV_DRAWS.swap(0, Ordering::Relaxed),
             OFFSCREEN_CLEARS.swap(0, Ordering::Relaxed)
-        );
+        ));
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
         let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
         pump_present_window();
         match present_result {
             Ok(result) => {
-                eprintln!(
+                readback_note(format_args!(
                     "D3D12-PRESENT frame={frame} index={index} token={token:#x} planes={count} resources={resources} resource={resource:p} status={:#010x}",
                     result.status
-                );
+                ));
                 result.status
             }
             Err(error) => {
-                eprintln!(
+                readback_note(format_args!(
                     "D3D12-PRESENT frame={frame} index={index} token={token:#x} planes={count} resources={resources} resource={resource:p} failed: {error}"
-                );
+                ));
                 error.present_hr()
             }
         }
@@ -11161,11 +11183,13 @@ extern "system" fn queue_present_x(
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
     crate::hle::census::note("Present");
     if status >= 0 {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-PRESENT accepted presents={presents} (see the image line above; 0 draws is still not a frame)"
-        );
+        ));
     } else {
-        eprintln!("D3D12-PRESENT presents={presents} failed hr={status:#010x}");
+        readback_note(format_args!(
+            "D3D12-PRESENT presents={presents} failed hr={status:#010x}"
+        ));
     }
     probe_device_removed(device, "Queue.PresentX");
     oracle_after_call(host, "Queue.PresentX");
@@ -20783,16 +20807,16 @@ fn plane_pipeline_for(
     // through the call.
     let hr = unsafe { create(device, &desc, &IID_ID3D12_PIPELINE_STATE, &mut pipeline) };
     if hr < 0 || pipeline.is_null() {
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-TWIN plane pass pipeline failed hr={hr:#x} steps={steps} dsv={dsv_format}"
-        );
+        ));
         return None;
     }
     let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
     guard.insert((steps, dsv_format), (root as usize, pipeline as usize));
-    eprintln!(
+    readback_note(format_args!(
         "D3D12-TWIN plane pass pipeline steps={steps} dsv={dsv_format} root={root:p} pso={pipeline:p}"
-    );
+    ));
     Some((root, pipeline))
 }
 
@@ -21231,11 +21255,11 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
     let kind = unsafe { (*this).kind };
     if kind != 0 {
         let skipped = PLANE_PASS_SKIPPED.fetch_add(requests.len() as u64, Ordering::Relaxed) + 1;
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-TWIN plane pass skipped kind={kind} ({}) requests={} skipped_total={skipped} (a graphics draw cannot be recorded on this list; named)",
             queue_kind_name(kind),
             requests.len()
-        );
+        ));
         return;
     }
     // SAFETY: checked non-null by the caller.
@@ -21253,7 +21277,7 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
         let depth = request.depth as *mut c_void;
         let plane = request.plane as *mut c_void;
         let host = host_resource_desc(&request.desc);
-        eprintln!(
+        readback_note(format_args!(
             "D3D12-TWIN plane request console_fmt={:#x} host_fmt={:#x} dim={} {}x{}x{} mips{} dsv={:?} steps={} depth={:#x} plane={:#x}",
             request.desc.format,
             host.format,
@@ -21266,7 +21290,7 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
             plane_steps(request.desc.format),
             request.depth,
             request.plane
-        );
+        ));
         let states = plane_states()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
@@ -21352,7 +21376,9 @@ fn run_plane_passes_at_close(this: *mut ListObject) {
         PLANE_PASSES.load(Ordering::Relaxed),
         PLANE_PASS_SKIPPED.load(Ordering::Relaxed),
     );
-    eprintln!("D3D12-TWIN plane pass close passes={passes} skipped={skipped}");
+    readback_note(format_args!(
+        "D3D12-TWIN plane pass close passes={passes} skipped={skipped}"
+    ));
 }
 
 fn register_resource(pointer: *mut ResourceObject) {
@@ -26415,6 +26441,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_readback_plan_keeps_the_present_copy_and_uses_a_placeholder() {
+        let refused = present_readback_plan(&present_surface(3839, 2160, 28, 0));
+        assert!(!refused.enabled, "the readback is what is refused");
+        assert_eq!(refused.stride, 0);
+        assert_eq!(
+            refused.bytes, 1,
+            "the unused readback buffers are not sized from the surface"
+        );
+        let accepted = present_readback_plan(&present_surface(3840, 2160, 28, 0));
+        assert!(accepted.enabled);
+        assert_eq!(accepted.bytes, 33_177_600);
+    }
+
+    #[test]
     fn present_readback_refuses_a_surface_that_is_not_4_bytes_per_pixel() {
         // Console 67 is a target format hosted as R16G16B16A16_FLOAT (8 bytes
         // per texel); the present image probe reads 4-byte RGBA texels.
@@ -26447,6 +26487,14 @@ mod tests {
             plane_probe_offset(63, 63, 512, 8) + 8 <= 32_768,
             "the last D32_FLOAT_S8X24 texel stays inside the 64-row readback"
         );
+    }
+
+    #[test]
+    fn plane_probe_depth_bpp_follows_the_dxgi_format() {
+        assert_eq!(plane_probe_format_bpp(20), 8, "D32_FLOAT_S8X24_UINT");
+        assert_eq!(plane_probe_format_bpp(45), 4, "D24_UNORM_S8_UINT");
+        assert_eq!(plane_probe_format_bpp(46), 4);
+        assert_eq!(plane_probe_format_bpp(47), 4);
     }
 
     #[test]
@@ -30023,6 +30071,7 @@ fn readback_note(args: std::fmt::Arguments<'_>) {
 struct PresentReadbackLayout {
     width: u32,
     height: u32,
+    format: u32,
     stride: u32,
     bytes: usize,
 }
@@ -30066,9 +30115,49 @@ fn present_readback_layout(desc: &ResourceDesc) -> Result<PresentReadbackLayout,
     Ok(PresentReadbackLayout {
         width,
         height,
+        format: host.format,
         stride,
         bytes,
     })
+}
+
+/// The present copy's readback plan. A refused layout keeps the present copy
+/// running: the readback is disabled and only a 1-byte placeholder is
+/// allocated, so nothing reads or copies the invalid surface.
+#[derive(Clone, Copy)]
+struct PresentReadbackPlan {
+    width: u32,
+    height: u32,
+    format: u32,
+    stride: u32,
+    bytes: usize,
+    enabled: bool,
+}
+
+fn present_readback_plan(desc: &ResourceDesc) -> PresentReadbackPlan {
+    match present_readback_layout(desc) {
+        Ok(layout) => PresentReadbackPlan {
+            width: layout.width,
+            height: layout.height,
+            format: layout.format,
+            stride: layout.stride,
+            bytes: layout.bytes,
+            enabled: true,
+        },
+        Err(error) => {
+            readback_note(format_args!(
+                "D3D12-PRESENT readback skipped: {error} (named; the present copy continues)"
+            ));
+            PresentReadbackPlan {
+                width: u32::try_from(desc.width).unwrap_or(0),
+                height: desc.height,
+                format: 0,
+                stride: 0,
+                bytes: 1,
+                enabled: false,
+            }
+        }
+    }
 }
 
 /// The surface extent and copy geometry the plane probe needs. A surface
@@ -30089,7 +30178,9 @@ fn plane_probe_offset(y: u32, x: u32, pitch: u32, bytes_per_texel: u32) -> usize
 }
 
 fn plane_probe_format_bpp(format: u32) -> u32 {
-    if matches!(format, 45..=47) { 8 } else { 4 }
+    // DXGI 20 is D32_FLOAT_S8X24_UINT (64-bit); 45..47 are the
+    // D24_UNORM_S8 family (32-bit).
+    if format == 20 { 8 } else { 4 }
 }
 
 fn plane_probe_layout(
