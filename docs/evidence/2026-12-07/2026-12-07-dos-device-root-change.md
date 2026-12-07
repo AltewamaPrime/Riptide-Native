@@ -70,7 +70,7 @@ test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 395 filtered out; fi
 
 ```text
 $ cargo test --locked -p riptide-loader
-test result: ok. 400 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 400 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
@@ -79,19 +79,19 @@ $ cargo fmt --all -- --check
 (exit 0)
 
 $ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.78s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.74s
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
 docs/evidence/INDEX.md is up to date
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
-checked 357 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 358 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 
 $ python tools/citation-check.py
 citation-check: checked 446 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 423 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 424 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ python tools/payload-guard.py --diff-from upstream/master
 payload-guard: checked 3 path(s); 0 problem(s)
