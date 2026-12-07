@@ -728,9 +728,9 @@ of the XMem scatter slice.
 
 ## 2026-12-07 - Fix the 1.88 guard instead of raising the MSRV (decided)
 
-**Question.** The new Rust 1.88 MSRV CI job fails on the match-arm `if let` guard
-at `crates/riptide-verify/src/lib.rs:259`. Fix the code to compile on 1.88, or
-raise `rust-version` above 1.88?
+**Question.** The new Rust 1.88 MSRV CI job fails on the pre-fix match-arm
+`if let` guard at `crates/riptide-verify/src/lib.rs:259`. Fix the code to compile
+on 1.88, or raise `rust-version` above 1.88?
 
 **Options.**
 
@@ -744,10 +744,10 @@ raise `rust-version` above 1.88?
 **Cost.** One local guard rewrite in `riptide-verify`; no API, data or behaviour
 change.
 
-**If no answer.** Option 1, labelled `DECISION-DEFAULT`.
-
-**Decision (lead, 2026-12-07).** Option 1. The rewrite is committed on
-`ci-1236-msrv`; the 1.88 check and the crate's default-toolchain tests, fmt and
-clippy pass. Raising `rust-version` remains the maintainer's alternative.
+**Default taken (lead extension, 2026-12-07).** Option 1, labelled
+`DECISION-DEFAULT`. The lead extended the task to fix the code. The rewrite is
+committed on `ci-1236-msrv`; the 1.88 check and the crate's default-toolchain
+tests, fmt and clippy pass. Raising `rust-version` remains the maintainer's
+alternative.
 
 **Evidence.** `docs/evidence/2026-12-07/2026-12-07-msrv-188-ci.md`.
