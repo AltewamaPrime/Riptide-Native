@@ -155,7 +155,19 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
     }
     // SAFETY: the runtime passes valid provider data.
     let data = unsafe { &*data };
+    // `RIPTIDE_USER_SYNC=1`: complete at BEGIN, as the reference does, so the
+    // add is already finished when the caller returns. Otherwise the completion
+    // runs on a worker after the schedule.
+    let sync = std::env::var_os("RIPTIDE_USER_SYNC").is_some();
     match op {
+        OP_BEGIN if sync => {
+            XAsyncComplete(
+                data.block,
+                S_OK,
+                std::mem::size_of::<*mut core::ffi::c_void>(),
+            );
+            S_OK
+        }
         OP_BEGIN => XAsyncSchedule(data.block, 0),
         OP_DO_WORK => {
             XAsyncComplete(
