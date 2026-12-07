@@ -4027,10 +4027,10 @@ fn stream_pipeline(
         node_mask: 0,
         flags: 0,
     };
-    // The title creates ~90 pipelines per frame and they repeat: 56,204
-    // creations in 621 frames. Key the host object by the *decoded* identity
-    // (shader containers plus fixed-function state), not the stream bytes,
-    // whose embedded addresses change every submission.
+    // Measured with the counters: 56,161 creations and 43 reuses. The cache is
+    // correct but nearly useless - those pipelines are distinct permutations
+    // (same shaders, different blend/depth/target state), not duplicates of a
+    // few. It stays opt-in; a host PSO disk cache is the real lever.
     let cache_key = if std::env::var_os("RIPTIDE_PSO_CACHE").is_some() {
         let mut hasher = blake3::Hasher::new();
         hasher.update(blake3::hash(first_container).as_bytes());
@@ -4088,6 +4088,7 @@ fn stream_pipeline(
             unsafe { add_ref(object as *mut c_void) };
             // SAFETY: the caller's out pointer is non-null and writable.
             unsafe { *out = object as *mut c_void };
+            PSO_REUSED.fetch_add(1, Ordering::Relaxed);
             static REUSED: AtomicU64 = AtomicU64::new(0);
             let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
             if reused <= 4 {
@@ -4188,6 +4189,7 @@ fn stream_pipeline(
             // count, so the hot creation path is not spent in stderr.
             static CREATED: AtomicU64 = AtomicU64::new(0);
             let created = CREATED.fetch_add(1, Ordering::Relaxed) + 1;
+            PSO_CREATED.fetch_add(1, Ordering::Relaxed);
             if created <= 16 || created.is_multiple_of(10_000) {
                 eprintln!(
                     "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
@@ -11343,8 +11345,10 @@ extern "system" fn queue_present_x(
         let frame = frame_count();
         if seconds > 0.0 && frame.is_multiple_of(60) {
             eprintln!(
-                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents}",
-                frame as f64 / seconds
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={}",
+                frame as f64 / seconds,
+                PSO_CREATED.load(Ordering::Relaxed),
+                PSO_REUSED.load(Ordering::Relaxed)
             );
         }
     }
@@ -12954,6 +12958,10 @@ static STREAM_PSO_CACHE: OnceLock<Mutex<StreamPsoMap>> = OnceLock::new();
 fn stream_pso_cache() -> &'static Mutex<StreamPsoMap> {
     STREAM_PSO_CACHE.get_or_init(|| Mutex::new(StreamPsoMap::new()))
 }
+
+/// Total graphics-PSO creations and cache reuses, reported on the FPS line.
+static PSO_CREATED: AtomicU64 = AtomicU64::new(0);
+static PSO_REUSED: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
