@@ -109,11 +109,30 @@ A VFS mount-count probe was inconclusive: `[0x6846268]` resolves to
 count, so that offset is wrong or part of a pointer. The mount table needs the
 static lane's exact structure before it can be read.
 
-## State## State
+## State
 
 Both experiments are gated and off by default (`RIPTIDE_CONSOLE_REG`,
 `RIPTIDE_UI_ALLOW`); `RIPTIDE_UI_MGR` is read-only. The default boot is unchanged
 and CI is green.
+
+## The mount API is never called
+
+Hooking the engine's mount/open API `0x2574a40` over a full run gives **zero
+hits**, while the UI manager and its host exist and `[0x764e680]` (the mount-id
+registry) reads 0.
+
+That closes the chain:
+
+```
+platform: never mounted
+  -> platform:/data/gameconfig (0x5b61000) returns status 0
+  -> scene host lists stay zero
+  -> no screen, no UI action translation, no account widget
+```
+
+Serving the storage provider and forcing the retail mask each changed nothing,
+so neither is the mount source. The next question is why the boot platform init
+`0x275f8d2` never reaches `0x2574a40` even though the UI boot itself runs.
 
 ## Next
 
