@@ -1,7 +1,7 @@
 command: cargo test --locked -p riptide-loader hle::xuser
 date: 2026-12-07
 host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc); no GPU workload and no title launch
-result: slots 21/22 begin a granted async with no result data; the new test fails with E_NOTIMPL against the missing slots and passes after the change, with the 408-test loader suite, fmt, clippy, citation, anchor, evidence and payload checks clean
+result: slots 21/22 begin a granted async with no result data; the new test fails with E_NOTIMPL against the missing slots and passes after the change, with the 411-test loader suite (after merging upstream/master), fmt, clippy, citation, anchor, evidence and payload checks clean
 title: Serve the privilege UI async and result (#1247, claim #1374)
 
 # Serve the privilege UI async and result (#1247, claim #1374)
@@ -75,7 +75,7 @@ entries.
 
 ```text
 $ cargo test --locked -p riptide-loader
-test result: ok. 408 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 411 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -90,13 +90,13 @@ $ python tools/citation-check.py
 citation-check: checked 446 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 438 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 440 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
 docs/evidence/INDEX.md is up to date
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
-checked 370 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 372 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 
 $ python tools/payload-guard.py --diff-from upstream/master
 payload-guard: checked 3 path(s); 0 problem(s)
