@@ -140,6 +140,9 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out
   `host_resource_desc`, so a full stderr no longer turns a diagnostic into a
   Rust panic. The unaligned-stride error uses `checked_next_multiple_of` so its
   own message cannot overflow.
+- The added lines shifted one `d3d12_xs.rs` citation in `docs/glossary.md`;
+  it now points at the `ClearRenderTargetView` console slot-52 comment and the
+  citation gate is clean.
 
 ## Gates
 
@@ -171,5 +174,5 @@ $ python tools/anchor-check.py
 anchor-check: checked 49 anchor link(s) in 411 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ python tools/payload-guard.py --diff-from upstream/master
-payload-guard: checked 3 path(s); 0 problem(s)
+payload-guard: checked 4 path(s); 0 problem(s)
 ```
