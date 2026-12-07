@@ -220,6 +220,43 @@ fn configured_level() -> u32 {
     level_for(spec.as_deref())
 }
 
+/// The token handed to the next connectivity-hint registration. The hint never
+/// changes offline, so the callback is kept nowhere and can never fire.
+static NEXT_HINT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// `RegisterConnectivityHintChanged`: the callback is required as in the GDK
+/// API, but no token is allocated for a null callback. The offline hint never
+/// changes, so the callback is not stored.
+extern "system" fn net_register_hint_changed(
+    _: *const Object,
+    _queue: *mut c_void,
+    _context: *mut c_void,
+    callback: *const c_void,
+    token: *mut u64,
+) -> HResult {
+    crate::hle::census::note("XNET.RegisterHintChanged");
+    if callback.is_null() || token.is_null() {
+        return E_INVALIDARG;
+    }
+    let value = NEXT_HINT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: checked non-null.
+    unsafe { *token = value };
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XNETWORK register-hint-changed first call -> token {value}");
+    }
+    S_OK
+}
+
+extern "system" fn net_unregister_hint_changed(_: *const Object, _token: u64, _wait: u8) -> u8 {
+    crate::hle::census::note("XNET.UnregisterHintChanged");
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XNETWORK unregister-hint-changed first call -> true");
+    }
+    1
+}
+
 extern "system" fn query_interface(
     this: *const Object,
     iid: *const Guid,
@@ -248,27 +285,27 @@ pub static OBJECT: Object = Object::new("XNetworking", &VTABLE);
 pub const INTERFACES: &[(Guid, Guid, &Object)] = &[(NETWORKING_CLASS, NETWORKING2_IID, &OBJECT)];
 
 static VTABLE: Methods<21> = Methods([
-    query_interface as *const (),       // 0  QueryInterface
-    add_ref as *const (),               // 1  AddRef
-    add_ref as *const (),               // 2  Release
-    net_query_port as *const (),        // 3  QueryPreferredLocalUdpMultiplayerPort
-    net_query_port_async as *const (),  // 4  ...Async
-    net_query_port_result as *const (), // 5  ...AsyncResult
-    missing::<6> as *const (),          // 6  RegisterPortChanged
-    missing::<7> as *const (),          // 7  UnregisterPortChanged
-    net_security_async as *const (),    // 8  QuerySecurityInformationForUrlAsync
-    net_fail as *const (),              // 9  ...AsyncResultSize
-    net_fail as *const (),              // 10 ...AsyncResult
-    net_fail as *const (),              // 11 ...Utf16Async
-    net_fail as *const (),              // 12 ...Utf16AsyncResultSize
-    net_fail as *const (),              // 13 ...Utf16AsyncResult
-    net_fail as *const (),              // 14 VerifyServerCertificate
-    net_connectivity_hint as *const (), // 15 GetConnectivityHint
-    missing::<16> as *const (),         // 16 RegisterConnectivityHintChanged
-    missing::<17> as *const (),         // 17 UnregisterConnectivityHintChanged
-    missing::<18> as *const (),         // 18 QueryConfigurationSetting
-    missing::<19> as *const (),         // 19 SetConfigurationSetting
-    missing::<20> as *const (),         // 20 QueryStatistics
+    query_interface as *const (),             // 0  QueryInterface
+    add_ref as *const (),                     // 1  AddRef
+    add_ref as *const (),                     // 2  Release
+    net_query_port as *const (),              // 3  QueryPreferredLocalUdpMultiplayerPort
+    net_query_port_async as *const (),        // 4  ...Async
+    net_query_port_result as *const (),       // 5  ...AsyncResult
+    missing::<6> as *const (),                // 6  RegisterPortChanged
+    missing::<7> as *const (),                // 7  UnregisterPortChanged
+    net_security_async as *const (),          // 8  QuerySecurityInformationForUrlAsync
+    net_fail as *const (),                    // 9  ...AsyncResultSize
+    net_fail as *const (),                    // 10 ...AsyncResult
+    net_fail as *const (),                    // 11 ...Utf16Async
+    net_fail as *const (),                    // 12 ...Utf16AsyncResultSize
+    net_fail as *const (),                    // 13 ...Utf16AsyncResult
+    net_fail as *const (),                    // 14 VerifyServerCertificate
+    net_connectivity_hint as *const (),       // 15 GetConnectivityHint
+    net_register_hint_changed as *const (),   // 16 RegisterConnectivityHintChanged
+    net_unregister_hint_changed as *const (), // 17 UnregisterConnectivityHintChanged
+    missing::<18> as *const (),               // 18 QueryConfigurationSetting
+    missing::<19> as *const (),               // 19 SetConfigurationSetting
+    missing::<20> as *const (),               // 20 QueryStatistics
 ]);
 
 #[cfg(test)]
@@ -383,6 +420,93 @@ mod tests {
             assert_eq!(VTABLE.0[slot], net_fail as *const (), "slot {slot}");
         }
         assert_eq!(VTABLE.0[15], net_connectivity_hint as *const ());
+    }
+
+    #[test]
+    fn hint_registration_returns_a_unique_nonzero_token() {
+        let callback = std::ptr::dangling::<c_void>();
+        let mut first = 0u64;
+        let mut second = 0u64;
+        assert_eq!(
+            net_register_hint_changed(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                callback,
+                &mut first
+            ),
+            S_OK
+        );
+        assert_ne!(first, 0);
+        assert_eq!(
+            net_register_hint_changed(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                callback,
+                &mut second
+            ),
+            S_OK
+        );
+        assert_ne!(second, 0);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn hint_registration_without_a_token_is_invalid() {
+        let callback = std::ptr::dangling::<c_void>();
+        assert_eq!(
+            net_register_hint_changed(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                callback,
+                std::ptr::null_mut()
+            ),
+            E_INVALIDARG
+        );
+    }
+
+    #[test]
+    fn hint_registration_without_a_callback_is_invalid() {
+        let mut token = 0u64;
+        assert_eq!(
+            net_register_hint_changed(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut token
+            ),
+            E_INVALIDARG
+        );
+        assert_eq!(token, 0, "a rejected registration writes no token");
+    }
+
+    #[test]
+    fn hint_unregistration_reports_true() {
+        let callback = std::ptr::dangling::<c_void>();
+        let mut token = 0u64;
+        assert_eq!(
+            net_register_hint_changed(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                callback,
+                &mut token
+            ),
+            S_OK
+        );
+        assert_eq!(net_unregister_hint_changed(std::ptr::null(), token, 0), 1);
+    }
+
+    #[test]
+    fn the_vtable_serves_the_hint_registration_slots() {
+        assert_eq!(VTABLE.0[16], net_register_hint_changed as *const ());
+        assert_eq!(VTABLE.0[17], net_unregister_hint_changed as *const ());
+        assert_eq!(VTABLE.0[18], missing::<18> as *const ());
+        assert_eq!(VTABLE.0[19], missing::<19> as *const ());
+        assert_eq!(VTABLE.0[20], missing::<20> as *const ());
     }
 
     #[test]
