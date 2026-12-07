@@ -51,6 +51,7 @@ GAME_PAYLOAD_EXTENSIONS = frozenset(
     {
         ".bin",
         ".hsh",
+        ".fingerprint",
         ".xvd",
         ".xex",
         ".xvc",

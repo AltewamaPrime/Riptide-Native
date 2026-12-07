@@ -18,18 +18,25 @@ pub enum PipelineKind<'a> {
     Compute(ComputeState),
 }
 
-/// Fields for a graphics PSO. `ms` maps to the mesh shader stream subobject.
+/// Fields for a graphics PSO. `ms` maps to the mesh shader stream subobject;
+/// `ds`, `hs`, `gs` and `as_` carry the remaining stream stages. `as_` is the
+/// amplification shader (`as` is a Rust keyword).
 #[derive(Debug, PartialEq)]
 pub struct GraphicsPipelineDesc<'a, R> {
     pub root_signature: &'a R,
     pub vs: Option<&'a [u8]>,
     pub ps: Option<&'a [u8]>,
+    pub ds: Option<&'a [u8]>,
+    pub hs: Option<&'a [u8]>,
+    pub gs: Option<&'a [u8]>,
     pub ms: Option<&'a [u8]>,
+    pub as_: Option<&'a [u8]>,
     pub input_layout: &'a [InputElementDesc<'a>],
     pub blend_state: BlendDesc,
     pub sample_mask: u32,
     pub rasterizer_state: RasterizerDesc,
     pub depth_stencil_state: DepthStencilDesc,
+    pub depth_bounds_test_enable: bool,
     pub primitive_topology_type: PrimitiveTopologyType,
     pub num_render_targets: u32,
     pub rtv_formats: [Format; MAX_RENDER_TARGETS],
@@ -269,12 +276,17 @@ where
                     root_signature: &root_signature,
                     vs: vs.as_ref().map(AsRef::as_ref),
                     ps: ps.as_ref().map(AsRef::as_ref),
+                    ds: None,
+                    hs: None,
+                    gs: None,
                     ms: ms.as_ref().map(AsRef::as_ref),
+                    as_: None,
                     input_layout: state.input_layout,
                     blend_state: state.blend_state,
                     sample_mask: state.sample_mask,
                     rasterizer_state: state.rasterizer_state,
                     depth_stencil_state: state.depth_stencil_state,
+                    depth_bounds_test_enable: false,
                     primitive_topology_type: state.primitive_topology_type,
                     num_render_targets: count as u32,
                     rtv_formats,

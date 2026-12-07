@@ -694,7 +694,7 @@ fn fingerprint(
         Some(source) => {
             let container = std::fs::read(&source)
                 .map_err(|error| format!("NATIVE-PACK read {}: {error}", source.display()))?;
-            let flags = native_pack_flags(node_mask, pso_flags);
+            let flags = native_pack_flags(key_node_mask(entry.stage, node_mask), pso_flags);
             let derived = PipelineKey::derive(entry.stage, &container, &flags);
             (Some(prefix(&derived.hash)), derived.hash == entry.hash)
         }

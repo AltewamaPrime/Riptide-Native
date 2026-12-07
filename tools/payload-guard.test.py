@@ -35,6 +35,7 @@ REQUIRED_GAME_PAYLOAD_EXTENSIONS = frozenset(
         ".bk2",
         ".dll",
         ".pdb",
+        ".fingerprint",
     }
 )
 REQUIRED_MAX_BYTES = 5_000_000
@@ -125,6 +126,16 @@ class BlockedFileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for name in names:
             self.assertIn(f"PAYLOAD_GUARD_EXTENSION: {name}", result.stderr)
+
+    def test_pack_fingerprint_sidecar_is_named(self):
+        # native_pack writes <pack>.hsh.fingerprint beside the pack.
+        with _tmpdir() as root:
+            _write(root, "pack.hsh.fingerprint", b"0011223344556677")
+            result = _run(root, "pack.hsh.fingerprint")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "PAYLOAD_GUARD_EXTENSION: pack.hsh.fingerprint", result.stderr
+        )
 
     def test_size_limit_is_five_megabytes(self):
         self.assertEqual(MAX_BYTES, REQUIRED_MAX_BYTES)
