@@ -1,8 +1,11 @@
 # N6 visual captures — plan, naming and report contract
 
-Status: draft, tied to #249. The list format is `docs/visual-regressions.toml`;
-the checker is `tools/visual-regressions.py`; the pair comparison is
-`frame_compare`; the report consumer is `tools/capture-report.py`.
+Status: implemented; #249 is closed and kept as history. The capture workflow
+landed: `tools/visual-regressions.py` reads the `docs/visual-regressions.toml`
+list with `--plan`/`--plan --json`, `frame_compare --json` writes the pair
+report, and `tools/capture-report.py` validates it
+([2026-12-02 workflow](../evidence/2026-12-02/2026-12-02-visual-capture-workflow.md)).
+The list is still empty (0 pairs), so no real capture pair is recorded yet.
 
 ## Capture root
 
