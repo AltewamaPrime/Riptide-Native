@@ -442,6 +442,15 @@ const CONSOLE_ID: &[u8] = b"00000000000000000000000000000000000001\0";
 /// The reference's app-specific device id (base64 of 32 bytes).
 const DEVICE_ID: &[u8] = b"VkljdG9yeSBvZmZsaW5lIGRldmljZSBpZGVudGl0eSE=\0";
 const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
+const E_POINTER: HRESULT = 0x8000_4003_u32 as i32;
+const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as i32;
+/// The base interface every runtime object answers.
+const IID_IUNKNOWN: Guid = Guid::new(
+    0x0000_0000,
+    0x0000,
+    0x0000,
+    [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+);
 
 extern "system" fn xsystem_get_console_id(
     _: *const Object,
@@ -476,11 +485,11 @@ pub static XSYSTEM_OBJECT: Object = Object::new("system", &XSYSTEM_VTABLE);
 /// `XSystemGetXboxLiveSandboxId` and `XSystemGetAppSpecificDeviceId` at slots
 /// 3, 4 and 5.
 static XSYSTEM_VTABLE: Methods<6> = Methods([
-    missing::<0> as *const (),                       // QueryInterface
-    add_ref as *const (),                            // AddRef
-    add_ref as *const (),                            // Release: the object is static
-    xsystem_get_console_id as *const (),             // XSystemGetConsoleId
-    xsystem_get_xbox_live_sandbox_id as *const (),   // XSystemGetXboxLiveSandboxId
+    identity_query_interface as *const (),         // QueryInterface
+    add_ref as *const (),                          // AddRef
+    add_ref as *const (),                          // Release: the object is static
+    xsystem_get_console_id as *const (),           // XSystemGetConsoleId
+    xsystem_get_xbox_live_sandbox_id as *const (), // XSystemGetXboxLiveSandboxId
     xsystem_get_app_specific_device_id as *const (), // XSystemGetAppSpecificDeviceId
 ]);
 
@@ -525,7 +534,7 @@ extern "system" fn xsystem_analytics_info(
 pub static ANALYTICS_OBJECT: Object = Object::new("analytics", &ANALYTICS_VTABLE);
 
 static ANALYTICS_VTABLE: Methods<4> = Methods([
-    missing::<0> as *const (),
+    identity_query_interface as *const (),
     add_ref as *const (),
     add_ref as *const (),
     xsystem_analytics_info as *const (), // 0x18
@@ -547,7 +556,7 @@ extern "system" fn xgame_get_xbox_title_id(_: *const Object, out: *mut u32) -> H
 pub static XGAME_OBJECT: Object = Object::new("title", &XGAME_VTABLE);
 
 static XGAME_VTABLE: Methods<6> = Methods([
-    missing::<0> as *const (),
+    identity_query_interface as *const (),
     add_ref as *const (),
     add_ref as *const (),
     xgame_get_xbox_title_id as *const (), // 0x18
@@ -561,6 +570,37 @@ pub const IDENTITY_INTERFACES: &[Interface] = &[
     (ANALYTICS_PROVIDER, ANALYTICS_PROVIDER, &ANALYTICS_OBJECT),
     (XGAME_PROVIDER, XGAME_TITLE_IID, &XGAME_OBJECT),
 ];
+
+/// `QueryInterface` shared by the identity objects. It accepts `IID_IUNKNOWN`
+/// and the object's own class or interface ids, and clears `out` before any
+/// refusal. A static vtable cannot carry per-object data through the function
+/// pointer, so the object pointer selects its rows in `IDENTITY_INTERFACES`.
+extern "system" fn identity_query_interface(
+    this: *const Object,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = std::ptr::null_mut() };
+    // SAFETY: the title passes a GUID; null is refused.
+    let Some(iid) = (unsafe { iid.as_ref() }) else {
+        return super::xasync::E_INVALIDARG;
+    };
+    let own = IDENTITY_INTERFACES
+        .iter()
+        .any(|(provider, interface, object)| {
+            std::ptr::eq(*object, this) && (*provider == *iid || *interface == *iid)
+        });
+    if own || *iid == IID_IUNKNOWN {
+        // SAFETY: checked non-null.
+        unsafe { *out = this as *mut c_void };
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
 
 pub fn module() -> HleModule {
     HleModule {
@@ -766,5 +806,55 @@ mod tests {
                 export.name
             );
         }
+    }
+
+    type QueryInterface =
+        extern "system" fn(*const Object, *const Guid, *mut *mut c_void) -> HRESULT;
+
+    #[test]
+    fn the_identity_objects_answer_their_own_ids_and_iunknown() {
+        let iid_iunknown = Guid::new(0, 0, 0, [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46]);
+        let cases: [(&Object, &[Guid]); 3] = [
+            (
+                &XSYSTEM_OBJECT,
+                &[XSYSTEM_PROVIDER, XSYSTEM_SANDBOX_IID, XSYSTEM_IID_2],
+            ),
+            (&ANALYTICS_OBJECT, &[ANALYTICS_PROVIDER]),
+            (&XGAME_OBJECT, &[XGAME_PROVIDER, XGAME_TITLE_IID]),
+        ];
+        for (object, accepted) in cases {
+            let query: QueryInterface = method(object, 0);
+            for iid in accepted.iter().chain(std::iter::once(&iid_iunknown)) {
+                let mut out = std::ptr::dangling_mut::<c_void>();
+                assert_eq!(query(object, iid, &mut out), S_OK, "{iid}");
+                assert_eq!(out, object as *const Object as *mut c_void, "{iid}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_identity_objects_refuse_an_unknown_interface_and_clear_out() {
+        let iid = Guid::new(0xdead_beef, 1, 2, [3; 8]);
+        for object in [&XSYSTEM_OBJECT, &ANALYTICS_OBJECT, &XGAME_OBJECT] {
+            let query: QueryInterface = method(object, 0);
+            let mut out = std::ptr::dangling_mut::<c_void>();
+            assert_eq!(query(object, &iid, &mut out), E_NOINTERFACE);
+            assert!(out.is_null());
+        }
+    }
+
+    #[test]
+    fn the_identity_query_interface_refuses_a_null_out_or_iid() {
+        let query: QueryInterface = method(&XSYSTEM_OBJECT, 0);
+        assert_eq!(
+            query(&XSYSTEM_OBJECT, &XSYSTEM_IID_2, std::ptr::null_mut()),
+            E_POINTER
+        );
+        let mut out = std::ptr::dangling_mut::<c_void>();
+        assert_eq!(
+            query(&XSYSTEM_OBJECT, std::ptr::null(), &mut out),
+            crate::hle::xasync::E_INVALIDARG
+        );
+        assert!(out.is_null());
     }
 }
