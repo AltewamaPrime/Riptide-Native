@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 468** · **Closed issues: 800**
+**Merged PRs: 469** · **Closed issues: 802**
 
 **Merged PRs**
+- [#1370 fix(xnetwork): serve slot 8 security query as an async call](https://github.com/Nixitov/Riptide-Native/pull/1370)
 - [#1369 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/pull/1369)
 - [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
 - [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1355 test(render): prove an unknown vendor resets the wave cap](https://github.com/Nixitov/Riptide-Native/pull/1355)
 - [#1356 fix(shader): finish volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/pull/1356)
 - [#1352 docs(hle): add the env-gated provider registry (#930)](https://github.com/Nixitov/Riptide-Native/pull/1352)
-- [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
-- _... and 458 more._
+- _... and 459 more._
 
 **Closed issues**
+- [#1242 fix(xnetwork): serve QuerySecurityInformationForUrlAsync as an async call](https://github.com/Nixitov/Riptide-Native/issues/1242)
+- [#1363 \[claim\] answer the modern-suffix gamertag component (#1243)](https://github.com/Nixitov/Riptide-Native/issues/1363)
 - [#1243 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/issues/1243)
 - [#1367 \[claim\] pin every pack stage name before the round-trip (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1367)
 - [#1366 \[claim\] make the shader switch sentinel prove a source read (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1366)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1358 fix(shader): fail the build loudly when the build script cannot read a shader source](https://github.com/Nixitov/Riptide-Native/issues/1358)
 - [#1239 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/issues/1239)
 - [#1351 \[claim\] pin a Rust 1.88 MSRV check in CI (#1236)](https://github.com/Nixitov/Riptide-Native/issues/1351)
-- [#1236 ci: check the declared Rust 1.88 MSRV with a pinned toolchain](https://github.com/Nixitov/Riptide-Native/issues/1236)
-- [#1354 \[claim\] prove an unknown vendor resets the wave cap (#1240)](https://github.com/Nixitov/Riptide-Native/issues/1354)
-- _... and 790 more._
+- _... and 792 more._
 <!-- dashboard:end -->
 
 ## The pipeline

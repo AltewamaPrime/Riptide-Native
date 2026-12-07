@@ -5,9 +5,9 @@
 //! `runtime/shims/xgameruntime.cpp` (`kNetworkingVtable`, 21 slots; the
 //! connectivity hint is slot 15).
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 
-use super::xasync::{AsyncBlock, E_INVALIDARG, XAsyncGetStatus, XAsyncRun};
+use super::xasync::{AsyncBlock, E_INVALIDARG, XAsyncGetStatus, XAsyncRun, finished};
 use super::xgameruntime::{Guid, Methods, Object, add_ref, missing};
 
 type HResult = i32;
@@ -142,6 +142,28 @@ extern "system" fn net_fail(_: *const Object) -> HResult {
     E_NETWORK_UNREACHABLE
 }
 
+/// The identity of the security query's result; the call always fails offline,
+/// so the title never fetches one.
+static SECURITY_ID: u8 = 0;
+
+extern "system" fn net_security_async(
+    _: *const Object,
+    _url: *const c_char,
+    block: *mut AsyncBlock,
+) -> HResult {
+    crate::hle::census::note("XNET.Fail");
+    let hr = finished(
+        block,
+        std::ptr::from_ref(&SECURITY_ID).cast(),
+        E_NETWORK_UNREACHABLE,
+    );
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XNETWORK security-async begin hr={hr:#010x} -> E_NETWORK_UNREACHABLE");
+    }
+    hr
+}
+
 extern "system" fn net_connectivity_hint(_: *const Object, hint: *mut ConnectivityHint) -> HResult {
     if hint.is_null() {
         return E_POINTER;
@@ -234,7 +256,7 @@ static VTABLE: Methods<21> = Methods([
     net_query_port_result as *const (), // 5  ...AsyncResult
     missing::<6> as *const (),          // 6  RegisterPortChanged
     missing::<7> as *const (),          // 7  UnregisterPortChanged
-    net_fail as *const (),              // 8  QuerySecurityInformationForUrlAsync
+    net_security_async as *const (),    // 8  QuerySecurityInformationForUrlAsync
     net_fail as *const (),              // 9  ...AsyncResultSize
     net_fail as *const (),              // 10 ...AsyncResult
     net_fail as *const (),              // 11 ...Utf16Async
@@ -333,6 +355,34 @@ mod tests {
             net_query_port_result(std::ptr::null(), std::ptr::null_mut(), &mut port),
             E_POINTER
         );
+    }
+
+    #[test]
+    fn the_security_query_async_begins_then_reports_unreachable() {
+        let url = c"https://example.invalid/".as_ptr();
+        let mut block: crate::hle::xasync::AsyncBlock = unsafe { std::mem::zeroed() };
+        assert_eq!(
+            net_security_async(std::ptr::null(), url, &mut block),
+            S_OK,
+            "begin is asynchronous and succeeds"
+        );
+        assert_eq!(
+            crate::hle::xasync::XAsyncGetStatus(&mut block, true),
+            E_NETWORK_UNREACHABLE
+        );
+        assert_eq!(
+            net_security_async(std::ptr::null(), url, std::ptr::null_mut()),
+            E_INVALIDARG
+        );
+    }
+
+    #[test]
+    fn the_vtable_keeps_slot_8_async_and_slots_9_to_15_unchanged() {
+        assert_eq!(VTABLE.0[8], net_security_async as *const ());
+        for slot in 9..=14 {
+            assert_eq!(VTABLE.0[slot], net_fail as *const (), "slot {slot}");
+        }
+        assert_eq!(VTABLE.0[15], net_connectivity_hint as *const ());
     }
 
     #[test]
