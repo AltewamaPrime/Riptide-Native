@@ -98,7 +98,18 @@ That retires the registry/mask theory. The next target is the load itself: what
 `platform:/data/gameconfig` resolves to in our mounts and whether the section is
 present and parsed.
 
-## State
+## The storage mount is not it either
+
+The storage provider `f4faf4d4` was missing from every run and is now served
+(`RIPTIDE_STORAGE=1`, path `T:\`, 64 GiB quota). The `MISSING-QAPI` line for it
+disappears - and the scene host lists stay **zero**.
+
+A VFS mount-count probe was inconclusive: `[0x6846268]` resolves to
+`0xd01596080` but the dword at `+0xc04` reads `32760` (`0x7FF8`), which is not a
+count, so that offset is wrong or part of a pointer. The mount table needs the
+static lane's exact structure before it can be read.
+
+## State## State
 
 Both experiments are gated and off by default (`RIPTIDE_CONSOLE_REG`,
 `RIPTIDE_UI_ALLOW`); `RIPTIDE_UI_MGR` is read-only. The default boot is unchanged
