@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use riptide_pack::{PackBuilder, PackError, PipelineKey, Stage};
-use riptide_render::roots::{native_pack_flags, native_pack_key, native_pack_stage};
+use riptide_render::host::HostWaves;
+use riptide_render::roots::{
+    native_pack_add_for_profile, native_pack_flags, native_pack_key_for_profile, native_pack_stage,
+};
 use riptide_shader::emit::{HostShader, encode_host_shader, translate};
 
 /// The console node mask a stage's pack entries use when the command line does
@@ -738,9 +741,33 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
     // The translated entries join the pack key with the host's wave limit, and
     // the runtime derives the same limit from its adapter, so the offline pack
     // must be built for the host it will run on.
-    if riptide_render::host::configure_default().is_none() {
-        eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
+    let profile = default_profile();
+    merge_packs_with_profile(output, existing, containers, profile);
+}
+
+/// The default adapter's wave profile, or the translator's unknown-host default
+/// (wave 0) when there is no adapter. A wave-0 pack matches neither a 32-lane
+/// nor a 64-lane host, so the caller still warns instead of assuming one.
+fn default_profile() -> HostWaves {
+    match riptide_render::host::configure_default() {
+        Some(profile) => profile,
+        None => {
+            eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
+            HostWaves { vendor: 0, max: 0 }
+        }
     }
+}
+
+/// Merge translated containers into an existing pack under `profile`. Every row
+/// is keyed with this profile; the runtime derives its lookup key from its
+/// adapter's profile, so a row keyed for another host is not found.
+fn merge_packs_with_profile(
+    output: PathBuf,
+    existing: PathBuf,
+    containers: Vec<String>,
+    profile: HostWaves,
+) {
+    riptide_render::host::apply(profile);
     if let Err(error) = check_merge_source(&existing) {
         eprintln!("{error}");
         std::process::exit(2);
@@ -801,9 +828,18 @@ fn merge_packs(output: PathBuf, existing: PathBuf, containers: Vec<String>) {
             eprintln!("NATIVE-PACK unsupported stage {:?}", host.stage);
             std::process::exit(1);
         };
-        let flags = native_pack_flags(key_node_mask(stage, 0), 0);
+        let node_mask = key_node_mask(stage, 0);
+        let flags = native_pack_flags(node_mask, 0);
         let blob = encode_host_shader(&host);
-        let key = match builder.add(stage, &container, &flags, blob) {
+        let key = match native_pack_add_for_profile(
+            &mut builder,
+            profile,
+            stage,
+            &container,
+            node_mask,
+            0,
+            blob,
+        ) {
             Ok(key) => key,
             Err(PackError::DuplicateKey) => {
                 println!(
@@ -976,9 +1012,14 @@ fn manifest_row_outcome(
     pso_flags: u32,
     expected: Option<&str>,
     line: usize,
+    profile: HostWaves,
     translate_row: TranslateRow<'_>,
     verify_row: VerifyRow<'_>,
 ) -> RowResult {
+    // Apply the profile before translation: the translator's wave cap changes
+    // the emitted DXIL as well as the key, so the blob and the key must be
+    // produced under the same host profile even if the caller forgets to.
+    riptide_render::host::apply(profile);
     let container = match std::fs::read(input) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -1015,12 +1056,10 @@ fn manifest_row_outcome(
         eprintln!("NATIVE-PACK manifest unsupported stage {:?}", host.stage);
         return RowResult::Failed;
     };
-    let Some(key) = native_pack_key(
-        host.stage,
-        &container,
-        key_node_mask(stage, node_mask),
-        pso_flags,
-    ) else {
+    let node_mask = key_node_mask(stage, node_mask);
+    let Some(key) =
+        native_pack_key_for_profile(profile, host.stage, &container, node_mask, pso_flags)
+    else {
         eprintln!("NATIVE-PACK manifest unsupported stage {:?}", host.stage);
         return RowResult::Failed;
     };
@@ -1035,9 +1074,10 @@ fn manifest_row_outcome(
         );
         return RowResult::Mismatch;
     }
-    let flags = native_pack_flags(key_node_mask(stage, node_mask), pso_flags);
     let blob = encode_host_shader(&host);
-    match builder.add(stage, &container, &flags, blob) {
+    match native_pack_add_for_profile(
+        builder, profile, stage, &container, node_mask, pso_flags, blob,
+    ) {
         Ok(_) => RowResult::Merged,
         Err(PackError::DuplicateKey) => RowResult::Duplicate,
         Err(error) => {
@@ -1071,9 +1111,21 @@ fn merge_manifest(
     // the runtime derives the same limit from its adapter, so the offline pack
     // must be built for the host it will run on (as `merge_packs` and
     // `single_pack` already do).
-    if riptide_render::host::configure_default().is_none() {
-        eprintln!("NATIVE-PACK host unknown; translator keeps no host wave limit");
-    }
+    let profile = default_profile();
+    merge_manifest_with_profile(output, existing, manifest, allow_partial, profile)
+}
+
+/// Merge a per-container manifest under `profile`. Each row's key includes the
+/// profile, so the pack is only found by a runtime configured with the same
+/// adapter profile.
+fn merge_manifest_with_profile(
+    output: PathBuf,
+    existing: PathBuf,
+    manifest: PathBuf,
+    allow_partial: bool,
+    profile: HostWaves,
+) -> ExitCode {
+    riptide_render::host::apply(profile);
     if let Err(error) = check_merge_source(&existing) {
         eprintln!("{error}");
         std::process::exit(2);
@@ -1144,6 +1196,7 @@ fn merge_manifest(
             row.pso_flags,
             row.expected.as_deref(),
             row.line,
+            profile,
             &mut translate_row,
             &mut verify_row,
         ));
@@ -1274,6 +1327,36 @@ mod tests {
         }
     }
 
+    /// The translator's host wave is process-wide. Tests that read or set it
+    /// hold this lock; the guard restores the previous wave even on a panic.
+    static HOST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct HostGuard {
+        _guard: std::sync::MutexGuard<'static, ()>,
+        previous: u32,
+    }
+
+    impl HostGuard {
+        fn new() -> Self {
+            let guard = HOST.lock().unwrap_or_else(|error| error.into_inner());
+            let previous = riptide_shader::emit::host_settings()[0];
+            Self {
+                _guard: guard,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for HostGuard {
+        fn drop(&mut self) {
+            riptide_shader::emit::set_host_max_wave(self.previous);
+        }
+    }
+
+    fn amd_profile() -> riptide_render::host::HostWaves {
+        riptide_render::host::waves_for_vendor(riptide_render::host::VENDOR_AMD)
+    }
+
     #[test]
     fn single_entry_keeps_both_paths() {
         assert_eq!(
@@ -1364,6 +1447,8 @@ mod tests {
     fn a_compute_manifest_row_is_stored_under_the_console_node_mask() {
         use riptide_pack::{PackBuilder, PackReader, Stage};
 
+        let _host = HostGuard::new();
+
         let container = b"compute container";
         let stage = super::native_pack_stage(riptide_shader::HwStage::Cs).unwrap();
         assert_eq!(stage, Stage::Cs);
@@ -1450,6 +1535,7 @@ mod tests {
 
     #[test]
     fn verifier_failure_row_is_counted_and_closes_the_merge() {
+        let _host = HostGuard::new();
         let dir = std::env::temp_dir().join(format!("native-pack-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1467,6 +1553,7 @@ mod tests {
             0,
             None,
             1,
+            riptide_render::host::waves_for_vendor(riptide_render::host::VENDOR_NVIDIA),
             &mut translate_row,
             &mut verify_row,
         );
@@ -1477,6 +1564,81 @@ mod tests {
         assert_eq!(counts.failed, 1);
         assert_eq!(merge_exit(&counts, false), ExitCode::from(1));
         assert_eq!(merge_exit(&counts, true), ExitCode::SUCCESS);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_manifest_row_translates_and_keys_under_its_profile() {
+        let _host = HostGuard::new();
+        let profile = amd_profile();
+        riptide_shader::emit::set_host_max_wave(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "native-pack-manifest-profile-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("row.xsc");
+        let container = b"synthetic profile row";
+        std::fs::write(&input, container).unwrap();
+
+        let mut builder = PackBuilder::default();
+        let mut translated_wave = None;
+        let mut translate_row = |_container: &[u8]| -> Result<HostShader, String> {
+            translated_wave = Some(riptide_shader::emit::host_settings()[0]);
+            Ok(fake_host())
+        };
+        let mut verify_row = |_dxil: &[u8]| -> Result<(), Vec<String>> { Ok(()) };
+        let result = manifest_row_outcome(
+            &mut builder,
+            &input,
+            0,
+            0,
+            None,
+            1,
+            profile,
+            &mut translate_row,
+            &mut verify_row,
+        );
+
+        assert_eq!(result, RowResult::Merged);
+        assert_eq!(
+            translated_wave,
+            Some(64),
+            "manifest_row_outcome translated before it applied the AMD profile"
+        );
+
+        let (bytes, _) = builder.build().unwrap();
+        let mut pack = riptide_pack::PackReader::open(bytes).unwrap();
+        let node_mask = super::key_node_mask(riptide_pack::Stage::Cs, 0);
+        let amd_key = riptide_render::roots::native_pack_key_for_profile(
+            profile,
+            riptide_shader::HwStage::Cs,
+            container,
+            node_mask,
+            0,
+        )
+        .unwrap();
+        assert!(pack.lookup(&amd_key).is_ok());
+        for other in [
+            riptide_render::host::waves_for_vendor(riptide_render::host::VENDOR_NVIDIA),
+            riptide_render::host::HostWaves { vendor: 0, max: 0 },
+        ] {
+            let other_key = riptide_render::roots::native_pack_key_for_profile(
+                other,
+                riptide_shader::HwStage::Cs,
+                container,
+                node_mask,
+                0,
+            )
+            .unwrap();
+            assert!(
+                pack.lookup(&other_key).is_err(),
+                "the AMD row was found under wave {}",
+                other.max
+            );
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1579,6 +1741,7 @@ mod tests {
 
     #[test]
     fn fingerprint_parts_matches_the_real_fingerprint_layout() {
+        let _host = HostGuard::new();
         let fingerprint = riptide_shader::emit::translation_fingerprint();
         let (source, _debug_assertions, _diagnostics, switches) = fingerprint_parts(&fingerprint);
         assert_eq!(source.len(), 32);
@@ -1615,6 +1778,7 @@ mod tests {
 
     #[test]
     fn profile_line_maps_every_host_field() {
+        let _host = HostGuard::new();
         let fingerprint = riptide_shader::emit::translation_fingerprint();
         let profile = profile_line(&fingerprint);
         let host = riptide_shader::emit::host_settings();
@@ -1632,6 +1796,7 @@ mod tests {
 
     #[test]
     fn first_pack_key_reads_only_the_first_entry() {
+        let _host = HostGuard::new();
         let path =
             std::env::temp_dir().join(format!("native-pack-first-key-{}.hsh", std::process::id()));
         let (empty, _) = riptide_pack::PackBuilder::default().build().unwrap();
@@ -1694,6 +1859,7 @@ mod tests {
 
     #[test]
     fn merge_writes_the_fingerprint_sidecar() {
+        let _host = HostGuard::new();
         let dir =
             std::env::temp_dir().join(format!("native-pack-merge-sidecar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1723,6 +1889,47 @@ mod tests {
                 "{}\n",
                 super::hex(&riptide_shader::emit::translation_fingerprint())
             )
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_entries_write_the_sidecar_for_the_profile_they_are_given() {
+        let _host = HostGuard::new();
+        let profile = amd_profile();
+        assert_eq!(profile.max, 64);
+        riptide_render::host::apply(profile);
+        let expected = format!(
+            "{}\n",
+            super::hex(&riptide_shader::emit::translation_fingerprint())
+        );
+
+        let dir = merge_dir("profile-sidecar");
+        let existing = existing_empty_pack(&dir);
+        std::fs::write(super::fingerprint_path(&existing), &expected).unwrap();
+
+        // The wave-0 state the old merge inherited; the merge must apply the
+        // profile it is given instead.
+        riptide_shader::emit::set_host_max_wave(0);
+        let output = dir.join("merged.hsh");
+        super::merge_packs_with_profile(output.clone(), existing.clone(), Vec::new(), profile);
+        assert_eq!(
+            std::fs::read_to_string(super::fingerprint_path(&output)).unwrap(),
+            expected,
+            "merge_packs_with_profile did not write the AMD sidecar"
+        );
+
+        riptide_shader::emit::set_host_max_wave(0);
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(&manifest, "container\tnode_mask\tpso_flags\texpected-key\n").unwrap();
+        let output = dir.join("merged-manifest.hsh");
+        let exit =
+            super::merge_manifest_with_profile(output.clone(), existing, manifest, false, profile);
+        assert_eq!(exit, ExitCode::SUCCESS);
+        assert_eq!(
+            std::fs::read_to_string(super::fingerprint_path(&output)).unwrap(),
+            expected,
+            "merge_manifest_with_profile did not write the AMD sidecar"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1776,6 +1983,7 @@ mod tests {
 
     #[test]
     fn merge_manifest_writes_the_fingerprint_sidecar() {
+        let _host = HostGuard::new();
         let dir = merge_dir("manifest-sidecar");
         let existing = existing_empty_pack(&dir);
         riptide_render::host::configure_default();
@@ -1886,6 +2094,7 @@ mod tests {
 
     #[test]
     fn merge_manifest_rejects_a_malformed_row_before_writing() {
+        let _host = HostGuard::new();
         let dir = merge_dir("manifest-malformed");
         let existing = existing_empty_pack(&dir);
         riptide_render::host::configure_default();
@@ -1951,6 +2160,7 @@ mod tests {
 
     #[test]
     fn merge_refuses_a_stale_existing_sidecar() {
+        let _host = HostGuard::new();
         let dir = merge_dir("stale");
         let existing = existing_empty_pack(&dir);
         let built = [0xde, 0xad, 0xbe, 0xef];
@@ -1991,6 +2201,7 @@ mod tests {
 
     #[test]
     fn merge_accepts_a_matching_existing_sidecar() {
+        let _host = HostGuard::new();
         let dir = merge_dir("matching");
         let existing = existing_empty_pack(&dir);
         std::fs::write(
@@ -2008,6 +2219,7 @@ mod tests {
 
     #[test]
     fn fingerprint_sidecar_is_one_hex_line_beside_the_pack() {
+        let _host = HostGuard::new();
         let output = std::env::temp_dir().join(format!(
             "native-pack-fingerprint-{}.hsh",
             std::process::id()
