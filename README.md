@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 435** · **Closed issues: 733**
+**Merged PRs: 436** · **Closed issues: 735**
 
 **Merged PRs**
+- [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
 - [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
 - [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
 - [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
 - [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
 - [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
-- [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
-- _... and 425 more._
+- _... and 426 more._
 
 **Closed issues**
+- [#1275 fix(loader): stop treating console slot 142 (0x470) as an ignored sample mask](https://github.com/Nixitov/Riptide-Native/issues/1275)
+- [#1295 \[claim\] refuse a merge-manifest output that aliases a row container (#1233)](https://github.com/Nixitov/Riptide-Native/issues/1295)
 - [#1233 fix(native_pack): refuse a merge-manifest output that aliases a manifest container](https://github.com/Nixitov/Riptide-Native/issues/1233)
 - [#1293 \[claim\] implement s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/issues/1293)
 - [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1286 \[claim\] reject repeated --node-mask/--flags in native_pack_coverage (#1237)](https://github.com/Nixitov/Riptide-Native/issues/1286)
 - [#1237 fix(native_pack_coverage): reject a repeated --node-mask or --flags](https://github.com/Nixitov/Riptide-Native/issues/1237)
 - [#1284 \[claim\] IA fallback log line for a committed address (#1280)](https://github.com/Nixitov/Riptide-Native/issues/1284)
-- [#1280 fix(loader): do not log E_INVALIDARG for an IA address the committed fallback resolves](https://github.com/Nixitov/Riptide-Native/issues/1280)
-- [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
-- _... and 723 more._
+- _... and 725 more._
 <!-- dashboard:end -->
 
 ## The pipeline
