@@ -912,21 +912,22 @@ mod tests {
                 S_OK
             );
             let container = open_container(provider, b"slot20");
-            // Written beta first so the named read (caller order) differs from
-            // the all-blobs read (sorted by name).
+            // "Beta" sorts before "alpha" by byte, while NTFS enumerates
+            // "alpha" first. Two named calls request both orders, so neither
+            // the directory order nor the bytewise sort can satisfy both.
             write_blobs(
                 container,
-                &[(b"beta", b"second"), (b"alpha", b"first-payload")],
+                &[(b"Beta", b"second"), (b"alpha", b"first-payload")],
             );
 
             let alpha = cstr(b"alpha");
-            let beta = cstr(b"beta");
-            let names = [beta.as_ptr(), alpha.as_ptr()];
+            let beta = cstr(b"Beta");
+            let names = [alpha.as_ptr(), beta.as_ptr()];
             let need = 2 * 24
-                + (beta.as_bytes().len() + 1)
-                + b"second".len()
                 + (alpha.as_bytes().len() + 1)
-                + b"first-payload".len();
+                + b"first-payload".len()
+                + (beta.as_bytes().len() + 1)
+                + b"second".len();
             let (storage, base) = guarded_storage(need);
             let mut count = 2u32;
             let hr =
@@ -936,11 +937,35 @@ mod tests {
             assert_eq!(
                 packed_entries(base, count),
                 vec![
-                    (b"beta".to_vec(), b"second".to_vec()),
                     (b"alpha".to_vec(), b"first-payload".to_vec()),
+                    (b"Beta".to_vec(), b"second".to_vec()),
                 ]
             );
             assert_guards(&storage, need);
+
+            let (reversed_storage, reversed_base) = guarded_storage(need);
+            let reversed_names = [beta.as_ptr(), alpha.as_ptr()];
+            let mut reversed_count = 2u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    reversed_names.as_ptr(),
+                    &mut reversed_count,
+                    need,
+                    reversed_base,
+                )
+            };
+            assert_eq!(hr, S_OK);
+            assert_eq!(reversed_count, 2);
+            assert_eq!(
+                packed_entries(reversed_base, reversed_count),
+                vec![
+                    (b"Beta".to_vec(), b"second".to_vec()),
+                    (b"alpha".to_vec(), b"first-payload".to_vec()),
+                ]
+            );
+            assert_guards(&reversed_storage, need);
 
             let (all_storage, all_base) = guarded_storage(need);
             let mut all_count = 0u32;
@@ -959,8 +984,8 @@ mod tests {
             assert_eq!(
                 packed_entries(all_base, all_count),
                 vec![
+                    (b"Beta".to_vec(), b"second".to_vec()),
                     (b"alpha".to_vec(), b"first-payload".to_vec()),
-                    (b"beta".to_vec(), b"second".to_vec()),
                 ]
             );
             assert_guards(&all_storage, need);
@@ -1014,6 +1039,7 @@ mod tests {
             assert_eq!(hr, 0x8083_0007_u32 as i32);
             assert_eq!(count, 1);
             assert_guards(&storage, need - 1);
+            assert!(storage.iter().all(|&byte| byte == GUARD));
 
             let mut count = 1u32;
             let hr = unsafe {
@@ -1176,6 +1202,22 @@ mod tests {
             };
             assert_eq!(hr, 0x8083_0008_u32 as i32);
             assert_eq!(count, 1);
+
+            let (short_storage, short_base) = guarded_storage(1);
+            let mut count = 1u32;
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    container,
+                    names.as_ptr(),
+                    &mut count,
+                    1,
+                    short_base,
+                )
+            };
+            assert_eq!(hr, 0x8083_0008_u32 as i32);
+            assert_eq!(count, 1);
+            assert!(short_storage.iter().all(|&byte| byte == GUARD));
 
             save_close_container(std::ptr::null(), container);
             save_close_provider(std::ptr::null(), provider);
