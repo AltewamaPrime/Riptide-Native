@@ -1,3 +1,8 @@
+command: cargo test -p riptide-mem
+date: 2026-12-02
+host: Linux x86-64
+result: all 8 directory tests pass after the implementation
+
 # N1: stream the shader directory to a writer (#146, claim #147)
 
 Date: 2026-12-02.

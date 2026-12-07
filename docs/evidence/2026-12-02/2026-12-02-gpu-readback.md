@@ -1,3 +1,8 @@
+command: cargo test --locked --target x86_64-pc-windows-gnu -p riptide-render --test gpu_barrier_readback --no-run
+date: 2026-12-02
+host: Rust 1.98.1, Linux, and Wine 11.23. The GPU run uses the GE-Proton 11-15
+result: 65x32 RGBA8; source pitch 260, GPU pitch 512, fence 1 passed
+
 # Texture copy and readback with tracked barriers
 
 Refs #155 and #154. Base: `98d3c58`.

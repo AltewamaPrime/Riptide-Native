@@ -761,7 +761,7 @@ mod windows_impl {
             let log = if begin == 0 {
                 ERASE_TRACE_ZERO.fetch_add(1, Ordering::Relaxed) < 32
             } else {
-                n < 16 || n % 1024 == 0
+                n < 16 || n.is_multiple_of(1024)
             };
             if log {
                 let key = ERASE_TRACE_KEY.load(Ordering::Relaxed);
@@ -834,8 +834,7 @@ mod windows_impl {
                         let q = read(a);
                         let size = q >> 32;
                         let low = q & 0xffffffff;
-                        if size >= 0x10
-                            && size <= 0x100000
+                        if (0x10..=0x100000).contains(&size)
                             && low == (a & 0xffffffff)
                             && a <= node
                             && node < a + size
@@ -1804,13 +1803,15 @@ mod windows_impl {
         );
         // Resolve ntdll!NtQueryObject for the exit handle's type log.
         let ntdll = unsafe {
-            windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(b"ntdll.dll\0".as_ptr())
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(
+                c"ntdll.dll".as_ptr().cast(),
+            )
         };
         if !ntdll.is_null()
             && let Some(proc) = unsafe {
                 windows_sys::Win32::System::LibraryLoader::GetProcAddress(
                     ntdll,
-                    b"NtQueryObject\0".as_ptr(),
+                    c"NtQueryObject".as_ptr().cast(),
                 )
             }
         {
@@ -4418,7 +4419,7 @@ mod windows_impl {
                         0
                     };
                     if oldest.0.abs_diff(last_oldest) >= (frequency as u64 / 4).max(1)
-                        || samples % 4 == 0
+                        || samples.is_multiple_of(4)
                     {
                         let (age, id, entry, count) = oldest;
                         eprintln!(

@@ -103,6 +103,13 @@ pub extern "system" fn missing<const SLOT: usize>(this: *const Object) -> HRESUL
         slot = format_args!("{:#x}", SLOT * 8),
         "runtime method not implemented"
     );
+    if super::failure::enabled() {
+        super::failure::note(
+            "RuntimeMethod",
+            super::xasync::E_NOTIMPL,
+            crate::thunks::caller(),
+        );
+    }
     super::xasync::E_NOTIMPL
 }
 
@@ -259,6 +266,9 @@ extern "system" fn query_api_impl(
         };
         eprintln!("MISSING-QAPI provider={provider} iid={iid} from {from} -> NOT_SUPPORTED");
         tracing::error!(%provider, %iid, from = %from, "MISSING-QAPI");
+    }
+    if super::failure::enabled() {
+        super::failure::note("QueryApiImpl", NOT_SUPPORTED, crate::thunks::caller());
     }
     NOT_SUPPORTED
 }

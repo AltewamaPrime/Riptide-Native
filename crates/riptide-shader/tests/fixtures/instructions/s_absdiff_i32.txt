@@ -1,0 +1,7 @@
+# A plain subtraction gives 0xfffffff8; the absolute value is 8.
+# SCC is the shared nonzero rule: D != 0.
+case
+words: 960283c5 bf810000
+text:  s_absdiff_i32 s2, -5, 3
+value: 0x00000008
+scc:   nonzero

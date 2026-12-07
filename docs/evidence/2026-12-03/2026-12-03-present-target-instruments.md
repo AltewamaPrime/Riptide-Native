@@ -11113,6 +11113,4915 @@ ignored). The PR can be closed from our side.
 No runtime translation; no runtime path; no pack change; dumps in temp; one
 sample, not the full corpus; #500 draft.
 
+## Run 498: the missing table is the vertex output signature, not a PS export; the slots are pair2 = pixel, pair4 = vertex; sample re-measured 64/250 Vs and 1/100 Ps
+
+**Run 497 first (restated).** The high-half fix took `untracked high half`
+from 64 to 0 and Ps from 14 to 17/100 under the labels then in use; the class
+that replaced it was `a parameter export the stage data does not list` (65).
+
+### The stage pairing was swapped
+
+Disassembling the record's two code pairs settles it:
+
+```text
+008016ddcc47b045 pair2 (512 B): exp mrt0, v14, v14, v12, v12 done compr vm   (0x124)
+008016ddcc47b045 pair4 (640 B): exp pos0, v15, v19, v28, v29 done            (0x188)
+                                exp param0, v3, v8, v9, v10                  (0x190)
+                                exp param1, v11, v24, v25, v26              (0x198)
+                                exp param2, v27, v23, v7, off               (0x1a0)
+```
+
+`0009cb617bc76511` (pair2 only) also exports `mrt0`; `001c2870287c3f13`,
+`004192231dd73fd8` and `008016ddcc47b045` put `mrt0` in pair2 and
+`pos0`/`param*` in pair4. So **pair2/pair3 are the pixel stage and pair4/pair5
+the vertex stage** - the opposite of Runs 493-497. Those runs assembled pixel
+code in the vertex slot and vertex code in the pixel slot; the DXIL validator
+accepted both, so the mislabelling was silent. The assembler mapping is
+corrected (`Slot57Stage::Pixel` -> pair2/3, `Vertex` -> pair4/5) under the
+test `the_stage_pairing_is_pixel_a_and_vertex_b`.
+
+### What the missing export is
+
+- The export at `0x198` is `exp param1` in **pair4, the vertex shader**. Its
+  table is the vertex output parameter table (usage, row, param).
+- (a) Not derivable from a decoded packet field: pair5 is the vertex stage's
+  v2 metadata and holds one `0x41` resource (`41 00 00 00 02 03 00 00 08 00
+  00 00 01 00 00 00 00 00 00 00 04 08 00 00`, a table range at user 8); pair1
+  is the IA input layout; pair0 the state blob; none lists outputs.
+- (b) Not derivable from the pipeline call: the RTV count and formats name
+  pixel SV_Targets. The pixel program already names its own targets with
+  `exp mrt0` (target 0..7, decoded from the instruction); pixels need no
+  output table. Vertex outputs are interpolants, unrelated to RTV formats.
+- (c) **Genuinely absent.** No packet carries the vertex output table; the
+  same holds for the pixel input interpolation table (`v_interp` rows), which
+  is the other new class (9/100 Ps).
+
+No synthesis is implemented: (b) does not apply, and inventing the vertex
+output table from RTVs would be wrong. The named errors stand.
+
+### Sample with the corrected stages (250 Vs, 100 Ps)
+
+| stage | Runs 494-497 (swapped) | Run 498 (corrected) |
+|---|---|---|
+| Vs | 3/250 | **64/250 (25.6 %)** |
+| Ps | 14-17/100 | **1/100 (1.0 %)** |
+
+| refusal class (corrected stages) | Vs | Ps |
+|---|---|---|
+| `a parameter export the stage data does not list` (vertex outputs) | **157** | 0 |
+| `an address with two computed terms` | 12 | **61** |
+| `an interpolated attribute the stage data does not list` (pixel inputs) | 0 | 9 |
+| `an address in an SGPR that is no root parameter` | 13 | 0 |
+| `untracked high half` | **0** | **0** |
+
+The `two computed terms` code is untouched; its size moved between the
+samples only because the stage labels were wrong (Vs 155/247 and Ps 4/86 under
+the swapped labels; Vs 12/250 and Ps 61/100 with the real stages).
+
+End to end with the corrected stages: `0009cb617bc76511` as Ps (code
+`2f316e1c2772b7d7`, DXIL 1,268 B) and `001c2870287c3f13` as Vs (code
+`f2ee32943c516e7b`, `user_data` 12 dwords, DXIL 1,986 B) both translate and
+`tools/dxil-validate.ps1` reports `Validation succeeded` (DXC v1.10.2611, exit
+0).
+
+**Detection of a silently wrong module.** The DXIL validator cannot catch a
+stage-swapped module: it accepted pixel code in a vertex slot and vertex code
+in a pixel slot for five runs. The export opcodes are the detector
+(`exp mrt*` = pixel, `exp pos*`/`param*` = vertex), and that is exactly how the
+pairing was corrected; a render-side check would be a bound PSO stage against
+the program's exports.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
+## Run 499: synthesised index-linked signatures take Vs from 64/250 to 215/250 and Ps from 1/100 to 3/100; the windows clippy wall is gone
+
+**Run 498 first (restated).** Stage pairing corrected: pair2 = pixel, pair4 =
+vertex; Vs 64/250 (param export 157, two terms 12, no root 13), Ps 1/100 (two
+terms 61, interpolated attribute 9). The missing export was the vertex output
+parameter table.
+
+### The synthesis (GUESSED, not decoded)
+
+The six packets name the export indices, not their semantics. The assembler
+now builds the FSSM stage tables from the indices:
+
+- **Vertex outputs**: one per `exp param<n>`, row = n, parameter = n, usage
+  generic (`TEXCOORD<n>`; `exp pos0` is `SV_Position` and needs no table).
+- **Pixel inputs**: one per `v_interp ... attr<n>`, row = n, attr = n, mask
+  0xF, so the index correspondence with the vertex output holds; the pixel's
+  `SPI_PS_INPUT_ADDR` is the barycentric prefix covering the VGPRs the
+  interpolations read (`io::barycentric_mask`).
+- **Pixel outputs**: `exp mrt<n>` stays `SV_Target<n>`, decoded from the
+  instruction; no table.
+- **Link rule**: a pixel input with no vertex output at that index fails as
+  `Slot57Unknown` (`pixel input attribute with no vertex output at that
+  index`, the attribute index and the record hash). Unit test
+  `a_pixel_attribute_without_a_vertex_output_is_named`; the sample never
+  triggers it (0).
+
+This is a guess: the console links the stages by index, so the indices are
+real, but the names are invented. A title that keys on a semantic would get
+the right register flow and the wrong name. **The DXIL validator cannot detect
+that** (it accepts any consistent name); a runtime draw with the pair,
+compared with the same draw under the container's real signature, is the check.
+
+### Sample (250 Vs, 100 Ps, corrected stages)
+
+| stage | Run 498 | Run 499 | delta |
+|---|---|---|---|
+| Vs | 64/250 (25.6 %) | **215/250 (86.0 %)** | **+151** |
+| Ps | 1/100 (1.0 %) | **3/100 (3.0 %)** | **+2** |
+
+| class | Vs (498 -> 499) | Ps (498 -> 499) |
+|---|---|---|
+| vertex param export / pixel interpolation | 157 -> **0** | 9 -> **0** |
+| `an address with two computed terms` | 12 -> 12 | 61 -> 61 |
+| `a compressed export is not supported` | 0 -> 0 | 0 -> **4** |
+| `an address in an SGPR that is no root parameter` | 13 -> 13 | 0 -> 0 |
+| `untracked high half` | 0 -> 0 | 0 -> 0 |
+| pixel input without vertex output (link) | - | 0 |
+
+`two computed terms` is untouched (Vs 12, Ps 61). The new Ps class is the
+compressed export (`exp mrt0 ... compr`), a separate translator limitation.
+
+### Acceptance shaders
+
+- **Vertex from the param-export class**: `008016ddcc47b045`, code
+  `a60efb7db3b09fe4`, now `Ok` stage `Vs` with `user_data` 12 dwords, DXIL
+  2,058 B, **validated** (DXC v1.10.2611, exit 0).
+- **Pixel from the interpolation class**: `0140fcfe769a8159`, `Ok` stage `Ps`
+  with `user_data` 16 dwords, DXIL 1,556 B, **validated** (exit 0).
+
+### Housekeeping: the windows clippy wall
+
+Fixed the four pre-existing lints in `d3d12_xs.rs` with no behaviour change:
+
+- `presented.chunks_exact(4)` -> `presented.as_chunks::<4>().0.iter()`
+  (the present-image RGB scan);
+- `(riptide_mem::PAGE_SIZE as u64) - 1` -> `riptide_mem::PAGE_SIZE - 1`
+  (the address-within-page test);
+- `u64::from(object.desc.width)` -> `object.desc.width` (the same test);
+- the nested `if hr < 0 { if let Some(shadow) = map_shadow(this) { ... } }`
+  -> `if hr < 0 && let Some(shadow) = ...` (the UMA shadow-map fallback).
+
+`cargo clippy -p riptide-loader --lib -- -D warnings` is now **clean** (0
+lints); loader 314 tests pass. With the shader crate also clean (0) the
+research branch's windows check can go green for #500 and its children.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
+## Run 500: a second computed address term is tracked - the two-term class is 0 on both stages; all 73 move to a constants-dword base
+
+**Run 499 first (restated).** Index-linked signature synthesis: Vs 215/250,
+Ps 3/100; param-export and interpolation classes 0; the 300 s counters were
+published as `docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md`
+(60735 / 19499 / 1837; master's README shows the same with tests 930).
+
+### The change
+
+`Address` carries a second register-derived term (`dynamic2`). The tracer's
+`address()` no longer refuses when both the base sum and the offset register
+are computed: it keeps both terms, and the lowering adds both to the byte
+offset (global loads, scalar code loads, and a built descriptor's offset).
+Checks that need a single term (entry lookup, a root-indexed view, a first-lane
+source, a fetched descriptor's line-up) now require both terms absent.
+TDD: `the_two_term_ps_is_tracked_and_stops_at_the_constants_base` (the
+captured Ps `008016ddcc47b045`, signature `178be3dd624a4978`) failed at
+`offset 60, an address with two computed terms`, then passed that point.
+
+### What it exposed, one instruction later
+
+The record's two terms are a base copied out of a root-constants dword and a
+scaled index:
+
+```text
+0x30  s_mov_b32 s10, s11      ; the base low half is user data s11
+0x34  s_mov_b32 s11, 0
+0x38  s_lshl_b32 s9, s9, 4    ; the index, scaled by 16
+0x3c  s_load_dwordx4 s[16:19], s[10:11], s9
+```
+
+Both terms are now tracked, but the base itself is a **root-constants dword**
+(not a parameter's first dword), so the tracer stops at the next named class:
+`an address in an SGPR that is no root parameter`. That is the exact pattern
+for all 73 moved refusals.
+
+### Sample (250 Vs, 100 Ps, corrected stages)
+
+| stage | Run 499 | Run 500 | delta |
+|---|---|---|---|
+| Vs | 215/250 (86.0 %) | **215/250 (86.0 %)** | 0 |
+| Ps | 3/100 (3.0 %) | **3/100 (3.0 %)** | 0 |
+
+| class | Vs (499 -> 500) | Ps (499 -> 500) |
+|---|---|---|
+| `an address with two computed terms` | 12 -> **0** | 61 -> **0** |
+| `an address in an SGPR that is no root parameter` (constants-dword base) | 16 -> **28** | 19 -> **80** |
+| `a compressed export is not supported` | 0 -> 0 | 4 -> 4 |
+| `untracked high half` | 0 -> 0 | 0 -> 0 |
+
+The fix removes the two-term class generically but translates no new record in
+the sample: the two-term shapes all sit on a constants-dword base. No two-term
+shader is validated. The three records that translated before
+(`0009cb617bc76511`, `0140fcfe769a8159`, `014fe1a50868cf4a`) still translate
+and validate (DXC v1.10.2611, exit 0).
+
+### Next variable (named, not fixed)
+
+A base held in a root-constants dword: `sum()` treats a parameter's dword 0 as
+a base and any other dword as a computed term, so `s11` (constants user-data
+dword 2) yields no base. Supporting it means letting a constants dword be an
+address base, which the lowering would read as user data (the title puts a
+GPU VA in the root constants). Counts: Vs 28, Ps 80 of the sample.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; the
+sample is 250/100, not the full corpus; #500 draft.
+
+## Run 501: a root-constants dword used as an address base is the descriptor-table base - the Ps no-root class falls 80 -> 11, no new translation
+
+**Run 500 first (restated).** Two computed address terms: 12/61 -> 0/0 on the
+250 Vs / 100 Ps sample, translations unchanged (Vs 215/250, Ps 3/100), the
+class moved to the constants-dword base (Vs 28, Ps 80).
+
+### What the base is (evidence, not assumption)
+
+All three records load a 4-dword (16-byte) descriptor at a 16-byte stride from
+a **root-constants** dword:
+
+| record | base parameter | dword | index | where it stops |
+|---|---|---|---|---|
+| Ps `008016ddcc47b045` | `Constants` slot 1 (`s9..s12`) | **2** (`s11`) | `Constants` dword 0 (`s9`) `<< 4` | `0x124 a compressed export` |
+| Ps `000004e2402c0acb` | `Constants` slot 1 (`s9..s12`) | **2** (`s11`) | `Constants` dword 0 (`s9`) `<< 4` | same shape |
+| Ps `000e13c7257d623f` | `Constants` slot 4 (`s13..s16`) | **3** (`s16`) | immediate `+0x4b0` | same shape |
+
+For `008016ddcc47b045` the signature's `Table` pointer is `s8` (slot 0) and
+supplies the *resource* descriptor (`s_load_dwordx8 s[24:31], s[8:9]`, the
+`image_sample` `srsrc`); the constants dword supplies the *sampler* descriptor
+(`s_load_dwordx4 s[16:19], s[10:11], s9`, the `ssamp`). The constants dword is
+a descriptor-table pointer (a sampler table), not the resource `Table`.
+
+The earlier frame-180 claim of `b0` slot 8 = `0x0219dbe0` is not in this
+repository (no `0219dbe0` anywhere); the recorded `b0` evidence shows table
+offsets (`b0[8]=0x00b5ef00`, `>>5` = index 372600), which supports the
+table-pointer reading. The hypothesis holds.
+
+### The change
+
+`resource.rs` `address()`: a base-position dynamic is promoted to the base only
+when it is provably a `RootType::Constants` parameter's dword (`inputs[v]` maps
+through `param_of` to a `Constants` layout entry); `address()` accepts
+`Constants` for the (always-zero) high half. Any other register term keeps the
+named `an address in an SGPR that is no root parameter`. TDD:
+`a_constants_dword_used_as_an_address_base_is_the_table_base` (RED at offset 12
+with the named error, GREEN after); the captured record
+`the_two_term_ps_is_tracked_past_the_constants_base` now stops at
+`0x124 a compressed export is not supported`.
+
+### Sample (250 Vs / 100 Ps, corrected stages)
+
+| stage | Run 500 | Run 501 | delta |
+|---|---|---|---|
+| Vs | 215/250 (86.0 %) | 215/250 (86.0 %) | 0 |
+| Ps | 3/100 (3.0 %) | 3/100 (3.0 %) | 0 |
+
+| refusal class | Run 500 | Run 501 |
+|---|---|---|
+| Vs `an address in an SGPR that is no root parameter` | 28 | **27** |
+| Ps `an address in an SGPR that is no root parameter` | 80 | **11** |
+| Ps `a compressed export is not supported` | 4 | **32** |
+| Ps `an interpolated attribute the stage data does not list` | inside no-root | **20** |
+| Ps `an opaque lane mask is not supported` | 3 | **19** |
+| Ps `an address not from a root parameter` | not measured | **13** |
+| Ps `a typed root view is not supported` | 1 | **0** |
+| Vs `an address not from a root parameter` | 1 | 1 |
+| Vs `a lane mask read as data` | not measured | 5 |
+| Vs `a typed root view is not supported` | 1 | 1 |
+| Vs `s_pack_hh_b32_b16` | not measured | 1 |
+| Ps `s_pack_hh_b32_b16` | not measured | 1 |
+| Ps `copies that do not settle` | 0 | 1 |
+
+The Ps refusal set is 97: 32 compressed + 20 interp + 19 opaque + 13
+not-from-root + 11 no-root + 1 pack_hh + 1 copies. No record newly translates:
+the 69 Ps records that left the no-root class stop at later instructions
+(compressed export, interpolated attribute, opaque lane mask, not-from-root).
+On Vs the class falls by one (28 -> 27) with translations unchanged.
+
+### If a shader translates, how misaddressing would be caught
+
+The validator only proves the DXIL is well formed; it cannot know the derived
+descriptor. When the later classes are fixed and the first such shader
+translates, log the derived index `(base + offset) >> shift` in lowering and
+compare it with the loader's descriptor-table mapping (and bounds-check it
+against the heap size); a constants dword that is not a table pointer becomes a
+wild index, which the bounds check catches.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; sample
+250/100; #500 draft; no master merge (as instructed).
+
+## Run 502: the whole corpus, not the sample - 1,006/11,331 shaders translate (8.88 %); the sample's Vs rate was not representative
+
+**Run 501 first (restated).** A root-constants dword used as an address base is
+the descriptor-table base: Ps no-root 80 -> 11 on the 250/100 sample, no new
+translation; the moved Ps records now stop at compressed export 32,
+interpolated attribute 20, opaque lane mask 19, not-from-root 13.
+
+### Corpus and budget
+
+Batch over all 25,208 six-packet records in
+`%TEMP%\opencode\rootsig-496\pso57` with the release build, one process,
+signature blobs from `rootsig-496\*.blob`. Budget 1800 s; **finished in 60.2 s**
+(pass 1 enumeration 0.9 s, unique shaders 30.1 s, pipelines 60.2 s).
+
+- 11,331 unique shaders = **Ps 9,991 + Vs 1,340**. Pair2 is pixel
+  (`exp mrt0`) and pair4 is vertex (`exp pos0`/`param*`), so the Run-492
+  corpus line's "Vs 9,991, Ps 1,340" uses the pre-Run-498 swapped labels; the
+  corrected split is the one above.
+- 10,277 distinct `(vs, ps)` keys, one of them the empty `(0,0)` record;
+  10,276 carry a program.
+
+### Unique-shader rates
+
+| stage | translated | total | share |
+|---|---|---|---|
+| Ps (pair2) | 468 | 9,991 | **4.68 %** |
+| Vs (pair4) | 538 | 1,340 | **40.15 %** |
+| all | **1,006** | **11,331** | **8.88 %** |
+
+271 shaders (2.39 %) do not assemble (version-2 graphics metadata not
+decodable); over the 11,060 that assemble the rate is 9.10 %.
+
+### Top refusal classes (unique shaders)
+
+The display appends " is not supported" to each `what`; the count is shaders.
+
+| # | class (`what`) | count | share | Ps | Vs |
+|---|---|---|---|---|---|
+| 1 | `an interpolated attribute the stage data does not list` | **2,484** | **21.92 %** | 2,484 | 0 |
+| 2 | `an address in an SGPR that is no root parameter` | **2,157** | **19.04 %** | 1,552 | 605 |
+| 3 | `an address not from a root parameter` | 2,068 | 18.25 % | 2,054 | 14 |
+| 4 | `an opaque lane mask` | 2,024 | 17.86 % | 1,996 | 28 |
+| 5 | `a compressed export` | 694 | 6.12 % | 694 | 0 |
+| 6 | `a lane mask read as data` | 341 | 3.01 % | 261 | 80 |
+| 7 | `assemble: version-2 graphics metadata` | 271 | 2.39 % | 271 | 0 |
+| 8 | `an input the signature lacks` | 59 | 0.52 % | 59 | 0 |
+
+Then `s_pack_hh_b32_b16` 45, `an image store of some channels` 42, `copies
+that do not settle` 39, `an address from a phi` 35.
+
+### Pipeline-weighted histogram
+
+Fully translated pipelines: **261 / 10,276 = 2.54 %**. Classes below count
+pipelines carrying the class in at least one stage (a class carried by many
+variants is visible even when its unique-shader count is smaller).
+
+| # | class | pipelines | Ps | Vs |
+|---|---|---|---|---|
+| 1 | `an interpolated attribute the stage data does not list` | 2,488 | 2,488 | 0 |
+| 2 | `an address in an SGPR that is no root parameter` | 2,478 | 1,664 | 814 |
+| 3 | `an opaque lane mask` | 2,092 | 2,022 | 70 |
+| 4 | `an address not from a root parameter` | 2,086 | 2,071 | 15 |
+| 5 | `a compressed export` | 701 | 701 | 0 |
+| 6 | `a lane mask read as data` | 500 | 261 | 239 |
+| 7 | `assemble: version-2 graphics metadata` | 271 | 271 | 0 |
+| 8 | `s_pack_hh_b32_b16` | 83 | 9 | 74 |
+
+### What the sample hid
+
+The bounded sample drew the first 250 *records* with a Vs and the first 100
+with a Ps, sorted by record name, without deduplicating code. The full corpus
+deduplicates by code. So the sample reported Vs 215/250 (86.0 %) but the
+corpus has Vs **538/1,340 = 40.15 %**; the Ps sample 3/100 (3.0 %) against the
+corpus **468/9,991 = 4.68 %**. The sample over-read Vs translation by more
+than 2x and is not a basis for corpus rates.
+
+### The one fix to choose next (not fixed in this build)
+
+By unique shaders, the largest single class is
+**`an interpolated attribute the stage data does not list`: 2,484 / 11,331 =
+21.92 %**; a fix that translated the whole class would take the share from
+8.88 % to 30.80 % (+21.92 points, an upper bound). Second is
+**`an address in an SGPR that is no root parameter`: 2,157 / 11,331 =
+19.04 %** (Ps 1,552, Vs 605). Third is `an address not from a root parameter`
+at 2,068 / 11,331 = 18.25 %, a near-tie with the second; if one address-basing
+fix covered both it would be 4,225 / 11,331 = 37.30 %, the largest combined
+target.
+
+No fix was made in this build. Offline; no runtime translation/path; no pack
+change; dumps and the result TSVs in temp (`corpus-502\run502-shaders.tsv`,
+`run502-pipelines.tsv`); #500 draft.
+
+## Run 503: unify the base resolution (unclaimed user-data SGPRs are root constants) and fold s_bfm_b64 constants - #2 2,157 -> 1,137, #3 2,068 -> 12, translated share unchanged
+
+**Run 502 first (restated).** Full corpus: 1,006/11,331 = 8.88 % (Ps 468/9,991
+= 4.68 %, Vs 538/1,340 = 40.15 %); pipelines 261/10,276 = 2.54 %. The plan
+doc's Run-492 split is corrected to Ps 9,991 / Vs 1,340.
+
+### What the two classes actually are (evidence)
+
+All 2,157 #2 refusals in the corpus are `base_none` with `input=S(n)` and
+`param=none`: an input user-data SGPR the FSSM resource table does not list
+(census: s10 150, s15 86, s18 26, s14 10, s16 9, s11 7, s12 6, s19 6 in the
+sampled records). #3 is 298/300 `s_bfm_b64` in the sampled Ps records, e.g.
+`s_bfm_b64 s[76:77], 2, 54` building a sampler-descriptor word; `classify`
+reads the low dword as a built buffer address and asks `address()`, which
+refuses. The remaining #3 are XOR-built buffer descriptors (e.g.
+`4e05caae7b9d3014`: `s_xor_b32` around `s[12:15]`).
+
+So the two classes are not the same question: #2 is a base outside the
+resource table (a root-constants dword by elimination), #3 is mostly a
+constant descriptor word mistaken for a base.
+
+### The change
+
+- `emit::extend_root_constants` (called in `translate_plain` after the IR is
+  built): an input SGPR the layout does not cover, used as a `Smem`/`Flat`
+  base and not also used as an offset, gets a synthetic `Constants` root
+  parameter at its user-data index. The tracer and the lowerer then read the
+  title's root-constant dword. A base that is none of the four kinds keeps
+  the named `an address in an SGPR that is no root parameter` /
+  `an address not from a root parameter`.
+- `resource::copy_source`: `s_bfm_b64` with constant operands is folded to its
+  constant word(s), like the existing `s_bfm_b32` case, so a bit-mask sampler
+  word is `Source::Constant` and does not become an address base.
+
+TDD: `a_64_bit_bit_mask_word_is_a_constant` (RED: the origin is a value;
+GREEN: `Const(0)` and `Const(0x00C0_0000)`); captured
+`a_record_whose_base_is_an_undeclared_user_data_dword_gets_past_the_class`
+(Ps `2df7972b9d4c7924`, signature `86d11b52f4269c2b`) and
+`a_record_with_a_bit_mask_sampler_word_gets_past_the_class` (Ps
+`5b57ba1b153299c1`, signature `b05e021e6c367421`), both RED at the base class
+and GREEN at the next class.
+
+### Full corpus (whole set, 60 s)
+
+| stage | Run 502 | Run 503 | delta |
+|---|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) | 0 |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) | 0 |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** | 0 |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) | 0 |
+
+| class | Run 502 | Run 503 |
+|---|---|---|
+| #2 `an address in an SGPR that is no root parameter` | 2,157 (Ps 1,552, Vs 605) | **1,137** (Ps 922, Vs 215) |
+| #3 `an address not from a root parameter` | 2,068 (Ps 2,054, Vs 14) | **12** (Ps 8, Vs 4) |
+| `an interpolated attribute the stage data does not list` | 2,484 | **3,808** |
+| `an opaque lane mask` | 2,024 | **3,264** |
+| `a compressed export` | 694 | **718** |
+| `a typed root view` | 1 | **383** |
+| `a lane mask read as data` | 341 | 368 |
+| `an input the signature lacks` | 59 | 75 |
+| `a descriptor outside the heaps` | 0 | 37 |
+
+No #2/#3 shader translates fully: the 3,076 records that left the two classes
+all stop at a later class (interpolated attribute, opaque lane mask,
+compressed export, typed root view), which this build is not allowed to
+touch. The 1,006 already translated still translate and validate (DXC
+v1.10.2611, exit 0) - no regression.
+
+### Honest caveat
+
+The accepted root-constants base is the title's user-data dword; its runtime
+value is not verifiable offline. When the later classes are fixed and the
+first such shader translates, log the base dword and the derived descriptor
+index in lowering and compare them with the loader's root-constant upload and
+descriptor-table mapping (and bounds-check the index against the heap); a
+dword that is not a table pointer becomes a wild index, which the bounds
+check catches. The validator cannot: it proves the DXIL is well formed, not
+that the address is the title's.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 504: the interpolated-attribute class is the fp16 VALU form, not a mode - all 3,808 collected, class 0, rates unchanged
+
+**Run 503 first (restated).** Base unification: #2 2,157 -> 1,137, #3 2,068 ->
+12; translations unchanged at 1,006/11,331 = 8.88 %. The moved records rest
+on interp 3,808, opaque 3,264, compressed 718, typed root view 383.
+
+### Diagnosis from the whole corpus (not one shader)
+
+All 3,808 interp refusals were replayed with a diagnostic at the exact `io.rs`
+lookup. By the first failing form:
+
+| form | count |
+|---|---|
+| `v_interp_p1ll_f16` | **3,808** |
+| `v_interp_p1_f32` / `p2_f32` / `mov_f32` | 0 |
+
+By the first missing attribute index:
+
+| attr | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| count | 91 | 633 | **1,038** | 881 | 700 | 322 | 100 | 21 | 22 |
+
+`chan` 0..3 and `high` true/false both spread (chan2 high=false 904, chan2
+high=true 568, chan1 high=false 534, ...). The decoder has no
+interpolation-mode field: `Operand::Attr` is only `{ index, chan, high }`,
+`high` the f16 half. So the refusal is **missing indices**, specifically the
+fp16 forms the synthesis never collected, not a mode.
+
+Cause: `slot57_exports` collected attrs only from `Fields::Vintrp`
+(`v_interp_p1/p2/mov`); `v_interp_p1ll_f16`/`v_interp_p2_f16` are
+`Fields::Valu`, so their attrs were absent from the synthesised pixel inputs.
+The diagnostic's `listed` set ends at the last VINTRP attr and the missing
+index is the next one.
+
+### The change
+
+`slot57_exports` also collects the attr (`v.src[0]`) and the barycentric VGPR
+(`v.src[1]`) of the fp16 VALU forms. The synthesised `PsInput.attr = row =
+index` correspondence is unchanged, and `slot57_missing_output` still refuses
+at assembly (named `Slot57Unknown`) a pixel attribute with no vertex output at
+that index. TDD: `a_record_with_a_fp16_interpolation_gets_past_the_class` (Ps
+`693fa5462b096123`, signature `b05e021e6c367421`) failed at the interpolated
+attribute and passes at the next class (`an opaque lane mask`).
+
+### Full corpus (whole set, 66 s)
+
+| stage | Run 503 | Run 504 | delta |
+|---|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) | 0 |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) | 0 |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** | 0 |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) | 0 |
+
+| class | Run 503 | Run 504 |
+|---|---|---|
+| `an interpolated attribute the stage data does not list` | 3,808 | **0** |
+| `an opaque lane mask` | 3,264 | **5,821** |
+| `a lane mask read as data` | 368 | **929** |
+| `an input the signature lacks` | 75 | **386** |
+| `a compressed export` | 718 | **760** |
+| `a descriptor outside the heaps` | 37 | **163** |
+| `s_pack_hh_b32_b16` | 45 | **162** |
+| `s_pack_ll_b32_b16` | 0 | **100** |
+| `a typed root view` | 383 | 383 |
+
+No interp record translates fully: they stop at the opaque lane mask (the
+largest), lane-mask-read, input-signature-lacks, compressed export and
+descriptor-outside-heaps, which this build may not touch. The 1,006 already
+translated still translate (rates unchanged).
+
+### Honest caveat
+
+The attribute names (`TEXCOORD<n>`) and the 32-bit input row are invented
+(Run 499); the fp16 attributes now use the same invented names and a 32-bit
+row with `fp16`/`pack2` left false (the two halves live in that row and
+`high` selects the half). No interpolation mode is invented: the packets have
+no mode field, and the form/half come from the instruction. When these
+shaders translate (after the opaque class), a runtime observation must compare
+the interpolated fp16 halves against the vertex `exp param<n>` values for the
+same index (dump one known attribute through both stages); the DXIL validator
+cannot tell that the invented name/row is the title's.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 505: the opaque-lane-mask class is execution masks used as branch conditions, not lane-id values - diagnosed, not implemented (do not fake it)
+
+**Run 504 first (restated).** Interp 3,808 -> 0 (all fp16
+`v_interp_p1ll_f16`); rates unchanged at 1,006/11,331 = 8.88 %. The moved
+records rest on opaque lane mask 5,821, lane mask read as data 929, input the
+signature lacks 386, compressed export 760, descriptor outside the heaps 163.
+
+### Diagnosis from the whole corpus
+
+Replayed the corpus with a diagnostic at the refused `Atom::Opaque`, recording
+each shader's mask def and the use block's terminator. 5,821 shaders fail;
+5,696 had a parsed last def.
+
+| mask def | shaders |
+|---|---|
+| `s_wqm_b64` | **3,755** |
+| `s_mov_b64` | **1,146** |
+| `s_and_b64` | 330 |
+| `s_andn2_b64` | 244 |
+| `s_and_saveexec_b64` | 194 |
+| `s_buffer_load_dwordx2` | 12 |
+| `s_load_dwordx4` | 10 |
+| `s_mov_b32` | 5 |
+
+| use (block terminator) | shaders |
+|---|---|
+| `s_cbranch_execz` | **3,954** |
+| `s_endpgm` | 867 |
+| `s_cbranch_vccz` | 741 |
+| `v_mul_f32` | 47 |
+| `s_cbranch_vccnz` | 29 |
+| `?` | 27 |
+| `s_cbranch_scc0` | 23 |
+| `image_store` | 8 |
+
+Top exact shapes (def | read pair | use): `s_wqm_b64 | S(12),S(13) |
+s_cbranch_execz` 2,065; `s_wqm_b64 | EXEC | s_cbranch_execz` 594;
+`s_wqm_b64 | EXEC | s_cbranch_vccz` 418; `s_wqm_b64 | EXEC | s_endpgm` 381;
+`s_mov_b64 | S(10),S(11) | s_cbranch_execz` 315; `s_mov_b64 | S(10),S(11) |
+s_endpgm` 279; `s_wqm_b64 | S(10),S(11) | s_cbranch_execz` 258;
+`s_andn2_b64 | S(10),S(11),VCC | s_endpgm` 193; `s_mov_b64 | S(14),S(15) |
+s_cbranch_vccz` 124.
+
+So it is several forms, all **execution masks** (saved EXEC / WQM / ballot
+pairs): branch/exec use 4,747 = 83 %, data use 55 ~ 1 %, `s_endpgm` blocks
+867 = 15 % (in-block use not resolved; tail branch or export). There is no
+`v_mbcnt`/`s_mbcnt`/`s_ff1` lane-id form in the def census.
+
+### Decision: no implementation
+
+A 64-bit console EXEC/WQM/ballot is tied to the console's 64-lane wave. On a
+32-lane host wave the upper 32 bits are absent, and the console's single
+64-lane branch becomes two host-wave branches. The `s_wqm` of EXEC pattern
+can be sound under the same side-effect caveat as `Atom::Quad` (a quad with
+any lane is non-empty), but the `s_mov_b64`/`s_and*`/loaded-mask forms carry
+arbitrary saved masks whose upper lanes the host wave does not have, so a
+branch on them can differ. A correct lowering would have to model the
+console's 64-lane mask per host wave (the existing `console_lanes` path does
+this only when the host wave equals the console wave; Ps/Vs are 32-lane).
+The task's exec-mask branch says do not fake it, so **no code changed** and
+the named class stays.
+
+### Corpus (unchanged; no code change)
+
+| stage | Run 504 | Run 505 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | **1,006/11,331 (8.88 %)** |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+| class | Run 504 | Run 505 |
+|---|---|---|
+| `an opaque lane mask` | 5,821 | 5,821 |
+| `an address in an SGPR that is no root parameter` | 1,137 | 1,137 |
+| `a lane mask read as data` | 929 | 929 |
+| `a compressed export` | 760 | 760 |
+| `an input the signature lacks` | 386 | 386 |
+| `a typed root view` | 383 | 383 |
+| `assemble: version-2 graphics metadata` | 271 | 271 |
+| `a descriptor outside the heaps` | 163 | 163 |
+| `s_pack_hh_b32_b16` | 162 | 162 |
+| `s_pack_ll_b32_b16` | 100 | 100 |
+
+### Soundness caveat
+
+If a saved mask is ever lowered as a per-lane bit on the host, a wrong result
+first shows as a wrong branch: a section runs or is skipped for one half of a
+console wave. On the title that would show as a wrong export or a wrong
+draw/present count for the affected PSO (the present's nonzero pixels, or the
+draw/dispatch tally for a frame), not as a validator error; the DXIL
+validator only proves the module is well formed, and the lane mask's width is
+not in it.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 506: the compressed pixel export is one local form (two f16 per dword), but its output signature is missing - diagnosed, not implemented
+
+**Run 505 first (restated).** Opaque 5,821 (`s_wqm_b64` 3,755 / `s_mov_b64`
+1,146; 83 % branch conditions), not implemented; a 64-lane EXEC cannot be
+faked on a 32-lane host.
+
+### Diagnosis from the whole corpus
+
+Replayed with a diagnostic at the `export()` refusal. **760 shaders, all Ps,
+one form**: `exp Color(0) compr`.
+
+| field | count |
+|---|---|
+| target `Color(0)` | 760 |
+| channels `1111` | 702 |
+| channels `1100` | 48 |
+| channels `0011` | 10 |
+| `done` true / false | 610 / 150 |
+
+The `Export.compressed` doc and the `exp` decode agree: `compr` packs **two
+f16 values per source dword** (`slot = i / 2`), not R11G11B10. The split is a
+local instruction rewrite (the low/high 16-bit halves of each source dword).
+
+### Why it is not implemented
+
+The split is local, but the **pixel output signature is the field we do not
+have**: every slot-57 Ps container has no `OSG1` part, so `self.s.outputs` is
+empty at `export()`. Even the 468 non-compressed Ps that translate push no
+stores; their color output is dropped today. The `exp Color(0) compr` target
+names the MRT and `compr` gives f16, and the channel mask gives 2 or 4
+components, but the **output row and RTV format** (the PSO's render-target
+format, e.g. R16G16_FLOAT vs R16G16B16A16_FLOAT) are not in the six packets.
+A decompressed store therefore has no proven target; implementing it would be
+a no-op or a guess. Field: the pixel output signature (`OSG1`) / MRT RTV
+format. The named class stays.
+
+### Corpus (unchanged; no code change)
+
+| stage | Run 505 | Run 506 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | 1,006/11,331 (8.88 %) |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+| class | Run 505 | Run 506 |
+|---|---|---|
+| `an opaque lane mask` | 5,821 | 5,821 |
+| `an address in an SGPR that is no root parameter` | 1,137 | 1,137 |
+| `a lane mask read as data` | 929 | 929 |
+| `a compressed export` | 760 | 760 |
+| `an input the signature lacks` | 386 | 386 |
+| `a typed root view` | 383 | 383 |
+
+The wave64 scoping document is `docs/plans/slot57-wave64-exec.md` (Run 505
+numbers): the exact two-host-wave transform, the unsound paths (`lower.rs`
+`Atom::Opaque` and the console `lane_bit`, the `wave_base`/`halves`/`pairs`
+pair mode being compute-only), the minimal per-half subset (WQM of EXEC used
+as a branch, 1,012/5,821 = 17.4 %, numerator measured), the no-GPU test and
+the runtime observation.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 507: the pixel output signature from the recorded RTVs - built and stored, but the validator rejects the synthesized OSG1 and the interp Ps expose s_pack_ll
+
+**Run 506 first (restated).** Compressed export is one form `exp Color(0)
+compr` (two f16 per dword), blocked on `OSG1`; every slot-57 Ps container has no
+pixel output signature, so even the 468 translated Ps push no colour stores.
+
+### What was tried (then reverted)
+
+- `Slot57AssembleOptions` gained `rtv_formats: [u32; 8]` and
+  `num_render_targets`.
+- **OSG1**: one `SV_Target` per **written** `exp Color<n>` target, with the
+  bound RTV format at that index mapped by the existing `pc_format` table
+  (29 = `R8G8B8A8_UNORM_SRGB`); a named `Slot57Unknown` for a format the table
+  does not know.
+- **ISG1**: `TEXCOORD<attr>` per interpolated attribute, because once the
+  output makes the interpolation live the interp Ps also need the input
+  signature.
+- The store path (`export`) already exists.
+
+### Measured
+
+- Recorded slot-57 (UI) PSO: `rtv=29 dsv=20 targets=6` (evidence
+  `2026-12-03-present-target-instruments.md`, Run 180).
+- `0009cb617bc76511` (no interpolation): the OSG1 is built (one written target
+  `SV_Target0`, mask `0xf`, format 29) and the DXIL grows 1268 -> 1515 (a
+  `storeOutput` is emitted). `dxil-validate`:
+  **`Container part 'Program Output Signature' does not match expected for
+  module.`** Both `rw = !mask` and `rw = mask` were rejected; the synthesized
+  OSG1 is not the form the validator derives from the module. Not resolved.
+- `0140fcfe769a8159` / `014fe1a50868cf4a` (interpolation): with the output
+  signature and ISG1 they stop at `0x13c s_pack_ll_b32_b16` (the 100-shader
+  class, forbidden this build); without the output signature they translated
+  with the export dropped (the interpolation was dead code). Enabling the
+  signature for all Ps would **drop** the translated count, not keep it.
+
+### Decision
+
+Revert the unvalidated signature code. The one variable cannot ship: it needs
+(a) the validator's exact output-signature form (the container OSG1 vs the
+module's expected signature, including the `rw`/usage relation) and (b) the
+interp code (`s_pack_ll_b32_b16`) before the 468 Ps can store. The option
+default (`num_render_targets = 0`) is unchanged, so the corpus is unaffected.
+
+### Corpus (unchanged; no code committed)
+
+| stage | Run 506 | Run 507 |
+|---|---|---|
+| Ps | 468/9,991 (4.68 %) | 468/9,991 (4.68 %) |
+| Vs | 538/1,340 (40.15 %) | 538/1,340 (40.15 %) |
+| all | 1,006/11,331 (8.88 %) | 1,006/11,331 (8.88 %) |
+| pipelines | 261/10,276 (2.54 %) | 261/10,276 (2.54 %) |
+
+Classes unchanged: opaque 5,821, no-root 1,137, lane-mask-read 929, compressed
+760, input-signature 386, typed-root-view 383. Colour stores: **0 enabled**
+(the mechanism reaches a store for a non-interp Ps but fails the validator;
+the interp Ps regress). The field still missing for a validated signature is
+the validator's OSG1 form, not the RTV format.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 508: the output signature already goes through the host container builder; the validator disagreement is the element fields, and no working host PS OSG1 exists offline to diff
+
+**Run 507 first (restated).** An OSG1 built from the recorded PSO state was
+rejected by the validator ("Container part 'Program Output Signature' does not
+match expected for module"); the interp Ps regressed to `s_pack_ll_b32_b16`;
+reverted, corpus unchanged.
+
+### 1. Where the host path writes the signatures (file:line)
+
+- `crates/riptide-shader/src/emit/shader.rs:970-998` (`Shader::container`):
+  `sfi0`, `isg1 = container::signature(&self.inputs, true)`,
+  `osg1 = container::signature(&self.outputs, false)`,
+  `psv0 = container::psv(&Psv { inputs, outputs, prims, ... })`, `psg1`
+  (mesh), then `container::build([SFI0, ISG1, OSG1, (PSG1), PSV0, HASH,
+  DXIL])`.
+- `crates/riptide-shader/src/emit/container.rs:67-108`
+  (`container::signature`): 32-byte rows of `stream`, name offset, semantic
+  `index`, `system_value` (kind), `sig_comp`, register (`row`), `mask`,
+  `rw`, then the names. `rw = used` for inputs and `!used & 0xf` for outputs.
+
+### 2. The slot-57 output already uses that function
+
+`translate` returns `HostShader::dxil`, the full DXBC built by
+`Shader::container` from `self.s.inputs`/`self.s.outputs` (the same elements
+`signature_md` writes into the module). Run 507 validated exactly that output
+container and it was still rejected for `0009cb617bc76511` (the `storeOutput`
+is emitted; DXIL 1268 -> 1515). So the container and the module are already
+built from one set of elements; the disagreement is in the **fields** that the
+hand-built input OSG1 primed (the `SigElement`s), not in the writer.
+
+### 3. The diff could not be made offline
+
+No working host PS `OSG1` was available to compare: every translated dump in
+`%TEMP%` scanned (`review-h0`, `pso390`, `pso526b`, `review-translate`,
+`pso67-rebuilt`, `pr*`) has an empty `OSG1`/`ISG1` (`count=0`) or is compute;
+the slot-57 corpus has no output signature at all. The exact differing field
+therefore could not be named from a reference. A runtime capture of one host
+PS container that validates (or the validator's expected signature) is needed
+for the byte diff.
+
+### 4. Verification
+
+- `0009cb617bc76511`: OSG1 built and a store emitted, but `dxil-validate`
+  fails (`Program Output Signature does not match expected for module`).
+- Interp Ps (`0140fcfe769a8159`, `014fe1a50868cf4a`): with the output + input
+  signature they stop at `0x13c s_pack_ll_b32_b16` (100 shaders, not touched
+  this build); without it they translate with the export dropped.
+- Reverted again; full corpus unchanged: 1,006/11,331 = 8.88 % (Ps
+  468/9,991 = 4.68 %, Vs 538/1,340 = 40.15 %), pipelines 261/10,276 = 2.54 %.
+
+### 5. State
+
+`s_pack_ll_b32_b16` untouched. The interp Ps need it before any output
+signature can be live for them; the non-interp Ps reach a store but their
+container OSG1 is not yet the validator's form. No runtime translation/path;
+no pack change; dumps in temp; #500 draft.
+
+## Run 509: the OSG1 field that mattered was the name - `SV_Target` with the index separate, not `SV_Target0`
+
+**Run 508 first (restated).** The slot-57 output already goes through
+`Shader::container`; the disagreement is a field the hand-built input OSG1
+primed; no host PS reference exists offline.
+
+### The differential harness
+
+`0009cb617bc76511` was assembled with the recorded state (`rtv=29 targets=6`)
+and the input OSG1 was swept over
+
+- `mask` 0x0f / 0xff / 0x01 / 0x00
+- `rw` 0x0f / 0x00 / 0x0e / 0x01
+- `component type` 3 (float32) / 1 (uint32) / 2 (sint32)
+- `system value` 64 (SV_Target) / 0 (none)
+- `index` 0 / 1
+
+= **192 variants**, each re-translated to the output `HostShader::dxil` (the
+container the validator reads) and run through `tools/dxil-validate.ps1`. All
+192 failed with the same error, so the row fields were not the discriminator.
+The generated row was
+`00 00 00 00 28 00 00 00 00 00 00 00 40 00 00 00 03 00 00 00 00 00 00 00 0f 0e 00 00 00 00 00 00`
+with the name block `SV_Target0\0`.
+
+### The accepted form
+
+The **name** was the field: the semantic is `SV_Target` and the target number
+is the separate `index`; embedding it (`SV_Target0`) makes the container part
+disagree with the module. Change the caller to `name: "SV_Target"`,
+`index: target`:
+
+- `0009cb617bc76511` -> `dxil-validate` **exit 0**
+- `01857b9a04d3c58b` (a second, different Ps) -> **exit 0**
+
+Accepted 32-byte row (name offset 0x28):
+`00 00 00 00 28 00 00 00 00 00 00 00 40 00 00 00 03 00 00 00 00 00 00 00 0f 0e 00 00 00 00 00 00`,
+names block `SV_Target\0` (10 bytes). The accepted `mask` 0x0f, `rw` 0x0e
+(the writer's `!written` for one written channel), `component type` 3 (float),
+`system value` 0x40 (SV_Target), `index` 0. This is **consistent** with
+`emit/container.rs:67-108`: the writer stores `e.name` and `e.index`
+separately; the caller was passing `SV_Target0` as the name. The fix is in the
+caller (the shared slot-57 signature builder), not the writer.
+
+### Full corpus
+
+Ps with the output signature:
+
+| outcome | Ps |
+|---|---|
+| translate + colour store | **253** |
+| fall back to no signature (no store) | 215 (211 of them `s_pack_ll_b32_b16`) |
+| both fail (refused as before) | 9,523 |
+
+Ps translated = 253 + 215 = **468**, exactly as before; VS 538/1,340. Full
+corpus **1,006/11,331 = 8.88 %** (Ps 468/9,991 = 4.68 %, Vs 538/1,340 =
+40.15 %), pipelines 261/10,276 = 2.54 %. **No regression**: the 215 that the
+output signature makes live but unsupported fall back to the no-signature
+translation instead of failing. Colour stores before: 0; now **253**.
+
+### `s_pack_ll_b32_b16`
+
+Not touched. Once outputs are live, **211 Ps** reach `0x13c s_pack_ll_b32_b16`
+and are blocked (they fall back and store nothing). That is the next Ps class.
+
+### Caveat
+
+The format is mapped 29 = `R8G8B8A8_UNORM_SRGB` (f32×4) via `pc_format` and
+the small DXGI table; a wrong enum would show as a channel-order/precision
+error, a missing store as black. The fallback is a caller policy; the pack
+must apply it so the 211 `s_pack_ll` Ps keep translating without a store.
+Dumps in temp; #500 draft.
+
+## Run 510: joining the 253 colour Ps to their pipelines - 4 complete (vs,ps) colour pairs, and the 261 fully-translated pipelines are mostly pixel-only
+
+**Run 509 first (restated).** The OSG1 name is `SV_Target` with the index
+separate; 253 Ps emit colour stores, 215 fall back, corpus unchanged at
+1,006/11,331 = 8.88 %.
+
+### The join (whole corpus)
+
+| pipelines | count |
+|---|---|
+| distinct `(vs,ps)` keys | 10,276 |
+| both stages present | 3,124 |
+| pixel-only (no Vs) | 7,152 |
+| both present and **both translate** (Ps with the fallback) | **5** |
+| both translate and the Ps **writes colour** | **4** |
+| all present stages translate (the Run 502 "261") | 261 |
+
+So the 261 fully-translated pipelines are **256 pixel-only + 5 both-stage**,
+and only **4** are complete colour-writing pairs. The bottleneck is the
+conjunction: Vs 538/1,340 = 40.15 %, Ps 468/9,991 = 4.68 %, and both together
+is 5 of the 3,124.
+
+### The 212 fallback Ps (the Run 509 215; 3 are assembly failures)
+
+| signature-translate error, default succeeds | Ps |
+|---|---|
+| `s_pack_ll_b32_b16` | **211** |
+| `a select on an untracked mask` | 1 |
+
+No compressed export or interpolation form appears in the fallback: the 211
+are `s_pack_ll_b32_b16` (the interp code the output signature makes live), the
+1 is a select on an untracked mask. They translate without a store.
+
+### What an AOT pack over the complete pairs would contain
+
+- **4 pipeline entries** (the complete colour pairs), versus 261 present-stage
+  entries of which 256 are pixel-only.
+- Per entry the **root signature** is available (`pso57-signatures.tsv` maps
+  the record to `rootsig-496/*.blob`), and the translation already consumes it.
+- The **RTV state** is the one recorded slot-57 (UI) PSO `rtv=29 dsv=20
+  targets=6`; the dump carries **no per-record RTV capture** (`pso57-rtv.tsv`
+  is not written). The 4 entries can use the recorded UI state if they belong
+  to it; otherwise their per-entry RTV formats are an assumption. That is the
+  field still missing for a general pack.
+- The existing import path (`native_pack` / `decode_host_shader` /
+  `register_pso`, `PipelineKey`) can create the entries; no runtime change is
+  needed. Not built this build.
+
+### Acceptance
+
+4 complete colour `(vs,ps)` pairs (5 both-translate), against the 261 (256
+pixel-only + 5 both). Fallback: 211 `s_pack_ll_b32_b16`, 1 select. The pack is
+**not** the shortest path to a bindable scene pipeline: a 4-entry pack serves
+almost nothing; the shortest path remains the shader-class fixes (the Vs 40 %,
+the Ps 4.68 %, the opaque/no-root classes), after which the pack is a
+packaging step, not a wall.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 511: the whole-quad mask of the current EXEC - recognized and the direct branch made exact, but 0 shaders convert because every one hits another wall next
+
+**Run 510 first (restated).** The 253 colour Ps join to 4 complete `(vs,ps)`
+colour pairs; the 261 fully-translated pipelines are 256 pixel-only + 5
+both-stage; 211 of the 212 fallbacks are `s_pack_ll_b32_b16`.
+
+### What the shape is
+
+The refused `Atom::Opaque` in the Run 505 census with def `s_wqm_b64` is the
+instruction `s_wqm_b64 exec, exec` (disassembly: `befe0a7e`) in a record the
+assembler marks **wave32** (`Slot57AssembleOptions`, `ps_wave32: true`). The
+`_b64` scalar op does not match `sop()`'s wave32 `_b32` suffix, so `EXEC` never
+becomes a lane mask and the block's `s_cbranch_execz` cannot be lowered:
+`GFX10 code at 0x220: an opaque lane mask`.
+
+### What changed (one variable)
+
+- `structure.rs` `sop()`: a wave32 `wqm_b64` whose **destination and source are
+  both EXEC** is read as the lane-mask `wqm`. Every other `_b64` op on a wave32
+  program (a saved mask, a loaded mask, a ballot) still returns `None` and keeps
+  the opaque refusal.
+- `structure.rs` `branch()`: for `s_cbranch_execz` reading exactly the EXEC that
+  the self-wqm wrote, the condition is the **EXEC before the wqm**. The
+  whole-quad mask is empty exactly where the mask before it is empty, so the
+  branch is the wave's own any-lane predicate and needs no cross-half OR.
+- No saved-mask WQM (2,065), no ballot, no `s_pack_ll_b32_b16`, no output
+  signature, no runtime path, no pack change were touched.
+
+### Tests
+
+- `structure::tests::a_wqm_of_exec_branch_is_the_exec_before_it` (wave32
+  synthetic): the closing `execz`'s condition reads the compare lane bit and
+  contains no `Atom::Quad`.
+- `emit::lower::tests::wqm_of_the_current_exec_lowers_on_a_32_lane_wave`
+  (wave32 Ps synthetic): translates.
+- Captured shape: the shape's words (`v_cmpx`, `s_wqm_b64 exec,exec`, `execz`,
+  `s_endpgm`) assembled into record `041f054d487d0a8c`'s Ps metadata translate
+  and `tools/dxil-validate.ps1` reports **exit 0, Validation succeeded**
+  (DXIL 1,636 B). Offline; no device.
+
+### Corpus (whole 11,331; per-record diff before/after)
+
+| | before | after |
+|---|---|---|
+| Ps | 465/9,991 (store 253, fallback 212) | **465/9,991** |
+| Vs | 538/1,340 | **538/1,340** |
+| all | 1,003/11,331 | **1,003/11,331** |
+| gained / lost (per record) | - | **0 / 0** |
+| `an opaque lane mask` | 1,818 | **1,471 (-347)** |
+
+The 347 records that leave the opaque wall land on the next one:
+
+| next wall | before | after | delta |
+|---|---|---|---|
+| `a lane mask read as data` | 538 | 696 | +158 |
+| `a 16-bit read of a 32-bit input` | 27 | 140 | +113 |
+| `a descriptor outside the heaps` | 60 | 120 | +60 |
+| `s_pack_hh_b32_b16` | 152 | 158 | +6 |
+| `a compressed export` | 722 | 726 | +4 |
+| `a select on an untracked mask` | 15 | 19 | +4 |
+| `s_pack_ll_b32_b16` | 18 | 20 | +2 |
+
+**No shader converts.** The reference is 1,006/11,331 (Ps 468, Vs 538); this
+build's harness measures 1,003 before and after because it counts 3 Ps that the
+Run 509 accounting put in the fallback. The delta that matters is the per-record
+0 gained / 0 lost.
+
+### Why 0, and what is excluded
+
+A scan of the fatal refusal recorded the branch's read value against the wqm's
+written EXEC: **0** shaders branch directly on the wqm result. Every
+`s_wqm_b64 exec, exec` in the corpus is followed by a compare that narrows EXEC
+(`v_cmpx_ne_i32 exec_lo, ...`) or VCC (`v_cmp_ge_f32 vcc_lo, ...`) before the
+`execz`/`vccz`, and the same shader later restores a saved mask
+(`s_mov_b64 exec, s[12:13]`) or reads a mask as data
+(`s_andn2_wrexec_b64`, `s_cbranch_scc1`). The self-wqm is therefore never the
+shader's last wall.
+
+The narrowed forms are **not** covered by the emptiness identity (the wqm
+result is ANDed with a per-lane compare, so helper lanes of a partial quad can
+change the answer). They fall under the existing documented `Atom::Quad`
+approximation ("some lane of the quad is set" taken as true), sound only for
+sections without side effects; they convert nothing here. The saved-mask
+`s_mov_b64`/`s_and*` and ballot shapes keep the named refusal untouched, as
+required.
+
+### Soundness of the handled shape
+
+Per host wave half, `wqm32(EXEC_half)` is non-empty iff `EXEC_half` is (the
+whole-quad mask fills a quad only where it already had a lane). A direct
+`execz` on it is therefore exactly that half's "any lane active" predicate. The
+console takes its 64-lane branch only when **both** halves are empty; if one
+half is empty the console still runs the section for the other, and the empty
+half executes with EXEC clear, which is a no-op because a Ps/Vs has no LDS or
+barrier to observe it. So the two host waves need no cross-half OR for this
+shape.
+
+### The wave-size guess (not changed)
+
+The same records assembled **wave64** (`ps_wave32: false`, the other side of the
+documented guess) avoid the opaque wall entirely and fail later at
+`s_pack_hh_b32_b16` (0x5d0) or `a compressed export`. Wave size is a separate
+variable; this build did not change it.
+
+No runtime translation; no runtime path; no pack change; dumps in temp; #500
+draft.
+
+## Run 512: the table whose base is past the host heap is served from a reserved window; the bounded run made 0 draws, so the sample is untested live
+
+**Priority.** The first visible frame is the only target. Corpus coverage, wave64
+and instruction handlers are content work after the frame. One variable: the
+descriptor table that falls outside the host heap.
+
+### 1. Current behaviour (before the change)
+
+The host shader-visible CBV/SRV/UAV heap is capped at `HOST_VIEW_HEAP_CAP =
+1_000_000` cells (`crates/riptide-loader/src/hle/d3d12_xs.rs:17497`;
+`descriptor_host_count` at :17499-17506) because that is the D3D12 Tier-3
+maximum; the console logical heap is 1,245,184 (`DESC-HEAP-CAP host=1000000
+tail=245184`).
+
+`SetGraphicsRootDescriptorTable` is `list_graphics_table`
+(`d3d12_xs.rs:15780`); the compute counterpart is `list_compute_table`
+(:15500). Both:
+
+1. record the title handle (`native.binding.record_table`, offset = handle -
+   heap GPU start),
+2. call `mirror_bound_table` (`:5093`), which calls
+   `mirror_table_range` (`:4924`) for `range = declared.clamp(4, 32)`,
+3. call `set_translated_b0`, which writes the table byte offset into the `b0`
+   root constants.
+
+There is **no rejection** and **no rebase**: the title handle is passed
+through, and `mirror_table_range` checks only the *console logical* heap
+(`cell_offset + stride > logical_count * stride`, :4949). For a base cell in
+`[host_count, logical_count)` - exactly `b0[8] = 0x219a0a0`, cell 1,101,061 -
+it computes `to = host_start + offset`, which is past the 1,000,000-cell host
+heap allocation, and `desc_readable(to)` can still be true for mapped memory,
+so it copies and returns `mirrored = range`.
+
+**Yes, `DESC-TABLE-RANGE ... mirrored=4` can report success while the host cell
+is unserved.** The shader reads descriptors through
+`ResourceDescriptorHeap[]` (the bound shader-visible heap), so an index at
+1,101,061 is outside that heap; the fetch returns (0,0,0,0). The same frame's
+`words=None` is the SRV lookup failing on the unserved cell (`DESC-TABLE-SRV
+... no-resource`), not a second failure. The run's own heap confirms the split:
+`D3D12-DESC placement address=0x16160000 size=39845888 backed=10485760` (the
+backed shadow is 327,680 cells; the watched cell at `0x219a0a0` is past it).
+
+### 2. The fix (one variable)
+
+`mirror_bound_table` now tests the table against the **host** heap first:
+
+- `table_window_offset` (`:4866`): if `base >= host_slots` or
+  `base + range > host_slots`, copy exactly `range` cells from
+  `record.start + offset` (the title CPU shadow) into a reserved window at
+  `host_count - TABLE_WINDOW_SLOTS*TABLE_WINDOW_CELLS + slot*TABLE_WINDOW_CELLS`
+  and return the window's byte offset.
+- Constants: `TABLE_WINDOW_CELLS = 32` (a table's shader window is at most 32
+  cells), `TABLE_WINDOW_SLOTS = 8`, so 256 cells (8 KiB) at the heap tail are
+  reserved.
+- The caller rebases the binding (`BindingState::set_table_offset`,
+  `native_bind.rs:547`) so `set_translated_b0` publishes the window offset;
+  `dump_bound_table_srv`/`upload_bound_table_srv` then read the copied cell
+  from the window.
+- `mirror_table_range` skips a title cell in the reserved window
+  (`DESC-WINDOW-RESERVED`) so a later in-range bind cannot overwrite it.
+- The in-range path (`base < host_slots && base+range <= host_slots`) is
+  unchanged and returns `None`; the same mirroring machinery is reused, no
+  second heap.
+
+The window is inside the existing bound host heap (the shader's
+`ResourceDescriptorHeap[]` is that heap), so no second heap and no per-draw
+rebind is needed. The only cost is the 256-cell reserve; a title in-range
+descriptor that lands there is named and skipped.
+
+### 3. Tests (TDD)
+
+- `a_table_past_the_host_heap_is_served_from_the_reserved_window`: base 1,100
+  past `host_count` 1,024 -> a window inside the heap, the 4 declared cells
+  copied from the title shadow, the title cells kept, and slot 1 gets a
+  different window. (RED before the copy existed, GREEN after.)
+- `an_in_range_table_keeps_its_offset`: base 2 -> `None`, nothing copied.
+- `a_title_mirror_skips_the_reserved_window`: a title range into the reserve
+  mirrors 0 cells and names both (`RED: mirrored 2, expected 0`, then GREEN).
+- `native_bind::tests::a_rebased_table_offset_reaches_b0`: a title offset
+  `0x219a0a0` rebased to `0x1e80000` reaches `b0[4]` as the window offset.
+- Test isolation: `a_clear_with_an_overflowing_rect_count_is_refused` used the
+  same `rtv_states` key as `a_clear_maps_the_rtv_and_transitions_once`; the two
+  now take `RTV_CLEAR_TEST` and use distinct resource keys, so the parallel
+  suite is not flaky (10/10 full runs green; 318 tests pass; clippy clean).
+
+### 4. Bounded run (one, <= 120 s, real device, default title environment)
+
+`RIPTIDE_D3D12_REAL=1`, `RIPTIDE_FRAME_PROBE=180`, `RIPTIDE_UI_STATE=1`,
+`RIPTIDE_DUMP_ROOT_RANGES=1`, `RIPTIDE_WATCH_DESC=0x219a0a0`,
+`RIPTIDE_WATCH_TABLE=1`, fresh cache, 120 s bound (stopped after the bound).
+
+- `D3D12-DEVICE mode=real`.
+- **0 draws through 1,391 presents** (`D3D12-PRESENT accepted presents=1391
+  ... 0 draws is still not a frame`); every `D3D12-STREAM ... draws=0`.
+- `FRAME-PROBE clear frame=180 ... color=[0,0,0,0]` and
+  `FRAME-PROBE present frame=180 ... nonzero=0 plane_nonzero=0
+  grid=[[0,0,0,0], ...]`.
+- `DESC-TABLE-CELL start=0x16160000 host_start=0x22306450000 stride=32
+  offset=0x219a0a0 cell=0x182fa0a0 watch ... armed=true` - the watched cell is
+  the forensic's, but no table bind reached `mirror_bound_table`, so
+  `DESC-TABLE-WINDOW` did not fire and composite draw #10 never ran.
+- `Game State` absent; `MESH-BIND` absent (no `Ms` draws).
+
+So the bounded run **cannot answer the sample/present question**: draw #10 did
+not execute. The present is zero for the same pre-scene reason as before, not a
+verdict on the window. A first attempt without `RIPTIDE_D3D12_REAL=1` used the
+instrument device, `CreateCommandQueue` returned `E_NOTIMPL`, and the title hit
+its generic `+0x19f4f58` assert; that is the documented real-device switch, not
+this change.
+
+### 5. Scope
+
+No corpus, wave64, instruction-handler or renderer change; no runtime
+translation; game data only in temp; env gates off by default; #500 draft.
+
+Source lines move because the fix inserts ~90 lines before the cap: the cap is
+now `d3d12_xs.rs:17497`, `list_graphics_table` :15780, `mirror_bound_table`
+:5093, `mirror_table_range` :4924.
+
+## Run 513: the descriptor window behind one gate; both bounded runs made 0 draws, so this is a bad phase, not the window
+
+**One variable.** The window is now behind `RIPTIDE_DESC_WINDOW`: default **on**
+(unchanged), `RIPTIDE_DESC_WINDOW=0` disables it so the same binary can be
+compared. `desc_window_on` / `desc_window_enabled` gate `table_window_offset`;
+`the_descriptor_window_gate_defaults_on_and_zero_disables_it` pins
+None/1 -> on and `0` -> off. 319 loader tests pass; clippy and fmt clean.
+
+### Two bounded runs, same build, same wall (120 s)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`, default title
+environment plus the probe/UI/MESH-BIND gates only. Both runs:
+`runner sha256=AB975F0BCF7F34586E126E7DAF01C23FC3DC2A20DACE0B58D7F57C2E3182D733`,
+`real-device=True`, `timeout=True` (killed by the harness at 120 s).
+
+| | (a) baseline `RIPTIDE_DESC_WINDOW=0` | (b) windowed (default) |
+|---|---|---|
+| presents | 535 | 553 |
+| frames | 536 | 554 |
+| **draws** | **0** | **0** |
+| dispatches | 461 | 486 |
+| copies | 0 | 0 |
+| skipped_views | 3,990 | 3,990 |
+| present nonzero / plane | 0 / 0 | 0 / 0 |
+| present hash | `0x7f2c361deb0f2325` | `0x7f2c361deb0f2325` |
+| frame-180 clear | `color=[0,0,0,0]`, `draws_in_frame=0` | same |
+| `DESC-TABLE-WINDOW` / `DESC-WINDOW-RESERVED` | 0 / 0 | 0 / 0 |
+| `DESC-TABLE-RANGE` / `DESC-TABLE-MIRROR` / `DESC-TABLE-SRV` | 0 / 0 / 0 | 0 / 0 / 0 |
+| `SetPipelineState` | 461 (all compute) | 486 (all compute) |
+| device removal | none | none |
+| `Game State` / `MESH-BIND` | absent / absent | absent / absent |
+| breakpoint | none | none |
+
+### Acceptance (stated plainly)
+
+**Both runs made 0 draws.** Under the stated rule this is a **bad phase, not
+the change**: the title spent the 120 s in a compute/streaming phase (461/486
+dispatches, 3,990 skipped views), never bound a graphics descriptor table
+(`DESC-TABLE-RANGE = 0` in both), never ran composite draw #10, and the
+frame-180 present is the zero clear (`hash=0x7f2c361deb0f2325`, `nonzero=0`).
+Because the window was never exercised, the two runs cannot distinguish it from
+the baseline; the window is neither blamed nor proven. Per instruction there
+was **no third run**.
+
+The live sample/present question therefore remains open; the blocker is getting
+the title into the draw phase, not this descriptor path. Run 512's real-device
+run had the same 0-draw phase, so it is reproducible in this environment, and
+the baseline here also has 0 draws - the window is not what removed the draws.
+
+No corpus, wave64, instruction-handler, renderer or present-path change; no
+runtime translation; game data only in temp; env gates off by default; #500
+draft.
+
+## Run 514: master merged; one 300 s capture with no concurrent builds is still 0 draws, and the divergence from Run 480 is the IA bind
+
+### Merge first
+
+`master` (43 commits) merged into the branch. The only content conflict was
+`crates/riptide-shader/src/resource.rs` `copy_source`: the branch's `s_bfm_b64`
+constant fold and master's `s_pack_ll/lh/hh_b32_b16` fold are independent, so
+**both are kept**. `docs/evidence/INDEX.md` was regenerated with
+`tools/evidence-index.ps1` (325 entries), not resolved by hand. Shader 204 and
+loader 319 tests pass; clippy and fmt clean. `#500` becomes **MERGEABLE**.
+
+### One bounded capture (300 s, no builds in parallel)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 300`, real device
+(`D3D12-DEVICE mode=real`), default title environment plus
+`RIPTIDE_FRAME_PROBE=180`, `RIPTIDE_UI_STATE=1`, `RIPTIDE_MESH_BIND=1`; window
+**on** (default). `runner sha256=7F9EF3ADBC3869F32559339F11F5219C01886E8100AF5143D82B51B11B3DA673`;
+the harness reports `timeout=True` (killed at 300 s).
+
+| t (s) | presents | frames | draws | dispatches |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 |
+| 30 | 1 | 1 | 0 | 0 |
+| 60 | 327 | 327 | 0 | 260 |
+| 90 | 392 | 393 | 0 | 326 |
+| 120 | 1,859 | 1,860 | 0 | 1,793 |
+| 150 | 1,859 | 1,860 | 0 | 1,793 |
+| 180 | 1,859 | 1,860 | 0 | 1,793 |
+| 210 | 1,859 | 1,860 | 0 | 1,793 |
+| 240 | 1,859 | 1,860 | 0 | 1,793 |
+| 270 | 1,859 | 1,860 | 0 | 1,793 |
+| 300 | 1,859 | 1,860 | 0 | 1,793 |
+
+The last timestamped D3D12 activity is at **t ~ 96.5 s**; from 120 s the counters
+are flat because the title stops presenting (the process stays alive to the
+300 s kill, no crash: `BREAKPOINT`/`EXCEPTION`/`0xc0000005`/`0x887a0005` = 0).
+
+Frame 180: `FRAME-PROBE clear ... color=[0,0,0,0], draws_in_frame=0`;
+`FRAME-PROBE present ... nonzero=0 plane_nonzero=0
+hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`.
+
+Other fields: `DESC-TABLE-RANGE` / `DESC-TABLE-MIRROR` / `DESC-TABLE-WINDOW` =
+**0 / 0 / 0**; `DRAW-BIND` / `DrawIndexed` / `DrawInstanced` = **0**;
+`SetPipelineState` 1,793 (all compute; no `stage=` line in this capture);
+`Game State` absent; `MESH-BIND` **0**; device removal **0**.
+
+### The divergence from Run 480, named
+
+Run 480 (300 s, older build) drew from the first bucket:
+
+| t (s) | Run 480 draws | this run draws |
+|---|---|---|
+| 30 | 202 | **0** |
+| 60 | 211 | **0** |
+| 90 | **1,239** | **0** |
+| 120 | 3,901 | 0 |
+| 300 | 19,499 | 0 |
+
+This build never issues a draw. The mechanism is named in the log: **11,539
+`IASetIndexBuffer`/`IASetVertexBuffers` calls return
+`page=Committed ... has no registered resource -> E_INVALIDARG`** (for example
+`address=0xd04c44c80 page=Committed { backing: 1220, offset: 0 } ... ->
+E_INVALIDARG`), while `IA-COMMITTED` then registers 588 IA buffers
+(`gpu=0x483130000 size=393216`, `gpu=0x487600000 size=1179648`, ...). The title
+loops on IA binds/topology without a draw, and this is the first divergence:
+Run 480 had a draw in the 0-30 s bucket, this build has none.
+
+The IA refusal is **not the merge and not the descriptor window**: the pre-merge
+Run 513a log has the same `IASetVertexBuffers ... no registered resource ->
+E_INVALIDARG` (835 occurrences) with 0 draws. It is a wall that predates this
+build. Per scope it is not fixed here (it is resource/renderer, not the window).
+
+### Acceptance
+
+Draws are still **0 at 300 s**, so the acceptance is the explicit stop branch:
+the title does not reach the draw phase in this build at all. Composite draw #10
+never runs, so the composite sample/texel question stays open; the present is
+zero (`0x7f2c361deb0f2325`), not evidence about the window. The window was never
+exercised (`DESC-TABLE-*` = 0), so this run neither proves nor blames it. No
+third run was started.
+
+No corpus, wave64, instruction-handler, renderer, present-path or runtime
+translation change beyond the merge; game data only in temp; #500 draft.
+
+## Run 515: the pack env is necessary but the 661,000,726 B pack predates Run 509; the IA line was never the divergence
+
+### Run 514 correction (IA)
+
+The `IASet. has no registered resource -> E_INVALIDARG` line is emitted by
+`host_buffer_address_inner` **before** the `upload_committed_ia` fallback
+(`d3d12_xs.rs`: the IA setters call
+`committed_ia_gpu(..).or_else(|| host_buffer_address_inner(..)).or_else(|| upload_committed_ia(..))`).
+The fallback creates 10 distinct committed host buffers and then serves every
+repeat from `committed_ia()`; its failure log paths are 0 in the run. The bind
+is therefore not refused, and Run 480 had 17,486 of the same IA refusals while
+drawing 19,499 times. **The IA refusal was not the divergence.** The IA
+experiment was reverted (uncommitted tree) and is abandoned; the true divergence
+is the missing `RIPTIDE_NATIVE_PACK` in `tools/run-bounded.ps1`.
+
+### The pack run (one, 120 s, window on)
+
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`,
+`RIPTIDE_NATIVE_PACK=C:\Users\Nix\AppData\Local\Temp\opencode\riptide-native-wave32-gfx143-stream-cs.hsh`
+(661,000,726 B, SHA256 `5D1E425F.2353947`), default title environment plus the
+frame/UI/MESH-BIND probes.
+
+| field | value |
+|---|---|
+| NATIVE-PACK loaded | **661000726 bytes** |
+| `has no translation` (pack-not-set line) | **0** |
+| `is not in the translation pack` | **61,914** (6,496 distinct graphics keys) |
+| `D3D12-PSO graphics object=` | **0** |
+| `D3D12-PSO compute object=` | 53 |
+| draws | **0** |
+| presents | 519 |
+| frame-180 present | `nonzero=0 plane_nonzero=0 hash=0x7f2c361deb0f2325` |
+| `Game State` | absent |
+| `MESH-BIND` | **0** |
+| device removal | **0** |
+| `DESC-SHADOW-BOUNDS . index=. shadow_slots=.` | **absent** (no table bind; #10 never ran) |
+| `DESC-TABLE-WINDOW .` | **absent** (no table bind; #10 never ran) |
+| runner sha256 | `E5E3CC84A0673DF0CFC12A8B0E7284F08F0613A09C5FD83728A7E3911DE2DC60` |
+
+The pack is loaded, but every current graphics key misses it. The missing-key
+count (61,914) equals the pre-pack Run 513a count, so loading the pack changed
+nothing for graphics.
+
+### Why the pack misses: it predates Run 509
+
+The pack files are dated 2026-12-04/05. Run 509 (`d564938`, the OSG1
+`SV_Target` fix that changes the assembled container) is dated
+**2026-12-06 01:59**. The pack key is
+`PipelineKey::derive(stage, container, flags)`
+(`crates/riptide-render/src/roots.rs` `native_pack_key`), so a container change
+changes every key. The 480/487/491 pack matched the pre-509 containers; it
+cannot match this post-509 build. The fix is to **rebuild the pack** from the
+current translation (content work), not another environment variable.
+
+### Decision
+
+The pack **environment** is fixed (`run-bounded.ps1 -RealDevice` now exits 9 if
+`RIPTIDE_NATIVE_PACK` is unset or not a file). The pack **content** is stale, so
+the draw/object counters did not move; this pack experiment is abandoned with
+that reason, and the IA work is abandoned (it was never the divergence). No
+renderer, shadow or window change; no corpus/wave64/instruction-handler change.
+
+The composite table/shadow question is untested this run: draw #10 never bound a
+table, so neither `DESC-SHADOW-BOUNDS` nor `DESC-TABLE-WINDOW` appeared. Do not
+infer the table's shadow position from this run.
+
+## Run 517: the pack rebuild is a negative - the same inputs cannot reproduce the 661 MB pack, and 0 of the 6,496 runtime keys are present
+
+### Rebuild (offline, into temp)
+
+Builder: `riptide-render`'s `native_pack` (`crates/riptide-render/src/bin/native_pack.rs`).
+
+```text
+cargo run --release -p riptide-render --bin native_pack -- --merge-manifest --allow-partial \
+  C:\Users\Nix\AppData\Local\Temp\opencode\rebuild-517\native-cs.hsh \
+  C:\Users\Nix\AppData\Local\Temp\opencode\riptide-native-wave32-gfx143-stream.hsh \
+  C:\Users\Nix\AppData\Local\Temp\opencode\stream-cs-294-manifest.tsv
+```
+
+Inputs: the base pack `riptide-native-wave32-gfx143-stream.hsh` (660,317,567 B) and
+the 18 containers recorded in `stream-cs-294.tsv`
+(`stream-vs-dump-291/*.bin`, `node_mask=0`, `flags=0x0`) - the inputs that
+produced the 661,000,726 B pack.
+
+Output: **660,317,567 B**, SHA256
+`25A7E775E5DC830CD35C07382A2EB3A5892A5D6692D93380700F0FC7D6AB2FED`,
+`merged=0 failed=18 mismatch=0 duplicate=0`. All 18 containers fail:
+`GFX10 code at 0x0: no wave32 lowering for this wave64 program is not
+supported`. The output is the base pack unchanged; it is **not** the 661 MB pack.
+
+### Offline key check (the gate the capture would ask)
+
+The 6,496 distinct graphics keys from Run 515's log were compared with the pack
+directory (44-byte header, `count * 81`-byte entries, key = first 32 bytes):
+
+| pack | entries | of the 6,496 runtime keys present |
+|---|---|---|
+| original `...gfx143-stream-cs.hsh` (661,000,726 B) | 11,280 | **0** |
+| rebuilt `native-cs.hsh` (660,317,567 B) | 11,243 | **0** |
+
+The rebuilt pack has 37 fewer entries (the 18 Cs plus duplicates it could not
+add), and still none of the runtime's keys.
+
+### The key derivation and which component differs
+
+The key is `native_pack_key(stage, container, flags)` =
+`PipelineKey::derive(stage, container, &native_pack_flags(node_mask, flags))`
+(`crates/riptide-render/src/roots.rs`). `node_mask` and `flags` are 0 in both
+the pack manifest and the runtime graphics binds, so they are not the
+difference. The stage is `Vs`/`Ps` in both. **The differing component is the
+container bytes**: the pack's inputs are the pre-509 `stream-vs-dump-291`
+containers, while the 6,496 runtime keys are derived from the current assembled
+slot-57 containers. Rebuilding from the same inputs keys the same old
+containers; it cannot add the runtime's keys. The 18 Cs also fail at the
+**stage/width** level (`wave64` program, no wave32 lowering), so the current
+translator cannot even reproduce the 661 MB pack's extra entries.
+
+### Decision (per the instruction: do not rebuild twice, stop)
+
+The rebuilt pack still misses, so there is **no second rebuild and no 120 s
+capture**. The pack variable is abandoned with the reason above. The next step
+is not a pack-builder run but a **re-dump of the current loader-assembled
+containers** (the containers the runtime actually keys) and a pack built from
+those - a content capture, not the offline builder, and out of this build's
+scope.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change. `master` is
+merged (the `resource.rs` `s_bfm_b64` fold takes master's `scalar_constant`
+form) so `#500` is mergeable again; this entry is part of that merge commit.
+
+## Run 518: the current dump is not the 6,496 target set, and the merge moved the fingerprint again; no verification run
+
+### The dump (one, 120 s, default environment)
+
+`RIPTIDE_SHADER_DUMP=C:\Users\Nix\AppData\Local\Temp\opencode\slot57-dump-518`,
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120` with the stale pack only
+so the guard passes (the pack mismatch is the dump's expected condition).
+Runner `66C076B3305355627FBBACA443E4AF1EFABD6726D4AA45DFFBB1A040F6E90033`.
+The gate wrote **6,552** `<hash>.bin` containers.
+
+### Rebuild (translate path, current binary, into temp)
+
+```text
+native_pack --merge-manifest --allow-partial <temp>\rebuild-518\slot57-pack-518.hsh \
+  <temp>\riptide-native-wave32-gfx143-stream.hsh \
+  <temp>\rebuild-518\dump-manifest.tsv      # every dumped .bin, node_mask 0, flags 0x0
+```
+
+`merged=6518 failed=34 mismatch=0 duplicate=0`, output **1,014,441,400 B**. The 34
+failures are all Cs (`no wave32 lowering for this wave64 program`,
+`an address with an untracked high half`).
+
+### The dump is not the target set
+
+The 6,496 keys from Run 515 are Vs **1,034**, Ms **1,569**, Cs **3,893**, and
+**0 Ps**. The dump's translated new entries (base 11,243 -> built 17,761,
+difference) are:
+
+| stage | dump (new entries) | Run 515 misses |
+|---|---|---|
+| Vs | 482 | 1,034 |
+| Ps | 2,246 | 0 |
+| Ms | 1,090 | 1,569 |
+| Cs | 2,700 | 3,893 |
+| total | 6,518 | 6,496 |
+
+So the dump **includes Ps and Vs** but is **not the same distinct set**: it has
+fewer Vs/Ms and more Ps than the target. The 120 s/stale-pack phase did not reach
+the same PSO set as the Run 515 run.
+
+### Offline gate: 0 of 6,496, and why
+
+Comparing the built pack's directory with `keys-515.tsv`:
+**0/6,496 present**, all stages (Vs 1,034, Ms 1,569, Cs 3,893). Two causes,
+both named:
+
+1. **The set differs** (table above).
+2. **The fingerprint moved after Run 515.** Run 515 was head `0994548`;
+   the user-requested merge `98ab40e` changed the shader source, and
+   `native_pack_flags` includes `riptide_shader::emit::translation_fingerprint()`
+   (`riptide-render/src/roots.rs:17-23`). The current fingerprint is
+   `source=00bc185acea8af82`, `hex=30306263313835616365613861663832`,
+   `fp_len=855`, `wave=32`, `rdna=0`. The 6,496 keys carry the pre-merge source
+   hash, so they cannot be in a pack built by the post-merge binary even for the
+   same container.
+
+The 18 Cs of the old `stream-cs-294` set are **18 of the 3,893 Cs** (0 of the
+Vs/Ms graphics); the 34 failed Cs are a superset. They are the expected failures
+and are reported separately.
+
+### Decision: no 120 s verification run
+
+The offline gate "all 6,496 keys present" is not met, so per the instruction there
+is no verification capture. The remaining work is not another pack build: the
+dump must reach the **same PSO set** as the target run, and the comparison must be
+made on the **current** fingerprint (re-dump on the same build as the run, then
+check the current keys). The 34 Cs stay the expected wave64 failures.
+
+### Design question: why the key includes the assembled bytes, and what a stable key would cost
+
+`native_pack_key` (`crates/riptide-render/src/roots.rs:38-47`) is
+`PipelineKey::derive(stage, container, native_pack_flags(node_mask, flags))`;
+`native_pack_flags` (:17-23) appends
+`riptide_shader::emit::translation_fingerprint()` to the console container bytes,
+the stage, `node_mask` and `flags`. The `container` is the **assembled** native
+container (the FSSM the loader builds from the six-packet record, including the
+synthesized ISG1/OSG1), so a translator change that alters the container (Run
+509's `SV_Target`) or the fingerprint moves **every** key - hence the 661 MB
+pack's invalidation with unchanged console shader bytes.
+
+A key built from the **console** container only (the six-packet code) + stage +
+flags, with **no** fingerprint, would be stable across translator changes: the
+same console shader gets the same key. The cost is exactly the danger: a pack
+built by an older translator would be **silently reused**, serving stale DXIL
+with no signal. That must be guarded explicitly: store the translator
+fingerprint (source hash, `VICTORY_*` switches, host wave/RDNA, limits) as a
+pack-level field in the `HSH` header, and have the loader compare it with
+`translation_fingerprint()` at load, refusing on mismatch with a loud
+`NATIVE-PACK fingerprint mismatch: pack=. runtime=.` (or force an offline
+rebuild). Key stability then comes from an explicit version gate, not from
+ignoring the translator identity. The same guard covers build features/profile
+and `node_mask`/`flags` changes.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 519: the translated pack works for graphics (604 draws, 56,155 PSOs); the miss is compute-only (3,893 Cs), and the composite runs but samples zero
+
+### Offline self-consistency (current build, against the Run 518 dump)
+
+`native_pack_coverage` cannot read this dump: the `RIPTIDE_SHADER_DUMP` hook
+writes `<blake3[:16]>.bin` containers, while the coverage tool requires
+`<id>-stream.txt` and `<id>-vertex.bin`. The dump hook already derives the key
+with the same build, `native_pack_key(hw, bytes, 0, 0)`, and prints `key=<hex>`
+on every `SHADER-GRAPHICS` line, so the current-build derivation is taken from
+`slot57-dump-518-run/cache/stderr.log` and intersected with the new pack.
+
+| container set | distinct keys | present | missing |
+|---|---|---|---|
+| graphics Vs | 482 | 482 | 0 |
+| graphics Ps | 2,246 | 2,246 | 0 |
+| graphics Ms | 1,090 | 1,090 | 0 |
+| **graphics total** | **3,818** | **3,818** | **0** |
+
+111,842 `SHADER-GRAPHICS` lines collapse to 3,818 distinct graphics keys;
+**3,818/3,818 present** in `rebuild-518/slot57-pack-518.hsh` (1,014,441,400 B).
+The dump holds 6,552 blobs = 3,818 graphics + 2,734 compute (`D3D12-PSO compute`
+writes the raw Cs container at `d3d12_xs.rs:4519`). The builder merged
+6,518 / failed 34 / `mismatch=0 duplicate=0`; because every graphics key is
+present, the 34 rejects are compute containers the translator cannot lower
+(`no wave32 lowering`, `untracked high half`), reported separately. The first
+63 logged compute containers carry `node_mask` 0 (52) and 1 (11), flags 0, so
+the pack's compute entries (stored at 0,0) cannot satisfy the node_mask-1
+lookups; that is the predicted Cs miss below.
+
+### The one capture (120 s, default env, window on, new pack)
+
+`RIPTIDE_NATIVE_PACK=...\rebuild-518\slot57-pack-518.hsh`,
+`tools/run-bounded.ps1 -RealDevice -TimeoutSeconds 120`, runner
+`66C076B3305355627FBBACA443E4AF1EFABD6726D4AA45DFFBB1A040F6E90033`.
+
+- `NATIVE-PACK loaded 1014441400 bytes`; `has no translation` = **0**.
+- `is not in the translation pack` = **3,903 lines / 3,893 distinct keys, all Cs**;
+  **zero Vs/Ps/Ms**.
+- graphics PSOs created = **56,155** (`D3D12-PSO graphics object=`), 6,791
+  distinct pipeline identities.
+- draws = **604**, frames 203, dispatches 131, skipped_views 3,970,
+  skipped_draws 0; first draw at frame 2.
+
+| frame bucket | cumulative draws | added |
+|---|---|---|
+| [0,5) | 10 | 10 |
+| [5,20) | 55 | 45 |
+| [20,50) | 145 | 90 |
+| [50,100) | 295 | 150 |
+| [100,150) | 445 | 150 |
+| [150,203] | 604 | 159 |
+
+- presents: 202 `D3D12-PRESENT image`, all `nonzero=0 equal=true psnr_db=inf
+  hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`.
+- `Game State` = **0** (never printed); `MESH-BIND` = **0** (absent).
+- device removal = **0**; `crash_logs=0`; bounded `timeout=True` at 120 s with one
+  `--- ENTRY FAULT ---` teardown marker.
+- `DESC-TABLE-WINDOW` = **8** (`slot=0 window=0x1e82800 cells=4`, total 1..8);
+  `DESC-SHADOW-BOUNDS` = **0**.
+
+### Composite #10
+
+`UI-DRAW #10 vertices=3 first=0 target=0x142325ae2d0` runs. That target is the
+present plane (`D3D12-PRESENT plane wrapper=0x1424d098540 host=0x142325ae2d0`).
+The post-draw readback of that resource is all zero: `D3D12-POST-DRAW
+probe=false ... nonzero=0 rgb_nonzero=0 max_rgb=[0,0,0] first_rgba=None`, grid
+all 0, `hash=0x7f2c361deb0f2325`. So the composite **runs but samples and writes
+a zero texel**; the black present is the scene/content being zero, not a
+graphics pack miss. 16 `UI-DRAW`s run (#0..#15), all full-screen triangles
+alternating the two targets; #10 writes the present plane.
+
+### Acceptance and next iteration
+
+Draws > 0 with zero Vs/Ps/Ms misses: the translated pack path works, and the
+frame question is testable. The remaining 3,893 distinct misses are all compute
+(Cs); the dump's compute containers were stored at node_mask 0 and the runtime
+asks a node_mask-0/1 mix, and the 120 s verification phase reaches compute work
+the stale-pack dump phase did not. The next iteration is a dump -> rebuild of the
+compute set with each container's real `node_mask`/`flags` (read from the
+`D3D12-PSO compute ... node_mask=` lines) and a re-merge, one capture per turn.
+The `Game State`/`MESH-BIND` absence says the title is still in its load/early
+phase; that is the content gate, independent of the pack.
+
+### Design note (issue #1044, no code)
+
+A key from the console container plus stage/flags, with a pack-header translator
+fingerprint compared at load, is the stable design; this run changes nothing in
+`native_pack_key`/`native_pack_flags`.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 520: the producer's offscreen is opaque black (RGB 0, alpha 255) and the composite's table cell 1 is a null SRV (address 0)
+
+One 120 s capture with the same pack and one new probe gate,
+`RIPTIDE_READBACK_PRODUCER=1`, which arms the existing one-shot
+`D3D12-POST-DRAW` readback on the first `dsv != 0` draw (the producer's
+offscreen) instead of the `dsv = 0` present target. Runner
+`67DA55D87E5AC38C4E674B51F2D051D2E52E3E7B044918536661D9FCA67076DD`.
+The probe only logs: draws 673, graphics PSOs 56,155, misses 3,903 lines /
+3,893 distinct (all Cs), present `nonzero=0` hash `0x7f2c361deb0f2325`
+(unchanged).
+
+### What the composite samples
+
+`UI-DRAW #10 target=0x222ac46e0a0`, and that host is the present plane
+(`D3D12-PRESENT plane host=0x222ac46e0a0 flags=0x300005`). The texture it
+reads is the producer's offscreen:
+
+- `D3D12-POST-DRAW-ARM resource=0x22556b33670 width=3840 height=2160 format=28 row_pitch=15360 bytes=33177600`
+- `RESOURCE-IDENTITY offscreen host=0x22556b33670 title=0xd5cd70000 gpu=0x0 dimension=3 width=3840 height=2160 format=28 flags=0x300001`
+  (the plane is `title=0x0 flags=0x300005`, so the two 3840x2160 targets are
+  distinguished by title/flags, not by the loader `gpu_address`, both `0`).
+- `D3D12-POST-DRAW source=0x22556b33670 format=28 bytes=33177600
+  nonzero=8294400 rgb_nonzero=0 max_rgb=[0,0,0] first_rgba=Some([0,0,0,255])
+  uv_nonzero=3/3 uv00=[0,0,0,255] uv01=[0,0,0,255] uv11=[0,0,0,255]
+  hash=0xfe9ce3c77ab8a325 grid=<all 64 cells [0,0,0,255]>`
+
+Every pixel is **opaque black**: the 8,294,400 nonzero bytes are exactly
+3840*2160 alpha bytes at 255; RGB is 0 at every grid cell and at all three
+composite UVs. So the composite samples a black RGB texel because its source is
+opaque black, and the present stays `0x7f2c361deb0f2325`.
+
+### The composite's descriptor table
+
+The first `graphics table` bound (the table whose cell 1 is the 3840x2160
+format-28 scene texture) is in range at host offset `0xb3ef00`, four cells,
+`mirrored=4 skipped=[]`:
+
+| cell | host address | resolved |
+|---|---|---|
+| 0 | `gpu=0x1fdd3000` | words `[1fdd3000,00000000,00000100,1bcb6b7d,1fdd3000,00000000,007f74c0,00800000]`; no exact resource, nearest 16-byte buffer `title_va=0xd49401c20` all zero |
+| 1 | **`gpu=0x0`** | `bound_table_resource` zero-matches the plane (`dimension=3 width=3840 height=2160 format=28 flags=0x300005`), `title_va=0x0 readable=false all=zeros` |
+| 2 | **`gpu=0x0`** | same as cell 1 |
+| 3 | `gpu=0xbf8000003f800000` | words `[3f800000,bf800000,00000000,ffffffff,3f800000,3f800000,00000000,00000000]` (floats, not a descriptor) |
+
+Cell 1's host descriptor **resource address is 0x0** (null); a live SRV in this
+heap has a nonzero host VA (cell 0 is `0x1fdd3000`). Because the loader registers
+both host-created 3840x2160 targets with `gpu_address=0`, the zero address
+zero-matches the plane rather than the offscreen, and the printed desc shape is
+the plane's. So the composite's scene-texture cell is a **null/ambiguous
+descriptor**, not a pointer to the offscreen.
+
+### The copied window cells (the `DESC-TABLE-WINDOW` tables)
+
+The `DESC-TABLE-WINDOW` tables are a different, windowed set (`slot=0`,
+`window=0x1e82800`, `cells=4`, totals 1..8). Their copied cells are CBV/float
+tables, not the scene SRV. For the first two windows
+(`title_offset=0x288ce260` and `0x288cd200`), source and copied words are
+identical (`same=true`):
+
+- window 1: cell0 `[736a1000,00000003,00000100,1bcb6b7d,736a1000,00000003,0dcda840,00800000]`
+  (GPU VA `0x3736a1000`); cell1 `[bf800000,3f800000,00000000,ffffffff,00000000,00000000,bf800000,bf800000]`;
+  cell2 `[00000000,ffffffff,00000000,3f800000,3f800000,bf800000,00000000,ffffffff]`;
+  cell3 `[3f800000,3f800000,0,0,0,0,0,0]` - floats (-1/1/0/NaN), not descriptors.
+- window 2: cell0 `[736a2000,00000003,0000001f,504f6c02,80000000,00000080,736a2000,00000003]`
+  resolves to a 128-byte buffer (`title_va=0x288cd180 format=0`);
+  cell1 `[f5200000,00000002,00070020,30080b1a,15420eff,0000086f,03000000,00000000]`
+  (`gpu=0x2f5200000` no-resource); cell2 `[736a3000,.]` (`gpu=0x3736a3000`);
+  cell3 all zero.
+
+So the scene SRV is the in-range `graphics table` cell 1, not a copied window
+cell; the window copy is correct (source == copied) but those tables are not the
+composite's texture table.
+
+### Acceptance
+
+The offscreen has nonzero bytes but **`rgb_nonzero=0`**, and the composite's UV
+samples are `[0,0,0,255]`: the composite samples black RGB. The exact
+composite-path fault named by the dwords/format is the **SRV binding**: the
+scene-texture cell's host descriptor resource address is `0x0` (null), while a
+live SRV in the same heap has a nonzero VA. The RTV format is not the cause of
+the offscreen zero: it is `28` (R8G8B8A8_UNORM, 4 bytes/texel) and alpha `255`
+survives the store. Independently, the offscreen RGB is zero, so even a correct
+SRV would sample black; the producer's colour output (PS store vs blend/clear)
+was not separated because the producer draw emits no `DRAW-STATE` (UI-only) and
+`RIPTIDE_DRAW_TRACE` was off. The next single variable is the null SRV cell
+(address 0 for the 3840x2160 scene texture), then the producer's RGB write.
+
+Diagnostics added, env-gated, no behaviour change: `D3D12-POST-DRAW` now prints
+`source`, `format`, `uv_nonzero`, `uv00/uv01/uv11`; the window path prints
+`DESC-TABLE-WINDOW-CELL` (source and copied eight dwords, `same`) and
+`DESC-TABLE-WINDOW-RES` (resolved resource/format/dimensions). No pack, compute
+node_mask, shadow, or key change.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 521: the producer does not sample a texture; the full-screen pass stores a constant vertex attribute (0,0,0,1), and the composite's table cell 1 is null in the title shadow
+
+One 120 s capture with the same pack and three diagnostic gates
+(`RIPTIDE_READBACK_PRODUCER=1`, `RIPTIDE_OFFSCREEN_PSO_DUMP=<temp>\psos-521`,
+`RIPTIDE_PRODUCER_SRV=1`). Runner
+`A06574331B06FFDC5EABA750B635E801CECCC5FF67F4C366FC672304A934607A`.
+The run is unchanged: draws 703, graphics PSOs 56,155, misses 3,903 lines /
+3,893 distinct (all Cs), present `nonzero=0` hash `0x7f2c361deb0f2325`, and the
+producer readback is the same opaque black (`nonzero=8294400 rgb_nonzero=0
+max_rgb=[0,0,0] uv00=uv01=uv11=[0,0,0,255] hash=0xfe9ce3c77ab8a325`).
+
+### The picked producer draw (first `dsv != 0`)
+
+`D3D12-PSO graphics object=0x1f3dbdec6a0 root=0x1f47ae84f30 stage=Vs
+first=3035 ps=1983 rtv=28 dsv=20 targets=1 topology=Triangle`.
+The translated PS DXIL is `ps-1983.dxil` (1983 bytes), SHA-256
+`0067A1CF70AA72551E92E46430C2046ED1F6F249DC24BA57054884F4B64CEE41`; the pack key
+and container hash were not dumped (`RIPTIDE_SHADER_DUMP` off), so this is the
+PS DXIL identity.
+
+`PRODUCER-PROBE rtv=28 dsv=20 vs=3035 ps=1983 blend=false src=2 dst=1 op=1
+src_a=2 dst_a=1 op_a=1 write_mask=15 targets=1 target=0x1f656a192d0
+title=0xd5cd70000 b0=[] ps_srvs=[] vs_srvs=[0]`.
+
+The PS assemblies (from `dxc -dumpbin`):
+
+- `ps-1983`: inputs `SV_Position`, `TEXCOORD0` (`nointerpolation`); output
+  `SV_Target0 float4`. `main()` loads input 1 (`TEXCOORD0`) col 0..3 and stores
+  it to `SV_Target0` col 0..3. It **does emit an `SV_Target` store** (the OSG1
+  path), target `SV_Target0`, format 28, float4. It has **no texture sample, no
+  CBV, no root constant**.
+- `vs-3035`: inputs `SV_VertexID`/`SV_InstanceID`; reads a ByteAddressBuffer
+  (root SRV) with `rawBufferLoad` and writes `SV_Position` (w = 1.0) and
+  `TEXCOORD0` from that buffer.
+
+The only bound resource is the VS root SRV (no table):
+`PRODUCER-ROOT slot=0 address=0x1463ff80 host=0x1f3b82ee0d0 title=0x2f640000
+offset=0x3ff80 at=0x2f67ff80 dimension=1 width=182452224 height=1 format=0
+readable=true title_nonzero=28`. At this draw it holds the full-screen triangle
+`ROOT-SRV-VERT offset=0x3ff80 positions=[[-1,1,0],[-1,-3,0],[3,1,0]]
+second=[[0,0,0,1],[0,0,0,1],[0,0,0,1]]`.
+
+So the colour the PS stores is the **vertex attribute `TEXCOORD0 = (0,0,0,1)`**,
+constant across all three full-screen vertices. RGB 0 and alpha 1 both come from
+that title attribute. The `SV_Position.w = 1.0` literal in the VS is clip-space
+only, not the colour alpha. This is the "PS writes a constant colour" branch:
+source = the title's full-screen vertex/rectangle buffer, not root constants and
+not a texture.
+
+### Blend and format
+
+`blend=false`, `src=2` (ONE), `dst=1` (ZERO), `write_mask=15`; `rtv=28` equals
+the offscreen format 28, so the store is unbended and the format matches. The
+same PS also appears with `rtv=29` and `rtv=26` (and `dsv=20`), so the 28 variant
+is the offscreen one.
+
+### The scene-geometry pass (second offscreen pipeline)
+
+`ps-2873` (with `vs-2619`, input `POSITION`/`COLOR`/`TEXCOORD`) loads `COLOR0`,
+a 48-byte `CBuffer` at bind 0 (`cbufferLoadLegacy` reg 2) to get a heap index,
+then a 65536-byte `CBuffer` from `createHandleFromHeap` at reg 2, and computes
+`SV_Target0` from the COLOR input and that constant buffer. It **sampling no
+texture** either; it is the COLOR x CBV (tint) form. So both offscreen producers
+are constant/vertex-colour passes at this phase.
+
+### Acceptance
+
+Neither offscreen producer samples a texture, so the #576/#577
+`create_gpu_local_resource` upload gap is **not** the cause of this pass's zero.
+The PS writes a constant colour: the full-screen pass's `TEXCOORD0` vertex
+attribute is `(0,0,0,1)` on every vertex. The next variable is that title
+attribute value (and the scene pass's COLOR x CBV), i.e. the title's own
+constant/geometry content at this phase, observable by reading the vertex buffer
+at `0x3ff80` (title) and the scene CBV at its heap index. No fix here.
+
+### Why cell 1 is null in a table reporting mirrored=4
+
+The producer draw has no table. The composite's graphics table (in-range,
+`0xb3ef00`) reports `DESC-TABLE-MIRROR offset=0xb3ef00 cells=4 mirrored=4
+total=4 skipped=[]` and `DESC-TABLE-SRV offset=0xb3ef20 gpu=0x0`. The mirror is
+verbatim (title cells copied as-is) and skipped none, so the **title shadow cell
+1 itself has first qword 0**; the loader did not fail to mirror it. Cell 0 is a
+live buffer (`0x1fc73000`), cells 1/2 are 0, cell 3 is floats
+(`[3f800000,bf800000,...]`). The title either never wrote a host-form resource
+address at cell 1 or wrote a console-form descriptor whose resource field is 0.
+
+Diagnostics added: `PRODUCER-PROBE` (pipeline/blend/rtv/b0/SRVs), `PRODUCER-TABLE`
+(title vs host eight dwords per bound table cell), `PRODUCER-ROOT` (root SRV
+resource/format/dimensions and title nonzero), `PRODUCER-SRV` gate, and the
+offscreen PS DXIL dump. Diagnostics only. No upload-path, shadow, window, or pack
+change; `cargo fmt` applied.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 522: the composite table is 1,306,368 bytes past the backed shadow; the mirror reads a different allocation, not a late title write
+
+One 120 s capture with `RIPTIDE_WATCH_DESC=0xb3ef00` (and
+`RIPTIDE_WATCH_TABLE=1`), same pack. Runner
+`ACB3ED4029A3BC81860E3E1E53FE2D0656246091C08DE7F09975DB3F9B5C447A`.
+Unchanged run: draws 676, misses 3,903 (3,893 distinct Cs), present
+`nonzero=0` hash `0x7f2c361deb0f2325`.
+
+### The three numbers
+
+- table byte offset: **`0xb3ef00` = 11,792,128** (from the heap start).
+- `shadow.backed`: **10,485,760** (`0xA00000`) -
+  `D3D12-DESC placement commit address=0x20700000 logical=39845888 backed=10485760`.
+- copy source inside the backing? **No.**
+  `DESC-TABLE-CELL start=0x20700000 host_start=0x15a06f60000 stride=32
+  offset=0xb3ef00 cell=0x2123ef00 host_cell=0x15a07a9ef00
+  shadow_backed_end=0x21100000 cell_mbi=Some((555999232, 555745280, 28057600, 4096, 260))`.
+
+`0x2123ef00 > 0x21100000` by `0x13EF00` = **1,306,368 bytes (40,824 cells)**. The
+`cell_mbi` AllocationBase is `555745280 = 0x21100000` (= `shadow_backed_end`),
+**not** the placement start `0x20700000`, so the cell is in a different
+allocation; `DESC-HEAP-SHADOW stop va=0x21100000 allocation=0x21100000
+(not the placement allocation)` is the same boundary (`xmem.rs:1210-1216`).
+
+### What the mirror copied
+
+- `DESC-TABLE-MIRROR frame=2 offset=0xb3ef00 cells=4 mirrored=4 total=4
+  skipped=[] words=[1fc73000,00000000,00000100,1bcb6b7d,1fc73000,00000000,007f1cc0,00800000]`
+- `DESC-TABLE-TARGET frame=2 label=graphics table slot=0 offset=0xb3ef00
+  cached=false mirrored=4 skipped=[] shadow_at=0x2123ef00 host_at=0x15a07a9ef00`
+  - the table is bound **once** (frame 2); there is no later re-bind/re-mirror.
+- `DESC-TABLE-CELLS cell=1 title=0x2123ef20
+  title_words=[00000000,00000000,00000000,00000000,bf800000,3f800000,00000000,ffffffff]
+  host=0x15a07a9ef20 host_words=[same]` - the copied "cell 1" is **floats**
+  (0,0,0,0, -1, 1, 0, NaN), not a descriptor, and `title == host` because the
+  mirror copied verbatim from the foreign allocation.
+
+### Late writes / re-mirror
+
+`DESC-WATCH` = 0 (no `CopyDescriptors*`/view write to the watched range) and no
+true `DESC-SHADOW-AV`; the title's backed-range descriptor writes stop at
+`DESC-INDEX-MAX ... backed_end=0x21100000 ... max_address=0x210ff000`, i.e. just
+below the backing end. The slot watch armed at the table cell logs
+`SLOT-AV at=0x2123ef30 rip=0x7ffea2e54a4f target=0x2123ef00 value=0x0`, an
+access inside that foreign page, not in our shadow. The table binds once, so it
+is not re-mirrored on later frames and the per-frame cache is irrelevant.
+
+### Conclusion
+
+The addendum's decisive branch applies: the source `0x2123ef00` is **outside**
+`[0x20700000, 0x21100000)`, in the next allocation. `mirror_table_range` checks
+only `desc_readable` and the console logical span (39,845,888 B), never
+`shadow.backed`, so it copies that allocation's float bytes into the host heap.
+The null cell 1 is therefore **our mirror reading past the backing**, not a late
+title write and not a stale mirror. The variable is the shadow backing itself:
+`commit_range` backs only the first 10,485,760 B of the 39,845,888 B logical
+heap and stops at the next allocation (`xmem.rs:1210-1216`). No fix in this
+build (the instruction keeps the shadow backing fixed); the next variable is how
+that overlapping-allocation stop is resolved or worked around.
+
+Diagnostics added: `frame=` on `DESC-TABLE-MIRROR` and a `DESC-TABLE-TARGET`
+line (frame, cached, mirrored, shadow/host offsets) for the watched offset.
+Diagnostics only; no producer, offscreen, pack, or shadow-backing change.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 523: the collision is two title `XMemVirtualAlloc` placeholders; the mirror now skips them, but the table cell is never written by the title
+
+### The fix (narrow, TDD)
+
+- `xmem::reserve_placement(address, size)`: at a placed heap creation, reserve
+  the placement's whole logical range with `VirtualAlloc2(MEM_RESERVE,
+  PAGE_NOACCESS)`; the placement's own reservation counts as ours, a free region
+  is reserved, and the first foreign allocation is named and left alone. A later
+  `XMemMapPhysicalPages` inside a recorded placement range is refused
+  (`inside_placement` + the `map_pages` guard).
+- `mirror_table_range` refuses a cell past `shadow_count * stride` (the backed
+  cells), so it no longer mirrors another allocation's bytes.
+- Tests (322 pass): `a_placement_reservation_spans_the_full_range_and_refuses_a_later_request`,
+  `a_placement_reservation_names_an_existing_allocation_as_a_collision`,
+  `a_table_cell_past_the_backed_shadow_is_not_mirrored`. Three older mirror
+  tests that mirrored cells past their `shadow_count` were corrected to a fully
+  backed record.
+
+### The one capture (runner `66072384.`, same pack)
+
+`DESC-HEAP-RESERVE-FULL address=0x37a20000 size=39845888 reserved=10485760
+collision=Some("occupied base=0x38420000 allocation=0x38420000 size=0x100000
+state=0x1000 protect=0x4")`.
+
+The first foreign allocation sits exactly at the backed end
+(`0x37a20000 + 0xA00000 = 0x38420000`). `RIPTIDE_XMEM_TRACE=1` names both:
+
+- `XMEM-VIRTUAL request base=0x38420000 size=0x100000 ... from=game_scarlett_master.exe+0x1e865d5`
+  -> `replace-placeholder -> 0x38420000 size=0x100000`.
+- `XMEM-VIRTUAL request base=0x38520000 size=0x1b00000 ... from=game_scarlett_master.exe+0x1e86605`
+  -> `replace-placeholder -> 0x38520000 size=0x1b00000`; the
+  `D3D12-RESOURCE backing va=0x38520000 ... width=182452224 ... gpu=0x14600000`
+  `WriteHeavy` buffer (the producer's root SRV), `RESOURCE-WATCH probe ...
+  type=0x40000` = `MEM_MAPPED`.
+
+So the two colliding allocations are the **title's own** placeholder
+replacements (the 1 MiB reservation and the 182 MiB buffer's 27 MiB section),
+created before the descriptor-heap placement and honoured by our
+`xmem_virtual_alloc`; they are not a removable reservation of ours. The
+placement's own part is 10,485,760 B; the rest of the 39,845,888 B range is the
+title's resources.
+
+The composite's table cell is past the backing:
+`DESC-TABLE-CELL start=0x37a20000 offset=0xb3ef00 cell=0x3855ef00
+shadow_backed_end=0x38420000 cell_mbi=... allocation=0x38520000 ...` (the
+182 MiB buffer's mapped section). The title's descriptor writes stop at
+`DESC-INDEX-MAX ... max_address=0x3841f000`, i.e. the last backed cell, so the
+title **never wrote** the table cells at `+0xb3ef00`.
+
+### Result
+
+`DESC-TABLE-TARGET frame=2 ... mirrored=0 skipped=[0, 1, 2, 3]` - the mirror no
+longer copies the collision's floats. The host cells stay as the title left
+them (zero), the composite still samples zero, and the present is unchanged:
+`nonzero=0 hash=0x7f2c361deb0f2325`, draws 709, misses 3,903 (3,893 Cs).
+`XMEM-MAP refused inside placement` = 0 (the title's collision came through
+`MEM_REPLACE_PLACEHOLDER`, which returns before `map_pages`, and lies outside
+the 10.5 MiB part we could reserve).
+
+### Conclusion
+
+The placement range cannot be made ours end to end without moving the title's
+own 182 MiB buffer and 1 MiB reservation, which the title references; reserving
+at heap creation correctly reports them but cannot take them. The table cell is
+**never written by the title** (its descriptor writes stop at the backed end),
+so this is a title state: the title binds a table whose upper cells it has not
+filled, and those console VAs belong to the 182 MiB buffer's mapped section.
+What would fill it is the title's descriptor-heap fill for cells past
+`0x3841f000` (a virtual-heap write), not a layout change on our side. The fix
+therefore stops the wrong collision read (correct, TDD) but does not produce a
+non-null cell; the next variable is that title fill / the table offset pointing
+into the buffer.
+
+No producer, offscreen, pack, window, or renderer change; the shadow backing is
+not widened over the other allocation.
+
+No corpus/wave64/instruction-handler/renderer/shadow/window change.
+
+## Run 524: the CPU-handle decoupling is not validated live - the title writes nothing to the returned shadow and crashes early; reverted
+
+### What the code requires (Phase 1)
+
+The CPU and GPU handles are already separate values:
+
+- `heap_cpu_start` returns `DescriptorHeapObject.start`; for a placed heap that
+  is the console placement address (`d3d12_xs.rs` heap creation sets
+  `start = placement.address`).
+- `heap_gpu_start` returns the host heap's GPU handle from
+  `GetGPUDescriptorHandleForHeapStart`.
+- `set_heap_start` is called with that **GPU** start
+  (`NATIVE-BIND heap host_gpu_start=...`), and `BindingState::record_table`
+  computes `offset = handle - heap_start` from it, so the table offset never
+  touches the CPU handle.
+- No code compares the CPU handle to the placement, derives the GPU handle from
+  it, or passes it to an export that assumes the console VA.
+
+So, statically, nothing required the equality. The decoupling was implemented:
+a private `count * stride` CPU shadow returned as the CPU handle, the host heap
+kept for the GPU side, and the mirror reading the shadow (`start = cpu_shadow`,
+`shadow_count = count`). TDD added `heap_cpu_start_returns_the_shadow_base`,
+`a_table_mirror_copies_the_shadow_descriptor`, and
+`a_gpu_table_handle_maps_to_the_host_heap`; the loader suite passed 330.
+
+### The one capture (runner `D5BD38CE.`, same pack)
+
+`D3D12-DESC cpu-shadow address=0x2a388260000 bytes=39845888
+placement=0x3c5f0000`, `D3D12-DESC placement ... start=0x2a388260000`;
+`DESC-INDEX-MAX watch va=0x2a388260000 bytes=39845888 logical=1245184
+stride=32 watched=true`.
+
+There is **no `DESC-INDEX-MAX index=.` summary**: the title wrote **nothing**
+to the returned shadow. The run produced `present=0`, `max draws=0`,
+`misses=0`, and crashed early: `DUMPS removed=1 bytes=21716025 crash_logs=1`,
+a Breakpad minidump, with a title `BREAKPOINT` at
+`game_scarlett_master.exe+0x1cf336c` (a null-vtable object;
+the path stack names `platform:/shaders/v2/sga_xbsx_final_aco` and
+`appdata0.rpf`).
+
+### Conclusion and revert
+
+The title did not use the returned host CPU handle before crashing, so the
+decoupling is not validated: it did not reach its descriptor writes in the
+shadow. Whether the early Breakpad breakpoint is the console-VA dependency or a
+flaky early crash cannot be separated from one capture, but the acceptance (a
+real descriptor, a live sample) is not met. Per the instruction, the CPU-shadow
+change was reverted: the heap is back to the Run 523 state
+(`reserve_placement` + `commit_range` + `start = placement.address`), which keeps
+the mirror from reading the collision. The GPU-handle regression test
+(`a_gpu_table_handle_maps_to_the_host_heap`) is kept. The next variable is the
+title's descriptor fill through the console placement VA (a title state), or a
+capture that reaches the descriptor writes before any early breakpoint.
+
+### Merge CI fixes (same commit)
+
+- `crates/riptide-render/tests/native_pack.rs` taken from master (consistent with
+  master's `fdad94f` `key_node_mask` bin; the branch's older integration tests
+  passed an argument the new bin rejects). 3 integration tests pass.
+- `docs/citation-allowlist.txt` regenerated with
+  `python tools/citation-check.py --write-allowlist`: 0 problems, 1 entry.
+
+No producer, offscreen, pack, window, or renderer change.
+
+## Run 526: compute entries rebuilt under mask 1 (#1066) - Cs misses 3,903 -> 41 and dispatch refusals 166 -> 0; the 120 s did not pass the precompile
+
+### Builder restore (required)
+
+The earlier master merge took master's `native_pack.rs` wholesale (`--theirs`),
+which dropped the branch's `--merge-manifest`. It is restored from the
+branch and re-applied with master's #1066 `key_node_mask`:
+
+- `default_node_mask`: compute (Cs) 1, graphics 0.
+- `key_node_mask(stage, requested)`: `requested == 0` selects the stage default.
+- Applied at `single_pack`, `merge_packs`, and `merge_manifest` (both the
+  expected-key derivation and the stored flags).
+- TDD: `a_compute_manifest_row_is_stored_under_the_console_node_mask` (a row
+  with node 0 stores at mask 1 and the runtime's mask-1 key resolves; graphics
+  keep 0). 24 bin tests + 3 integration tests pass; clippy clean.
+
+### Offline rebuild (current builder, existing Run 518 dump, no re-dump)
+
+`native_pack --merge-manifest --allow-partial <rebuild-526/native-current.hsh>
+<base 660,317,567 B> <dump-manifest.tsv>`:
+
+`merged=6518 failed=34 mismatch=0 duplicate=0`, output 1,014,441,400 B.
+
+| stage | merged |
+|---|---|
+| Vs | 482 |
+| Ps | 2,246 |
+| Cs | **2,700** |
+| Ms | 1,090 |
+
+The 34 failures are compute translator rejects (`an address with an untracked
+high half`, `no wave32 lowering for this wave64 program`). The pack's Cs
+entries are stored at mask 1 (`key_node_mask(Cs,0)=1`, unit-tested); graphics
+keep mask 0.
+
+### The 3,893 Run 519 Cs keys
+
+**0 present / 3,893 missing.** The cause is the fingerprint, not the mask:
+Run 519 was `source=00bc185acea8af82`; the current build (after the master
+merge, which changed `riptide-shader`) is `source=a94b8599e1f88565`. This is
+the same cross-build comparison the Run 519 addendum ruled invalid, so the
+faithful current-build check is the builder's `mismatch=0` merge of every
+dumped container at the stage mask.
+
+### The one capture (runner `B91A49AB.`, rebuilt pack, default env)
+
+`NATIVE-PACK loaded 1014441400 bytes ... fingerprint=unverified`.
+
+- `is not in the translation pack`: **41 lines / 41 distinct, all Cs**
+  (zero Vs/Ps/Ms) - down from 3,903.
+- compute PSOs created (`D3D12-PSO compute object=`): **95**.
+- `Dispatch without a bound host pipeline`: **0** (down from 166) - the
+  dispatches no longer refuse for a missing host pipeline.
+- dispatches executed (`D3D12-STREAM dispatches=`): **0**; `frames=1`.
+- `MESH-BIND` 0, `DrawMeshTasks` 0, draws 0.
+- presents 1, present hash `0x7f2c361deb0f2325` (`nonzero=0`).
+- `Game State` 0, device removal 0. Bounded `timeout=True`.
+
+The 120 s was consumed by the now-working PSO precompile (the tail is
+continuous `D3D12-PSO graphics object=`, `NATIVE-ROOT created`), so the title
+did not reach the steady loop; the dispatch execution and the world pass are
+not observed. With the previous (stale) pack the PSO creations failed quickly,
+which is why earlier 120 s runs reached hundreds of presents with zero draws.
+
+### Acceptance
+
+The mask fix is effective offline and in the precompile: Cs misses 3,903 -> 41
+and `Dispatch without a bound host pipeline` 166 -> 0, with 95 compute PSOs
+created. But the 120 s capture stopped inside the PSO precompile (1 frame, 0
+draws, 0 dispatches), so "dispatches now execute / the world pass appears" is
+not observed. The 41 residual Cs are the coverage gap (containers not in the
+dump; the dump has 2,734 compute containers, the runtime asks more). The next
+variable is either a longer capture (300 s) to pass the precompile and observe
+dispatches/Ms/mesh, or a re-dump to cover the 41 and the undumped compute
+containers (neither in this turn).
+
+No producer, offscreen, UI, CPU-handle, shadow, or renderer change.
+
+## Run 527: the 300 s run reaches the steady loop (2,155 draws, 592 dispatches, 678 presents), but the offscreen producer is still the constant pass and the present stays black
+
+Same pack (`rebuild-526/native-current.hsh`, 1,014,441,400 B) and build
+(`B91A49AB.`); one 300 s default capture. The per-30 s buckets are
+piecewise-linear between the 2,031 tracing timestamps (the plain PSO/STREAM
+lines carry none; one ~100k-line timestamp gap), so the boundaries are
+approximate; the precompile ends around 150 s.
+
+| t (s) | graphics PSOs | compute PSOs | draws | dispatches | presents | last stage |
+|---|---|---|---|---|---|---|
+| 30 | 7,731 | 95 | 0 | 0 | 1 | graphics |
+| 60 | 22,366 | 95 | 0 | 0 | 1 | graphics |
+| 90 | 36,999 | 95 | 0 | 0 | 1 | graphics |
+| 120 | 50,468 | 460 | 7 | 0 | 3 | graphics |
+| 150 | 52,240 | 2,724 | 263 | 3 | 89 | compute |
+| 180 | 55,251 | 2,724 | 562 | 102 | 188 | compute |
+| 210 | 56,155 | 2,724 | 922 | 222 | 308 | compute |
+| 240 | 56,155 | 2,724 | 1,360 | 368 | 454 | compute |
+| 270 | 56,204 | 2,724 | 1,774 | 506 | 592 | compute |
+| 300 | 56,204 | 2,724 | 2,155 | 592 | 678 | compute |
+
+End: `is not in the translation pack` 3,039 lines / **2,260 distinct by stage
+Vs 552, Ms 479, Cs 1,229** (the deeper run asks containers outside the Run 518
+dump; the coverage gap, not a mask/fingerprint miss). `MESH-BIND` 0,
+`DrawMeshTasks` 0, `Game State` 0, device removal 0. Present: 678 images, all
+`nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`
+`plane_hash=0x7f2c361deb0f2325`.
+
+### The frame question (draws began)
+
+- composite `UI-DRAW #10 vertices=3 first=0 target=0x1aab843e5c0`, and the
+  present plane is `host=0x1aab843e5c0` - the composite writes the present
+  plane.
+- The pass that writes the offscreen is still `D3D12-PSO graphics object=.
+  first=3035 ps=1983 rtv=28 dsv=20` (the full-screen `TEXCOORD0` passthrough
+  from Run 521). Its PS **still stores the constant `(0,0,0,1)`**, so the
+  offscreen has no non-zero RGB. The composite samples that constant-black
+  offscreen and the present hash does not move.
+- The present hash is unchanged and `MESH-BIND`/`DrawMeshTasks` are 0: the
+  content/mesh pass is still not issued and `Game State` is never printed.
+
+### Acceptance
+
+Branch 2: **draws > 0 and the present stays black.** The frame is now drawn
+(2,155 draws, 592 dispatches, 678 presents), but colour is still absent: the
+pass that writes the offscreen (`ps=1983`) stores a constant colour. The
+remaining 2,260 distinct misses (Vs 552, Ms 479, Cs 1,229) are dump coverage,
+and the world pass still never binds Ms or dispatches mesh. The next variable
+is the content/world pass or the constant colour producer, not the pack mask.
+
+No code, pack, probe, renderer, producer, offscreen, or UI change.
+
+## Run 528: dump coverage reaches 8,634 containers and clears the Vs/Ms misses, but 1,229 compute keys are never dumped and the producer is still the constant ps=1983 pass
+
+Two 300 s captures: a dump-only capture (`RIPTIDE_SHADER_DUMP`, same
+`rebuild-526` pack) and a verification capture with the merged pack, both on
+runner `F864A5E5.` (the post-master-merge build; Run 527 was `B91A49AB.`, so
+keys are compared only within this run pair). No code, probe, renderer,
+producer, offscreen or UI change.
+
+### 1. Dump capture
+
+- 8,634 `.bin`, 91,618,520 B. Distinct graphics containers 5,900: Vs 1,034,
+  Ps 3,297, Ms 1,569; compute/unclassified 2,734.
+- 896 presents, 818 dispatches, 0 draws, `MESH-BIND` 0, `DrawMeshTasks` 0,
+  `Game State` 0, device removal 0; every present `nonzero=0`,
+  `hash=0x7f2c361deb0f2325`. Dump mode logs `SHADER-GRAPHICS` (115,490 lines)
+  instead of `D3D12-PSO` lines, so the graphics PSO counter is 0 by design.
+- Misses: 61,914 lines / **6,496 distinct - Vs 1,034, Cs 3,893, Ms 1,569**
+  (no Ps). These are keys the current-fingerprint runtime derived but the
+  pre-merge `rebuild-526` pack did not hold; they are exactly the containers
+  the dump captured.
+
+### 2. Offline merge and rebuild
+
+- The 528 dump is a strict superset of the 518 dump: all 6,552 earlier
+  containers are present, plus 2,082 new - 8,634 total, nothing lost.
+- Manifest at node mask 0 / flags 0x0, merged onto
+  `riptide-native-wave32-gfx143-stream.hsh` with the current builder
+  (`--merge-manifest` + #1066 `key_node_mask`):
+
+  `merged=8600 failed=34 mismatch=0 duplicate=0 pack=1039841807`
+
+  Entries 11,243 (base) ? 19,843. Added by pack stage byte: **Vs 1,034 (0),
+  Ps 3,297 (1), Cs 2,700 (2), Ms 1,569 (6)**.
+- The 34 rejects are all compute: 17 `no wave32 lowering for this wave64
+  program`, 16 `an address with an untracked high half`, 1 `a lane mask
+  holding lanes elsewhere read as data`.
+- Offline key check for the dumped containers: every graphics key the dump
+  run printed resolves - **Vs 1,034/1,034, Ps 3,297/3,297, Ms 1,569/1,569,
+  0 missing**. Compute keys are not printed by the dump path; the equivalent
+  proof is the builder's own derive-and-store (`mismatch=0`) for the 2,700
+  compute containers plus the 34 named translator rejects = 2,734 dumped.
+
+### 3. Verification capture (merged pack, 1,039,841,807 B)
+
+Buckets are piecewise-linear between the tracing timestamps (224 anchors;
+the plain PSO/STREAM lines carry none), so boundaries are approximate.
+
+| t (s) | graphics PSOs | compute PSOs | draws | dispatches | presents | last stage |
+|---|---|---|---|---|---|---|
+| 30 | 6,962 | 95 | 0 | 0 | 1 | Vs |
+| 60 | 19,981 | 95 | 0 | 0 | 1 | Vs |
+| 90 | 33,002 | 95 | 0 | 0 | 1 | Vs |
+| 120 | 46,023 | 95 | 0 | 0 | 1 | Vs |
+| 150 | 50,470 | 2,724 | 106 | 0 | 36 | Vs |
+| 180 | 54,832 | 2,724 | 487 | 70 | 163 | Vs |
+| 210 | 56,155 | 2,724 | 949 | 224 | 317 | Ms |
+| 240 | 56,155 | 2,724 | 1,453 | 392 | 485 | Ms |
+| 270 | 58,011 | 2,724 | 1,867 | 530 | 624 | Vs |
+| 300 | 58,011 | 2,724 | **2,646** | **610** | **703** | Vs |
+
+End: `is not in the translation pack` **1,232 lines / 1,229 distinct, all
+Cs** (Vs, Ps, Ms zero). `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0,
+device removal 0, `Dispatch without a bound host pipeline` 0. All 703
+presents `nonzero=0 equal=true psnr_db=inf hash=0x7f2c361deb0f2325`
+`plane_hash=0x7f2c361deb0f2325`.
+
+Frame facts: composite `UI-DRAW #10 vertices=3 first=0
+target=0x1f6b2c8d0b0` targets the present plane (`host=0x1f6b2c8d0b0`). The
+offscreen producer is still `stage=Vs first=3035 ps=1983` (20 PSO lines, 18
+of them the repeating `NATIVE-BIND pipeline . vs=3035 ps=1983`), i.e. the
+same constant `TEXCOORD0` pass as Runs 521-527, not a different PS. The
+composite descriptor table was not instrumented this run (probes were out of
+scope), so cell liveness is not re-measured here.
+
+### Acceptance
+
+- Misses dropped substantially and the steady loop still runs: within the
+  same fingerprint, distinct misses **6,496 ? 1,229** (Vs 1,034 ? 0,
+  Ms 1,569 ? 0, Cs 3,893 ? 1,229; 2,664 compute keys resolved, 98% fewer
+  miss lines). The only stage still missing is **Cs**; those containers are
+  outside the 2,734 compute containers the dump wrote (never assembled into
+  a dumpable container) plus the 34 translator rejects - dump coverage, not
+  a mask or fingerprint miss.
+- No `Ms` pipeline is bound and no `DrawMeshTasks` is issued (`MESH-BIND` 0,
+  `DrawMeshTasks` 0); every present stays black.
+- The producer is still the constant `ps=1983` pass. That is a title-content
+  question, not coverage: the run reaches the steady loop and the pack now
+  supplies every dumped Vs/Ps/Ms container and 2,700 compute containers, and
+  the offscreen is still written by the same constant pass. Stop here.
+
+## Run 529: the steady loop binds six pipelines and draws four colour passes, but the composite samples the cleared present plane, not the world pass output
+
+One 300 s capture with the merged pack (1,039,841,807 B) and only read-only
+instrumentation added (`RIPTIDE_FRAME_GRAPH=1`, aggregated per frame; no
+producer, UI, CPU-handle, shadow, pack, window or renderer change). Runner
+`3C269367.`. Draws 8,073, dispatches 1,022, presents 1,112; every present
+`nonzero=0`, `hash=0x7f2c361deb0f2325`. Misses 1,232 lines / 1,229 distinct,
+all Cs (unchanged). `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0, device
+removal 0. Graphics PSOs 58,011, compute PSOs 2,724.
+
+### Per-frame inventory (steady loop)
+
+1,093 frames carried draws or dispatches; 1,113 origin frames. Per frame
+(median): **5 distinct pipeline binds, 10 draws, 1 dispatch, 1 clear**. Over
+the run: 4,951 binds, 8,073 draws, 1,022 dispatches, 1,113 clears, **0 Ms
+binds**.
+
+| PSO | stage | vs | ps | binds |
+|---|---|---|---|---|
+| 0x1a3dc6b0130 | Vs | 3035 | 1983 | 1,112 |
+| 0x1a68c5e3550 | Vs | 2619 | 2873 | 1,111 |
+| 0x1a68c93bc70 | Vs | 4481 | 3237 | 1,111 |
+| 0x1a671cd9540 | Vs | 5441 | 3032 | 593 |
+| 0x1a6706c93d0 | Vs | 4305 | 3032 | 2 |
+| 0x1a6f755d4c0 | Cs | 0 | 0 | 1,022 |
+
+Draws (all first-RTV format 28, `R8G8B8A8_UNORM`):
+
+| count | kind | PSO | vs/ps | dsv | role |
+|---|---|---|---|---|---|
+| 4,737 | draw_indexed | 0x1a671cd9540 | 5441/3032 | 20 | world pass, colour+depth |
+| 1,112 | draw | 0x1a3dc6b0130 | 3035/1983 | 20 | the constant `TEXCOORD0` producer |
+| 1,111 | draw | 0x1a68c5e3550 | 2619/2873 | 20 | second colour+depth pass |
+| 1,111 | draw | 0x1a68c93bc70 | 4481/3237 | 0 | UI/composite to the present plane |
+| 2 | draw_indexed | 0x1a6706c93d0 | 4305/3032 | 20 | one-off world variant |
+
+The single dispatch is `Cs` 33,784 bytes, 1,022 calls. The 1,113 clears are
+the two 3840x2160 format-28 present planes `0x1a3bab0d9c0` and
+`0x1a3bab0e300`, alternating, each to `[0,0,0,0]`.
+
+So **yes**: colour-writing passes whose PS is not 1983 exist and run every
+frame - `ps=2873` (1,111 draws) and `ps=3032` (4,739 indexed draws), both
+colour format 28 with depth 20, plus the UI `ps=3237` (format 28, no depth).
+The main world pass is `0x1a671cd9540` (vs=5441, ps=3032), 4.3 indexed draws
+per frame.
+
+### The composite (`UI-DRAW #10`)
+
+`target=0x1a3bab0d9c0` - the `D3D12-PRESENT plane host=0x1a3bab0d9c0`, 3840x2160
+format 28 - with `vs=4481 ps=3237 dsv=0 rtv_fmt=28`. At the draw, that
+resource's last recorded writer is the UI pass
+(`writer_pso=0x1a68c93bc70 writer_vs=4481 writer_ps=3237 writer_frame=13`).
+
+Sampled descriptors:
+
+- root SRV slot 0: `address=0x1479ff80 host=0x1a3bab0d0b0 title_va=0x176bff80
+  dim=1 182,452,224x1x1 format=0` - **`writer_kind=none`** (no RTV draw or
+  clear ever wrote it; a compute/UAV write is not in this registry).
+- table slot 0, cells 0..31: every cell resolves to
+  `host=0x1a3bab0d9c0 dim=3 3840x2160x1 format=28`, i.e. the **present plane
+  the composite writes**, with `writer_kind=draw writer_ps=3237` - the
+  composite's own pass.
+
+No sampled descriptor names a resource whose writer is `ps=1983`, `ps=2873`
+or `ps=3032`. The world pass's first target is not the present plane: at the
+composite the present plane's last recorded writer is the UI pass
+(`writer_frame=13`), not the world pass of that frame. (The per-frame draw
+key aggregates by pipeline and format, so the world passes' first-target
+address itself was not emitted in this single capture; the writer record is
+what identifies it as a different resource.)
+
+### Acceptance
+
+Branch 2: **a second colour pass exists but the composite samples something
+else.** The steady loop draws the world (`0x1a671cd9540`, ps=3032) and a
+second colour+depth pass (`0x1a68c5e3550`, ps=2873) into colour format 28
+with depth; the final `ps=3237` UI draw writes and samples the present plane
+`0x1a3bab0d9c0`, which is cleared to transparent black every frame, plus a
+vertex/index buffer with no RTV writer. The binding mismatch is that the
+composite's texture descriptor resolves to the present plane it is writing,
+not to the world-colour target. No `Ms` pipeline is bound (0 of 4,951) and no
+`DrawMeshTasks` is issued. The present stays black and the hash is unchanged.
+
+## Run 530: the composite table is filled directly in the title shadow; the host mirror skips it as past the backed shadow, so the shader samples null
+
+One 120 s capture (same pack `1,039,841,807 B`, runner `EDBD4468.`), read-only
+per-frame instrumentation only. 82 frames, 81 presents, every present
+`nonzero=0 hash=0x7f2c361deb0f2325`; misses 1,232 lines / 1,229 distinct all
+Cs; `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0, device removal 0. The
+world pass (`ps=3032`) never ran in 120 s (0 of 82 frames; the 300 s runs start
+it after the precompile), so the world-colour SRV question is not answered by
+this run.
+
+### Static status of `CopyDescriptors` / `CopyDescriptorsSimple`
+
+Both are implemented and forward to the host, not no-ops or refusals:
+
+- slots 23 and 24 (`d3d12_xs.rs:632-633`);
+- `copy_descriptors` at `d3d12_xs.rs:7550`, host call at `7627`
+  (`pc::device::COPY_DESCRIPTORS`);
+- `copy_descriptors_simple` at `d3d12_xs.rs:7673`, host call at `7706`
+  (`pc::device::COPY_DESCRIPTORS_SIMPLE`), with the title shadow copied too at
+  `7738-7741`.
+
+In this run ranged `CopyDescriptors` was called 0 times. `CopyDescriptorsSimple`
+was called 71 times, every call `count=1`, and every destination is on the
+**SAMPLER** heap (`dst=0x11b6143ff00.`, the sampler heap start from
+`D3D12-DESC heap created . kind=1 (SAMPLER) . start=0x11b6143ff00`), never on
+the composite's CBV/SRV/UAV heap. It is not what fills the composite table.
+
+### Cell provenance (80 change-gated reports)
+
+- Table slot 0, base offset from `b0[8]` = **0xb5dea0** first, rotating about
+  **+0x20000** per frame to **0x153dd80**; **stride 32**, **slots 3** (title
+  cells 0 and 1 populated, cell 2 null).
+- Index 0 title shadow (`title_at=0x149fdea0`):
+  `title_words=[1fdd8000,00000000,0000001f,504f6c02,80000000,00000080,1fdd8000,00000000]`
+  ? `title_gpu=0x1fdd8000`, a 128-byte buffer
+  (`host=0x11d7e92bf90 title_va=0x149fde20 dim=1 128x1x1 format=0`).
+  Host heap (`host_at=0x11b8702dea0`): `host_words=[0,0,0,0,0,0,0,0]`.
+- Index 1 title shadow (`title_at=0x149fdec0`):
+  `title_words=[f5200000,00000002,00070020,30080b1a,15420eff,0000086f,03000000,00000000]`
+  ? `title_gpu=0x2f5200000`, no registered resource (the resolver registers
+  buffers by GPU VA; a texture SRV at this VA is not named). Host heap
+  (`host_at=0x11b8702dec0`): all zero.
+- Last writer of either cell: **none of the device calls**. No
+  `Create*View` or `CopyDescriptors*` wrote these cells; the title writes the
+  host-form words directly into its heap shadow, which no handler sees.
+
+### Why the host cell is zero
+
+The heap is `count=1,245,184`, `host_count=1,000,000`, shader-visible,
+`start=0x13ea0000`, `host_start=0x11b864d0000`; the placement commit reports
+`logical=39,845,888 backed=10,485,760` (327,680 cells backed).
+
+Every bind reports:
+
+`DESC-TABLE-RANGE graphics table slot=0 declared=1 cells=4 mirrored=0 cached=false skipped=[0, 1, 2, 3]`
+
+`DESC-TABLE-MIRROR graphics table slot=0 offset=0xb3ef00 skipped start=0x13ea0000 host_start=0x11b864d0000 stride=32 logical=1245184`
+
+The first composite table cell is `0xb5dea0` = **11,919,008 B** = cell
+**372,469**, past the **327,680** backed cells but inside the logical
+**1,245,184** cells and the host cap **1,000,000** cells. `mirror_table_range`
+(`d3d12_xs.rs:4940`) skips on `cell_offset + stride > backed` at
+`4969-4972`; the caller is `5294`. The title cell is committed and readable,
+and the host heap covers the offset, but the mirror never copies it, so the
+shader reads zeros.
+
+### Correction to Run 529
+
+Run 529's `bound_table_resource` matched the null VA `0` to a resource whose
+`gpu_address` is also `0`, so "all 32 cells resolve to the present plane" was a
+resolver artifact. Run 530 reads the title shadow and the host heap separately:
+the title shadow holds the descriptors and the host heap is zero. The binding
+mismatch is real, but its content is different - the composite samples **null
+descriptors** because the host mirror skipped the table, not because the title
+bound the present plane.
+
+### Acceptance
+
+Branch 3: **the title wrote the descriptor cells and our host cell differs.**
+The difference is loader-side: `mirror_table_range`'s backed-shadow bound
+rejects a table that lies past the initially committed 10,485,760 B although it
+is inside the logical heap and the host cap. The differing cells are named
+above (index 0 a 128-byte buffer, index 1 `gpu=0x2f5200000` unresolved). Whether
+index 1 names the world-colour target is not confirmed in this 120 s run
+because `ps=3032` never ran; the next check needs a 300 s run after the mirror
+bound is addressed. No fix in this build.
+
+## Run 531: the table-mirror bound is fixed - host cell equals title cell and the composite samples a real offscreen, but it samples the early offscreen, not the world pass target
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `3793A9DB.`). The
+change is only the table mirror bound: `mirror_table_range` is now bounded by
+`logical_count` and checks the source page with `query_mbi` for
+`MEM_COMMIT`/no-guard/no-access; `shadow_count` keeps its meaning for view
+handles and `DESC-SHADOW-BOUNDS`.
+
+### TDD
+
+- `a_table_cell_past_the_backed_shadow_but_inside_the_logical_range_is_mirrored`
+  failed before the change (`an in-logical table cell was not mirrored`) and
+  passes after: cells 2 and 3 (past the 2-cell backed shadow, inside the 4-cell
+  logical heap) mirror and the host bytes equal the source words.
+- `a_table_cell_past_the_backed_shadow_is_not_mirrored` now pins the **logical**
+  bound: offset `4 * 32` is refused before any read (`mirrored=0`,
+  `skipped=[0, 1]`).
+- `a_table_cell_on_an_unreadable_page_is_not_mirrored`: a cell inside the
+  logical range on a reserved (uncommitted) page is refused
+  (`mirrored=0`, `skipped=[0]`), not dereferenced.
+- Loader suite 333 tests pass, clippy clean.
+
+### Capture
+
+1,187 presents, every present `nonzero=0 equal=true psnr_db=inf
+hash=0x7f2c361deb0f2325 plane_hash=0x7f2c361deb0f2325`; draws 9,074,
+dispatches 1,099; misses 1,232 lines / 1,229 distinct all Cs; `MESH-BIND` 0,
+`DrawMeshTasks` 0, `Game State` 0, device removal 0, no access violation or
+crash.
+
+- `DESC-TABLE-RANGE . mirrored>0`: **8,851** (was 0). The composite's bind is
+  `DESC-TABLE-RANGE graphics table slot=0 declared=1 cells=4 mirrored=4
+  cached=false skipped=[]`.
+- `DESC-TABLE-CELLS`: 32 lines (8 tables × 4 cells), **host == title in 32/32**.
+
+### What the composite samples
+
+- index 0: 128-byte buffer, title `0x3c2de20` / host `0x1f219b16250`
+  (later frames `0x3c4de20` / `0x1f66d9560a0`), `dim=1 128x1x1 format=0`.
+- index 1: texture, title `0xd5cd70000` / host `0x1f5d895ea50`,
+  `dim=3 3840x2160 format=28`; title-side first 64 bytes are zero
+  (`nonzero=0 hash=0xb9b23f3a46fd0825`) - the title shadow copy, not the GPU
+  content.
+- The composite itself: `vs=4481 ps=3237 dsv=0 rtv_fmt=28`, writing the present
+  plane (first report target `0x1f32d17d4b0`).
+
+### Which pass wrote the sampled texture
+
+The sampled target (host `0x1f5d895ea50`, title `0xd5cd70000`) is written by
+two passes:
+
+| PSO | vs | ps | DSV | draws |
+|---|---|---|---|---|
+| 0x1f3fbdbe4a0 | 3035 | 1983 | 20 | 485 |
+| 0x1f60b6c9260 | 2619 | 2873 | 20 | 484 |
+
+`OFFSCREEN-PRODUCER-FIRST frame=2 stage=Ps dsv=20 rtv=28
+target=0x1f5d895ea50 title=0xd5cd70000 depth_enable=false blend_enable=false
+write_mask=15`.
+
+The world pass renders somewhere else: pso `0x1f5f105c060` (vs=5441, ps=3032,
+indexed, DSV 20) writes host `0x1f74cd2c320` (title VA `0x1062120000`) with
+**5,512** draws; ps=1983/2873 also write that target (702 each). The composite
+never names it: all 532 `FRAME-COMPOSITE world-srv` lines are `none`, and its
+texture cell is title `0xd5cd70000`.
+
+### Acceptance
+
+Branch 2: **cells mirror and sample real resources, but the present stays
+black.** The composite samples the early offscreen `0xd5cd70000`
+(`0x1f5d895ea50`, 3840x2160 format 28), written by ps=1983 and ps=2873; it does
+not sample the world pass target `0x1062120000` (`0x1f74cd2c320`) written by
+ps=3032. The mirror gate is closed; the remaining mismatch is the title's
+sampled resource and pass order, not the host mirror.
+
+## Run 532: the title never calls `ResolveSubresource` in the 300 s phase; B is written only as an RTV, so the composite must sample B, not A
+
+### Static
+
+Console list slot 19 is `List.ResolveSubresource`; the vtable wiring is
+`table[19] = list_resolve` (`d3d12_xs.rs:17221`). It was a
+`missing_list!` stub and now has a read-only counter/handler at
+`d3d12_xs.rs:16274` (calls counted, first call per frame named, each distinct
+resource pair named once with resolved titles/subresources/format/description,
+then `E_NOTIMPL` as before; no host resolve).
+
+### Evidence that the title never calls it
+
+- Run 531 (the full 300 s run that reached the world pass, 1,188 frames,
+  9,074 draws, world pass 5,512 indexed draws): the stub's `note_missing` logs
+  the **first call of every missing name** unconditionally. The log has **no**
+  `MISSING-D3D12 List.ResolveSubresource` line and no `ResolveSubresource`
+  string at all. The only `MISSING-D3D12` names are `Device.ConsolePipeline` and
+  `Device.CreateGraphicsPipelineStateX`. Every list stub call would have logged,
+  so the count is **0**; there are no caller offsets to report.
+- Run 531 stream totals: `copies=0` - no copy or resolve command of any kind.
+- The instrumented 300 s capture (Run 532, runner `55C7458B.`) did not reach the
+  world phase: the title hit its own Breakpad at frame 81 (80 presents, 235
+  draws, 0 dispatches, `--- ENTRY FAULT ---`), with **0** `RESOLVE-SUBRESOURCE`
+  lines and **0** `List.ResolveSubresource` lines in those 81 frames, and no
+  access violation. The handler was not entered; the full-phase absence rests
+  on Run 531.
+
+### Every command-list call that names B (`0x1062120000` / `0x1f74cd2c320`)
+
+Run 531: 690 frames carry a B draw, 6,918 B draws total (~10 per such frame).
+
+| kind | PSO | vs | ps | DSV | draws |
+|---|---|---|---|---|---|
+| draw_indexed | 0x1f5f105c060 | 5441 | 3032 | 20 | 5,512 |
+| draw | 0x1f3fbdbe4a0 | 3035 | 1983 | 20 | 702 |
+| draw | 0x1f60b6c9260 | 2619 | 2873 | 20 | 702 |
+| draw_indexed | 0x1f5efb9c0b0 | 4305 | 3032 | 20 | 2 |
+
+- Clears: **none** (`FRAME-CLEAR` names only the two present planes
+  `0x1f32d17d4b0` / `0x1f33ce7d0b0`).
+- Copies/resolve: **none** (`copies=0`, no `COPY-*`, no `ResolveSubresource`).
+- UAV writes: 1,099 dispatches ran; none passes B as a resource argument, and
+  B's observed command-list writes are the four RTV draw pipelines above (the
+  UAV descriptor tables were not traced in this run).
+
+### What the composite would have to sample
+
+The composite (`vs=4481 ps=3237`) currently samples A: title `0xd5cd70000`,
+host `0x1f5d895ea50`, 3840x2160 format 28, written by ps=1983 and ps=2873. For
+the world to reach the present, its texture table cell 1 would have to name B
+(title `0x1062120000`, host `0x1f74cd2c320`, same size/format), or a
+resolve/copy B?A would have to run before the composite - and the title calls
+neither.
+
+### Answer
+
+Branch 2: **the title never calls `ResolveSubresource`.** B is write-only in
+this phase (four RTV pipelines, no clear, no copy, no resolve). The composite
+samples A. No implementation was made; the only change is the read-only slot-19
+counter.
+
+## Run 533: every steady-loop pipeline covers the full 3840x2160 target; A and B are never cleared, and the sampled A is fully overwritten by ps=1983/2873
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `32692DD0.`,
+`RIPTIDE_FRAME_GRAPH=1` for the read-only aggregate). 1,199 presents, all
+`nonzero=0 equal=true hash=0x7f2c361deb0f2325`; draws 9,142; misses 1,232 lines
+/ 1,229 distinct all Cs; `MESH-BIND` 0, `DrawMeshTasks` 0, `Game State` 0,
+device removal 0, no Breakpad, no access violation. The aggregate is
+`COVERAGE-PIPELINE` / `COVERAGE-CLEAR` every 60 frames (19 summaries); the
+values below are cumulative at frame 1140 and do not change between summaries.
+
+### Per-pipeline viewport, scissor and write state
+
+| PSO | vs | ps | draws | viewport | scissor | zero vp / sc | blend | mask | dsv |
+|---|---|---|---|---|---|---|---|---|---|
+| 0x1e5dca4c6e0 | 3035 | 1983 | 1,140 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | false | 15 | 20 |
+| 0x1e88beac080 | 2619 | 2873 | 1,139 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | false | 15 | 20 |
+| 0x1e8710236c0 | 5441 | 3032 | 5,073 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (5?6) | 15 | 20 |
+| 0x1e86fc2e1d0 | 4305 | 3032 | 2 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (5?6) | 15 | 20 |
+| 0x1e88bebd5d0 | 4481 | 3237 | 1,139 | `[0,0,3840,2160]` | `[0,0,3840,2160]` | 0 / 0 | true (2?6) | 15 | 0 |
+
+Every pipeline draws with one distinct full-target rect; **no draw has a
+zero-area or never-set viewport/scissor**. Each pipeline's first frame (2, 3,
+504, 506) already carries the full rect. The write mask is 15 for all; the two
+early passes are blend-off, the world pass blends 5?6, the composite blends
+2?6.
+
+### Targets and clears
+
+| resource | title | written by | clear count |
+|---|---|---|---|
+| A `0x1e85869c450` | `0xd5cd70000` | ps=1983 (493 draws), ps=2873 (492) | **0** |
+| B `0x1e9c6cf5ff0` | `0x1062120000` | ps=3032 (5,536), ps=1983 (705), ps=2873 (705), one-off ps=3032 (2) | **0** |
+| present `0x1e5dccac6e0` | - | ps=3237 (598) | 571 x `[0,0,0,0]` |
+| present `0x1e5a332e4c0` | - | ps=3237 (598) | 570 x `[0,0,0,0]` |
+
+The composite samples A (`DESC-SRV-TEXTURE cell=1
+host_resource=0x1e85869c450 title=0xd5cd70000`). A and B are never cleared;
+only the two present planes are, alternating, to transparent black.
+
+### Answer
+
+Branch 3: **A is sampled but never cleared.** Coverage is not the gate: every
+pipeline uses the full target rect and there are zero zero-area draws, so
+branch 1 does not apply. A's clear count is 0 and B's is 0; the present planes
+are cleared 571/570 times to `[0,0,0,0]`.
+
+A is nevertheless fully overwritten every frame by ps=1983 (493 draws) and
+ps=2873 (492), both full-screen, blend-off, write-mask 15 - so the missing
+clear is not a coverage hole. The clear path is named; the remaining question
+is what those two passes write into A (and why the composite samples A rather
+than the world target B).
+
+## Run 534: one frame's order is composite, clear, 1983, 2873, world 3032 - 1983 runs before 2873 and both write B; 1983/2873 sample no texture, the composite samples A
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `326E73FD.`,
+`RIPTIDE_FRAME_GRAPH=1`, `RIPTIDE_FRAME_ORDER=1000`, the existing
+`RIPTIDE_OFFSCREEN_PSO_DUMP` / `RIPTIDE_UI_PSO_DUMP` dumps). 1,179 presents, all
+`nonzero=0 hash=0x7f2c361deb0f2325`; 8,978 draws; no Breakpad, no access
+violation. The ordered log is 18 lines for frame 1000.
+
+### Ordered pass list (frame 1000, verbatim)
+
+```
+ORDER frame=1000 start
+ORDER draw kind=draw pso=0x0 vs=4481 ps=3237 target=0x2cf3ae5df20 title=0x0 ... cleared_before=false
+ORDER bind pso=0x2d27b8ba230 stage=Cs vs=0 ps=0
+ORDER clear target=0x2cf35f4e2d0 title=0x0 color=[0.000,0.000,0.000,0.000]
+ORDER bind pso=0x2cf5c9bd9a0 stage=Vs vs=3035 ps=1983
+ORDER draw kind=draw pso=0x2cf5c9bd9a0 vs=3035 ps=1983 target=0x2d3bbe40e60 title=0x1062120000 ... blend=false mask=15 dsv=20 depth_write=0 cleared_before=false
+ORDER bind pso=0x2d20d031a20 stage=Vs vs=2619 ps=2873
+ORDER draw kind=draw pso=0x2d20d031a20 vs=2619 ps=2873 target=0x2d3bbe40e60 title=0x1062120000 ... blend=false mask=15 dsv=20 depth_write=0 cleared_before=false
+ORDER bind pso=0x2d1f2199a10 stage=Vs vs=5441 ps=3032
+ORDER draw kind=draw_indexed pso=0x2d1f2199a10 vs=5441 ps=3032 target=0x2d3bbe40e60 title=0x1062120000 ... blend=true src=5 dst=6 mask=15 dsv=20
+   (8 draw_indexed lines, same pipeline and target B)
+ORDER bind pso=0x2d20d041c50 stage=Vs vs=4481 ps=3237
+ORDER frame=1000 end lines=18
+```
+
+The first line is the composite draw at the frame boundary (its bind was in the
+previous interval); the bind at the end is the next composite. In the frame
+itself **ps=1983 is bound and drawn before ps=2873**, and both write **B**
+(`0x1062120000` / `0x2d3bbe40e60`); the world ps=3032 writes the same B. The
+present clear (one of the two present planes) is between them and the passes.
+1983 therefore does not black out work 2873 writes after it.
+
+### PS content (translated DXBC, disassembled offline with `dxc -dumpbin`)
+
+- **ps=1983** (`ps-1983.dxil`): 112 lines, no resource bindings, no
+  `dx.op.sample`/`textureLoad`. It is
+  `loadInput(TEXCOORD, 4 floats)` ? `storeOutput(SV_Target)`: a pure
+  TEXCOORD passthrough (the earlier "constant TEXCOORD0" value comes from the
+  vertex data).
+- **ps=2873** (`ps-2873.dxil`): one CBV (`CB0`, 48 bytes) read via
+  `createHandleFromBinding` + `createHandleFromHeap(index = word2 >> 5)`;
+  `loadInput(COLOR)` multiplied by the four CBV floats with a zero-select, then
+  `storeOutput`. **No texture sample** - a CBV tint of COLOR.
+- **ps=3237** (`ps-3237.dxil`, the composite): CBV word2 + 32, `>> 5`, then
+  `createHandleFromHeap` for the SRV and a sampler from the sampler heap;
+  `dx.op.sample.f32` of a `Texture2D<4xF32>`, result multiplied by
+  `loadInput(COLOR)` with a zero-select, `storeOutput`. **Sample-and-store**;
+  the descriptor is heap-indexed, and the resource it resolved to in the run is
+  A (title `0xd5cd70000`, `DESC-SRV-TEXTURE cell=1`).
+
+### Answer
+
+Branch 2 in substance, with the ordering fact explicit:
+
+- 1983 runs **before** 2873 in the frame, so 1983 does not black out 2873's
+  work. 1983 and 2873 both write B in this frame, and neither samples a
+  texture; A's colour can only come from the TEXCOORD passthrough and the CBV
+  tint, never from a texture.
+- The composite (ps=3237) samples A (title `0xd5cd70000`) and the world pass
+  writes B. **B is never composited** in the observed frame - the only
+  command-list calls that name B are the four RTV draw pipelines; there is no
+  clear, copy, resolve or sample of B. What B is used for beyond being written
+  is not visible in the command list; the loader cannot tell.
+
+## Run 535: the compute dispatch is a small LUT/volume build - it reads no B and writes no A
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `063645A1.`,
+`RIPTIDE_COMPUTE_BIND=1`, `RIPTIDE_COMPUTE_DUMP=<dir>`, `RIPTIDE_FRAME_GRAPH=1`).
+502 presents, all `nonzero=0 hash=0x7f2c361deb0f2325`; 393 dispatches by the
+frame-480 stream line; no Breakpad, no access violation.
+
+### Cs shader (translated DXBC `cs-33784.dxil`, 33,784 B, `dxc -dumpbin`)
+
+- 3 `dx.op.textureLoad`, 2 `dx.op.textureStore`; **0** `dx.op.sample`,
+  0 raw/typed buffer load or store, 0 atomics, 0 mesh dispatch.
+- Resources: one `Texture2D<4xF32>` SRV (via `createHandleFromHeap`) for the
+  loads and one `RWTexture3D<4xF32>` UAV for the stores; a root CBV and a
+  heap-indexed CBV (registers 114-131).
+- So the Cs builds a small 3D volume from a small 2D texture LUT and constants;
+  it is not a scene/colour pass.
+
+### Per-dispatch bindings (aggregated; 24 distinct signatures)
+
+- slot 0, table count **32**, 2-5 non-null cells: CBV buffers of 2,048, 2,044
+  and 16 bytes, and a **1x1** `R8G8B8A8_UNORM` Texture2D (`0xd579c9000`).
+- slot 1, table count **10**, 7 non-null cells: a **1x1/2x2** `R32G32B32A32_FLOAT`
+  or `R8G8B8A8_UNORM` LUT texture, the **33x33** `R16G16B16A16_FLOAT` Texture3D
+  UAV (`0xd62660000`) used by `textureStore`, plus three unresolved VAs
+  (`0x304b9b000`, `0x304b9a000`, `0x45cb2000.`).
+- No root-view slots; no other tables.
+
+**No compute binding names A (`0xd5cd70000`) or B (`0x1062120000`).** The
+`0xd5cd70000` occurrences in the log are the producer lines, not the compute.
+
+### Answer
+
+The compute is not the scene path. It is a small LUT/volume build: it reads a
+1x1/2x2 2D LUT through `textureLoad` and writes a 33x33 3D `RWTexture3D` through
+`textureStore`, with CBV buffers; it never names B (or A). B is therefore not
+part of the presented image through the compute dispatch.
+
+This is branch 2's conclusion but not its premise: the compute touches small
+texture SRV/UAVs as well as buffers, not buffers only. The world B's route to
+the present is still not in the compute; the draw path remains where it stops.
+
+## Run 536: B has alpha but no RGB, the present is black, and the IA vertex/index buffers are refused - zero vertex data is the gate; A's title readback missed
+
+One 300 s capture (same pack `1,039,841,807 B`, runner `D511E3D0.`,
+`RIPTIDE_READBACK_TARGETS=1000`, `RIPTIDE_FRAME_GRAPH=1`). 1,195 presents, all
+`nonzero=0 hash=0x7f2c361deb0f2325`; no Breakpad, no access violation.
+
+### Readback (one shot at the first present at/after frame 1000)
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 resource=0x1d43fd18660
+format=28 width=3840 height=2160 bytes=33177600 nonzero=4147200
+hash=0xa374632a16076d25 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,255], known=[0,0,0,0]]`
+
+`D3D12-TARGET-READBACK label=present title=0x0 resource=0x1cfaef0db00
+format=28 width=3840 height=2160 bytes=33177600 nonzero=0
+hash=0x7f2c361deb0f2325 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,0], known=[0,0,0,0]]`
+
+B carries alpha coverage (4,147,200 nonzero bytes, half the buffer) but RGB 0 at
+every sample; the present is fully zero. **A did not resolve by title** at that
+present: `resource_at(0xd5cd70000)` returned no registered object, although the
+composite's last SRV record still names A host `0x1d1a25510c0`
+(`DESC-SRV-TEXTURE cell=1 title=0xd5cd70000`). The loader therefore did not read
+A; no A content is asserted here.
+
+### IA bindings (the observed gate)
+
+Across the run the list calls refuse the vertex/index buffers by name:
+
+- `IASetVertexBuffers . has no registered resource -> E_INVALIDARG`:
+  **5,535** of 6,615 calls;
+- `IASetIndexBuffer . has no registered resource -> E_INVALIDARG`:
+  **1,387** of 1,388 calls.
+
+The addresses (`0xd04a02400`, `0xd04a05290`, `0xd04a089b0`, `0xd04b22480`, .)
+are title VAs on committed pages (`page=Committed { backing: . }`) but have no
+registered `ResourceObject`, so the loader refuses the bind. At ~4.6 refusals per
+frame the colour passes (`vs=3035`, `vs=2619`, `vs=5441`) receive no vertex or
+index data; the PS content cannot produce colour from an empty IA.
+
+### Answer
+
+Branch 3 in effect: the colour passes receive **zero vertex data**. B's readback
+has alpha only with RGB 0, and the present is black; A's own readback is missing
+because the title lookup failed, so its content is not claimed. The next check
+is the **IA/input-layout binding** for `vs=3035`, `vs=2619` and `vs=5441` -
+why the vertex/index title VAs are not registered resources (and what they
+should resolve to) - not the shaders.
+
+The read-only readback reuses the present path: `RIPTIDE_READBACK_TARGETS=<frame>`
+copies A and B into the existing readback buffers at the first present at/after
+the target and logs format/dimensions/nonzero/hash/four samples; the present
+plane uses the same plane readback. No fix, rebind or shader change.
+
+## Run 537: the IA fallback already exists and works; the frame-1000 A readback crashed the title, so A remains unread
+
+### Correction to Run 536
+
+`upload_committed_ia` (`d3d12_xs.rs:6160`, on this branch since commit
+`8f5f622`) is already the requested fallback, called from both IA sites
+(`:12683`, `:12758`) after `host_buffer_address` returns `None`. It reads the
+title range through `xmem`, creates one upload buffer, and on a cache hit
+re-reads the bytes into the persistent mapping before returning the cached GPU
+address - so it refreshes on every bind and cannot serve stale bytes silently.
+
+Run 536 therefore did **not** refuse those IA binds: it logged 10
+`IA-COMMITTED` uploads (index `0xd04b22480` 393,216 B; vertex
+`0xd04a02400/./0xd04a0fe20` 1.1-1.2 MB each) and 1,045 `IA-UPLOAD` small-view
+uploads in Run 537. The 5,535 / 1,387 `has no registered resource` lines are
+`host_buffer_address`'s first-stage miss; they are printed before the fallback
+runs and are not the final result. The Run 536 "IA refused -> zero vertex data"
+conclusion was a misreading.
+
+### The one capture (Run 537)
+
+Same pack, runner `27B4D3EA.`, `RIPTIDE_READBACK_TARGETS=1000`. 999 presents;
+10 `IA-COMMITTED`, 1,045 `IA-UPLOAD`, 5,036 first-stage misses, 6,000
+`probe slot=70` calls; **no `D3D12-TARGET-READBACK` line**; the title hit its
+own Breakpad at the frame-1000 boundary (`frames=1000`, no access violation).
+
+The only difference from Run 536 (same target, which logged B and the present
+and survived) is that A now resolved through the composite's SRV record
+(`readback_view_host`) and its copy was issued. The crash follows the first A
+copy; the A readback fallback was therefore reverted as unsafe, and A remains
+unread. No A content is claimed.
+
+### Content and the next refused call
+
+- B, from Run 536: format 28 3840x2160, nonzero 4,147,200, hash
+  `0xa374632a16076d25`, samples p00/centre/known `[0,0,0,0]`, last
+  `[0,0,0,255]` - alpha coverage only, no RGB.
+- Present, from Run 536: all samples `[0,0,0,0]`, hash
+  `0x7f2c361deb0f2325`.
+- The next refused call in the same logs is
+  `D3D12-LIST probe slot=70 arg=b=. refused: title pointer is outside the user
+  range` (6,000). Slot 70 is the placed-SRV list method the loader probes
+  (`list_probe_70` at `table[70]`), not a bind it fulfils.
+
+### Answer
+
+IA binds succeed (10 committed + 1,045 small uploads), and B still has no RGB.
+Per branch 3, the next refused call is **list slot 70 (placed SRV)**, whose
+`arg=b` pointer is outside the user range; it is a probe, not a fulfilled bind.
+A's content is not read because the frame-1000 A copy preceded a title
+Breakpad and the fallback was reverted. No shader, ordering, or other change.
+
+## Run 538: B is alpha-only, and the large IA vertex/index ranges are all zero at bind - bytes wrong, not layout or shader input
+
+One 300 s capture (same pack, runner `E2439BB4.`, `RIPTIDE_READBACK_TARGETS=900`,
+B and present only; A was not read). 1,197 presents; no Breakpad, no access
+violation.
+
+### Readback (frame 900)
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 resource=0x1cc326bb8d0
+format=28 width=3840 height=2160 bytes=33177600 nonzero=4147200
+hash=0xa374632a16076d25 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,255], known=[0,0,0,0]]`
+
+`D3D12-TARGET-READBACK label=present title=0x0 resource=0x1c7b61fe0b0
+format=28 width=3840 height=2160 bytes=33177600 nonzero=0
+hash=0x7f2c361deb0f2325 samples=[p00=[0,0,0,0], centre=[0,0,0,0],
+last=[0,0,0,0], known=[0,0,0,0]]`
+
+B is alpha-only (half the buffer nonzero, RGB 0 at every sample); the present is
+black. The run did not reach the frame-1000 breakpoint.
+
+### IA uploads
+
+- 10 distinct `IA-COMMITTED` ranges: index `0xd04b22480` 393,216 B; vertex
+  `0xd04a02400` 1,179,648 B (largest), then `0xd04a02480` 1,179,520,
+  `0xd04a02580` 1,179,264, `0xd04a05290` 1,167,728, `0xd04a089b0` 1,153,616,
+  `0xd04a0c9a0` 1,137,248, `0xd04a0fe20` 1,123,808, `0xd04a125e0` 1,113,632,
+  `0xd04a14a20` 1,104,352.
+- 1,047 distinct `IA-UPLOAD` small views, each 4,080 B (one call each); the
+  `D3D12-IA` dumps of those show nonzero title bytes (24-30 of the first 256).
+
+**Every one of the 10 committed ranges is all zero at bind**:
+`IA-TITLE-SHADOW` for the largest vertex buffer and the index buffer reports
+`nonzero=0 host_nonzero=0 match=true first64=0000.`, and the same for all 10.
+The host copy matches the title range byte-for-byte; the title range itself is
+zero.
+
+### Vertex shader input signatures (`dxc -dumpbin`)
+
+- `vs=3035` (`vs-3035.dxil`): inputs are **SV_VertexID** and **SV_InstanceID**
+  only (uint), no vertex-buffer slot. Its TEXCOORD output is generated from the
+  IDs; the large IA buffers are irrelevant to this pass.
+- `vs=2619` (`vs-2619.dxil`): inputs are **POSITION** (float xyz),
+  **COLOR** (float xyzw), **TEXCOORD** (float xy). It cannot produce colour
+  from an all-zero vertex buffer.
+
+### Which of the three
+
+**Bytes wrong.** The title ranges behind the largest vertex buffer
+(`0xd04a02400`, 1,179,648 B) and the index buffer (`0xd04b22480`, 393,216 B)
+are zero when the loader copies them; `match=true` shows the upload is faithful
+to the zero title range. `vs=3035` needs no IA buffer at all, and `vs=2619`'s
+declared inputs are the expected POSITION/COLOR/TEXCOORD - neither points at a
+layout or shader-input mismatch. The 4,080-byte small views do carry nonzero
+title bytes, but the large scene ranges do not.
+
+`upload_committed_ia` re-reads the title bytes into the persistent mapping on
+every cache hit, so a later title write would refresh; B is still alpha-only at
+frame 900. The next check is where the large vertex/index title ranges are
+supposed to be filled (a GPU copy/upload path not performed, or a write after
+the bind), not the shader or the input layout.
+
+No fix, shader or ordering change. The readback is B/present only; A was not
+read (its frame-1000 copy preceded a Breakpad in Run 537).
+
+## Run 539: the 10 committed IA ranges are zero at frames 500 and 900, unchanged since upload, and no write path touches them - the title submits empty geometry in this phase
+
+One 300 s read-only capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`), same pack (`rebuild-528/native-merged.hsh`,
+1,039,841,807 B), runner `E33019CB00EF21762C67D9DB7C6DC97A04DC0F79F772199EB33DDBCDA534E559`.
+1,158 present images (1,157 accepted), 1,158 frames, 8,768 draws, 1,072
+dispatches, `copies=0`; no Breakpad, no access violation, no `INSERT-FAULT`;
+the harness ended the run at the 300 s cap (3.86 presents/s).
+
+Qualification: two earlier attempts with a lighter environment crashed inside the
+title's own `INSERT-FAULT` container path at ~77 present images, before any
+committed IA range existed (0 `IA-COMMITTED`, no samples). The run was repeated
+with the Run 538 environment (the configuration that reached 1,197 present
+images); the trace code was unchanged. The crash is the pre-existing title/loader
+container fault seen at frame 1000 in Run 537, not a range write.
+
+### Ranges (live committed IA registry)
+
+The title allocates its IA ranges per run, so these addresses differ from Run
+538; the sizes are the same ten buffers (index 393,216; vertex 1,179,648 down to
+1,104,352).
+
+- index `0xd04c55500` 393,216
+- vertex `0xd07684a80` 1,179,648; `0xd07684b00` 1,179,520; `0xd07684c00`
+  1,179,264; `0xd07687910` 1,167,728; `0xd0768b030` 1,153,616; `0xd0768f020`
+  1,137,248; `0xd076924a0` 1,123,808; `0xd07694c60` 1,113,632; `0xd076970a0`
+  1,104,352.
+
+The first `IA-COMMITTED` creation is after 492 present images (~frame 493).
+
+`IA-SAMPLE frame=500` and `frame=900`: every range reports `nonzero=0`,
+`first64` all `00`, `hash == upload_hash`, `changed_since_upload=false`; at frame
+900 `changed_since_prev=false` for all ten. At frame 100 the registry was empty
+(the ranges did not exist yet), so there was nothing to sample.
+
+### Write paths (aggregated; none touches a range)
+
+- Copy methods: `COPY_BUFFER_REGION` / `COPY_TEXTURE_REGION` / `COPY_RESOURCE`
+  (slots 15/16/17) were never called (`copies=0`), and `CopyTextureRegionX`
+  (slot 85) was never called. There are no refusals because there are no calls.
+  `IA-TOUCH=0`.
+- Compute writes (`dispatch=815` by frame 900) and clears (`clear_rtv=901`): no
+  registered resource's title range overlaps an IA range
+  (`dispatch_resource.hit` absent), and no cleared RTV title overlaps.
+- Map/Unmap: `map=898`, `unmap=895`, `unmap_shadow=3`; none overlaps.
+- WriteBufferImmediate-style: the tree maps console slots 71/72 to
+  `WriteValue32`/`WriteValue64`, applied at submit; `write_value32=2,220`,
+  `write_value64=3,592` by frame 900; none overlaps.
+
+Counters at frame 900: `clear_rtv=901 dispatch=815 map=898 unmap=895
+unmap_shadow=3 write_value32=2220 write_value64=3592`; no copy or `.hit` keys.
+
+### Same-run readback at frame 900
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 format=28 width=3840
+height=2160 bytes=33177600 nonzero=4147200 hash=0xa374632a16076d25
+samples=[p00=[0,0,0,0], centre=[0,0,0,0], last=[0,0,0,255], known=[0,0,0,0]]`
+
+present: `nonzero=0 hash=0x7f2c361deb0f2325`, all samples `[0,0,0,0]`. B is
+still alpha-only and the present is black, identical to Run 538.
+
+### Answer (branch 3)
+
+The ranges are zero at frames 500 and 900, unchanged since the upload and between
+samples, and no copy, compute/clear, Map/Unmap or WriteValue path touches them:
+the title submits empty geometry in this phase. `Game State` is never printed
+(absent, as in Run 480), and the steady loop runs at 3.86 presents/s (1,157
+accepted presents over the 300 s cap). That is a title-content/loading fact, not
+a loader write-path defect. Stop here.
+
+
+## Run 540: the ten IA ranges hold real geometry in the title's host mapping, but `xmem::read` returns zero - the CPU/GPU mapping split is the defect, not the title content
+
+One 300 s read-only capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`, `RIPTIDE_FAILURE_CENSUS=1`,
+`RIPTIDE_CONTENT_TRACE=1`, `RIPTIDE_READBACK_TARGETS=900`) with the Run 538
+environment, same pack (`rebuild-528/native-merged.hsh`, 1,039,841,807 B),
+runner `AF7C3A7CDCBB03362D5B0F1A67AAC7C9789733711B2BD03DB5DC20C42A6F99DF`.
+1,173 present images (1,173 accepted), 1,174 frames, 7,648 draws, 1,080
+dispatches, `copies=0`; no Breakpad, no access violation, no `INSERT-FAULT`;
+3.91 presents/s. The ten ranges are created after 654 present images (~frame
+655), so the frame-100 and frame-500 samples had no ranges; the frame-900 sample
+is the measurement.
+
+### Mapping path at frame 900 (every range)
+
+`IA-SAMPLE`: all ten report `nonzero=0`, `first64` all `00`,
+`hash == upload_hash`, `changed_since_upload=false`. `IA-MAP-PATH` at the same
+frame shows the title's own host bytes at the bind VA are **not** zero:
+
+| range | size | state | backing | host nonzero/64 | host first64 (first 16 B) |
+|---|---|---:|---|---:|---|
+| index `0xd04c39e00` | 393,216 | Committed | 1219 | 30 | `00000200040006000400020000000200` |
+| vertex `0xd07684a80` | 1,179,648 | Committed | 1896 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684b00` | 1,179,520 | Committed | 1896 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684c00` | 1,179,264 | Committed | 1896 | 42 | `ffffffff000000ff0028a1c500f0f9c6` |
+| vertex `0xd07687910` | 1,167,728 | Committed | 1896 | 40 | `ffffffff000000ff00000ec4003cfac6` |
+| vertex `0xd0768b030` | 1,153,616 | Committed | 1896 | 42 | `ffffffff000000ff0016c1c600f8f9c6` |
+| vertex `0xd0768f020` | 1,137,248 | Committed | 1896 | 42 | `ffffffff000000ff00a883c600e8f9c6` |
+| vertex `0xd076924a0` | 1,123,808 | Committed | 1897 | 42 | `ffffffff000000ff0084b5c600e4f9c6` |
+| vertex `0xd07694c60` | 1,113,632 | Committed | 1897 | 42 | `ffffffff000000ff0038a5c500faf2c6` |
+| vertex `0xd076970a0` | 1,104,352 | Committed | 1897 | 40 | `ffffffff000000ff0000e04000b8fac6` |
+
+Every line also reports `model_nonzero=0 model_vs_host_split=true aliases=[]
+events=[]`. There is **no second virtual address**: the state is `Committed`, not
+`Mapped`, and the backing-based alias search is empty. The two sides of the
+split are the host mapping at the bind VA and the model shadow behind
+`(backing, offset)`: `0xd07684a80` host first64 is `20202cff.` while
+`xmem::read` at that same VA reads backing 1896/uint 0 and returns zeros.
+
+The host pages are `XMemVirtualAlloc` pages (the export calls `VirtualAlloc2`
+at the title VA and `model_commit`); they are not `XMemMapPhysicalPages` pages.
+The per-call mapping ring did not retain the commit (`events=[]`, the 8,192
+event cap had evicted it), so the producing export is named from the page state
+and the only commit path, not from a retained event.
+
+### Failure census
+
+`FAILURE-CENSUS` top entries at t=280 s (51,420 failing calls; 10 distinct
+keys):
+
+| count | export | HRESULT | caller | first..last frame | verdict |
+|---:|---|---|---|---|---|
+| 25,450 | `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0..46 | boot-only PSO precompile |
+| 13,883 | `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0..1,065 | known QAPI (6 online/telemetry pairs) |
+| 3,259 | `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 655..1,064 | benign; fallback completes |
+| 3,192 | `List.Probe` | `0x80004001` | `+0x33396` | 2..1,065 | benign slot probe |
+| 2,689 | `Device.ConsolePipeline` | `0x80004001` | `+0x24800db` | 0..22 | boot-only; native translation |
+| 1,064 | `List.Probe` | `0x80004001` | `+0x3263e` | 2..1,064 | benign slot probe |
+| 1,064 | `List.Probe` | `0x80004001` | `+0x32820` | 2..1,064 | benign slot probe |
+| 817 | `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 655..1,064 | benign; fallback completes |
+| 1 | `RegisterDeviceCallback` | `0x80004001` | `+0x43a10a3` | 2..2 | boot |
+| 1 | `RegisterDeviceCallback` | `0x80004001` | `+0x592586e` | 0..0 | boot |
+
+The six repeating `QueryApiImpl` pairs are at caller `+0x55de08c`:
+`01acd177.`, `03f0fe74.`, `37e56907.`, `3e241977.`, `af406016.`, `f4faf4d4.`.
+No file, async, fence, page-mapping or streaming call repeats: `MISSING-DSTORAGE=0`,
+`MISSING-CALL=0`, `NET-REFUSE=0`, no `XNETWORK fail`. Content completes cleanly:
+`CONTENT-AGG` final `enqueues=9,767 enqueue_err=0 submits=344 max_batch=3,677
+complete=[ok=344 err=0]` (the large `pending` counter is wait-loop polls, not
+stuck operations).
+
+### Answer (branch 1)
+
+The ten IA ranges are not empty title content. At the bind VA the title's host
+mapping holds vertex/index data (`host nonzero 30-42` of the first 64 bytes),
+while `xmem::read` - the upload source - returns the zero model shadow. The
+defect is the CPU/GPU mapping split: the loader reads the model backing instead
+of the host mapping for these `Committed` pages. The producing call is
+`XMemVirtualAlloc` (commit path; `VirtualAlloc2` at the title VA plus
+`model_commit`); it is not `XMemMapPhysicalPages` (no alias, `aliases=[]`, state
+`Committed`). The next fix is the upload source (`upload_committed_ia` /
+`xmem::read` for host-mapped committed ranges), not the title content and not a
+streaming refusal. No fix, rebind or shader change was made.
+
+
+## Run 541: the IA upload now reads the host mapping and B gains RGB - the first visible frame
+
+TDD red-first fix in `upload_committed_ia`: `read_ia_bytes` prefers the host
+range at the bind VA when `title_pointer` says it is a readable committed span,
+and falls back to `xmem::read` only when the VA is not directly readable.
+`xmem::read` is unchanged. Tests (written first, failed on the missing helper):
+`ia_upload_prefers_the_host_mapping_over_a_zero_shadow` (host bytes with a
+zero model shadow upload the host bytes),
+`ia_upload_uses_the_shadow_when_the_va_is_not_host_readable` (model-only page),
+`ia_upload_refuses_an_unreadable_range_without_dereferencing` (null and
+outside-user-space return `None`, no dereference), and
+`ia_upload_reacquires_the_host_bytes_on_each_bind` (the cache-hit refresh
+re-reads the host bytes). Loader 340 tests, `riptide-mem` all tests pass,
+clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,900`, `RIPTIDE_READBACK_TARGETS=900`,
+`RIPTIDE_FAILURE_CENSUS=1`, `RIPTIDE_CONTENT_TRACE=1` and the Run 538
+environment), same pack (`rebuild-528/native-merged.hsh`, 1,039,841,807 B),
+runner `F721390C8034205DF9C6B9A363AD0DAFCBFF23625B8B1B50EA24D9F8FD3933DB`.
+1,147 present images (1,147 accepted), 1,148 frames, 7,462 draws, 1,058
+dispatches, `copies=0`, 3.82 presents/s; no Breakpad, access violation or
+`INSERT-FAULT`.
+
+Two earlier attempts with `RIPTIDE_MESH_BIND=1` hit the pre-existing title
+`INSERT-FAULT` container fault at ~frame 77 (`node=0x7ffea80bd410`, title image
+`+0x538d410`), before the first large IA bind (~frame 655), so the fix had not
+run; the successful capture omits that flag. No `Ms` bind or `DrawMeshTasks`
+appears in it; the draws are `DrawIndexedInstanced`/`DrawInstanced`.
+
+### Upload source (all ten ranges, frame 900)
+
+`IA-TITLE-SHADOW` reports `source=host` for every range, `match=true` (the
+staging copy equals the host source for the first 64 bytes), nonzero source
+bytes vs the uploaded first-64 nonzero:
+
+| range | size | source | source nonzero | uploaded first-64 nonzero | first64 |
+|---|---|---:|---:|---:|---|
+| index `0xd04c39e00` | 393,216 | host | 287,119 | 30 | `00000200040006000400020000000200` |
+| vertex `0xd07684a80` | 1,179,648 | host | 84 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684b00` | 1,179,520 | host | 176 | 42 | `20202cff000000ff00daffc600c0ffc6` |
+| vertex `0xd07684c00` | 1,179,264 | host | 55,635 | 42 | `ffffffff000000ff0028a1c500f0f9c6` |
+| vertex `0xd07687910` | 1,167,728 | host | 47,648 | 40 | `ffffffff000000ff00000ec4003cfac6` |
+| vertex `0xd0768b030` | 1,153,616 | host | 38,083 | 42 | `ffffffff000000ff0016c1c600f8f9c6` |
+| vertex `0xd0768f020` | 1,137,248 | host | 26,696 | 42 | `ffffffff000000ff00a883c600e8f9c6` |
+| vertex `0xd076924a0` | 1,123,808 | host | 17,205 | 42 | `ffffffff000000ff0084b5c600e4f9c6` |
+| vertex `0xd07694c60` | 1,113,632 | host | 10,223 | 42 | `ffffffff000000ff0038a5c500faf2c6` |
+| vertex `0xd076970a0` | 1,104,352 | host | 3,648 | 40 | `ffffffff000000ff0000e04000b8fac6` |
+
+The full range is copied to the persistent staging mapping, so the uploaded
+bytes are the host source; `IA-SAMPLE` still reads the model shadow and reports
+zero (unchanged by design).
+
+### Readback at frame 900
+
+`D3D12-TARGET-READBACK label=B title=0x1062120000 format=28 width=3840
+height=2160 bytes=33177600 nonzero=33162435 hash=0x6aa61c3a309e2da9
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[32,32,44,255],
+known=[32,32,44,255]]`
+
+`D3D12-TARGET-READBACK label=present format=28 width=3840 height=2160
+bytes=33177600 nonzero=16575140 hash=0x808d939b55123e38
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[0,0,0,0],
+known=[32,32,44,255]]`
+
+B has RGB: nonzero rises from 4,147,200 (alpha-only, Run 540) to 33,162,435,
+and the hash changes from `0xa374632a16076d25` to `0x6aa61c3a309e2da9`. The
+present is no longer black: `nonzero=0 hash=0x7f2c361deb0f2325` became
+`nonzero=16,575,140 hash=0x808d939b55123e38`; the present equals its source
+plane (`equal=true psnr_db=inf`). The frame is a uniform `[32,32,44,255]`
+surface; B is not cleared (the only clear colour in the run is `[0,0,0,0]`), so
+this is the offscreen passes' output. Acceptance branch 1: B gained RGB and the
+present hash changed with `nonzero>0` - the first visible frame.
+
+### Draws and mesh
+
+7,462 draws, 1,058 dispatches, 1,147 presents. The surviving run's mesh-bind
+logging was off; no `NATIVE-BIND` line with `Ms`, no `SetPipelineState ... Ms`
+and no `DrawMeshTasks` appears, and the draws are `DrawIndexedInstanced` /
+`DrawInstanced`. The `stage=Ms` lines are pipeline creations (58,011 PSO
+objects), not binds. The IA source change does not touch the mesh path.
+
+No shader, composite, ordering, `xmem`-wide read, pack or window change.
+
+## Run 542: the vertex data is present and every page is written - the uniform frame is not a missing-vertex-data or zero-fill fact
+
+Read-only aggregate instrumentation (no fix): `IA-PAGE-MAP` counts 4 KB pages of
+the upload source at the sample frames; `IA-VIEW-VB`/`IA-VIEW-IB` record the top
+three distinct title view tuples `(stride, offset, SizeInBytes)` /
+`(format, offset, SizeInBytes)` and the `vs` DXIL lengths of the draws that use
+them; `IA_RANGES_PRESENT` keeps the view/draw hooks off before the first
+committed IA range so boot timing is unchanged. Tests: `page_map_summary` and
+`top_counts` written first (failed on the missing helpers). Loader 346 tests,
+clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_IA_TRACE=1`,
+`RIPTIDE_IA_SAMPLE_FRAMES=100,500,700,900`, `RIPTIDE_READBACK_TARGETS=900`,
+`RIPTIDE_OFFSCREEN_PSO_DUMP`, `RIPTIDE_UI_PSO_DUMP`, `RIPTIDE_FRAME_GRAPH`,
+`RIPTIDE_AGILITY_SDK`), same pack, runner
+`9EFB31E75053BD5CC5D306B4FA8565FFF1150E6B9F46CE0EAA8F2610D49A5268`: 1,105
+present images, 1,106 frames, 8,284 draws, 1,022 dispatches, `copies=0`, no
+Breakpad/AV/`INSERT-FAULT`; 3.68 presents/s. Several earlier attempts hit the
+pre-existing title boot `INSERT-FAULT` at ~frame 77 (the same uninitialized
+container fault as Runs 537/539/541) before any large IA range existed; none of
+them produced a sample. The successful run omits the failure/content trace, which
+restored the frame rate.
+
+### Per-page map (frames 500, 700, 900 - identical)
+
+`IA-PAGE-MAP` for the index and the largest vertex range, from
+`read_ia_bytes` (the upload source):
+
+| range | size | source | 4 KB pages | nonzero pages | zero pages | first nonzero | last nonzero | unreadable pages | zero-filled |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| index `0xd04b22480` | 393,216 | host | 96 | 96 | 0 | 2 | 393,215 | 0 | 0 |
+| vertex `0xd04a02400` | 1,179,648 | host | 288 | 288 | 0 | 0 | 1,179,647 | 0 | 0 |
+
+The full ranges are host-readable, **not** mostly unwritten: every 4 KB page has
+nonzero bytes, the first and last nonzero offsets span the whole range, and
+`read_ia_bytes` zero-fills nothing (`unreadable_pages=0`, `zero_filled=0`). The
+counts are identical at 500, 700 and 900, so there is no growth to report: the
+data was already there when the first sample ran.
+
+`IA-TITLE-SHADOW` (upload source) confirms the same ranges are populated:
+index `nonzero=332,361` of 393,216; the nine vertex ranges
+`985,508 / 985,345 / 979,773 / 971,186 / 960,918 / 948,724 / 938,550 / 931,091 /
+924,050` of ~1.1 MB each, all `source=host match=true`. (`IA-SAMPLE` still reads
+the model shadow and reports zero; the upload and page map use the host source,
+unchanged by this build.)
+
+### Draw views (frame 900)
+
+| kind | stride/format | offset in 64 KiB page | SizeInBytes | binds | vs |
+|---|---:|---:|---:|---:|---|
+| vertex | stride 24 | `0xe220` | 4,080 | 418 | `2619` |
+| vertex | stride 16 | `0x2480` | 1,179,520 | 417 | `5441` |
+| vertex | stride 16 | `0x2580` | 1,179,264 | 416 | `5441` |
+| index | format 57 | `0x2480` | 393,216 | 835 | `4305, 4481, 3035, 2619, 5441` |
+
+The `vs=2619` draws use the small stride-24 4,080-byte view; the `vs=5441` draws
+use the large stride-16 views. The large views start at `0x2480`/`0x2580` inside
+the 64 KiB committed page, not at the page base, but their own upload range
+starts at the view address (`offset=0` in the range) and the nonzero bytes span
+the whole range (`first=0`, `last=size-1`). The index starts at `0x2480` in its
+page and is used by every VS. The largest vertex range (`0xd04a02400`,
+1,179,648 B) is the page-mapped one; the top bound views are its
+`0xd04a02480`/`0xd04a02580` siblings.
+
+### Readback at frame 900
+
+`label=B title=0x1062120000 format=28 width=3840 height=2160 bytes=33177600
+nonzero=33162435 hash=0x6aa61c3a309e2da9
+samples=[p00=[32,32,44,255], centre=[32,32,44,255], last=[32,32,44,255],
+known=[32,32,44,255]]`
+
+present: `nonzero=16575140 hash=0x808d939b55123e38`, p00/centre/known
+`[32,32,44,255]`, last `[0,0,0,0]`; `equal=true psnr_db=inf`.
+
+### Answer
+
+None of the three data-availability branches holds in this run: the pages are
+readable and **written** (96/96 and 288/288 pages nonzero), `read_ia_bytes`
+zero-fills nothing, and the view offsets (`0x2480`/`0x2580` inside the page) do
+not put the real data elsewhere - the nonzero bytes cover the entire view range.
+The earlier Run 541 counts (84-55,635 nonzero of 1.1 MB) were that run's
+pre-completion state; in this run the vertex data is present and stable from
+frame 500. The remaining reason the present is a uniform `[32,32,44,255]` is not
+missing or zero-filled vertex data; it is the next shader/composite/state
+question. No fix, rebind or shader change was made.
+
+## Run 543: the 25,450 slot-57 refusals are boot-only and never bind; the uniform tint is the title's own vertex attribute, not the ps=2873 CBV
+
+Read-only aggregate diagnostics (no fix): the slot-57 census key now carries the
+console vs/ps byte lengths; the tint resolver samples the ps=2873 draw into A at
+frame 900 (the frame the target readback uses). Pipe census and tint are
+unchanged otherwise. Loader 346 tests, clippy clean.
+
+One surviving 300 s capture (`RIPTIDE_TINT_RESOLVE=1`,
+`RIPTIDE_READBACK_TARGETS=900`, `RIPTIDE_OFFSCREEN_PSO_DUMP`,
+`RIPTIDE_UI_PSO_DUMP`, `RIPTIDE_FRAME_GRAPH`, `RIPTIDE_AGILITY_SDK`), same
+pack, runner `53049BC5D9BF61D0529F32D1B1E7A66AF60674933D8D4C2C459D8267DEC2031F`:
+1,131 present images, 1,132 frames, 8,498 draws, 1,045 dispatches, no
+Breakpad/AV/`INSERT-FAULT`; 3.77 presents/s. The slot-57 census is from the
+surviving `RIPTIDE_PIPE_CENSUS`/`RIPTIDE_PIPE_CENSUS_OUT` run `74E6A7AA...` (510
+frames, same pack); its total is the full 25,450. Several attempts hit the
+pre-existing title boot `INSERT-FAULT` at ~frame 80-110 before the steady loop.
+
+### Slot-57 refusals
+
+`PIPE-CENSUS`/`OUT` totals: **25,450 calls, 10,277 console variants**, all at
+caller `game_scarlett_master.exe+0x247757e`, all preceded by the named refusal
+`MISSING-D3D12 Device.CreateGraphicsPipelineStateX ... -> E_NOTIMPL`
+(`0x80004001`). The failure census from Run 540 gives first frame 0, last frame
+46: these are the title's boot precompile, and the calls stop there.
+
+Top five groups by count:
+
+| count | named/refusal group | vs (console bytes) | ps (console bytes) | caller |
+|---:|---|---:|---:|---|
+| 1,336 | `graphics57|unknown|unreadable|pairs=7` (descriptor unreadable) | - | - | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6ab991130ce9fef3(1024),ps=b691f5a8c44af092(576)` | 1,024 | 576 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6a6758646d4da8bd(512),ps=8c41a2febb0713fc(448)` | 512 | 448 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6a378b5a8bd09eed(448),ps=b6d3019d1167b353(576)` | 448 | 576 | `+0x247757e` |
+| 18 | `graphics57|Vs+Ps|vs=6db0f99a828a2e23(512),ps=2b7f51f4e5943603(640)` | 512 | 640 | `+0x247757e` |
+
+The remaining ~1,330 groups also count 18 each. No group is a pipeline the
+steady loop binds. The steady loop's bound offscreen set is the five translated
+pairs `4305/3032` and `5441/3032` (B, title `0x1062120000`), `4481/3237`
+(title `0x0`), `3035/1983` and `2619/2873` (A, title `0xd5cd70000`). The refused
+calls return `E_NOTIMPL` and never create a PSO; the title stops issuing them at
+frame 46. They are boot-only and harmless for the frame.
+
+### Tint source at frame 900
+
+`OFFSCREEN-PSO-STATE vs=2619 ps=2873 target=0x... title=0xd5cd70000` confirms
+the sampled draw is the composite's source A. At that draw `TINT-RESOLVE`
+resolves the tint path to a CBV that is **all zero**:
+
+`TINT-RESOLVE upload title=0x3afbf210 size=96 host_bytes=256 dwords=[all 0]`,
+`TINT-RESOLVE title_bytes ... [all 0]`, `host_bytes ... [all 0]`,
+`TINT-RESOLVE tint gpu=0x48eb23000 unreadable/not registered`.
+
+It does **not** match `(0.125, 0.125, 0.1725)` (nor any non-zero float). The
+disassembly names the writers:
+
+- `ps=1983` loads input `TEXCOORD0` (`loadInput` inputSigId 1, four components)
+  and stores it unchanged (`storeOutput` x4): a pure passthrough.
+- `ps=2873` loads the same `COLOR0` input, reads `CB0` reg 2 and the heap CBV,
+  and multiplies (`fmul`); its CBV is the zero one above.
+
+The readback colour `[32,32,44,255]` equals the first vertex attribute dword
+`0x20202cff` (bytes `0x20 0x20 0x2c 0xff` = `0.1255, 0.1255, 0.1725, 1.0`
+UNORM), written by the `ps=1983` TEXCOORD passthrough. B readback:
+nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples all
+`[32,32,44,255]`; present: nonzero `16,575,140`, hash
+`0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+
+### Answer
+
+The slot-57 failures are boot-only pipelines that never bind; they are harmless
+for the frame and are not the missing UI/scene layer. The tint does not match
+the ps=2873 CBV (it is zero); the uniform `[32,32,44,255]` is the title's own
+vertex `TEXCOORD` attribute, passed through by `ps=1983`, with the ps=2873
+`COLOR x CBV` tint contributing nothing. The present is therefore the title's
+own background attribute; the next question is game state/content, not the
+loader's pipeline creation or the tint CBV. No fix, shader change, rebind or
+ordering change was made.
+
+## Run 544: the title's only input path is GameInput; it registers a device callback twice at boot, the loader returns E_NOTIMPL, and it never polls a pad
+
+Read-only static and runtime review; no fix, no capture (the existing Run 540
+failure census and Run 543h/543g logs answer the cadence).
+
+### Input paths in the tree
+
+There is no `XInput*`, `XGamepad*` or XInput thunk/HLE provider in the tree; the
+title has no `xinput` import in the runs (0 occurrences). The only input path is
+`gameinput.dll` (`GameInputCreate`, ordinal 1), resolved at
+`crates/riptide-loader/src/boot.rs:169-173`.
+
+| path | implementation | current return |
+|---|---|---|
+| `GameInputCreate` | HLE `crates/riptide-loader/src/hle/gameinput.rs:842`, module `:864-870` | `S_OK` and a static 22-slot `IGameInput` object |
+| `IGameInput::RegisterDeviceCallback` (vtable slot 9) | `virt_register_device` `gameinput.rs:784` | `E_NOTIMPL` unless `RIPTIDE_VINPUT` (`:789-792`); with VINPUT `S_OK` + connected callback/token (`:794-810`) |
+| `IGameInput::GetCurrentReading` (slot 4) | `virt_current_reading` `gameinput.rs:673` | `E_NOTIMPL` unless VINPUT (`:679-681`); with VINPUT `S_OK`/reading |
+| `IGameInput::GetNextReading` / `GetPreviousReading` (slots 5/6) | `gameinput.rs:706` / `:744` | `E_NOTIMPL` unless VINPUT |
+| `IGameInputReading::GetGamepadState` | `reading_gamepad` `gameinput.rs:615` | returns 1 with the reading's buttons (0 without VINPUT; Start+A after 2 s with VINPUT), triggers/sticks 0 |
+| `IGameInputReading::GetUiNavigationState` | `reading_ui_nav` `gameinput.rs:639` | returns 1 with 0 |
+| `IGameInputDevice::GetDeviceStatus` | `device_get_status` `gameinput.rs:656` | `DEVICE_CONNECTED` (1), if called |
+
+`RIPTIDE_VINPUT` is the existing diagnostic path (`gameinput.rs:148` comment:
+"its only input path is GameInput: GameInputCreate, RegisterDeviceCallback, then
+GetCurrentReading/GetNextReading and the reading's GetGamepadState. Off by
+default; nothing is injected otherwise.").
+
+### Runtime cadence (Run 540 census + Run 543h/543g logs)
+
+- `GameInputCreate`: implemented, `S_OK`; it does not log.
+- `RegisterDeviceCallback`: **2 calls at boot**, both `E_NOTIMPL`
+  (`0x80004001`), callers `game_scarlett_master.exe+0x592586e` (frame 0) and
+  `+0x43a10a3` (frame 2); `FAILURE-CENSUS-RANK` count 1 each at frames
+  100/500/900/t=280 s.
+- `GetCurrentReading`, `GetNextReading`, `GetGamepadState`: **0 calls** across
+  1,132 frames (Run 543h) and 510 frames (Run 543g). No pad state is read, no
+  triggers/sticks, no "user present/any button" signal; `GetDeviceStatus` is not
+  called either.
+- XInput/Gamepad hosts: 0 log occurrences; no host forwarding is exercised.
+
+So the title does **not** poll a pad every frame: it attempts the GameInput
+device registration at boot, the loader refuses it, and the title never reaches
+the reading path. The registration failure is the input gate.
+
+### Exact missing state
+
+The gate is `IGameInput::RegisterDeviceCallback` (vtable slot 9, not an export
+symbol; reached through `GameInputCreate`):
+
+```c
+HRESULT RegisterDeviceCallback(
+    IGameInputDevice *device,          // null = any
+    GameInputKind inputKind,           // GameInputKindGamepad = 0x00040000
+    GameInputDeviceStatus statusFilter,// GameInputDeviceConnected = 0x1
+    GameInputEnumerationKind enumerationKind,
+    void *context,
+    GameInputDeviceCallback callback,
+    GameInputCallbackToken *token);
+```
+
+The loader's callback is
+`extern "system" fn(u64 token, *mut c_void context, *mut c_void device,
+u64 timestamp, u32 status, u32 extra)` and `deliver_device` already calls it
+with `status = DEVICE_CONNECTED (0x1)` (`gameinput.rs:769-777`). The minimal
+neutral-but-connected state a fix would return is exactly the existing VINPUT
+path minus the button script:
+
+- `RegisterDeviceCallback` -> `S_OK`, token 1, callback with a connected
+  `IGameInputDevice` (`status = 0x1`);
+- `GetCurrentReading(GameInputKindGamepad, device, &reading)` -> `S_OK`;
+- `IGameInputReading::GetGamepadState` -> 1 with `buttons = 0`,
+  `left/right_trigger = 0`, `left/right sticks = 0`;
+- `GetDeviceStatus` -> `DEVICE_CONNECTED`;
+- no button press required: the "user is present" signal is the connected
+  callback/status, not a Start/A edge.
+
+### Answer
+
+The title's only input path is GameInput, and it attempts the device
+registration twice at boot; the loader returns `E_NOTIMPL`, so the title never
+polls a pad. That is a plausible input gate for the title/menu state, not a
+per-frame poll. The exact missing value and the minimal neutral-but-connected
+state are above; implementation is a separate build. No fix, no code change.
+
+## Run 545: VINPUT fixes the registration; the title now registers both a gamepad and a keyboard, polls the keyboard reading (0 keys), and never asks for the gamepad state
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, same pack/build, no code change
+(env switch only), runner
+`53049BC5D9BF61D0529F32D1B1E7A66AF60674933D8D4C2C459D8267DEC2031F` (same as
+Run 543h). 503 present images, 504 frames, 1,510 draws, 414 dispatches, no
+Breakpad/AV/`INSERT-FAULT`; the run stopped at the 300 s cap before the frame-900
+readback target.
+
+### Registration and polls
+
+`RegisterDeviceCallback`: **2 calls, both `S_OK` and connected**:
+
+`VINPUT register-device -> connected pad (Start+A from 2 s) input_kind=0x40000 status=0x1 enumeration=2`
+and the same with `input_kind=0x10`. No `MISSING-GAMEINPUT` and no
+`E_NOTIMPL` for the input path.
+
+Reading calls (sampled logs; the caps are first 4/8/16 then every 1000, and no
+`n=1000` line appeared, so fewer than 1000 of each):
+
+| method | observed | kind | result |
+|---|---:|---|---|
+| `GetCurrentReading` | n=1..4 | `0x10` keyboard | `S_OK`, seq 1/3 |
+| `GetKeyCount` | n=1..8 | `0x10` keyboard | count=0 |
+| `GetNextReading` | n=1..16 | `0x10` keyboard | `next=None` |
+| `GetGamepadState` | 0 | - | never called |
+| `GetUiNavigationState` | not logged | - | loader returns 1/0 if called |
+
+The title now polls an input reading, but only the **keyboard** kind `0x10`.
+It registers a gamepad (`0x40000`) and never asks for the gamepad reading or
+`GetGamepadState`, so the scripted gamepad Start+A from 2 s is not consumed.
+
+### Frame state
+
+- Pipeline set: unchanged, the same five offscreen pairs `4305/3032`,
+  `5441/3032`, `4481/3237`, `3035/1983`, `2619/2873`; no new vs/ps pair and no
+  menu/UI pass.
+- Draws/dispatches/presents: 1,510 / 414 / 503 over 504 frames (~3.0 draws per
+  frame; Run 543h was ~7.5 over 1,132 frames).
+- `Game State`: still absent (0 occurrences).
+- Last present: `nonzero=16,588,800 equal=true hash=0x325caac23e4fd25
+  plane_hash=0x325caac23e4fd25`; Run 543h at frame 900 was `nonzero=16,575,140
+  hash=0x808d939b55123e38`. The present hash changed, but without the frame-900
+  readback (the run stopped at 504) there are no samples, and the unchanged
+  pipeline set/absent `Game State` do not show a new scene or menu.
+- Failure census unchanged in kind: 25,450 `Device.CreateGraphicsPipelineStateX`
+  (last frame 54), 7,040 `QueryApiImpl`, 2,689 `Device.ConsolePipeline`,
+  1,495+499+499 `List.Probe`; no input failure. `MISSING-GAMEINPUT=0`.
+
+### Answer
+
+The `RIPTIDE_VINPUT` registration fix works: `RegisterDeviceCallback` now
+returns `S_OK` for a connected gamepad and keyboard, and the title polls input.
+But it polls the **keyboard** reading (`GameInputKindKeyboard = 0x10`), gets
+`GetKeyCount=0` and `GetNextReading=None`, and never calls `GetGamepadState`;
+the existing gamepad Start+A script is the wrong device for this poll. The
+missing piece is a keyboard key event (or whatever the title's keyboard prompt
+expects); the observed polls are listed above. The present hash changed but no
+new pipeline/`Game State` appeared, so nothing structural advanced. Stop here;
+do not try a different input source in this build. No code change, no fix.
+
+## Run 546: the VINPUT keyboard press is held from 2 s and reaches the title (Enter+Space, count 2, read every frame), but the title does not advance and GetNextReading is always None
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: the old 50 ms
+press+release timeline was replaced with a held press
+(`SCRIPT_EVENTS = [(KEY_DOWN_MS, 2)]`), `KEY_UP_MS` removed, and the pure
+`script_events_for(keys)` added. Tests updated/added: before the delay the
+current reading has no key; after it the reading has 2 keys (Enter index 0,
+Space index 1) and stays current at 2.05 s and 3 s; the gamepad Start+A timing is
+unchanged; `script_events_for(false)` is empty (the `RIPTIDE_VINPUT_NOKEYS`
+path); the no-events stream stays at key count 0. Loader 349 tests, clippy
+clean.
+
+One surviving 300 s capture with `RIPTIDE_VINPUT=1`,
+`RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1` and the Run 543
+environment, same pack/build; runner
+`B77B5BD59CDD6D9AA624C34B42276C05CEA57D04BEF9AF0E0531141303FA77F0`. 1,103
+present images, 1,104 frames, 8,222 draws, 1,018 dispatches, no
+Breakpad/AV/`INSERT-FAULT`. A first attempt hit the pre-existing boot
+`INSERT-FAULT` at frame 84; the repeat survived.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`/connected (`input_kind=0x40000`
+  gamepad and `0x10` keyboard); no `MISSING-GAMEINPUT`.
+- The title polls the **keyboard** reading about once per frame (the sampled
+  counters reach `n=1000` over 1,104 frames):
+  - `GetCurrentReading` kind `0x10` -> `S_OK`, `seq=2`, current is the held
+    press;
+  - `GetKeyCount` `seq=2` -> **count=2**;
+  - `GetKeyState` `seq=2` `count=2` -> **2 keys**: index 0 `scan=0x28`
+    `code=0x0d` `vk=0x0d` (Enter), index 1 `scan=0x2c` `code=0x20` `vk=0x20`
+    (Space), 12-byte stride;
+  - `GetNextReading` kind `0x10` -> `next=None` at every sampled call;
+  - `GetGamepadState`: 0 calls.
+- The held key value reaches the title's `GetKeyCount`/`GetKeyState`; it reads
+  both entries with `count=2`.
+
+### Frame state
+
+- Pipeline set unchanged: the same five offscreen pairs `4305/3032`,
+  `5441/3032`, `4481/3237`, `3035/1983`, `2619/2873`; no menu/UI pass.
+- `Game State`: still absent (0 occurrences); no camera lines.
+- B at frame 500: format 28 3840x2160, nonzero `33,162,435`, hash
+  `0x6aa61c3a309e2da9`, samples all `[32,32,44,255]`.
+- Present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`;
+  the last present image is the same hash/nonzero. No visible change.
+- Failure census: 25,450 `Device.CreateGraphicsPipelineStateX` (last frame 51),
+  14,113 `QueryApiImpl`, 4,099 `IASetVertexBuffers first-stage`, 3,003
+  `List.Probe`, 2,689 `Device.ConsolePipeline`, 1,027 `IASetIndexBuffer
+  first-stage`; **no input failure**.
+
+### Answer
+
+The registration and the held keyboard press work: the title polls
+`GetCurrentReading`/`GetKeyCount`/`GetKeyState` every frame, gets `count=2`, and
+reads Enter (index 0, `vk=0x0d`) and Space (index 1, `vk=0x20`) on kind `0x10`.
+It does not advance: no new draws/pipelines, no `Game State`, the present is
+unchanged, and `GetNextReading` returns `None` every time - the held press is
+the current reading, so it produces no new-reading edge after the first poll.
+The key/state the title reads is listed above; our value reaches it. The next
+piece is a new-reading/edge (or the gamepad state the title never asks for), a
+separate experiment; no different source was tried in this build. No other
+change.
+
+## Run 547: the pulsing VINPUT keyboard produces readable down/up edges, and the title consumes them, but it does not advance - GetNextReading stays None and it never asks for the gamepad
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: the held press was
+replaced with a deterministic pulse, down at 2 s, up at 4 s, down at 6 s, ...
+(`KEY_FIRST_MS = 2000`, `KEY_HALF_PERIOD_MS = 2000`, `scripted_event(index)`),
+each edge a new reading with a new `seq`; `Stream::pump_keyboard` appends every
+passed edge. Tests: the periodic sequence gives counts 0,2,0,2 at the expected
+times; `Stream::next_ptr` returns the newer reading and `None` at the current
+(the new-reading edge); the gamepad Start+A timing is unchanged; `pump_keyboard`
+with keys disabled stays at the initial 0-key reading. Loader 346 tests, clippy
+clean.
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`,
+`RIPTIDE_FAILURE_CENSUS=1` and the Run 543 environment, same pack/build, runner
+`7A25494A87E1B478485A525414AF820D531536DEB1CFEFD01A98D1156C2686E0`. 614
+present images, 615 frames, 2,811 draws, 529 dispatches; no
+Breakpad/AV/`INSERT-FAULT`.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`/connected (gamepad `0x40000`,
+  keyboard `0x10`); no `MISSING-GAMEINPUT`.
+- `GetCurrentReading` kind `0x10` sampled 4 times; `GetKeyCount` 57 edge/sample
+  lines; `GetKeyState` 8; `GetNextReading` 16 sampled, **all `None`**.
+- The current key count alternates as the pulse advances: `seq=11 count=0`,
+  `seq=12 count=2` (Enter index 0 `scan=0x28 code=0x0d vk=0x0d`, Space index 1
+  `scan=0x2c code=0x20 vk=0x20`), `seq=13 count=0`, `seq=14 count=2`, then
+  `seq=53..64` alternate 0/2 through the run. The title reads these current
+  edges at about one poll per frame.
+- `GetNextReading` is `None` every sampled time because the title passes the
+  current reading; the stream has the newer reading, but the current is already
+  the newest.
+- `GetGamepadState`: **0 calls**; the title never asks for the gamepad kind
+  `0x40000` state.
+
+### Frame state
+
+- The six late graphics pipelines still appear at frame 479 (`vs/ps 4941/8925`,
+  `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`, `6721/7493`;
+  `rtv=61/29/28`, up to 6 targets). They are **also present in Run 546b**, so
+  they are the title's late precompile, not a pulse-specific advance. The last
+  `FRAME-DRAW` frames 610-615 are still the old five (`4305/3032`, `5441/3032`,
+  `4481/3237`, `3035/1983`, `2619/2873`).
+- The present alternates between the `[32,32,44]` background and black in both
+  546b and 547 (546b: black at 259561, background at 268879, black at 291370,
+  background at 298711; 547: present at 500 `hash=0x808d939b55123e38`, last
+  present black `hash=0x7f2c361deb0f2325`), so the final black is the phase at
+  the 300 s cap, not a pulse-specific scene.
+- B at frame 500: nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples
+  `[32,32,44,255]`; present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+  `Game State`: absent; no camera lines.
+- Failure census: 25,450 `Device.CreateGraphicsPipelineStateX` (last frame 51),
+  6,995 `QueryApiImpl`, 2,689 `Device.ConsolePipeline`, 1,496/499/499
+  `List.Probe`, 46 `IASetVertexBuffers first-stage` and 15 `IASetIndexBuffer
+  first-stage` (first 491); **no input failure**.
+
+### Answer
+
+The pulse works and the title consumes it: the current keyboard reading reports
+alternating count 2/0 with Enter/Space at the down edges, and the title reads
+those edges every frame. But it does not advance: `GetNextReading` is always
+`None` (the title passes the current reading), the six late PSOs and the
+background/black present alternation are shared with the held-key Run 546b, and
+the last draws are the old five with no `Game State`. What else the title reads:
+only `GameInputKindKeyboard` (`0x10`); it never calls `GetGamepadState` or asks
+for the gamepad kind `0x40000`, so the gamepad Start+A state is the untested
+candidate, or a different reading kind. Stop; no different source was tried in
+this build.
+
+## Run 548: the device-arrival callback is delivered synchronously to both registrations and the title's callbacks consume the virtual device (GetDeviceInfo twice), but nothing binds and GetNextReading stays None
+
+TDD first in `crates/riptide-loader/src/hle/gameinput.rs`: `RegisterDeviceCallback`
+now records the callback, context, kind and status with its own token
+(`record_device_registration`, a nonzero token per registration) and
+`deliver_device_arrival` invokes it exactly once, taking the registry lock only
+to mark the entry delivered and never around the call. A registration matches
+only when it asks for `GameInputDeviceConnected` and a kind the pad supports
+(`arrival_matches`). The virtual device has a named method for every slot: the
+three implemented ones log (`GetDeviceInfo`, `GetDeviceStatus`,
+`GetBatteryState`), the rest return `E_NOTIMPL` / false / nothing with the method
+name logged. Tests: recording does not invoke, the first delivery fires once and
+the second is refused, the callback gets the token, context, connected status,
+previous 0 and the device whose slot 4 returns `DEVICE_CONNECTED`; tokens are
+unique per registration; the status/kind filter gates delivery. Loader 350
+tests, clippy clean. VINPUT off still takes the `E_NOTIMPL` path before any
+registration is touched.
+
+Delivery is synchronous inside `RegisterDeviceCallback` because the title
+passes `enumeration=2` (`GameInputBlockingEnumeration`), whose contract is to
+report already-connected devices on the caller's thread before returning; and it
+can be: no loader lock, stream lock or registry lock is held while the callback
+runs, so the title's callback may call back into `GetDeviceInfo` or
+`GetCurrentReading`.
+
+One 300 s capture with `RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`,
+`RIPTIDE_FAILURE_CENSUS=1` and the Run 547 environment, same pack/build, runner
+`44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`. 1,101
+present images, 1,102 frames, 8,192 draws, 1,017 dispatches, 625 lists; no
+Breakpad/AV/`INSERT-FAULT`.
+
+### Input
+
+- `RegisterDeviceCallback`: 2 calls, both `S_OK`:
+  - token 1, kind `0x40000` (gamepad), status `0x1`, enumeration 2, callback
+    `0x7ffea4f41cc0`, context `0x7ffeac7e3020` (a title stack pointer),
+    caller `0x7ffea865586e`;
+  - token 2, kind `0x10` (keyboard), status `0x1`, enumeration 2, callback
+    `0x7ffea70d11d0`, context `0x0`, caller `0x7ffea70d10a3`.
+- `device-arrival`: delivered once for **each** token with the virtual device
+  `0x7ff7d209aab8`, `status=0x1` (`GameInputDeviceConnected`), `previous=0`; a
+  second delivery for the same token is refused by the delivered flag.
+- Device methods: `GetDeviceInfo` n=1 and n=2 (one per callback); no
+  `GetDeviceStatus` call and no other device method. The title's callbacks do
+  consume the device, through its info only.
+- `GetCurrentReading`/`GetNextReading` are still keyboard only: current reading
+  `kind=0x10` at `seq=1`, `seq=11`, `seq=12`, `n=1000 seq=110`; next reading
+  `kind=0x10`, **all 16 sampled `None`** (17 calls).
+- `GetKeyCount` 106 sampled lines: count edges `seq=11 0`, `seq=12 2` (Enter
+  index 0 `scan=0x28 code=0x0d vk=0x0d`, Space index 1 `scan=0x2c code=0x20
+  vk=0x20`), `seq=13 0`, `seq=14 2`, then alternating 2/0 through `seq=112`
+  (`n=1019`).
+- `GetGamepadState`: **0 calls**; the title never asks for the gamepad kind
+  `0x40000` reading either.
+
+### Frame state
+
+- The six late graphics pipelines are still created at frame ~479
+  (`vs/ps 4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`; `rtv=61/29/28`, up to 6 targets) and are **never bound or
+  drawn**: no `NATIVE-BIND pipeline` and no `FRAME-DRAW` line mentions any of
+  their vertex hashes. The last 2,000 `FRAME-DRAW` lines are still the old
+  pairs `4481/3237`, `5441/3032`, `3035/1983`, `2619/2873`.
+- Present alternates exactly as in Run 546b: black `0x7f2c361deb0f2325` at line
+  6072, `16588800`/`0x325caac23e4fd25` at 242885, background
+  `0x808d939b55123e38` at 243369, black at 259478, background at 268804, black
+  at 291344, background at 298690, black at 319471, background at 326805 (last).
+  It is the same background/black phase pattern, not a new pass.
+- B at frame 500: nonzero `33,162,435`, hash `0x6aa61c3a309e2da9`, samples
+  `[32,32,44,255]`. Present at frame 500: nonzero `16,575,140`, hash
+  `0x808d939b55123e38`, p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]`.
+  `Game State`: absent; no camera or menu line.
+- Failure census at t=280 s: 25,450 `Device.CreateGraphicsPipelineStateX` (last
+  frame 51), 13,975 `QueryApiImpl`, 4,070 `IASetVertexBuffers first-stage`
+  (first frame 488), 2,996 `List.Probe`, 2,689 `Device.ConsolePipeline` (last
+  frame 22), 1,021 `IASetIndexBuffer first-stage` (first frame 488), 999/999
+  `List.Probe`; **no input failure**.
+- No re-entrancy problem, deadlock or crash: both callbacks ran on the title's
+  registration thread, re-entered `GetDeviceInfo`, returned, and the capture
+  finished normally.
+
+### Answer
+
+The callback is delivered and consumed. Both registrations get one synchronous
+arrival with a connected virtual device, and the title's two callbacks read the
+device info and return; the keyboard callback even passes a NULL context and
+still runs. Nothing binds: the six late PSOs stay unbound, there is no new pass,
+`Game State` is absent, `GetNextReading` is `None`, and the present keeps the
+same background/black alternation. What the title does next is unchanged: it
+polls only the keyboard kind (`0x10`), reads the alternating Enter/Space edges,
+and never asks for the gamepad kind or `GetGamepadState`. With the arrival
+delivered, the remaining candidates are a non-input gate. Stop; no other input
+source was tried in this build.
+
+## Run 549: 900 s of wall clock changes nothing - the same 60-black/156-tint frame cycle, the same five draws, and the six late PSOs still unbound
+
+No code change. One run with the longest wall the harness accepts
+(`-TimeoutSeconds 900`, not clamped) and the exact Run 548 environment:
+`RIPTIDE_VINPUT=1`, `RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1`,
+same pack (`native-merged.hsh`, 1,039,841,807 B), same runner
+`44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`. The harness
+waited the full 900 s (`timeout=True`, wall 920 s including the rebuild) and
+killed the title at the wall. No boot fault, no Breakpad/AV, `DUMPS removed=0`.
+4,314 present frames/images, 4,314 frames, 386,568 calls, 43,420 draws, 4,226
+dispatches, 3,990 skipped views, 625 lists.
+
+The log has no per-frame wall timestamps, so the buckets below use the one
+clock anchor the run logs (`FAILURE-CENSUS tag=t=280s` at frame 1,024) and the
+end frame at 900 s: frame 0 at 0 s, 1,024 at 280 s, 4,314 at 900 s, linear
+between. Bucket edges are therefore approximate to a few seconds; the steady
+state does not depend on them.
+
+### Per-60-s buckets
+
+| bucket | frames | presents | black | tint | other | FRAME-GRAPH frames | draws | dispatches | late-PSO draws |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0-60 s | 0-218 | 218 | 218 | 0 | - | 213 | 649 | 130 | 0 |
+| 60-120 s | 219-437 | 219 | 219 | 0 | - | 215 | 657 | 219 | 0 |
+| 120-180 s | 438-657 | 220 | 124 | 93 | transition 3 | 216 | 1,880 | 220 | 0 |
+| 180-240 s | 658-876 | 219 | 60 | 159 | - | 215 | 2,411 | 219 | 0 |
+| 240-300 s | 877-1,129 | 253 | 60 | 193 | - | 249 | 2,783 | 253 | 0 |
+| 300-360 s | 1,130-1,447 | 318 | 60 | 258 | - | 312 | 3,500 | 318 | 0 |
+| 360-420 s | 1,448-1,765 | 318 | 120 | 198 | - | 313 | 3,498 | 318 | 0 |
+| 420-480 s | 1,766-2,084 | 319 | 60 | 259 | - | 314 | 3,505 | 319 | 0 |
+| 480-540 s | 2,085-2,402 | 318 | 120 | 198 | - | 312 | 3,497 | 318 | 0 |
+| 540-600 s | 2,403-2,721 | 319 | 60 | 259 | - | 314 | 3,510 | 319 | 0 |
+| 600-660 s | 2,722-3,039 | 318 | 120 | 198 | - | 313 | 3,497 | 318 | 0 |
+| 660-720 s | 3,040-3,357 | 318 | 60 | 258 | - | 313 | 3,504 | 318 | 0 |
+| 720-780 s | 3,358-3,676 | 319 | 120 | 199 | - | 313 | 3,509 | 319 | 0 |
+| 780-840 s | 3,677-3,994 | 318 | 60 | 258 | - | 313 | 3,498 | 318 | 0 |
+| 840-900 s | 3,995-4,314 | 320 | 114 | 206 | - | 315 | 3,521 | 320 | 0 |
+
+From 300 s to 900 s the per-minute work is flat: about 318 presents, 3,500 draws,
+318 dispatches. The stream's cumulative counters at the bucket ends move by the
+same step (draws 8,385 -> 43,420, dispatches 1,041 -> 4,226). The FRAME-GRAPH
+sums (43,430 draws, 4,227 dispatches) match the stream (43,420 / 4,226) apart
+from the 73 frames that have no FRAME-GRAPH line.
+
+### Present: exactly the same frame-locked alternation as Run 548
+
+Distinct present hashes over the full 900 s: only the tint
+`0x808d939b55123e38` (`nonzero=16,575,140`, 2,736 frames), black
+`0x7f2c361deb0f2325` (`nonzero=0`, 1,575 frames), and the three-frame
+transition `0x325caac23e4fd25` (`nonzero=16,588,800`). Run lengths:
+
+- black 501 frames (~137 s), transition 3 frames, tint 84 frames (~23 s);
+- then black 60 frames and tint 156 frames, repeating exactly for the rest of
+  the run: 216 frames per cycle, 38 runs in total (~549 s tint, ~350 s black).
+
+Run 548 has the identical sequence at 300 s: black 488, transition 3, tint 97,
+then black 60 / tint 156 / black 60 / tint 156. The cycle is frame-locked, not
+wall-clocked: it repeats with the same 60/156 frame counts even though Run 549
+runs faster (~5.3 fps late versus ~3.7 fps in Run 548).
+
+### Binds and draws: no new pass
+
+- The six late pipelines are still created together just after present frame
+  488 (`first=4941 ps=8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) and are **never bound or drawn in 900 s**:
+  `NATIVE-BIND pipeline` mentions none of `4941`, `6413`, `9230`, `6721` or
+  `13207` (0 each), and `FRAME-DRAW` mentions none of them (0 each).
+- Distinct bound/drawn pairs over the whole run are the old ones only:
+  `3035/1983` (4,314 binds), `4481/3237` (4,313), `2619/2873` (4,313),
+  `5441/3032` (3,812), `4305/3032` (2, at frames 502-503), plus the compute
+  bind `0/0` (4,227). `FRAME-DRAW` is `4481/3237` 4,249, `3035/1983` 4,227,
+  `2619/2873` 4,220, `5441/3032` 3,749, `4305/3032` 2.
+- The title keeps creating more graphics pipelines during the run (for example
+  `5540/4897` 306 times, `5540/5305`, `6277/5286`, `6277/5218`, `6277/5162`,
+  `5540/5245`, `5183/4356`, `4812/4773`, `7380/4773`, `5540/5321`,
+  `6277/5718` and others about 204 times each), but none of them is bound or
+  drawn either.
+- `Game State`: absent for the whole run; no camera or menu line.
+- Failure census at t=280 s: 25,450 `Device.CreateGraphicsPipelineStateX` (last
+  frame 52), 14,183 `QueryApiImpl` (last 1,024), 4,164/1,044
+  `IASetVertexBuffers`/`IASetIndexBuffer` first-stage (first frame 501),
+  3,071/1,024/1,024 `List.Probe`, 2,689 `Device.ConsolePipeline` (last 23); no
+  input failure.
+- Input stays where Run 548 left it: two registrations, two arrivals consumed,
+  `GetGamepadState` never called; the keyboard remains the only polled kind.
+
+### Answer
+
+After the full 900 s wall the six late PSOs are still unbound and the present
+still alternates in exactly the same way it did at 300 s: a frame-locked
+60-black/156-tint cycle with the same five draws and one dispatch per frame.
+Time alone is not the gate. The frame is a stable loop: flat per-minute presents,
+draws and dispatches; only five draw pairs for 4,314 frames; the same
+216-frame present cycle in both a 300 s and a 900 s run at different frame
+rates; no `Game State`. The remaining candidate class is an **external
+state/event** that the title waits for and we never supply - not elapsed wall
+time, input, or load completion.
+
+## Run 550: the frame-488 transition is title-driven - a pipeline batch and a content-allocation burst, every call succeeds, and the only new "failure" is the benign IA first-stage miss whose fallback uploads; the loop still polls XUser/XNetworking
+
+Read-only analysis of the surviving Run 549 log
+(`slot57-run-549/cache/stderr.log`, 83,606,056 B, 4,314 frames, 900 s,
+runner `44A7C555F42B78856FCCC8AA70A27B4DF46C6C8A88E661ADEDD2935D994CE0CF`).
+No capture was needed and no code changed.
+
+### The window, present frames 470-510
+
+Line numbers place the window at `D3D12-PRESENT frame=470` (line 231,575)
+through `frame=510` (line 245,481); the frame-500 failure snapshot is at line
+243,895.
+
+- **Pipeline creations**: 69 graphics PSOs (65 `Vs`, 4 `Ms`) over 44 distinct
+  `(vs,ps)` pairs, all at frames 475-489: frame 475 8, frame 479 6, frame 484
+  14, frame 485 7, frame 487 14, frame 488 16. The six late pipelines are the
+  **tail of that batch** (between present 488 and 489):
+  `4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`. No graphics PSO is created after frame 489 in the window. No
+  `D3D12-PSO graphics failed` line appears.
+- **Content burst, frames 490-491**: 6,458 log lines, 691
+  `D3D12-RESOURCE request`, 723 `D3D12-ALLOC`, 514 `D3D12-ALLOC2`, one
+  `D3D12-QUEUE page mappings` batch, no PSO. Largest allocations:
+  `67,108,864` and `52,428,800` (caller `+0x1a0dcef`), `60,293,120` twice and
+  `42,270,720` (caller `+0x344188`). Frames 492-501 return to the ~130-line
+  steady frame.
+- **Binds**: the six are never bound (`NATIVE-BIND` mentions none of them, and
+  no `FRAME-DRAW` either). The window binds the old pair `4305/3032` only at
+  frames 502-503, and `5441/3032` first at frame 504 (10 binds in the window).
+  `2619/2873`, `3035/1983`, `4481/3237` bind throughout (42/42/41).
+- **Present**: black through frame 501; the three-frame transition
+  `0x325caac23e4fd25` (`nonzero=16,588,800`) at 502-504; tint
+  `0x808d939b55123e38` (`nonzero=16,575,140`) from frame 505, then the known
+  216-frame cycle.
+- **Failing calls, grouped by export + HRESULT + caller** (census snapshots at
+  frames 100/500/900 and t=280s; the tightest post-transition window is the
+  delta from frame 500 to the t=280s snapshot at frame 1,024):
+
+| export | HRESULT | caller | first frame | count by 900 / 1,024 | verdict |
+|---|---|---|---:|---:|---|
+| `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 501 | 3,179 / 4,164 | benign: fallback uploads |
+| `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 501 | 797 / 1,044 | benign: fallback uploads |
+| `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0 | 12,501 / 14,183 | six QAPI pairs, see below |
+| `List.Probe` | `0x80004001` | `+0x33396` | 2 | 2,700 / 3,071 | benign slot probe |
+| `List.Probe` | `0x80004001` | `+0x3263e` | 2 | 900 / 1,024 | benign slot probe |
+| `List.Probe` | `0x80004001` | `+0x32820` | 2 | 900 / 1,024 | benign slot probe |
+| `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0 | 25,450 / 25,450 | boot only, last 52 |
+| `Device.ConsolePipeline` | `0x80004001` | `+0x24800db` | 0 | 2,689 / 2,689 | boot only, last 23 |
+
+The first call that differs from the steady loop is the pipeline batch's first
+creation (frame 475, `3391/3443`), and the six are its last entries (frame
+488/489); **all of them succeed**. The first new failing call is
+`IASetIndexBuffer` at frame 501 (line 243,983), immediately followed by
+`IASetVertexBuffers` (line 243,986), both `E_INVALIDARG` from the first-stage
+lookup. That lookup is benign: the fallback runs on the same call and succeeds -
+`IA-COMMITTED IASetIndexBuffer address=0xd04c56600 gpu=0x48bc40000 size=393216
+total=1` (line 243,985) and `IA-COMMITTED IASetVertexBuffers
+address=0xd07684a80 gpu=0x48bca0000 size=1179648 total=2` (line 243,988) - and
+ten such retained uploads cover the new buffers. `IA-COMMITTED ... unreadable`
+and `ineligible` are zero. The binds complete; the first-stage counter is the
+pre-fallback diagnostic, exactly as Run 540 recorded.
+
+### QueryApiImpl (`0x80070032`) by provider
+
+The six `(provider, iid)` pairs, each logged once on first sight (caller
+`+0x55de08c`); the log has no `RIPTIDE_QAPI_TRACE`/`RIPTIDE_CENSUS`, so it does
+not split the aggregate per pair:
+
+| provider | iid | API | first seen (present frame) |
+|---|---|---|---:|
+| `37e56907-2f10-41e8-b72f-36edb185331a` | `bf2346b2-39af-4658-b5ea-44713c7e83b3` | XNetworking | 0 |
+| `01acd177-91f9-4763-a38e-ccbb55ce32e0` | same | XUser | 0 |
+| `af406016-e850-4aa8-a88d-2f3dcb9dac7e` | `0b9d556e-ab70-43f4-baa0-9999ac4cb040` | XPackage | 0 |
+| `f4faf4d4-2d04-4fce-b3e0-474a713a3e84` | `41a4e10c-5a7e-41d9-8c37-37bde62a07d6` | XPersistentStorage | 0 |
+| `03f0fe74-fdd9-4e5c-b630-f9339c47acc5` | `35f07670-706e-4bfb-9476-090798c5ebf3` | XDisplay | 0 |
+| `3e241977-6237-41e9-8559-102c2d9983f1` | `d722b373-8c4d-4692-9e51-d6ad9b37aa7d` | XAccessibility | 1 |
+
+All six continue: the aggregate is 7,006 at frame 500, 12,501 at frame 900 and
+14,183 at the t=280s snapshot (frame 1,024), about 13.8 queries per frame from
+boot, with no reset before the run ends. Per-pair counts and per-pair last
+frames are not in this log; a run with `RIPTIDE_QAPI_TRACE=1` (or
+`RIPTIDE_CENSUS=1`) is needed for that split.
+
+- **XUser** (user) and **XNetworking** (network) are the user/network APIs a
+  load sequence would wait on; both are `NOT_SUPPORTED` in this run because
+  `RIPTIDE_XUSER`/`RIPTIDE_XNETWORKING` were off. Run 462's offline analysis
+  identified XUser as the player-select gate (the prompt needs a signed-in user
+  and gamertag), and Run 467 measured XNetworking as the dominant post-init
+  connectivity poll after XUser was served.
+- **XPersistentStorage** (storage I/O) is the translator's storage provider; it
+  is boot-only in the earlier runs and the title uses `CreateFileW` instead, so
+  it is tolerated.
+- **XPackage**, **XDisplay**, **XAccessibility** are the known boot-only
+  online/telemetry/display/accessibility classes; they are not async, streaming
+  or load-blocking here.
+- No async, fence, file, page-mapping or streaming call repeats in the failure
+  census; the only repeated non-benign QAPI waits are the user/network pair.
+
+### Device.ConsolePipeline
+
+One group only: slot 67 (`0x218`), reason "console machine code (native
+translator required)", `E_NOTIMPL` (`0x80004001`), caller `+0x24800db`, 2,689
+calls, `first_frame=0`, `last_frame=23` in Run 549. **Boot-only, never steady.**
+The six late PSOs are created through slot 57/86 with native-pack shaders, not
+through this console-machine-code refusal.
+
+### Answer (branch 2)
+
+The frame-488 transition is not a loader gate. The six pipelines are the tail of
+the title's own pipeline-creation batch (frames 475-489), all of which succeed;
+the content-allocation burst follows at frames 490-491 (`67,108,864`,
+`60,293,120` x2, `52,428,800`, `42,270,720`, caller `+0x344188`/`+0x1a0dcef`),
+then the title draws its own loop (`4305/3032` at 502-503, `5441/3032` from
+504) and the tint cycle starts at 505. The last distinct call before that loop
+is that content allocation burst at frame 490, after the six precompiles at
+489. Every call around the transition succeeds; the only new failure is the
+benign IA first-stage miss whose fallback uploads the buffers.
+
+The one external wait that remains is the QAPI user/network state: XUser and
+XNetworking are `NOT_SUPPORTED` and polled every frame. That is the known
+player-select/connectivity gate from Runs 462/467, not a loader call at frame
+488.
+
+## Run 551: XUser and XNetworking now return S_OK, the QAPI poll collapses from 14,183 calls to 10, and the title leaves the black loop - but a new heap-corruption crash ends it in the new pass at frame 503
+
+No code change. Two attempts with the same pack (`native-merged.hsh`,
+1,039,841,807 B), `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1`,
+`RIPTIDE_READBACK_TARGETS=500`, `RIPTIDE_FAILURE_CENSUS=1`; XPackage,
+XPersistentStorage, XGameSave, XDisplay and XAccessibility left off.
+
+- Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 75 (Breakpad dump,
+  `DUMPS removed=1`); it is the known intermittent boot fault, not a result.
+- Attempt 2 (the measured run, runner
+  `FAA1730F738A9A697B6DBF87EDE55F5700A261EACD73CD9A8E28492C7430C1D1`)
+  survived 180 s, 502 present frames/503 frames, 28,333 calls, 1,507 draws,
+  415 dispatches, then ended on its own with a heap-corruption exception.
+  `timeout=False`, no Breakpad, no `INSERT-FAULT`, no access violation,
+  `DUMPS removed=0`.
+
+### QueryApiImpl: two served, five still NOT_SUPPORTED, and only 10 calls
+
+XUser and XNetworking are **gone from `MISSING-QAPI`** - the provider query
+returns `S_OK` and the runtime hands out the object. The remaining five pairs
+are the boot-only ones, plus **XGameSave**, which the title asks for only now
+that XUser is served:
+
+| provider | iid | API | first seen | result |
+|---|---|---|---:|---|
+| `704c3f58-e629-4cc2-b197-30511b996fe2` | `1bfff3af-f14a-40a3-8e35-9ada906593f9` | XGameSave (new) | 0 | `NOT_SUPPORTED` |
+| `af406016-e850-4aa8-a88d-2f3dcb9dac7e` | `0b9d556e-ab70-43f4-baa0-9999ac4cb040` | XPackage | 0 | `NOT_SUPPORTED` |
+| `f4faf4d4-2d04-4fce-b3e0-474a713a3e84` | `41a4e10c-5a7e-41d9-8c37-37bde62a07d6` | XPersistentStorage | 0 | `NOT_SUPPORTED` |
+| `03f0fe74-fdd9-4e5c-b630-f9339c47acc5` | `35f07670-706e-4bfb-9476-090798c5ebf3` | XDisplay | 0 | `NOT_SUPPORTED` |
+| `3e241977-6237-41e9-8559-102c2d9983f1` | `d722b373-8c4d-4692-9e51-d6ad9b37aa7d` | XAccessibility | 0 | `NOT_SUPPORTED` |
+| `37e56907-2f10-41e8-b72f-36edb185331a` | `bf2346b2-39af-4658-b5ea-44713c7e83b3` | XNetworking | 0 | **S_OK** |
+| `01acd177-91f9-4763-a38e-ccbb55ce32e0` | same | XUser | 0 | **S_OK** |
+
+The failure census at frame 500 records `QueryApiImpl` `0x80070032` **count=10,
+first_frame=0, last_frame=85** - down from 14,183 by frame 1,024 in Run 549.
+There is no per-frame QAPI poll left; the five misses are boot-only.
+
+### XUser and XNetworking
+
+- XUser: `XUSER query iid=01acd177.` (served), `register-for-change first call
+  -> token 1`, `add-async first call -> offline user`, `get-id first call`.
+  The handle is the offline user and `XUserGetId` returns
+  `0x0001000000000001` (local id 1). The run did **not** call
+  `XUserGetState` or `XUserGetGamertag` (no first-call line); the provider
+  would answer `SignedIn` and `Player` if asked.
+- XNetworking: `XNETWORK connectivity-hint n=1,1000,.,7000 -> level 1,
+  initialized` - `GameInputConnectivityLevel::None`, `network_initialized=1`,
+  about 14 hints per frame (7,000+ by frame 502). No port or network query
+  call and no `XNET.Fail` line, so the title polls the hint and sees no
+  connectivity but does not fail on it.
+
+### The title advances
+
+- Present: black through frame 499; the transition hash
+  `0x325caac23e4fd25` (`nonzero=16,588,800`) at frames 500-502. The readback at
+  frame 500 is present `nonzero=16,588,800`, hash `0x325caac23e4fd25`,
+  samples p00/centre/known `[32,32,44,255]`, last `[0,0,0,0]` - the title has
+  left the uniform black frame.
+- Draws: `5441/3032` is bound and drawn for the first time at frames 502-503
+  (2 each); the old `4481/3237`, `3035/1983`, `2619/2873` continue through 503;
+  `4305/3032` at 500-501 only. The six late pipelines
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) still have **0 binds and 0 draws**.
+- New IA binds at frames 502-503: `IA-TITLE-SHADOW ... source=host
+  match=true` and `IA-COMMITTED` uploads (totals 4-8) for the index/vertex
+  buffers; the host data is nonzero. `Game State`: absent.
+
+### New failure only with the providers on: heap corruption at frame 503
+
+The run ends immediately after the new pass's binds:
+
+```text
+D3D12-LIST IASetVertexBuffers address=0x107894c60 page=Committed { backing: 1897, offset: 0 } backing=1897 offset=0x0 has no registered resource -> E_INVALIDARG
+EXCEPTION-OTHER code=0xc0000374 rip=0x7fff709e2fc5 0x7fff709e2fc5 info0=0x7fff70aa20e0 info1=0x0 tid=17272
+```
+
+`0xc0000374` is `STATUS_HEAP_CORRUPTION`. There is no `IA-COMMITTED` line for
+`0x107894c60` and no Breakpad/minidump. The failure census at frame 500 shows
+only the known rows (25,450 `Device.CreateGraphicsPipelineStateX`, 2,689
+`Device.ConsolePipeline`, `QueryApiImpl` 10, `List.Probe`, and one each of
+`IASetVertexBuffers`/`IASetIndexBuffer first-stage` at frame 499); the crash is
+not an HLE failure record. Run 549 with the providers off ran 4,314 frames with
+the same pack, so this crash appears only on the advanced path.
+
+### Answer (branch 1)
+
+The title advances: XUser and XNetworking now return `S_OK`, the per-frame QAPI
+poll collapses from 14,183 calls to 10 boot-only ones, the present changes at
+frame 500 to `0x325caac23e4fd25`, `5441/3032` binds and draws at 502, and the
+new IA buffers upload with matching host data. It does not complete the pass:
+a **heap corruption (`0xc0000374`) at frame 503**, immediately after
+`IASetVertexBuffers 0x107894c60` and before that buffer's `IA-COMMITTED` line,
+ends the run. XGameSave is the new boot-only QAPI miss (10 calls,
+`NOT_SUPPORTED`), and XNetworking returns level `None`; neither stopped the
+advance. The immediate next gate is the new-pass crash at frame 503.
+
+## Run 552: the IA view guard is in place and the ten known buffers still upload; the 300 s run survives with no heap corruption, the new 5441/3032 pass draws, but the six late PSOs stay unbound and the tint/black loop returns
+
+Code change, IA only: a named guard before `read_ia_bytes` allocates or copies.
+`ia_view_guard` refuses a view unless it is non-empty, within the 16 MiB frame
+cap, and fully inside the committed readable run at its address; the run is the
+host mapping when it covers the whole span, else the contiguous model pages.
+The refusal logs `IA-VIEW-INVALID address=... size=... committed=...` and
+`upload_committed_ia` returns `None`, so `list_vertex_buffers` returns
+`E_INVALIDARG` before the copy. TDD first: the absurd-size test, the ten known
+sizes, and the committed-run stop test were added and failed to compile before
+the helpers existed (`ia_view_allowed`, `ia_view_invalid_message`,
+`committed_run`); then they passed. Loader 357 tests (3 new), clippy clean. No
+shader or composite change.
+
+One 300 s run with the same environment (`RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1
+RIPTIDE_XNETWORKING=1`, readback 500, failure census on) and the same pack;
+XPackage, XPersistentStorage, XGameSave, XDisplay and XAccessibility left off.
+Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 77 (Breakpad dump,
+`DUMPS removed=1`); attempt 2 is the measured run. Runner
+`C8F3F425214DF6BD1297065626759CC61897346FA8461FE534FE31BA54F28736`.
+
+### Result: no heap corruption, no guard fire
+
+The run reached the full 300 s (`timeout=True`, wall 309 s), 1,065 present
+frames/1,066 frames, 80,751 calls, 7,593 draws, 980 dispatches. No
+`INSERT-FAULT`, no `EXCEPTION-OTHER 0xc0000374`, no Breakpad, no
+`IA-VIEW-INVALID` line, no minidump. The 551b crash did not reproduce.
+
+The ten known IA buffers uploaded (exact sizes seen):
+`393,216` (index), then `1,104,352`, `1,113,632`, `1,123,808`, `1,137,248`,
+`1,153,616`, `1,167,728`, `1,179,264`, `1,179,520`, `1,179,648` - ten
+`IA-COMMITTED` and ten `IA-TITLE-SHADOW` lines. The 551b crash address
+`0x107894c60` does not appear in this run; the new pass's view set is the ten
+known buffers. `IA-COMMITTED ... unreadable` and `ineligible` are zero.
+
+IA first-stage misses begin at frame 512 (the new pass), 3,618
+`IASetVertexBuffers` and 907 `IASetIndexBuffer` by the t=280 s snapshot; as
+before these are the pre-fallback lookups whose uploads complete.
+
+### QAPI and providers (unchanged from Run 551)
+
+XUser and XNetworking return `S_OK`; `MISSING-QAPI` is five pairs and 10 calls
+(first frame 0, last 82): XGameSave (new, `704c3f58`), XPackage,
+XPersistentStorage, XDisplay, XAccessibility, all `NOT_SUPPORTED`. XUser logs
+query, register-for-change, add-async offline user, get-id; XNetworking logs
+connectivity-hint `level 1` (`None`), `initialized`, through n=15,000. No
+`XNET.Fail` and no `RuntimeMethod` failure.
+
+### What appears
+
+- Present: black frames 1-512; the three-frame transition `0x325caac23e4fd25`
+  at 513-515; tint `0x808d939b55123e38` 516-588; then the known 60-black /
+  156-tint cycle through frame 1,065 (last black). Same 216-frame loop as Runs
+  548/549, not a new menu frame.
+- Draws: `5441/3032` binds and draws from frame 515 (543 draws through 1,066);
+  `4305/3032` at 513-514 only; the old `4481/3237`, `3035/1983`, `2619/2873`
+  throughout. The six late PSOs
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) are created again but still have **0 binds and 0 draws**.
+- `Game State`: absent.
+
+### Answer (branch 1)
+
+No heap corruption and the pass continues: the guard is in place, the ten known
+IA buffers upload, the new `5441/3032` pass draws from frame 515, and the run
+reaches 300 s. What does **not** appear is a menu/player-select frame: the
+present returns to the same 60/156 tint-black cycle, the six late PSOs stay
+unbound, and `Game State` is absent. The guard did not fire and the 551b
+`0xc0000374` did not reproduce, so this one run does not prove the crash fixed;
+it shows the IA views in this run are all backed. Stop here.
+
+## Run 553: XGameSave is the only implemented remainder and it serves (init hr=0, handle 0x1000); the four unimplemented providers stay boot-only NOT_SUPPORTED, the 216-frame cycle continues, and the run ends on a new INSERT-FAULT at frame 966
+
+### The gates, checked in the tree
+
+| provider | env gate | implemented? |
+|---|---|---|
+| XUser | `RIPTIDE_XUSER` | yes (`hle/xuser.rs`), served in Runs 551/552 |
+| XNetworking | `RIPTIDE_XNETWORKING` (+ optional `RIPTIDE_XNETWORK_LEVEL`) | yes (`hle/xnetwork.rs`) |
+| XGameSave | `RIPTIDE_XGAMESAVE` (+ optional `RIPTIDE_XGAMESAVE_DIR`, default temp) | yes (`hle/xgamesave.rs`) |
+| XPackage | none | **no module**: `NOT_SUPPORTED` regardless |
+| XPersistentStorage | none | **no module**: `NOT_SUPPORTED` regardless |
+| XDisplay | none | **no module**: `NOT_SUPPORTED` regardless |
+| XAccessibility | none | **no module**: `NOT_SUPPORTED` regardless |
+
+No flag is missing for an already-implemented provider, so there was no code change.
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1` and `RIPTIDE_XGAMESAVE_DIR` outside the repository, same
+pack/runner `C8F3F425214DF6BD1297065626759CC61897346FA8461FE534FE31BA54F28736`.
+Attempt 1 hit the pre-existing `INSERT-FAULT` at frame 80 (Breakpad dump,
+`DUMPS removed=1`); attempt 2 is the measured run.
+
+### QueryApiImpl and XGameSave
+
+- `MISSING-QAPI` is now four pairs, 9 calls total, first frame 0, last frame 2:
+  XPackage `af406016`, XPersistentStorage `f4faf4d4`, XDisplay `03f0fe74`,
+  XAccessibility `3e241977`, all `NOT_SUPPORTED`. XUser, XNetworking and
+  XGameSave are absent from the miss list (served).
+- XGameSave: `XGAMESAVE init (async)`, `init-provider BEGIN queue=... callback=true
+  schedule_hr=0x0`, `init-async ... begin_hr=0x0`, `DO-WORK complete`,
+  `GET-RESULT handle=0x1000`, `CLEANUP`, `init-result hr=0x0 handle=0x1000`.
+  The title did **not** use the save API: `XGAMESAVE submit` is never logged,
+  and the save directory stays empty. No shape was rejected and no
+  `RuntimeMethod` failure appeared.
+- The four unimplemented providers are boot-only and do not block: the title
+  runs the loop long after their last call at frame 2.
+
+### The loop
+
+The run reached 966 present frames/967 frames, 73,243 calls, 6,875 draws and
+881 dispatches in 293 s, then ended on its own. The present is the same
+216-frame cycle: black frames 1-467; transition `0x325caac23e4fd25` at
+468-470; tint `0x808d939b55123e38` 471-588; black 60 / tint 156 repeating
+through 864; tint 865-966 (cut off by the fault). The readback at frame 500 is
+present `nonzero=16,575,140`, hash `0x808d939b55123e38`, samples p00/centre/
+known `[32,32,44,255]`, last `[0,0,0,0]`.
+
+- New pass: `5441/3032` binds/draws from frame 470 (489 draws); `4305/3032`
+  only at 468-469; the old `4481/3237`, `3035/1983`, `2619/2873` throughout.
+- The six late PSOs (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) still have **0 binds and 0 draws**.
+- `Game State`: absent.
+- IA: the ten known buffers uploaded again (`IA-COMMITTED` and
+  `IA-TITLE-SHADOW` ten each, sizes 393,216 and 1,104,352 . 1,179,648);
+  `IA-VIEW-INVALID` did not fire. First-stage misses start at frame 467 (3,972
+  vertex / 996 index by t=280 s); the fallbacks complete.
+
+### The new end-of-run signal
+
+At frame 966, after present 965 and the new pass's
+`IASetVertexBuffers address=0xd04a02580 page=Committed { backing: 1184 }`, the
+title faults on a garbage container, not the 551b heap corruption:
+
+```text
+INSERT-FAULT node=0x0 node0=0x0 node8=0x0 node10=0x0 begin=0x3e1b26c83f800000 end=0x3f8000003f800000 bucket=0x3f8000003f800000 table=0x7ff6e76d28d8 foreign=true
+EXCEPTION-OTHER code=0xc0000374: absent
+```
+
+A Breakpad minidump was written and removed (`DUMPS removed=1`); there is no
+`0xc0000374`. This is a second, late container fault in the new pass, separate
+from the boot `INSERT-FAULT` (frame 80) and from the 551b heap corruption.
+
+### Answer (branch 2)
+
+The only implemented remainder, XGameSave, serves (`init-result hr=0`, handle
+`0x1000`) and the title does not use it yet (no submit, empty save directory).
+The four unimplemented providers are boot-only `NOT_SUPPORTED` and do not
+block; all providers that can serve now do. The same 216-frame tint/black cycle
+continues: `5441/3032` draws from frame 470, the six late PSOs still never bind,
+and `Game State` stays absent. The remaining gate is beyond these providers.
+The next signal the logs show is the **`INSERT-FAULT` at frame 966**, after the
+new pass's `IASetVertexBuffers 0xd04a02580`, with the six late PSOs still
+unbound and no `Game State`.
+
+## Run 554: the frame-966 container header is LUT data - the faulting pointer sits +0x7B0 inside the UMA-shadow page of the 256x1 texture at 0xdcb788000 (1.0f/0.1515151f), bound by the new 5441/3032 pass; the fault is in title code but the bytes are the loader's mapped resource
+
+Read-only analysis of the surviving Run 553 log
+(`slot57-run-553b/cache/stderr.log`, runner `C8F3F425.`). No code change and no
+capture; the log answers the question.
+
+### The full container-fault line and its call site
+
+```text
+EXCEPTION first code=0xc0000005 rip=0x7ff6e74f4d78 0x7ff6e74f4d78 info0=0x0 info1=0xffffffffffffffff
+EXCEPTION regs rax=0x3e0ba2e83f800000 rbx=0x241d8dc7d00 rcx=0x241c8880000 rdx=0x0 rsi=0x0 rdi=0x241d8d882f0 rbp=0xe2e5bff780 rsp=0xe2e5bff700 r8=0x241c8795840 r9=0x0 r10=0x241c8780000 r11=0x246 r12=0x0 r13=0x0 r14=0x7ff6e76d28d8 r15=0x0
+INSERT-FAULT node=0x0 node0=0x0 node8=0x0 node10=0x0 begin=0x3e1b26c83f800000 end=0x3f8000003f800000 bucket=0x3f8000003f800000 table=0x7ff6e76d28d8 foreign=true stack_b8=0x7ff6e7689383 c0=0x241d8dc7c80 c8=0x241d9501fe0 d0=0x241d8d882f0 d8=0x0 e0=0x0
+AV-CONTAINER container=0x7ff6e76d28c0 vtable=0x28 0x28 vtable_m1=0x0 c8=0x8 c10=0x7ff6e74f4ab0 c18=0x7ff6e74e58b0 c20=0x28 wrapper_slot=0xffffffffffffffff
+```
+
+The emitter reads `node=Rsi=0`, `out=Rbx=0x241d8dc7d00` and `table=R14=0x7ff6e76d28d8`; the `INSERT-FAULT` line itself does not name a module, but the
+exception stack does. The fault RIP `0x7ff6e74f4d78` is frame 4, the return
+`0x7ff6e7689383` is frame 5, and the container/table `0x7ff6e76d28c0`/
+`0x7ff6e76d28d8` are in the same module - the 120 MB title runtime image
+(`riptide-image-b99f876b74d4a77f.dll`; the `DUMP-WRITE` frames name it). The
+loader's container-fault path validated the same bytes at `out` and reported
+them; it did not hand a container pointer to a shader/prepare path. The
+`AV-CONTAINER` vtable is `0x28/0x28`, not a function table, and no slot reaches
+the `0x538d330` wrapper.
+
+### Calls immediately before the fault (frames 960-966)
+
+- Last SHADER-PREPARE is line 122,616, early preload - nothing near the fault.
+- The last graphics bind is the new pass:
+  `NATIVE-BIND pipeline pso=0x2457370b8a0 ... translated graphics=true
+  root=0x2437b40b9a0 stage=Vs vs=5441 ps=3032`,
+  `NATIVE-BIND graphics root title=0x2437b404980 translated=0x2437b40b9a0`,
+  `DESC-TABLE-RANGE graphics table slot=0 declared=2 cells=4 ...`, and
+  `NATIVE-BIND graphics constants b0=[0,0,0,0,0,0,0,0, 0x017ddbe0,0,0,0]`
+  immediately before the exception. The b0 cells are descriptor handles, not
+  the fault floats.
+- The faulting `out` is owned by the **256x1 format-2 (R32) texture at title VA
+  `0xdcb788000`**, created at frame 471 by `game_scarlett_master.exe+0x193e2db`:
+  `D3D12-RESOURCE request ... width=256 height=1 ... format=2 ...`,
+  `D3D12-RESOURCE backing ... host=0x246d54bba10 ... size=0x8000`,
+  `XG-TEXTURE create width=256 height=1 format=2 ... size=4096`,
+  `D3D12-RESOURCE map UMA shadow subresource=0 title=0xdcb788000
+  ptr=0x241d8dc7550` and `unmap ... bytes=1024 (retained)`.
+- The fault pointer `out=0x241d8dc7d00` is `0x7B0` after that map pointer, in
+  the same 4 KB host page (`0x241d8dc7000`: map at +0x550, container at
+  +0xD00).
+
+### What the title read
+
+The three header words at `out+0x10`, `out+0x18`, `out+0x20` are
+`0x3f8000003f800000` (1.0f, 1.0f), `0x3e1b26c83f800000` (1.0f, 0.1515151f) and
+`0x3f8000003f800000` (1.0f, 1.0f). Those are the LUT/colour values of the
+256x1 texture, not a hash-table bucket/begin/end. The new `5441/3032` UI pass
+is the binding that uses this LUT; the loader's `Map`/UMA-shadow of the LUT at
+frame 471 put its host page at `0x241d8dc7550`, and the title's container
+object at `0x241d8dc7d00` is inside that same page. The last successful call
+before the fault is the `NATIVE-BIND graphics constants b0=[.]` / graphics-root
+bind for `vs=5441 ps=3032`; the fault immediately follows the
+`IASetVertexBuffers 0xd04a02580` line.
+
+### Answer (branch 2)
+
+The title read a container pointer from a resource we filled with floats. The
+resource is the 256x1 R32 LUT at title VA `0xdcb788000` (host backing
+`0x246d54bba10`; UMA shadow `0x241d8dc7550`); the binding is the new
+`vs=5441/ps=3032` graphics root/table/constants path
+(`DESC-TABLE-RANGE ... declared=2 cells=4`, `NATIVE-BIND graphics table b0=[.
+0x017ddbe0 .]`); the value is the LUT/colour data `1.0f` and `0.1515151f`.
+The loader's UMA-shadow mapping of the LUT and the title's container share the
+host page `0x241d8dc7000`, so the LUT bytes at the container's header are what
+the fault handler read; `foreign=true` and `node=0` follow from that.
+
+## Run 555: the page `0x241d8dc7000` is the process heap, not a title arena - the UMA shadow is a loader-owned 1,024-byte Rust `Vec` at `0x241d8dc7550` ending at `0x241d8dc7950`, and the title's container at `0x241d8dc7d00` is a separate heap block 0x3B0 past that end; the shadow did not write it
+
+Read-only analysis of the surviving Run 553 log; no code change, no capture.
+
+### 1) The allocation that owns the page
+
+`d3d12_xs.rs:21320 map_shadow` is the UMA-shadow allocator, and it
+allocates a Rust `Vec<u8>`, not `VirtualAlloc` and not a title arena:
+
+```text
+let len = resource_host_size(this).or_else(|| desc_shadow_len(&desc))?;
+if entry.bytes.len() != len { entry.bytes = vec![0u8; len]; }
+Some(entry.bytes.as_mut_ptr() as *mut c_void)
+```
+
+For title VA `0xdcb788000` (256x1 format-2 R32), `resource_host_size` returned
+none and `desc_shadow_len` is `256 * 1 * 4 = 1024`; the log confirms
+`D3D12-RESOURCE map UMA shadow title=0xdcb788000 ptr=0x241d8dc7550
+(host hr=0x80070057)` and `unmap ... bytes=1024 (retained)`. The shadow's
+recorded range is `[0x241d8dc7550, 0x241d8dc7950)` (1,024 bytes), tag
+`D3D12-RESOURCE map UMA shadow` / `UMA-Shadow`. The returned map pointer is the
+start of that `Vec`; the page `0x241d8dc7000` is the process-heap page the Rust
+allocator used. It is a **loader-owned heap allocation** on the shared process
+heap, not a `VirtualAlloc` reservation and not a title VA arena.
+
+### 2) The title's reserved regions
+
+The title's reservations are title VAs (`DESC-HEAP-RESERVE va=0x8660000 ...`,
+`0xd49400000` pools, and the graphics reservation); no reservation contains
+`0x241d8dc7000`. That address is host heap memory. The title's container at
+`0x241d8dc7d00` is another process-heap allocation (`0x7B0` after the shadow
+pointer, `0x3B0` after the shadow's 1,024-byte end). The two allocations share
+the 4 KB heap page because the heap packs blocks; they do not overlap. The
+loader's shadow writes only its 1,024 bytes (`0x241d8dc7550` through
+`0x241d8dc7950`) and never reaches `0x241d8dc7d00`.
+
+### 3) Answer (branch 3, with the page owner identified)
+
+The records cannot tell which title-side allocation or write owns
+`0x241d8dc7d00`; the missing record is the **title's host heap allocation
+(block base/size/heap and writer) for the container at `0x241d8dc7d00`**.
+What the loader records does show:
+
+- the page is **not** a title-reserved VA arena, so the "shadow inside the
+  title's arena" hypothesis is not supported;
+- the page is **not** a loader-only allocation either: it is the process heap,
+  shared by the loader's 1,024-byte shadow block and a separate title heap
+  block;
+- the shadow's 1,024 bytes end at `0x241d8dc7950`, `0x3B0` before the
+  container, so the loader's shadow did not write the container's header;
+- the container's `1.0f` / `0.1515151f` words are title-side data (the title's
+  hash-table/root-constant object at `0x241d8dc7d00`), not the shadow bytes.
+
+So the shadow placement is not the proven bug, and moving it to a dedicated
+loader page would not be evidence-based. The title surface is the container
+object at `0x241d8dc7d00`; the missing record is the title's host heap
+allocation/block for it. The last loader call before the fault is the
+`vs=5441/3032` graphics root/table/constants bind; the title's own write to
+the container is not in the loader records. Stop; no fix in this build.
+
+## Run 556: the UMA shadow now allocates a full 4 KB page while keeping the 1,024-byte data length; the frame-966 INSERT-FAULT is gone and the run reaches the full 300 s (1,021 frames)
+
+### 1) The write length
+
+The log confirmed the 1,024-byte data length but a 4,096-byte page-granular
+write:
+
+- `D3D12-RESOURCE map UMA shadow title=0xdcb788000 ptr=0x241d8dc7550`, with
+  `unmap ... bytes=1024 (retained)` - the data length.
+- `XG-TEXTURE create width=256 height=1 format=2 layout=0x100 size=4096
+  mips=1` - the title's page-granular texture write is 4,096 bytes.
+- The corrupted field was `out+0x10 = 0x241d8dc7d10`, i.e. `+0x7C0` from the
+  map pointer, 0x3C0 past the old 1,024-byte allocation end
+  (`0x241d8dc7950`) and inside a 4,096-byte write. The title's write call site
+  itself is not in the loader log.
+
+### 2) The fix (shadow allocation + tests)
+
+`d3d12_xs.rs`:
+
+- `ShadowBuffer` (`shadow_allocation_len`, `new`) allocates
+  `max(data_len, 0x1000)` rounded up to 4 KiB, page-aligned, zeroed
+  (`std::alloc::alloc_zeroed` with a 4 KiB layout), and keeps `data_len`
+  separate from `alloc_len`. `MappedShadow` holds the buffer; `map_shadow`
+  returns `(ptr, data_len, alloc_len)`; copy-out on Unmap uses `data_len` only.
+- The map/unmap records now carry the full range:
+  `D3D12-RESOURCE map UMA shadow ... data=... alloc=... range=start..end`
+  and `unmap ... bytes=... alloc=...`, and `note_mapping("UMA-Shadow", ...,
+  alloc_len, ptr)` records the allocation, not just the data length.
+- TDD first: a 1,024-byte shadow must get a 4,096-byte page-aligned
+  allocation; a full-page write must stay inside it; two live shadows must get
+  different pages. The tests failed to compile before `shadow_allocation_len`/
+  `ShadowBuffer` existed, then passed. Loader **360 tests**, clippy clean. No
+  shader/composite change.
+
+### 3) Run 556
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1`,
+same pack, runner
+`C5DD43E5F70DD81C9220873430F432F8ABD3E1CDE8CDBE794FBDCB2A586D283E`.
+The run reached the full wall (`timeout=True`), 1,020 present frames/1,021
+frames, 76,589 calls, 7,101 draws, 938 dispatches. **No `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad, no access violation, no minidump.**
+
+The LUT's shadow record is now:
+`map UMA shadow title=0xdcb788000 ptr=0x19bbcf5b000 data=1024 alloc=4096
+range=0x19bbcf5b000..0x19bbcf5c000` and `unmap ... bytes=1024 alloc=4096
+(retained)`. The 4,096-byte write is inside the allocation; the fault at
+frame 966 does not recur and the pass continues past frame 1,000.
+
+What appears is the same content loop, not a menu:
+
+- Present: black frames 1-513; transition `0x325caac23e4fd25` 514-516; tint
+  `0x808d939b55123e38` 517-588; then the 60-black / 156-tint cycle through
+  1,020. The readback at frame 500 is still black (`nonzero=0`, hash
+  `0x7f2c361deb0f2325`) because 500 is before the transition.
+- Draws: `5441/3032` binds/draws from frame 516 (496 draws); `4305/3032` only
+  at 514-515; the old `4481/3237`, `3035/1983`, `2619/2873` throughout. The
+  six late PSOs (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`,
+  `13207/20335`, `6721/7493`) still have **0 binds and 0 draws**.
+- `Game State`: absent. IA: the ten known buffers upload; `IA-VIEW-INVALID`
+  did not fire. QAPI: five `NOT_SUPPORTED` pairs and 10 boot-only calls
+  (XGameSave was off this run); XUser/XNetworking serve; no `XNET.Fail` or
+  `RuntimeMethod`.
+
+### 4) Answer (branch 1)
+
+The fault is gone and the pass continues: the 4 KB shadow removes the
+out-of-bounds write, the frame-966 `INSERT-FAULT` no longer occurs, and the run
+reaches the 300 s cap at frame 1,021. What appears is the new `5441/3032` pass
+and the same 216-frame tint/black cycle; the six late PSOs still do not bind
+and `Game State` stays absent.
+
+## Run 557: `RIPTIDE_XNETWORK_LEVEL=internet` makes the hint level 3 (Internet), but the title's preferred-UDP-port async still completes E_NETWORK_UNREACHABLE (0x800704d0, frame 2) and the 216-frame loop continues
+
+### 1) The XNetworking levels
+
+`crates/riptide-loader/src/hle/xnetwork.rs`:
+
+- `ConnectivityHint` is `{ connectivity_level: u32, connectivity_cost: u32,
+  iana_interface_type: u32, network_initialized: u8, approaching_data_limit:
+  u8, over_data_limit: u8, roaming: u8 }` (16 bytes).
+- `level_for`: `GameInputConnectivityLevel` `None = 1`, `Local = 2`,
+  `Internet = 3`; `RIPTIDE_XNETWORK_LEVEL=internet` selects **3**, `local` 2,
+  absent or any other value 1.
+- The hint returns level 3, cost 0, interface type 0, `network_initialized=1`,
+  and the three limit/roaming flags 0.
+
+### 2) Run 557
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XNETWORK_LEVEL=internet`, same pack/runner `C5DD43E5...`. The run
+reached the full wall (`timeout=True`), 989 present frames/990 frames, no
+`INSERT-FAULT`, no `0xc0000374`, no Breakpad/AV.
+
+- **Hint:** `XNETWORK connectivity-hint n=1,1000,...,17000 -> level 3,
+  initialized`; about 17 hints per frame, all level 3.
+- **New network call:** `XNETWORK port-async hr=0x00000000` (the title asked
+  for the preferred local UDP multiplayer port), then `XAsyncComplete
+  hr=0x800704d0 caller=0x0 first_frame=2 last_frame=2` - the async work
+  completes with `ERROR_NETWORK_UNREACHABLE`. No `XNET.Fail`, no
+  `XNET.Port`, no `XNETWORK port-result` call; the title does not read the
+  port result. This is the only new failure in the run.
+- **Loop:** present black 1-508, transition `0x325caac23e4fd25` 509-511, tint
+  `0x808d939b55123e38` 512-588, then the 60-black/156-tint cycle through 989.
+  `5441/3032` binds/draws from frame 511 (472 draws); the old `4481/3237`,
+  `3035/1983`, `2619/2873` throughout. The six late PSOs still have **0 binds
+  and 0 draws**; `Game State` absent.
+- IA: the ten known buffers upload, `IA-VIEW-INVALID` 0. QAPI: five
+  `NOT_SUPPORTED` pairs and 10 boot-only calls (XGameSave off); XUser and
+  XNetworking serve.
+
+### 3) Answer (branch 3: a provider shape is rejected)
+
+The hint says `Internet` (level 3), but the title's network **port** query is
+still rejected: `XNetworkingQueryPreferredLocalUdpMultiplayerPortAsync`
+(`XNETWORK port-async`) completes through `XAsyncComplete` with
+`E_NETWORK_UNREACHABLE (0x800704d0)` at frame 2, and the title never calls the
+port-result path. So the connectivity level alone is not the gate in this
+build: the provider is internally inconsistent - an online hint with an
+unreachable preferred UDP port. The next candidate is that port value/shape
+(return a port when the configured level is Internet), not title-side; the
+title continues its 216-frame loop and never binds the six late PSOs or prints
+`Game State`.
+
+## Run 558: the preferred UDP port now completes S_OK with port 3074 and the result accessor returns it; the title still loops with no failing runtime provider call, so the 216-frame cycle is title-side
+
+### 1) The XNetworking port shape
+
+`crates/riptide-loader/src/hle/xnetwork.rs`:
+
+- `PREFERRED_UDP_PORT = 3074`; `port_for_level(level)` returns `Some(3074)`
+  for `Local (2)` and `Internet (3)`, `None` for `None (1)`.
+- `port_status(level)` returns `S_OK` when a port exists and
+  `E_NETWORK_UNREACHABLE` otherwise.
+- `net_query_port` (sync) writes 3074 and returns `S_OK` online.
+- `net_query_port_async` runs `port_work`, which returns
+  `port_status(configured_level())`; online it completes `S_OK`.
+- `net_query_port_result` writes the same `port_for_level` value (3074 online)
+  and returns `XAsyncGetStatus`, so the result accessor returns the same port.
+- `None` keeps `E_NETWORK_UNREACHABLE` and port 0.
+
+TDD first: online levels must expose the preferred port and `S_OK`, the result
+must use the same value, and `None` must still fail. The tests failed to
+compile before `port_for_level`/`port_status`/`PREFERRED_UDP_PORT` existed, then
+passed. Loader **362 tests**, clippy clean.
+
+### 2) Run 558
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XNETWORK_LEVEL=internet`, same pack, runner
+`A76B6B9E622064D3B9D62D391B0028391934E6BAE202BF85B0ECFB777D6C766B`. Full wall
+(`timeout=True`), 939 present frames/940 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- Port: `XNETWORK port-async level=3 hr=0x00000000`,
+  `XNETWORK port-result port=3074 level=3 hr=0x00000000`. `XAsyncComplete`
+  failure count is **0**; no `XNET.Fail`, no `XNET.Port`. The only network
+  failure from Run 557 is gone.
+- Loop: present black 1-519, transition `0x325caac23e4fd25` 520-522, tint
+  `0x808d939b55123e38` 523-588, then the 60-black/156-tint cycle through 939.
+  `5441/3032` binds/draws from frame 522 (412 draws); the old `4481/3237`,
+  `3035/1983`, `2619/2873` throughout. The six late PSOs
+  (`4941/8925`, `6413/6372`, `9230/18273`, `6721/20905`, `13207/20335`,
+  `6721/7493`) still have **0 binds and 0 draws**. `Game State`: absent.
+- IA: ten known buffers upload, `IA-VIEW-INVALID` 0. QAPI: the five boot-only
+  `NOT_SUPPORTED` pairs and 10 calls remain (XPackage, XPersistentStorage,
+  XGameSave, XDisplay, XAccessibility; flags off), but no runtime provider
+  call fails.
+
+### 3) Answer (branch 2)
+
+The loop continues with no failing runtime provider call left. The network hint
+is `Internet` (level 3), the preferred UDP port async and result both succeed
+with port 3074, and the title still returns to the same 216-frame tint/black
+cycle. What it does each frame instead is title-side: it binds and draws
+`5441/3032` plus `4481/3237`, `3035/1983`, `2619/2873`, dispatches the compute
+pipeline, polls the successful connectivity hint (~17/frame) and its input, and
+never binds the six late PSOs or prints `Game State`.
+
+## Run 559: the steady-loop census has no non-benign refused call; the six never-bound PSOs are the deferred world/G-buffer set, not UI, and the title binds only the flat UI pass each frame
+
+Read-only: no code change, no capture. Source log: `slot57-run-558/cache/stderr.log`
+(Run 558, runner `A76B6B9E622064D3B9D62D391B0028391934E6BAE202BF85B0ECFB777D6C766B`,
+940 frames).
+
+### 1) All-export failure census, frame 500+
+
+`RIPTIDE_FAILURE_CENSUS=1` records every call site that reports a failing HRESULT,
+keyed by export + HRESULT + caller with the first and last frame. Snapshots:
+frame=500 `distinct=6 total=30644`; frame=900 `distinct=8 total=36445`;
+t=280s `distinct=8 total=35737`. The frame=900 top eight (all that exist):
+
+| count | export | HRESULT | caller | first..last | verdict |
+|---|---|---|---|---|---|
+| 25,450 | `Device.CreateGraphicsPipelineStateX` | `0x80004001` | `+0x247757e` | 0..52 | boot-only PSO probing; the used pipelines are created `S_OK` later |
+| 2,689 | `Device.ConsolePipeline` (console machine code) | `0x80004001` | `+0x24800db` | 0..21 | boot-only console pipeline |
+| 3,035 | `IASetVertexBuffers first-stage` | `0x80070057` | `+0x32966` | 519..900 | benign; the fallback uploads the ten known buffers |
+| 2,700 | `List.Probe` | `0x80004001` | `+0x33396` | 2..900 | benign slot-70 probe |
+| 900 | `List.Probe` | `0x80004001` | `+0x3263e` | 2..900 | benign slot probe |
+| 900 | `List.Probe` | `0x80004001` | `+0x32820` | 2..900 | benign slot probe |
+| 761 | `IASetIndexBuffer first-stage` | `0x80070057` | `+0x328be` | 519..900 | benign; the fallback uploads |
+| 10 | `QueryApiImpl` | `0x80070032` | `+0x55de08c` | 0..88 | boot-only; the five `NOT_SUPPORTED` providers |
+
+The only change from frame=500 (6 rows) to frame=900 (8 rows) is the two IA
+first-stage rows, which begin at 519 with the new pass. No new failure kind
+appears after frame 500; every row that reaches the loop (IA first-stage and the
+three `List.Probe` slots) is a known-benign fallback/probe.
+
+An independent scan of every failure-HRESULT text line in the run finds 31 lines:
+the 28 census rows plus three `D3D12-RESOURCE map UMA shadow ... (host
+hr=0x80070057)` lines (the loader's own host-map fallback at frame 1, twice, and
+the 1,024-byte LUT shadow at frame 522; the data is retained and uploaded, so it
+is not a title-facing call). `MISSING-D3D12` is 4, all boot; `MISSING-QAPI` is 10
+(five providers, last frame ~88); the 1,232 `slot67 ... (Cs) is not in the
+translation pack` lines (1,214 `slot67-pso` + 18 `native-container`) all sit by
+frame 20. The only per-frame diagnostic refusal is `D3D12-LIST probe slot=70
+arg=b=0x1 refused: title pointer is outside the user range` (939 lines, frame
+~1..938): the loader declines to dereference the small integer `0x1`; the call
+itself is the benign `List.Probe` `E_NOTIMPL` above. No audio, storage, display,
+fence, file, or async refusal repeats after frame 500.
+
+### 2) The six late PSOs, from the pack's translated DXIL
+
+Method: parse `native-merged.hsh` (`HSH\0` header, 81-byte directory, blobs are
+`RTHS` + version + stage + `dxil_len` + the DXBC container), select the entries
+whose `dxil_len` equals the six pairs' `first=`/`ps=` (those two log fields are
+the translated DXIL lengths), write each DXBC container to a temp directory, and
+disassemble it with `dxc -dumpbin` (Vulkan SDK 1.4.363.0). All eleven distinct
+shaders extracted and disassembled with exit 0. No game bytes are in the repo;
+the sha256 prefixes below identify the containers.
+
+The translated DXIL names are stripped (`!2 = !{i32 0, %UserData* undef, !"", ...}`;
+resources are heap-indexed through `createHandleFromHeap`), so the exact texture
+identities are not recoverable. The classification below is from the signatures,
+the render-target layout, and the op mix.
+
+| PSO (VS/PS length) | VS | PS inputs and targets | PS sampling / stores | classification |
+|---|---|---|---|---|
+| `4941/8925` (`Vs-4941-426fa7b9d33b`, `Ps-8925-05eb0e3b8f65`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD2` uint, `TEXCOORD3` xyz, `TEXCOORD4` xy; 1 RT | 5 `sampleLevel` + 2 `textureLoad` + 6 `textureStore` (four write 1.0 to rectangle corners, one copies a loaded texel), typed UAV load, 38 `rawBufferLoad`, `waveReadLaneFirst`/`isHelperLane`, `discard` | procedural fullscreen scene/volume pass writing a 6-slice texture; not UI |
+| `6413/6372` (`Vs-6413-6a2624f5214e`, `Ps-6372-5acc1024fe67`) | `POSITION`/`NORMAL`/`TANGENT`/`TEXCOORD`, `SV_CullDistance` | `TEXCOORD0` + `SV_CullDistance`; 1 RT | 5 `sampleLevel` + 2 `textureLoad` + 6 `textureStore`; samples with `TEXCOORD0` | world geometry with cull distance (vegetation/terrain) writing 1 color + 6 auxiliary slices |
+| `9230/18273` (`Vs-9230-38412314dc0a`, `Ps-18273-f5a09f88fc32`) | `POSITION`/`NORMAL`/`TANGENT`/`TEXCOORD` | `TEXCOORD0..7`, 10-12; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 6 `textureLoad` | deferred G-buffer world material |
+| `6721/20905` (`Vs-6721-c3e29651de7a`, `Ps-20905-83a8ab47913a`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`, 10, 15; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 8 `textureLoad` | fullscreen sky/atmosphere into the G-buffer |
+| `13207/20335` (`Vs-13207-b80eead494c8`, `Ps-20335-d410b50ea570`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`; 6 RT + depth | 5 `sample` + 4 `sampleLevel` + 7 `textureLoad` + 7 `quadReadLaneAt` | fullscreen sky/volumetric variant into the G-buffer |
+| `6721/7493` (`Vs-6721-c3e29651de7a`, `Ps-7493-45768b2793aa`) | only `SV_VertexID`/`SV_InstanceID` (procedural) | `TEXCOORD1..5`, 10, 15; 1 RT + depth | 2 `sample` + 3 `textureLoad` (integer `SV_Position` loads plus an interpolated sample) | fullscreen sky/fog color composite |
+
+For contrast, the pass the title does bind (`5441/3032`, drawn from frame 522 in
+this run) has vertex inputs `COLOR0`/`COLOR1`/`POSITION`/`SV_VertexID` and a PS
+with `COLOR0`/`COLOR1`/`TEXCOORD0`/`TEXCOORD1` and **no sample op** (only
+`loadInput`/`binary`/`tertiary`/`storeOutput`); it is the flat vertex-color 2D/UI
+pass. `4305/3032` is the two-frame transition variant. `6413` also exists as a
+PS-stage container unrelated to this PSO; the PSO's first stage is
+`Vs-6413-6a2624f5214e`, which matches.
+
+### 3) Answer
+
+Neither a non-benign refused call nor an unclassified shader. The census leaves
+no failing runtime provider call after frame 500, and the six never-bound PSOs
+are world/G-buffer/sky scene passes, not UI/menu passes. The situation is the
+second branch with the classification corrected: the title prepares the world
+render set at the frame-507/508 boundary (the six `D3D12-PSO graphics` lines are
+created in one batch, with three `NATIVE-ROOT`s, between frame 507's stream
+submit and its present) and never binds any of them through frame 940. Each
+frame it instead binds and draws the flat UI pairs (`5441/3032` plus
+`4481/3237`, `3035/1983`, `2619/2873`), runs its compute dispatch, polls the
+successful XNetworking hint about 17 times and its input, and presents black 60
+/ tint 156. The remaining trigger is title-side: its menu/loading state does not
+advance to binding the world pipelines it built. The loader has no refused call
+left to fix in this loop.
+
+
+## Run 560: `RIPTIDE_VINPUT_DEVICE=gamepad` makes the virtual device gamepad-only; the title receives the gamepad arrival and reads its info once, but never polls it (0 `GetCurrentReading`, 0 `GetGamepadState`), so the 216-frame loop is unchanged
+
+### 1) The device-info gate and its tests
+
+`crates/riptide-loader/src/hle/gameinput.rs`:
+
+- `device_kind_for(setting)` returns `GAMEINPUT_KIND_GAMEPAD` (`0x00040000`)
+  for `RIPTIDE_VINPUT_DEVICE=gamepad`, case-insensitive; absent or any other
+  value keeps `GAMEINPUT_KIND_GAMEPAD | KEYBOARD_KIND` (`0x00040010`).
+- `build_info(supported_input)` writes it at `GameInputDeviceInfo + 0x68`
+  (byte 104); `vinput_info()` initialises the static info with
+  `device_kind()`.
+- `arrival_matches_with(kind, status, supported)` is the pure filter;
+  `arrival_matches` passes `device_kind()`. A keyboard (`0x10`) registration no
+  longer matches a gamepad-only device; a gamepad registration still does.
+- `Stream::push_kind` types a gamepad-only reading as
+  `GAMEINPUT_KIND_GAMEPAD`, with `key_count = 0` and zeroed keys, while the
+  buttons still follow `scripted_buttons` (Start+A from 2 s). `Stream::push`
+  passes `device_kind()`, so the default combined device keeps the keyboard
+  payload unchanged.
+
+TDD: the tests were written first and failed to compile with the missing
+`device_kind_for`, `build_info`, `arrival_matches_with` and `push_kind`; they
+then passed. The three tests are:
+
+- `a_gamepad_only_device_info_advertises_only_the_gamepad` - info byte 104 is
+  `GAMEPAD` and `GAMEPAD & KEYBOARD_KIND == 0`; the default info is still both.
+- `a_gamepad_registration_still_matches_when_the_device_is_gamepad_only` - the
+  gamepad kind matches; `KEYBOARD_KIND` does not, even with the connected
+  status.
+- `a_gamepad_only_reading_is_typed_as_a_gamepad_with_no_keys` - reading kind
+  `GAMEPAD`, `key_count 0`, buttons 0 then `GAMEPAD_MENU | GAMEPAD_A` at 2 s.
+
+Loader **365 tests**, clippy clean. The gate is opt-in; the default combined
+device is unchanged.
+
+### 2) Run 560
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_DEVICE=gamepad
+RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1 RIPTIDE_XNETWORK_LEVEL=internet`, same
+pack (`native-merged.hsh`, 1,039,841,807 bytes, fingerprint unverified), runner
+`62FC9CF6DEDE948266591FE35EC772E96DA16E7B6D0087D8F4E5A7AB2903A3BE`. Full wall
+(`timeout=True`), 831 presents/832 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- **Registrations:** token=1 `input_kind=0x40000` (GAMEPAD), `status=0x1`,
+  delivered; token=2 `input_kind=0x10` (KEYBOARD), `status=0x1`, recorded but
+  **not delivered** (the gamepad-only filter drops it). One
+  `VINPUT device-arrival`; the gamepad callback calls `GetDeviceInfo` once
+  (`VINPUT device-method GetDeviceInfo n=1`) and nothing else.
+- **Polling:** `GetCurrentReading` **0**, `GetNextReading` 0,
+  `GetPreviousReading` 0, `GetKeyCount` 0, `GetKeyState` 0,
+  `GetGamepadState` **0**, `GetUiNavigationState` 0. No pad state is read at
+  all. For contrast, the combined-device Runs 557/558 delivered both arrivals
+  and polled `GetCurrentReading kind=0x10` 4 times and `GetKeyCount` ~102 times
+  (still 0 `GetGamepadState`).
+- **PSOs and draws:** the six world PSOs still have **0 binds and 0 draws**;
+  the same pairs draw (`4481/3237` 821, `3035/1983` 777, `2619/2873` 765,
+  `5441/3032` 332, `4305/3032` 1). No new pass. `Game State` is absent.
+- **Present:** black `0x7f2c361deb0f2325` 1-493, transition
+  `0x325caac23e4fd25` 494-496, tint `0x808d939b55123e38` 497-588, then the
+  60-black/156-tint cycle through 831. The two hashes are the same as 557/558;
+  the earlier transition (493 versus 519) is run-to-run timing, not a content
+  change. The frame-500 readback therefore logged `label=B` fully filled
+  `[32, 32, 44, 255]` and the present tint `[32, 32, 44, 255]`, because the
+  transition had already happened by the sample point (in 558 the sample was
+  still black).
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 52, `ConsolePipeline` last 20,
+  `QueryApiImpl` 10 last 83; IA first-stage from 493; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`. XNetworking
+  remains level 3 / port 3074.
+
+### 3) Answer (the title ignores the pad)
+
+The title registers the gamepad, receives its arrival and reads
+`GetDeviceInfo` once, then never polls it: 0 `GetCurrentReading` and 0
+`GetGamepadState`. The gamepad-only device also suppresses the keyboard
+arrival, and the title has no independent gamepad poll path in this state, so
+it polls nothing at all. It keeps drawing the same flat UI pairs and presents
+the same black/tint cycle; the six world PSOs stay unbound. There was no
+rejection or crash, so the gate stays (opt-in; the default combined device is
+unchanged). The observed mechanism is that the title's input polling is started
+by the keyboard registration callback, not by the gamepad one; the next
+candidate would have to keep the keyboard arrival while typing the reading as a
+gamepad, which is a second variable and not this run.
+
+
+## Run 561: the 13-key keyboard sweep is read during the tint/menu loop and ignored, so input is conclusively not the gate
+
+### 1) The keyboard sweep and its tests
+
+`crates/riptide-loader/src/hle/gameinput.rs`:
+
+- `RIPTIDE_VINPUT_KEYS=sweep` (case-insensitive) selects a finite sequence:
+  Escape, Enter, Space, Tab, F1, Up, Down, Left, Right, W, A, S, D. Each key is
+  down for `KEY_HALF_PERIOD_MS` (2 s), then up for 2 s. The default
+  `RIPTIDE_VINPUT` (absent or any other value) keeps the Enter+Space script.
+- HID usages (scan codes): Escape `0x29`, Enter `0x28`, Space `0x2C`, Tab
+  `0x2B`, F1 `0x3A`, Up `0x52`, Down `0x51`, Left `0x50`, Right `0x4F`, W
+  `0x1A`, A `0x04`, S `0x16`, D `0x07`; each carries its code point and Windows
+  virtual-key code (`SWEEP_PRESSES`). A gamepad-only device still types the
+  reading as gamepad with no keys (Run 560's gate unchanged).
+- Timing (two pilots, then the reported capture): a 2 s start showed the
+  title's active poll loop begins about 20 s in (its first post-boot
+  `GetCurrentReading` that it read was seq 11 at ~20 s), so the first five keys
+  were never seen. A 30 s start read every key but at frames 110-408, before the
+  tint/menu transition at frame 493. The final `SWEEP_FIRST_MS` is **130 s**, so
+  the sweep runs at frames ~615-857, inside the 216-frame loop, and ends at
+  180 s.
+- TDD: the tests were written first and failed to compile on the missing
+  `SWEEP_PRESSES`, `sweep_event`, `pump_sweep` and `sweep_enabled_for`; they then
+  passed. The schedule test also guards that the first event is at/after 130 s
+  and the last is before the 300 s wall. Loader **368 tests**, clippy clean.
+
+### 2) Run 561 (final retry)
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_VINPUT_KEYS=sweep RIPTIDE_XUSER=1
+RIPTIDE_XNETWORKING=1 RIPTIDE_XNETWORK_LEVEL=internet`, same pack, runner
+`0D35C14A42F74196B373DFA70E0BE227494EC7AEA2F5516394D883D892BB0941`. Full wall
+(`timeout=True`), 1,068 presents/1,069 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV. (The first 130 s attempt hit the pre-existing
+intermittent boot `INSERT-FAULT` at frame 77, before the sweep; it is kept as
+`slot57-run-561-crash` and retried.)
+
+- **Sweep:** 26 events at 130..180 s. The title's `GetCurrentReading` seq runs
+  2..27 and `GetKeyCount` shows one down/up pair per key: Escape seq 2/3, Enter
+  4/5, Space 6/7, Tab 8/9, F1 10/11, Up 12/13, Down 14/15, Left 16/17, Right
+  18/19, W 20/21, A 22/23, S 24/25, D 26/27. So every key's down edge
+  (`count=1`) and up edge (`count=0`) was read.
+- **Scan code:** the title called `GetKeyState` eight times, all on the Escape
+  reading (seq 2): `scan=0x29 code=0x1b vk=0x1b`. It never fetched the scan code
+  of the other twelve keys; it only read their count edges. Escape itself was
+  ignored.
+- **Frames:** Escape 615, Enter 632, Space 650, Tab 666, F1 683, Up 700, Down
+  720, Left 739, Right 761, W 781, A 803, S 825, D 846 - all after the
+  frame-491 UI pass start, spanning the tint (649-804) and black (805-864)
+  halves of the loop.
+- **Loop:** black `0x7f2c361deb0f2325` 1-488, transition
+  `0x325caac23e4fd25` 489-491, tint `0x808d939b55123e38` 492-588, then the
+  60-black/156-tint cycle through 1,068. No key changed the cycle.
+- **PSOs and draws:** the six world PSOs still have **0 binds and 0 draws**; the
+  same pairs draw (`4481/3237` 1,055, `3035/1983` 1,038, `2619/2873` 1,031,
+  `5441/3032` 570, `4305/3032` 2). No new pass. `Game State` absent.
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 48, `ConsolePipeline` last 22,
+  `QueryApiImpl` 10 last 78; IA first-stage from 488; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`.
+  XNetworking remains level 3 / port 3074.
+
+### 3) Answer (every key read and ignored)
+
+Input is conclusively not the gate. During the menu/tint loop the title saw a
+down/up count edge for every one of the thirteen keys (Escape, Enter, Space,
+Tab, F1, the four arrows, and W/A/S/D) and continued the same 216-frame loop.
+It fetched only the Escape scan code, which it also ignored; not fetching the
+other twelve codes is the title's own decoder choice, not a missing input
+source. The six world PSOs stay unbound and `Game State` never appears. The
+next work is title-state analysis - why the menu/loading state never advances -
+not another input source.
+
+
+## Run 562: the 17 tracked DStorage status arrays all complete; the last enqueue/completion is ~frame 670 (22 enqueues and 6 completions after 550), just before the menu transition at 672-674, so content streaming is not a stuck request
+
+### 1) The read-only DStorage instrumentation
+
+`crates/riptide-loader/src/hle/dstorage.rs`:
+
+- `is_complete` already counts `S_OK`/`E_PENDING`/error. On `E_PENDING` it now
+  calls `note_pending`, which records the first 32 distinct
+  `(status array, index)` keys in `PendingBook` and logs one
+  `CONTENT-PENDING index=... offset=... source_size=... dest_size=...
+  batch_reads=... enqueue_frame=... first_frame=... mapped=...` line per key.
+  Repeats only update the last-pending frame, so there is no per-poll flood.
+- `enqueue_status` records the request a status marker fences: the last
+  `Command::Read(Ok)` already queued ahead of it, its offset/source/dest and
+  the number of reads in the batch (`batch_reads`), plus the enqueue frame.
+- A one-shot 270 s timer prints `CONTENT-PENDING-SET at_s=270 tracked=...
+  suppressed=... still_pending=...`, then one line for each key whose status
+  entry is still `E_PENDING` at that moment.
+- TDD: two tests were written first and failed to compile on the missing
+  `PendingBook`/`EnqueueInfo`, then passed: the first 32 distinct keys log and
+  the rest are suppressed, a repeat logs once and updates the last frame, and
+  the snapshot reports only entries still `E_PENDING`. Loader **370 tests**,
+  clippy clean.
+
+### 2) Run 562
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1 RIPTIDE_XNETWORK_LEVEL=internet RIPTIDE_CONTENT_TRACE=1`,
+same pack, runner
+`9E3DEF644C645A6AE6180FC449636198282348FBAF76343C9A02BB29F34EF79E`. Full wall
+(`timeout=True`), 1,192 presents/1,192 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV.
+
+- **CONTENT-AGG final:** `enqueues=9767 enqueue_err=0 source_bytes=407595832
+  dest_bytes=682015691 largest=18412913
+  off=[shader=434/2686968B small=989/27994315B mid=1163/54628316B
+  other=7181/322286233B] submits=345 max_batch=3677
+  complete=[ok=345 pending=4372965 err=0]`.
+- **CONTENT-PENDING:** 17 lines, all `index=0` because the title uses 17
+  different status arrays, each at index 0. First sightings at frames 0-22:
+  - `index=0 offset=275025120 source=23277 dest=65536 batch_reads=42
+    enqueue_frame=0 first_frame=0`
+  - `index=0 offset=28452000 source=288 dest=1120 batch_reads=26
+    enqueue_frame=6 first_frame=6`
+  - `index=0 offset=10727010304 source=1404688 dest=1404688 batch_reads=4
+    enqueue_frame=7 first_frame=7`
+  - `index=0 offset=10732679168 source=1287104 dest=1287104 batch_reads=4
+    enqueue_frame=7 first_frame=7`
+  - `index=0 offset=10743689216 source=20816 dest=20816 batch_reads=4
+    enqueue_frame=8 first_frame=8`
+  - frames 20-22 add the twelve small requests (`offset=151808` size 16,
+    `151824` size 83,552, `235376` size 41,776, `269568` size 16, `444560`
+    size 87,488, `264960` size 16, `264976` size 173,472, `438448` size
+    86,736, `264192` size 16, `264208` size 172,736, `436944` size 86,368,
+    `276736` size 16), each `batch_reads=1`, `enqueue_frame` 20-22.
+  All 17 are `mapped=true`; no line has a zero mapping.
+- **CONTENT complete:** the 256 logged `S_OK` completions are all `index=0`
+  (the first at frame ~0, the 256th at frame ~19); the aggregate `ok` reaches
+  345 by frame ~670. Every submitted status (345 submits) completed.
+- **t=270 s:** `CONTENT-PENDING-SET at_s=270 tracked=17 suppressed=0
+  still_pending=0` at frame ~1,069. No tracked key is still `E_PENDING`.
+- **Enqueues after frame 550:** 9,745 at frame ~549, 9,764 at frame ~662, and
+  9,767 at frame ~670 - **22 enqueues after 550**; `ok` rises 339 -> 344 -> 345
+  (+6 completions). The last enqueue and last status completion are ~frame 670.
+- **Loop:** black `0x7f2c361deb0f2325` 1-671, transition
+  `0x325caac23e4fd25` 672-674, tint `0x808d939b55123e38` 675-804, then the
+  60-black/156-tint cycle through 1,192. The six world PSOs still have **0
+  binds and 0 draws**; the same draw pairs; `Game State` absent.
+- **Failures:** the census has the same eight kinds (boot
+  `CreateGraphicsPipelineStateX` last 45, `ConsolePipeline` last 23,
+  `QueryApiImpl` 9 last 2; IA first-stage from 671; three `List.Probe`); no
+  `XNET.Fail`, no `XAsyncComplete` failure, no `MISSING-GAMEINPUT`. XGameSave
+  serves (MISSING-QAPI 8 rather than 10); XNetworking remains level 3 / port
+  3074.
+
+### 3) Answer (content streaming is not the stuck gate)
+
+No tracked index is still `E_PENDING` at 270 s: all 17 status arrays complete,
+the last enqueue and last status completion at ~frame 670 (22 enqueues and 6
+completions after frame 550), immediately before the menu transition at
+672-674. The 4.37M `E_PENDING` polls are transient spins while the single worker
+drains large batches (`max_batch=3677`), not a request that never completes.
+The last completion is after the frame-600 line but before the loop transition;
+the selecting fact is that nothing is stuck. Content streaming is therefore not
+the gate. The next title-side signal to inspect is the post-load menu state:
+what the title waits on after the last content batch completes, since the
+60-black/156-tint cycle starts immediately after it and persists while every
+provider call succeeds. The one identity field not printed is the status-array
+pointer (the log shows `index=0` 17 times); each line's offset/source/dest
+already distinguishes the request.
+
+
+## Run 563: the steady-loop poll census has no pending/0 success poll; the only per-frame constant is the healthy connectivity hint (level 3), and the content pending spin ends at frame 435 before the loop
+
+### 1) The value-sampling census
+
+`crates/riptide-loader/src/hle/census.rs` now records count + first/last frame per
+name and prints `CENSUS-FRAME t=... name=... count=... first=... last=...
+rate=...` beside the old `CENSUS t=... name=count`. It adds
+`CENSUS-SAMPLE name=... target=... frame=... value=...` for a poll-like call at
+the first call at/after frames 100, 300, 600 and 900, once per target. Snapshots
+are at t=30/60/90/118/280.
+
+The sample call sites are `XAsyncGetStatus`, `Fence.GetCompletedValue`,
+`DStorage.IsComplete`/`GetHResult`, `XNET.Hint`, `XUserGetState`,
+`XGameSave.InitResult`/`Quota`, `VINPUT.GetCurrentReading`/`GetKeyCount` and
+`GameInput.GetDeviceStatus`. Read-only: the census is off unless
+`RIPTIDE_CENSUS=1` and no return value changes. TDD: two census tests failed to
+compile on the missing `Stat`/`next_sample`, then passed; loader **372 tests**,
+clippy clean.
+
+### 2) Run 563
+
+One 300 s run with `RIPTIDE_VINPUT=1 RIPTIDE_XUSER=1 RIPTIDE_XNETWORKING=1
+RIPTIDE_XGAMESAVE=1 RIPTIDE_XNETWORK_LEVEL=internet RIPTIDE_CENSUS=1
+RIPTIDE_FAILURE_CENSUS=1`, same pack, runner
+`F69351951BBB5BFD14E53BC4929531030972E8D822DD9CB60969A5A2E01EC36A`. Full wall
+(`timeout=True`), 959 presents/959 frames, no `INSERT-FAULT`, no
+`0xc0000374`, no Breakpad/AV. (The first attempt hit the pre-existing boot
+`INSERT-FAULT` at frame 73 and was retried; `slot57-run-563-crash`.)
+
+Per-export table at t=280, poll-like names at >0.5 calls/frame (t=280 snapshot,
+frame 865; the run continued to 959):
+
+| export | count | first..last | calls/frame |
+|---|---|---|---|
+| `XNET.Hint` | 14,039 | 0..865 | 16.211 |
+| `QAPI.XNetworking` | 14,041 | 0..865 | 16.214 |
+| `QAPI.Query` | 14,193 | 0..865 | 16.389 |
+| `DStorage.IsComplete` | 3,464,192 | 0..435 | 7,945.394 |
+| `VINPUT.GetCurrentReading` | 785 | 2..865 | 0.909 |
+| `VINPUT.GetKeyCount` | 785 | 2..865 | 0.909 |
+| `Fence.GetCompletedValue` | 4 | 214..854 | 0.006 |
+| `XAsyncGetStatus` | 2 | 2..2 | boot-only |
+| `XGameSave.InitResult` | 1 | 84..84 | boot-only |
+| `XNET.PortAsync` / `XNET.PortResult` | 1 / 1 | 2..2 | boot-only |
+
+The other >0.5/frame names are render/command-list operations (for example
+`Present` 864 at 1..864, `Bind.Vs` 3,019, `DrawIndexedInstanced` 3,403,
+`SetPipelineState` 3,798, `BarrierGroup` 5,103, `QAPI.Query` 14,193); they do
+not return a polled status/value.
+
+Value samples at frames 100/300/600/900:
+
+- `XNET.Hint`: **3, 3, 3, 3** - `connectivity_level=3` (`Internet`), cost 0,
+  IANA 0, `network_initialized=1`. The title polls it ~16 times per frame from
+  frame 0 through the end of the run (the last `XNETWORK connectivity-hint` is
+  n=15,000 at frame ~937).
+- `VINPUT.GetCurrentReading`: 14, 33, 70, 105; `GetKeyCount`: 2, 0, 2, 0 -
+  both progress.
+- `DStorage.IsComplete`: `0x8000000a` (`E_PENDING`) at frame 125 (target 100)
+  and frame 360 (target 300); there is no target 600/900 sample because the last
+  call is frame 435. The 3.46M pending polls all belong to the content load.
+- `Fence.GetCompletedValue`: 426 at frame 214, 854 at frame 427, 1280 at frame
+  641; 4 calls total, the last at frame 854 (no target 900). The value advances.
+- `XAsyncGetStatus`: only 2 calls, both at frame 2.
+
+Loop and providers: black `0x7f2c361deb0f2325` 1-437, transition
+`0x325caac23e4fd25` 438-440, tint `0x808d939b55123e38` 441-588, then the
+60-black/156-tint cycle through 959. The six world PSOs still have **0 binds and
+0 draws**; `Game State` absent. The failure census has the same eight kinds
+(boot `CreateGraphicsPipelineStateX` last 52, `ConsolePipeline` last 23,
+`QueryApiImpl` 9 last 2; IA first-stage from 437; three `List.Probe`); no new
+failure.
+
+### 3) Answer (no stuck pending poll; the loop is title-side)
+
+No call returns a pending/0 value on every frame after the transition. The only
+per-frame constant is the connectivity provider query and its hint: level 3, the
+configured `Internet` state, with cost 0 and `network_initialized=1`. That is a
+healthy configuration value, not a pending progress signal, and the title polls
+it as a normal per-frame check both before and after the transition. The actual
+`E_PENDING` poll (`DStorage.IsComplete`) is the content load: 3.46M polls from
+frame 0 to frame 435, ending before the loop transition at 438-440, when the
+status completes. The fence is four calls with advancing values, the input
+sequence/key-count advance, and `XAsyncGetStatus` is boot-only. With every
+pending poll complete and no value-gated wait left, the 216-frame loop is
+title-side. The direct caller offset of the hint is not in the census (the QAPI
+query that precedes it is at `game_scarlett_master.exe+0x55de08c` per the boot
+`MISSING-QAPI` lines); if the constant hint is pursued anyway, the exact
+instrumentation needed is `crate::thunks::caller()` in `net_connectivity_hint`
+and in the `CENSUS-SAMPLE` line.
+
+
 ## Counters
 
 - pso=60676

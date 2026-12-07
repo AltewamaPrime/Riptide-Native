@@ -1,0 +1,7 @@
+case
+words: be8003ff 11223344
+words: be8103ff 55667788
+words: 9a020100 bf810000
+text:  s_pack_hh_b32_b16 s2, s0, s1
+value: 0x55661122
+scc:   nonzero

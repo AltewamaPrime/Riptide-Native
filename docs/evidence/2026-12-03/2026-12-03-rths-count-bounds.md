@@ -1,4 +1,7 @@
 command: cargo test -q -p riptide-shader
+date: 2026-12-03
+host: Linux with Rust 1.98.1
+result: All six checks exited with status 0 on Linux with Rust 1.98.1.
 
 # RTHS array count bounds
 

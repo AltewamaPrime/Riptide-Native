@@ -92,8 +92,11 @@ mod threading;
 mod wave;
 mod workaround;
 
+#[cfg(test)]
+mod instruction_fixtures;
+
 use crate::dxbc::{Container, FourCC};
-use crate::native::{HwStage, NativeProgram, RootType};
+use crate::native::{HwStage, NativeProgram, RootParam, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
@@ -613,6 +616,156 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 mod water_light_writers;
 mod water_tile_append;
 
+/// Treat an input SGPR the metadata does not declare as a root-constants
+/// dword when the code uses it as a scalar-load base (Run 503). The FSSM
+/// resource table lists tables, descriptors and heaps; the title passes
+/// other table pointers and addresses in root constants, which stay in the
+/// user-data SGPRs it does not list. A base that is not an input, is
+/// already covered, or is also used as an offset keeps the tracer's named
+/// error.
+fn extend_root_constants(native: &mut NativeProgram, p: &ir::Program) {
+    use crate::gfx10::{Fields, Operand};
+    if !matches!(native.stage, HwStage::Vs | HwStage::Ps) {
+        return;
+    }
+    let stage = native.stage;
+    let covered = |code: u8| {
+        native.layout.iter().any(|r| {
+            let first = stage.user_sgpr(r.user_data);
+            u32::from(code)
+                .checked_sub(first.into())
+                .is_some_and(|d| d < r.sgprs)
+        })
+    };
+    let code_of = |op: &Operand| match *op {
+        Operand::Scalar { code, .. } => Some(code),
+        _ => None,
+    };
+    let mut bases = Vec::new();
+    let mut offsets = std::collections::BTreeSet::new();
+    for block in &p.blocks {
+        for inst in &block.insts {
+            match &inst.fields {
+                Fields::Smem { base, soffset, .. } => {
+                    if let Some(code) = code_of(base) {
+                        bases.push(code);
+                    }
+                    if let Some(code) = code_of(soffset) {
+                        offsets.insert(code);
+                    }
+                }
+                Fields::Flat {
+                    saddr: Some(saddr), ..
+                } => {
+                    if let Some(code) = code_of(saddr) {
+                        bases.push(code);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut add = Vec::new();
+    for code in bases {
+        if offsets.contains(&code) || covered(code) {
+            continue;
+        }
+        if p.inputs.iter().any(|(reg, _)| *reg == ir::Reg::S(code)) {
+            add.push(code);
+        }
+    }
+    add.sort_unstable();
+    add.dedup();
+    for code in add {
+        native.layout.push(RootParam {
+            root: RootType::Constants,
+            table_offset_dwords: 0,
+            sgprs: 1,
+            base_register: 500,
+            user_data: code,
+            slot: 0,
+        });
+    }
+}
+
+/// The pixel output signature `OSG1` for a slot-57 pixel program: one row per
+/// target the code exports, at the bound RTV format of that index (the
+/// existing `pc_format` table maps the console enum to DXGI). Returns the
+/// offending enum and target for a format the table does not know.
+pub(crate) fn pixel_output_signature(
+    formats: &[u32],
+    colors: &[(u8, u8)],
+) -> Result<Vec<u8>, (u32, u8)> {
+    let mut by_target: std::collections::BTreeMap<u8, u8> = std::collections::BTreeMap::new();
+    for (target, mask) in colors {
+        *by_target.entry(*target).or_insert(0) |= mask;
+    }
+    let mut elements = Vec::with_capacity(by_target.len());
+    for (target, mask) in by_target {
+        let console = *formats.get(usize::from(target)).ok_or((0, target))?;
+        let dxgi = pc_format(console);
+        let (comp, cols, half) = pixel_format(dxgi).ok_or((console, target))?;
+        elements.push(container::SigElement {
+            name: "SV_Target".to_owned(),
+            index: u32::from(target),
+            kind: 16,
+            comp,
+            interp: 0,
+            row: Some(u32::from(target)),
+            col: 0,
+            cols,
+            usage: mask,
+            half,
+        });
+    }
+    Ok(container::signature(&elements, false))
+}
+
+/// The pixel input signature `ISG1`: one `TEXCOORD<attr>` row per attribute
+/// the code interpolates. The names and the f32 type are invented; the rows
+/// keep the console's index correspondence with the vertex outputs.
+pub(crate) fn ps_input_signature(attrs: &[u8]) -> Vec<u8> {
+    let mut elements = Vec::with_capacity(attrs.len());
+    for &attr in attrs {
+        elements.push(container::SigElement {
+            name: format!("TEXCOORD{attr}"),
+            index: 0,
+            kind: 0,
+            comp: 9,
+            interp: 0,
+            row: Some(u32::from(attr)),
+            col: 0,
+            cols: 4,
+            usage: 0xF,
+            half: false,
+        });
+    }
+    container::signature(&elements, true)
+}
+
+/// The console format table `riptide-loader`'s `pc_format` carries.
+fn pc_format(format: u32) -> u32 {
+    match format {
+        118 => 45,
+        119 => 46,
+        120 => 47,
+        other => other,
+    }
+}
+
+/// `(component type, columns, 16-bit)` for the DXGI render-target formats the
+/// console targets use. `None` is a format the store cannot express yet.
+fn pixel_format(dxgi: u32) -> Option<(u8, u8, bool)> {
+    Some(match dxgi {
+        28 | 29 | 87 => (9, 4, false),
+        10 | 11 => (9, 4, true),
+        2 => (9, 4, false),
+        6 => (9, 3, false),
+        41 => (9, 1, false),
+        42 => (5, 1, false),
+        _ => return None,
+    })
+}
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
@@ -644,6 +797,7 @@ fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
         water_light_writers::rewrite(&c.digest, &mut native);
     }
     let p = crate::spill::build(&native)?;
+    extend_root_constants(&mut native, &p);
     // Structurisation first: tracing per-lane descriptors needs it (its
     // failure is reported after the earlier stages').
     let st = structure::structure(&p);
@@ -1880,5 +2034,27 @@ mod form_tests {
         );
         let empty = crate::dxbc::build(&[(FourCC::DXIL, &[0; 4])]);
         assert_eq!(program_name(&Container::parse(&empty).unwrap()), None);
+    }
+}
+
+#[cfg(test)]
+mod pixel_signature_tests {
+    use super::*;
+
+    #[test]
+    fn the_output_signature_names_the_semantic_not_the_index() {
+        // `SV_Target` with the index separate is what dxil-validate accepts;
+        // `SV_Target0` in the name is rejected ("Program Output Signature
+        // does not match expected for module").
+        let sig = pixel_output_signature(&[29], &[(0, 1)]).unwrap();
+        assert_eq!(u32::from_le_bytes(sig[0..4].try_into().unwrap()), 1);
+        assert_eq!(&sig[40..], b"SV_Target\0");
+        let u = |at: usize| u32::from_le_bytes(sig[at..at + 4].try_into().unwrap());
+        assert_eq!(u(12), 40, "name offset");
+        assert_eq!(u(16), 0, "semantic index");
+        assert_eq!(u(20), 64, "SV_Target system value");
+        assert_eq!(u(24), 3, "component type float");
+        assert_eq!(sig[32], 0x0f, "component mask");
+        assert_eq!(sig[33], 0x0e, "rw = !written");
     }
 }

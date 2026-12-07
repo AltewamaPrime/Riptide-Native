@@ -1,0 +1,5 @@
+case
+words: be850385 bf810000
+text:  s_mov_b32 s5, 5
+value: 0x00000005
+scc:   untouched

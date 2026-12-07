@@ -1,0 +1,7 @@
+case
+words: be800381 be810380
+words: be820c00 bf810000
+text:  s_brev_b64 s[2:3], s[0:1]
+value: 0x00000000
+value_hi: 0x80000000
+scc:   untouched

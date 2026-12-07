@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
@@ -36,7 +36,9 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+    AdjustWindowRect, CreateWindowExW, DestroyWindow, DispatchMessageW, GetClientRect, MSG,
+    PM_REMOVE, PeekMessageW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW,
 };
 
 use riptide_render::pso::{
@@ -45,12 +47,26 @@ use riptide_render::pso::{
 
 use super::{HleExport, HleModule};
 
-pub const S_OK: i32 = 0;
-pub const S_FALSE: i32 = 1;
-pub const E_FAIL: i32 = 0x8000_4005_u32 as i32;
-pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
-pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
-pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+mod common;
+
+pub use common::pc;
+
+pub(crate) use common::title_span;
+
+use common::{
+    D3D_FEATURE_LEVEL_12_0, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, Guid,
+    HeapRecord, HostCreateFence, HostDeviceRemovedReason, HostFenceSignal, HostGetCompletedValue,
+    HostQueueSignal, HostRelease, HostSetEventOnCompletion, IID_ID3D12_COMMAND_ALLOCATOR,
+    IID_ID3D12_COMMAND_QUEUE, IID_ID3D12_COMMAND_SIGNATURE, IID_ID3D12_DESCRIPTOR_HEAP,
+    IID_ID3D12_DEVICE, IID_ID3D12_DEVICE3, IID_ID3D12_DEVICE10, IID_ID3D12_DEVICE13,
+    IID_ID3D12_FENCE, IID_ID3D12_GRAPHICS_COMMAND_LIST, IID_ID3D12_HEAP, IID_ID3D12_PIPELINE_STATE,
+    IID_ID3D12_QUERY_HEAP, IID_ID3D12_RESOURCE, IID_ID3D12_ROOT_SIGNATURE, IID_IDXGI_ADAPTER,
+    IID_IDXGI_DEVICE, IID_IDXGI_FACTORY1, IID_IDXGI_OUTPUT, IID_IUNKNOWN, S_FALSE, S_OK,
+    describe_caller, host_d3d12_create_device, host_method, host_release, host_vtable, iid_bytes,
+    iid_text, query_mbi, title_pointer,
+};
+#[cfg(test)]
+use common::{TITLE_POINTER_NULL, TITLE_POINTER_OUTSIDE_USER_RANGE, TITLE_POINTER_UNREADABLE};
 
 /// The configuration the title passes to `D3D12ConfigureVirtualMemoryX`.
 ///
@@ -102,145 +118,6 @@ extern "system" fn configure_virtual_memory(config: *mut VirtualMemory) -> i32 {
     config.highest = highest;
     S_OK
 }
-
-/// A Windows GUID with its natural alignment. The host D3D12 calls take
-/// pointers to it, so it must not be a byte array.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
-
-/// `ID3D12Device` and `ID3D12CommandQueue`. The title passes console IIDs; the
-/// host is asked for its own interfaces and the console-shaped wrapper is what
-/// the title receives.
-const IID_ID3D12_DEVICE: Guid = Guid {
-    data1: 0x1898_19f1,
-    data2: 0x1db6,
-    data3: 0x4b57,
-    data4: [0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7],
-};
-const IID_ID3D12_COMMAND_QUEUE: Guid = Guid {
-    data1: 0x0ec8_70a6,
-    data2: 0x5d7e,
-    data3: 0x4c22,
-    data4: [0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed],
-};
-const IID_ID3D12_FENCE: Guid = Guid {
-    data1: 0x0a75_3dcf,
-    data2: 0xc4d8,
-    data3: 0x4b91,
-    data4: [0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76],
-};
-const IID_ID3D12_COMMAND_ALLOCATOR: Guid = Guid {
-    data1: 0x6102_dee4,
-    data2: 0xaf59,
-    data3: 0x4b09,
-    data4: [0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24],
-};
-const IID_ID3D12_COMMAND_SIGNATURE: Guid = Guid {
-    data1: 0xc36a_797c,
-    data2: 0xec80,
-    data3: 0x4f0a,
-    data4: [0x89, 0x85, 0xa7, 0xb2, 0x47, 0x50, 0x82, 0xd1],
-};
-const IID_ID3D12_GRAPHICS_COMMAND_LIST: Guid = Guid {
-    data1: 0x5b16_0d0f,
-    data2: 0xac1b,
-    data3: 0x4185,
-    data4: [0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55],
-};
-const IID_ID3D12_DESCRIPTOR_HEAP: Guid = Guid {
-    data1: 0x8efb_471d,
-    data2: 0x616c,
-    data3: 0x4f49,
-    data4: [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51],
-};
-const IID_ID3D12_RESOURCE: Guid = Guid {
-    data1: 0x6964_42be,
-    data2: 0xa72e,
-    data3: 0x4059,
-    data4: [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad],
-};
-const IID_ID3D12_ROOT_SIGNATURE: Guid = Guid {
-    data1: 0xc54a_6b66,
-    data2: 0x72df,
-    data3: 0x4ee8,
-    data4: [0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14],
-};
-const IID_ID3D12_PIPELINE_STATE: Guid = Guid {
-    data1: 0x765a_30f3,
-    data2: 0xf624,
-    data3: 0x4c6f,
-    data4: [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45],
-};
-const IID_ID3D12_QUERY_HEAP: Guid = Guid {
-    data1: 0x0d96_58ae,
-    data2: 0xed45,
-    data3: 0x469e,
-    data4: [0xa6, 0x1d, 0x97, 0x0e, 0xc5, 0x83, 0xca, 0xb4],
-};
-const IID_ID3D12_HEAP: Guid = Guid {
-    data1: 0x6b3b_2502,
-    data2: 0x6e51,
-    data3: 0x45b3,
-    data4: [0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3],
-};
-const IID_ID3D12_DEVICE3: Guid = Guid {
-    data1: 0x81da_dc15,
-    data2: 0x2bad,
-    data3: 0x4392,
-    data4: [0x93, 0xc5, 0x10, 0x13, 0x45, 0xc4, 0xaa, 0x98],
-};
-const IID_ID3D12_DEVICE13: Guid = Guid {
-    data1: 0x14ee_cffc,
-    data2: 0x4df8,
-    data3: 0x40f7,
-    data4: [0xa1, 0x18, 0x5c, 0x81, 0x6f, 0x45, 0x69, 0x5e],
-};
-const IID_IDXGI_DEVICE: Guid = Guid {
-    data1: 0x54ec_77fa,
-    data2: 0x1377,
-    data3: 0x44e6,
-    data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c],
-};
-const IID_IUNKNOWN: Guid = Guid {
-    data1: 0,
-    data2: 0,
-    data3: 0,
-    data4: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
-};
-const IID_IDXGI_ADAPTER: Guid = Guid {
-    data1: 0x2411_e7e1,
-    data2: 0x12ac,
-    data3: 0x4ccf,
-    data4: [0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0],
-};
-const IID_IDXGI_OUTPUT: Guid = Guid {
-    data1: 0xae02_eedb,
-    data2: 0xc735,
-    data3: 0x4690,
-    data4: [0x8d, 0x52, 0x5a, 0x8d, 0xc2, 0x02, 0x13, 0xaa],
-};
-const IID_IDXGI_FACTORY1: Guid = Guid {
-    data1: 0x770a_ae78,
-    data2: 0xf26f,
-    data3: 0x4dba,
-    data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
-};
-const E_POINTER: i32 = 0x8000_4003_u32 as i32;
-
-const IID_ID3D12_DEVICE10: Guid = Guid {
-    data1: 0x517f_8718,
-    data2: 0xaa66,
-    data3: 0x49f9,
-    data4: [0xb0, 0x2b, 0xa7, 0xab, 0x89, 0xc0, 0x60, 0x31],
-};
-
-const D3D_FEATURE_LEVEL_12_0: u32 = 0xc000;
 
 /// The console device object. `out_of_line[0]` at `+0x18` is non-zero: the title
 /// tests that byte before inlining a device call. `host` is outside the console
@@ -296,6 +173,9 @@ fn note_missing_hr(method: &'static str, hr: i32) {
         record_call(method, hr as i64, String::new());
         tracing::error!(method, from = %from, hr, "MISSING-D3D12");
     }
+    if hr < 0 && super::failure::enabled() {
+        super::failure::note(method, hr, crate::thunks::caller());
+    }
 }
 
 /// The last few D3D12 calls, successes included, so a generic assert can be
@@ -315,17 +195,17 @@ fn call_history() -> &'static Mutex<VecDeque<CallRecord>> {
 }
 
 fn record_call(label: &'static str, hr: i64, detail: impl Into<String>) {
+    let detail = detail.into();
+    if hr < 0 && !detail.is_empty() && super::failure::enabled() {
+        super::failure::note(label, hr as i32, crate::thunks::caller());
+    }
     let mut history = call_history()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if history.len() == CALL_HISTORY_LEN {
         history.pop_front();
     }
-    history.push_back(CallRecord {
-        label,
-        hr,
-        detail: detail.into(),
-    });
+    history.push_back(CallRecord { label, hr, detail });
 }
 
 #[derive(Clone, Copy)]
@@ -366,6 +246,7 @@ fn note_placed(
     resource_words: [u32; 14],
     view_words: [u32; 16],
 ) {
+    frame_graph_note_cell_writer(handle, host_handle, label, 0);
     *LAST_PLACED
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(LastPlaced {
@@ -432,6 +313,7 @@ fn watch_descriptor_write(
 }
 
 fn note_view(label: &'static str, handle: u64, host_handle: u64, record: HeapRecord) {
+    frame_graph_note_cell_writer(handle, host_handle, label, 0);
     watch_descriptor_write(label, handle, 1, host_handle, record);
     *LAST_VIEW.lock().unwrap_or_else(|error| error.into_inner()) = Some(LastView {
         label,
@@ -593,214 +475,6 @@ pub fn dump_behavior() {
     }
 }
 
-// ---- host COM calls -------------------------------------------------------
-
-/// PC `ID3D12*` vtable slots, in SDK order (`d3d12.h`, 10.0.26100.0).
-///
-/// The header's `#if defined(_MSC_VER)` / `#else` pairs are one slot, not two:
-/// they are alternative source spellings of the same virtual function. The
-/// device table continues into `ID3D12Device1..13`; the two extensions the HLE
-/// uses are named here. Console slots that look like PC slots (for example
-/// console slot 48 `CreateCommandQueueX`) are **not** in this module.
-pub mod pc {
-    pub mod object {
-        pub const QUERY_INTERFACE: usize = 0;
-        pub const ADD_REF: usize = 1;
-        pub const RELEASE: usize = 2;
-    }
-
-    pub mod device {
-        pub const QUERY_INTERFACE: usize = 0;
-        pub const ADD_REF: usize = 1;
-        pub const RELEASE: usize = 2;
-        pub const GET_NODE_COUNT: usize = 7;
-        pub const CREATE_COMMAND_QUEUE: usize = 8;
-        pub const CREATE_COMMAND_ALLOCATOR: usize = 9;
-        pub const CREATE_GRAPHICS_PIPELINE_STATE: usize = 10;
-        pub const CREATE_COMPUTE_PIPELINE_STATE: usize = 11;
-        pub const CREATE_COMMAND_LIST: usize = 12;
-        pub const CHECK_FEATURE_SUPPORT: usize = 13;
-        pub const CREATE_DESCRIPTOR_HEAP: usize = 14;
-        pub const GET_DESCRIPTOR_HANDLE_INCREMENT_SIZE: usize = 15;
-        pub const CREATE_ROOT_SIGNATURE: usize = 16;
-        pub const CREATE_CONSTANT_BUFFER_VIEW: usize = 17;
-        pub const CREATE_SHADER_RESOURCE_VIEW: usize = 18;
-        pub const CREATE_UNORDERED_ACCESS_VIEW: usize = 19;
-        pub const CREATE_RENDER_TARGET_VIEW: usize = 20;
-        pub const CREATE_DEPTH_STENCIL_VIEW: usize = 21;
-        pub const CREATE_SAMPLER: usize = 22;
-        pub const COPY_DESCRIPTORS: usize = 23;
-        pub const COPY_DESCRIPTORS_SIMPLE: usize = 24;
-        pub const GET_RESOURCE_ALLOCATION_INFO: usize = 25;
-        /// `ID3D12Device8` (`0x360`): `GetResourceAllocationInfo2`.
-        pub const GET_RESOURCE_ALLOCATION_INFO_2: usize = 108;
-        pub const GET_CUSTOM_HEAP_PROPERTIES: usize = 26;
-        pub const CREATE_COMMITTED_RESOURCE: usize = 27;
-        pub const CREATE_HEAP: usize = 28;
-        pub const CREATE_PLACED_RESOURCE: usize = 29;
-        pub const CREATE_RESERVED_RESOURCE: usize = 30;
-        pub const CREATE_SHARED_HANDLE: usize = 31;
-        pub const OPEN_SHARED_HANDLE: usize = 32;
-        pub const OPEN_SHARED_HANDLE_BY_NAME: usize = 33;
-        pub const MAKE_RESIDENT: usize = 34;
-        pub const EVICT: usize = 35;
-        pub const CREATE_FENCE: usize = 36;
-        pub const GET_DEVICE_REMOVED_REASON: usize = 37;
-        pub const GET_COPYABLE_FOOTPRINTS: usize = 38;
-        pub const CREATE_QUERY_HEAP: usize = 39;
-        pub const SET_STABLE_POWER_STATE: usize = 40;
-        pub const CREATE_COMMAND_SIGNATURE: usize = 41;
-        pub const GET_RESOURCE_TILING: usize = 42;
-        pub const GET_ADAPTER_LUID: usize = 43;
-        /// `ID3D12Device3`.
-        pub const OPEN_EXISTING_HEAP_FROM_ADDRESS: usize = 48;
-        /// `ID3D12Device8`.
-        pub const CREATE_COMMITTED_RESOURCE_2: usize = 69;
-        /// `ID3D12Device8`.
-        pub const CREATE_PLACED_RESOURCE_1: usize = 70;
-        /// `ID3D12Device10`.
-        pub const CREATE_COMMITTED_RESOURCE_3: usize = 76;
-        /// `ID3D12Device13`.
-        pub const OPEN_EXISTING_HEAP_FROM_ADDRESS_1: usize = 81;
-    }
-
-    pub mod queue {
-        pub const UPDATE_TILE_MAPPINGS: usize = 8;
-        pub const COPY_TILE_MAPPINGS: usize = 9;
-        pub const EXECUTE_COMMAND_LISTS: usize = 10;
-        pub const SIGNAL: usize = 14;
-        pub const WAIT: usize = 15;
-        pub const GET_TIMESTAMP_FREQUENCY: usize = 16;
-        pub const GET_CLOCK_CALIBRATION: usize = 17;
-        pub const GET_DESC: usize = 18;
-    }
-
-    pub mod fence {
-        pub const GET_COMPLETED_VALUE: usize = 8;
-        pub const SET_EVENT_ON_COMPLETION: usize = 9;
-        pub const SIGNAL: usize = 10;
-    }
-
-    pub mod allocator {
-        pub const RESET: usize = 8;
-    }
-
-    pub mod list {
-        pub const CLOSE: usize = 9;
-        pub const RESET: usize = 10;
-        pub const DRAW_INSTANCED: usize = 12;
-        pub const DRAW_INDEXED_INSTANCED: usize = 13;
-        pub const DISPATCH: usize = 14;
-        pub const COPY_BUFFER_REGION: usize = 15;
-        pub const COPY_TEXTURE_REGION: usize = 16;
-        pub const COPY_RESOURCE: usize = 17;
-        pub const IA_SET_PRIMITIVE_TOPOLOGY: usize = 20;
-        pub const OM_SET_STENCIL_REF: usize = 24;
-        pub const RESOURCE_BARRIER: usize = 26;
-        pub const CLEAR_DEPTH_STENCIL_VIEW: usize = 47;
-        pub const CLEAR_RENDER_TARGET_VIEW: usize = 48;
-        pub const DISCARD_RESOURCE: usize = 51;
-        pub const BEGIN_QUERY: usize = 52;
-        pub const END_QUERY: usize = 53;
-        pub const RESOLVE_QUERY_DATA: usize = 54;
-        pub const SET_PREDICATION: usize = 55;
-        pub const SET_PIPELINE_STATE: usize = 25;
-        pub const SET_DESCRIPTOR_HEAPS: usize = 28;
-        pub const SET_COMPUTE_ROOT_SIGNATURE: usize = 29;
-        pub const SET_GRAPHICS_ROOT_SIGNATURE: usize = 30;
-        pub const SET_COMPUTE_ROOT_DESCRIPTOR_TABLE: usize = 31;
-        pub const SET_GRAPHICS_ROOT_DESCRIPTOR_TABLE: usize = 32;
-        pub const SET_COMPUTE_ROOT_32BIT_CONSTANT: usize = 33;
-        pub const SET_GRAPHICS_ROOT_32BIT_CONSTANT: usize = 34;
-        pub const SET_COMPUTE_ROOT_32BIT_CONSTANTS: usize = 35;
-        pub const SET_GRAPHICS_ROOT_32BIT_CONSTANTS: usize = 36;
-        pub const SET_GRAPHICS_ROOT_CBV: usize = 38;
-        pub const SET_GRAPHICS_ROOT_SRV: usize = 40;
-        pub const SET_GRAPHICS_ROOT_UAV: usize = 42;
-        /// `ID3D12GraphicsCommandList` slots 43/44/46; the console list keeps
-        /// them at 47/48/50 (the reference's `list.rs` table), so the handler
-        /// names the host slot explicitly.
-        pub const IA_SET_INDEX_BUFFER: usize = 43;
-        pub const IA_SET_VERTEX_BUFFERS: usize = 44;
-        pub const OM_SET_RENDER_TARGETS: usize = 46;
-        pub const RS_SET_VIEWPORTS: usize = 21;
-        pub const RS_SET_SCISSOR_RECTS: usize = 22;
-        pub const OM_SET_BLEND_FACTOR: usize = 23;
-    }
-
-    pub mod heap {
-        pub const GET_DESC: usize = 8;
-        pub const GET_CPU_DESCRIPTOR_HANDLE_FOR_HEAP_START: usize = 9;
-        pub const GET_GPU_DESCRIPTOR_HANDLE_FOR_HEAP_START: usize = 10;
-    }
-
-    pub mod resource {
-        pub const MAP: usize = 8;
-        pub const UNMAP: usize = 9;
-        pub const GET_DESC: usize = 10;
-        pub const GET_GPU_VIRTUAL_ADDRESS: usize = 11;
-        pub const GET_HEAP_PROPERTIES: usize = 14;
-    }
-}
-
-type HostRelease = unsafe extern "system" fn(*mut c_void) -> u32;
-
-unsafe fn host_vtable(object: *mut c_void, slot: usize) -> usize {
-    // SAFETY: a live COM object; its first word is the table.
-    let vtable = unsafe { *(object as *mut *const usize) };
-    // SAFETY: every D3D12 interface has at least this slot.
-    unsafe { *vtable.add(slot) }
-}
-
-unsafe fn host_method<F>(object: *mut c_void, slot: usize) -> F {
-    let address = unsafe { host_vtable(object, slot) };
-    // SAFETY: the caller names the interface method (slot) and its signature.
-    unsafe { std::mem::transmute_copy(&address) }
-}
-
-static LEAKED_HOST_OBJECTS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
-
-unsafe fn host_release(object: *mut c_void) {
-    if object.is_null() {
-        return;
-    }
-    if std::env::var_os("RIPTIDE_LEAK_HOST_OBJECTS").is_some() {
-        // Diagnostic: never free a host object, so a use-after-free on the GPU
-        // or in the descriptor writes cannot happen. A run that still removes
-        // the device excludes immediate release as the cause.
-        LEAKED_HOST_OBJECTS
-            .get_or_init(|| Mutex::new(Vec::new()))
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push(object as usize);
-        return;
-    }
-    // SAFETY: IUnknown::Release is slot 2 on every host interface.
-    let release = unsafe { host_method::<HostRelease>(object, pc::object::RELEASE) };
-    unsafe { release(object) };
-}
-
-type HostD3D12CreateDevice =
-    unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
-
-fn host_d3d12_create_device() -> Option<HostD3D12CreateDevice> {
-    static ADDRESS: OnceLock<Option<usize>> = OnceLock::new();
-    let address = *ADDRESS.get_or_init(|| {
-        let name: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
-        // SAFETY: a NUL-terminated wide name.
-        let module = unsafe { LoadLibraryW(name.as_ptr()) };
-        if module.is_null() {
-            tracing::error!("d3d12.dll did not load");
-            return None;
-        }
-        // SAFETY: a NUL-terminated export name.
-        unsafe { GetProcAddress(module, c"D3D12CreateDevice".as_ptr().cast()) }
-            .map(|function| function as usize)
-    });
-    // SAFETY: the export has the documented D3D12CreateDevice signature.
-    address.map(|address| unsafe { std::mem::transmute::<usize, HostD3D12CreateDevice>(address) })
-}
-
 fn real_device_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -957,16 +631,6 @@ fn dump_info_queue(device: *mut c_void, from: u64) {
 
 // ---- the console device table ---------------------------------------------
 
-fn iid_text(iid: &[u8; 16]) -> String {
-    let data1 = u32::from_le_bytes([iid[0], iid[1], iid[2], iid[3]]);
-    let data2 = u16::from_le_bytes([iid[4], iid[5]]);
-    let data3 = u16::from_le_bytes([iid[6], iid[7]]);
-    format!(
-        "{data1:08x}-{data2:04x}-{data3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        iid[8], iid[9], iid[10], iid[11], iid[12], iid[13], iid[14], iid[15]
-    )
-}
-
 type HostAddRef = unsafe extern "system" fn(*mut c_void) -> u32;
 type HostGetAdapterLuid = unsafe extern "system" fn(*mut c_void, *mut u64) -> u64;
 type HostCreateDXGIFactory1 = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32;
@@ -1062,11 +726,6 @@ fn log_dxgi_slot(slot: &'static str) {
     if set.insert(slot) {
         eprintln!("DXGI-SLOT {slot}");
     }
-}
-
-fn iid_bytes(iid: &Guid) -> [u8; 16] {
-    // SAFETY: Guid is a C-layout 16-byte value with no padding.
-    unsafe { *std::ptr::from_ref(iid).cast::<[u8; 16]>() }
 }
 
 extern "system" fn dxgi_missing(_this: *mut c_void) -> i32 {
@@ -2980,21 +2639,70 @@ fn note_graphics57_census(desc: *const c_void) {
         match (pair(2), pair(4)) {
             (Some(vs), Some(ps)) => {
                 stage = "Vs+Ps";
-                shader = format!("vs={},ps={}", hash(vs), hash(ps));
+                shader = format!(
+                    "vs={}({}),ps={}({})",
+                    hash(vs),
+                    vs.len(),
+                    hash(ps),
+                    ps.len()
+                );
             }
             (Some(vs), None) => {
                 stage = "Vs";
-                shader = format!("vs={}", hash(vs));
+                shader = format!("vs={}({})", hash(vs), vs.len());
             }
             (None, Some(ps)) => {
                 stage = "Ps";
-                shader = format!("ps={}", hash(ps));
+                shader = format!("ps={}({})", hash(ps), ps.len());
             }
             (None, None) => {}
         }
     }
     let key = pipe_census::key("graphics57", stage, &shader, pairs);
     pipe_census::note(key, describe_caller);
+}
+
+/// The six world/G-buffer pairs and the UI pass whose creation caller is
+/// backtraced once each.
+const PSO_BACKTRACE_PAIRS: [(usize, usize); 7] = [
+    (4941, 8925),
+    (6413, 6372),
+    (9230, 18273),
+    (6721, 20905),
+    (13207, 20335),
+    (6721, 7493),
+    (5441, 3032),
+];
+
+fn pso_backtrace_wanted(first: usize, ps: usize, seen: &mut HashSet<(usize, usize)>) -> bool {
+    PSO_BACKTRACE_PAIRS.contains(&(first, ps)) && seen.insert((first, ps))
+}
+
+/// One-shot five-frame backtrace for a gated PSO pair.
+fn pso_backtrace(first: usize, ps: usize) -> Option<[usize; 5]> {
+    static SEEN: OnceLock<Mutex<HashSet<(usize, usize)>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !pso_backtrace_wanted(first, ps, &mut seen) {
+        return None;
+    }
+    drop(seen);
+    let mut frames = [std::ptr::null_mut(); 5];
+    // SAFETY: the API writes at most five frames into the array.
+    let captured = unsafe {
+        windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    if captured == 0 {
+        return None;
+    }
+    Some(frames.map(|frame| frame as usize))
 }
 
 extern "system" fn create_graphics_pipeline_state_x(
@@ -3503,6 +3211,10 @@ extern "system" fn create_console_pipeline(
         );
     }
     let container = slot67_container(&pairs);
+    // Dump exactly the containers the runtime asks the pack about: a miss is
+    // what the offline merge needs, while a DXBC source is refused before the
+    // lookup and is not dumped.
+    let _ = dump_slot67_container(container.as_deref(), dxbc);
     if !dxbc && let Some(container) = container.as_deref() {
         match crate::hle::native_pack::translated(container, 1, 0) {
             Ok(host_shader) => {
@@ -4162,9 +3874,22 @@ fn stream_pipeline(
                 });
             }
             eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?}",
-                rtv_formats[0].0, dsv_format.0, topology
+                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?} from={}",
+                rtv_formats[0].0,
+                dsv_format.0,
+                topology,
+                describe_caller()
             );
+            if let Some(frames) = pso_backtrace(first_len, ps_len) {
+                let described: Vec<String> = frames
+                    .iter()
+                    .filter(|frame| **frame != 0)
+                    .map(|frame| crate::boot::describe(*frame))
+                    .collect();
+                eprintln!(
+                    "D3D12-PSO backtrace first={first_len} ps={ps_len} frames={frames:x?} described={described:?}"
+                );
+            }
             S_OK
         }
         Err(error) => {
@@ -4187,6 +3912,40 @@ fn shader_dump_wanted(hash: &str) -> bool {
     }
 }
 
+/// Write one shader artifact under `RIPTIDE_SHADER_DUMP`. This is the only
+/// place that reads the two dump variables and writes a file, so every dump
+/// site uses the same filter and naming rule. Returns true when the directory
+/// was requested and the hash prefix passed the filter.
+fn write_shader_dump(hash_prefix: &str, name: &str, bytes: &[u8]) -> bool {
+    let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP") else {
+        return false;
+    };
+    if !shader_dump_wanted(hash_prefix) {
+        return false;
+    }
+    let dir = std::path::Path::new(&dir);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(name), bytes);
+    true
+}
+
+/// Keep one submitted shader container as `<blake3[:16]>.bin`. Writing the same
+/// bytes again replaces the same file with the same contents, so the dump is
+/// idempotent.
+fn dump_shader_container(bytes: &[u8]) -> bool {
+    let short = &blake3::hash(bytes).to_hex()[..16];
+    write_shader_dump(short, &format!("{short}.bin"), bytes)
+}
+
+/// Dump a slot-67 container when the console description produced one and the
+/// runtime would translate it. The console path calls this before
+/// `native_pack::translated`; a description with fewer than four readable
+/// packets yields no container, and a `DXBC` source is refused before the pack
+/// lookup, so neither writes anything.
+fn dump_slot67_container(container: Option<&[u8]>, dxbc: bool) -> bool {
+    !dxbc && container.is_some_and(dump_shader_container)
+}
+
 fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
     let hash = blake3::hash(bytes);
     let short = &hash.to_hex()[..16];
@@ -4204,14 +3963,7 @@ fn note_graphics_shader(stage: &'static str, bytes: &[u8]) {
                 .collect::<String>()
         })
         .unwrap_or_default();
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-        && shader_dump_wanted(short)
-    {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(
-            std::path::Path::new(&dir).join(format!("{short}.bin")),
-            bytes,
-        );
+    if dump_shader_container(bytes) {
         // The graphics manifest tool reads this line; it is emitted only when
         // the dump directory is requested, not on every PSO creation.
         eprintln!(
@@ -4512,13 +4264,7 @@ fn create_compute_pipeline_state_x_inner(
         dump_root_signature(head.root_signature);
     }
     // Optional diagnostic: keep every submitted shader container, keyed by hash.
-    if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-        && shader_dump_wanted(&hash.to_hex()[..16])
-    {
-        let _ = std::fs::create_dir_all(&dir);
-        let name = format!("{}.bin", &hash.to_hex()[..16]);
-        let _ = std::fs::write(std::path::Path::new(&dir).join(name), cs);
-    }
+    let _ = dump_shader_container(cs);
     // A one-shot debug override, scoped to one source hash. The production
     // path below is hash-independent: `prepare` rebuilds the container when
     // (and only when) it replaces the DXIL part.
@@ -4572,19 +4318,13 @@ fn create_compute_pipeline_state_x_inner(
                     head.flags,
                     &hash.to_hex()[..16]
                 );
-                if let Ok(dir) = std::env::var("RIPTIDE_SHADER_DUMP")
-                    && shader_dump_wanted(&hash.to_hex()[..16])
-                {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(
-                        std::path::Path::new(&dir).join(format!(
-                            "{}-{}.dxil",
-                            &hash.to_hex()[..16],
-                            host.dxil.len()
-                        )),
-                        &host.dxil,
-                    );
-                }
+                let short = hash.to_hex();
+                let prefix = &short[..16];
+                let _ = write_shader_dump(
+                    prefix,
+                    &format!("{prefix}-{}.dxil", host.dxil.len()),
+                    &host.dxil,
+                );
                 replacement = Some(host.dxil.clone());
                 translated = Some(host);
             }
@@ -4847,7 +4587,90 @@ fn descriptor_copy_handle(label: &'static str, handle: u64) -> Option<(u64, Heap
     Some((host_handle, record))
 }
 
+/// Host window reserved at the tail of the shader-visible heap for table ranges
+/// whose base cell lies past the host heap: the console's logical heap is
+/// larger than the host cap, and the translated shader reads
+/// `ResourceDescriptorHeap[]`, so the cells must be served from inside the
+/// bound host heap. One window per root slot, `TABLE_WINDOW_CELLS` cells each
+/// (a table's shader window is at most 32 cells).
+const TABLE_WINDOW_CELLS: u64 = 32;
+const TABLE_WINDOW_SLOTS: u64 = 8;
+
+static DESC_TABLE_WINDOW: AtomicU64 = AtomicU64::new(0);
+
+/// One env gate for the descriptor window: default on, `RIPTIDE_DESC_WINDOW=0`
+/// disables it so the same binary can be compared.
+fn desc_window_on(value: Option<&str>) -> bool {
+    value != Some("0")
+}
+
+fn desc_window_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| desc_window_on(std::env::var("RIPTIDE_DESC_WINDOW").ok().as_deref()))
+}
+
+/// Serve a bound table whose range lies outside the host heap from the reserved
+/// tail window: copy exactly `range` cells from the title's CPU shadow
+/// (`record.start + offset`) into `record.host_start + window`, and return the
+/// window's byte offset for the `b0` table value. `None` keeps the title offset
+/// (the in-range path, or no window fits).
+fn table_window_offset(record: HeapRecord, slot: usize, offset: u64, range: u64) -> Option<u64> {
+    if !desc_window_enabled() {
+        return None;
+    }
+    let stride = u64::from(record.stride.max(1));
+    if record.start == 0 || record.host_start == 0 || !offset.is_multiple_of(stride) {
+        return None;
+    }
+    let host_slots = u64::from(record.host_count);
+    let base = offset / stride;
+    if base < host_slots && base.saturating_add(range) <= host_slots {
+        return None;
+    }
+    if range == 0 || range > TABLE_WINDOW_CELLS || slot as u64 >= TABLE_WINDOW_SLOTS {
+        return None;
+    }
+    let reserved = TABLE_WINDOW_SLOTS * TABLE_WINDOW_CELLS;
+    let start = host_slots.checked_sub(reserved)?;
+    let window_cell = start + slot as u64 * TABLE_WINDOW_CELLS;
+    for cell in 0..range {
+        let from = record
+            .start
+            .saturating_add(offset)
+            .saturating_add(cell * stride);
+        let to = record
+            .host_start
+            .saturating_add(window_cell * stride)
+            .saturating_add(cell * stride);
+        if !desc_readable(from as usize, stride as usize)
+            || !desc_readable(to as usize, stride as usize)
+        {
+            return None;
+        }
+        // SAFETY: both cells were checked committed; the title cell is kept.
+        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, stride as usize) };
+    }
+    let total = DESC_TABLE_WINDOW.fetch_add(1, Ordering::Relaxed) + 1;
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+        eprintln!(
+            "DESC-TABLE-WINDOW slot={slot} title_offset={offset:#x} window={:#x} cells={range} total={total}",
+            window_cell * stride
+        );
+    }
+    Some(window_cell * stride)
+}
+
+/// The first host cell of the reserved window; a title mirror into it is skipped.
+fn table_window_reserved_start(record: HeapRecord) -> Option<u64> {
+    let reserved = TABLE_WINDOW_SLOTS * TABLE_WINDOW_CELLS;
+    u64::from(record.host_count).checked_sub(reserved)
+}
+
 static DESC_TABLE_MIRROR: AtomicU64 = AtomicU64::new(0);
+/// First eight successfully mirrored tables also print their cells (the watch
+/// offset cannot match a per-frame rotating table); capped, read-only.
+static DESC_TABLE_CELLS_LOGGED: AtomicU64 = AtomicU64::new(0);
 
 /// Bind-time mirror of a descriptor table from the title's heap
 /// (`record.start`, where the title's own writer stores cells) into the
@@ -4863,11 +4686,39 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
     }
     let stride = u64::from(record.stride);
     let span = u64::from(record.logical_count).saturating_mul(stride);
+    // The table mirror is bounded by the logical heap, not by the backed
+    // shadow (`shadow_count` still bounds view handles and
+    // `DESC-SHADOW-BOUNDS`). A table cell the title wrote in the committed
+    // logical tail is descriptor memory; readability is checked per page so an
+    // uncommitted tail cell is refused by name rather than dereferenced.
+    let reserved = table_window_reserved_start(record);
     for cell in 0..count {
         let cell_offset = offset.saturating_add(cell.saturating_mul(stride));
+        // The reserved tail window is the host's, not a mirror target: a
+        // title cell there would overwrite the window's copied cells.
+        if reserved.is_some_and(|reserved| cell_offset / stride >= reserved) {
+            static RESERVED_HIT: AtomicU64 = AtomicU64::new(0);
+            if RESERVED_HIT.fetch_add(1, Ordering::Relaxed) < 4 {
+                eprintln!(
+                    "DESC-WINDOW-RESERVED offset={cell_offset:#x} host_slots={} (a title cell in the window)",
+                    record.host_count
+                );
+            }
+            skipped.push(cell);
+            continue;
+        }
         let from = record.start.saturating_add(cell_offset);
         let to = record.host_start.saturating_add(cell_offset);
+        let source_committed =
+            query_mbi(from).is_some_and(|(base, _allocation, region, state, protect)| {
+                let at = from as usize;
+                state == MEM_COMMIT
+                    && protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+                    && at >= base
+                    && at.saturating_add(stride as usize) <= base.saturating_add(region)
+            });
         if cell_offset.saturating_add(stride) > span
+            || !source_committed
             || !desc_readable(from as usize, stride as usize)
             || !desc_readable(to as usize, stride as usize)
         {
@@ -4891,7 +4742,8 @@ fn mirror_table_range(record: HeapRecord, offset: u64, count: u64) -> (u64, Vec<
             [0u32; 8]
         };
         eprintln!(
-            "DESC-TABLE-MIRROR offset={offset:#x} cells={count} mirrored={mirrored} total={total} skipped={skipped:?} words={words:08x?}"
+            "DESC-TABLE-MIRROR frame={} offset={offset:#x} cells={count} mirrored={mirrored} total={total} skipped={skipped:?} words={words:08x?}",
+            frame_count()
         );
     }
     (mirrored, skipped)
@@ -4965,6 +4817,9 @@ fn ia_upload_states() -> &'static Mutex<Vec<IaUploadState>> {
 struct CommittedIa {
     address: u64,
     size: u32,
+    label: &'static str,
+    /// FNV-1a of the title bytes at the last upload/refresh.
+    hash: u64,
     /// Kept alive for the draws that reference it.
     _staging: usize,
     cpu: usize,
@@ -4972,6 +4827,9 @@ struct CommittedIa {
 }
 
 static COMMITTED_IA: OnceLock<Mutex<Vec<CommittedIa>>> = OnceLock::new();
+/// Set when the first committed IA range exists. The view/draw diagnostics do
+/// not run before that, so the title's boot timing is unchanged.
+static IA_RANGES_PRESENT: AtomicBool = AtomicBool::new(false);
 
 fn committed_ia() -> &'static Mutex<Vec<CommittedIa>> {
     COMMITTED_IA.get_or_init(|| Mutex::new(Vec::new()))
@@ -5012,7 +4870,7 @@ fn root_range_count(this: *mut ListObject, slot: usize, label: &'static str) -> 
 
 fn mirror_bound_table(
     this: *mut ListObject,
-    native: &crate::hle::native_bind::ListNative,
+    native: &mut crate::hle::native_bind::ListNative,
     slot: usize,
     label: &'static str,
 ) {
@@ -5024,12 +4882,16 @@ fn mirror_bound_table(
     else {
         return;
     };
+    let offset = *offset;
     // SAFETY: the caller checked the list is non-null and live.
     let record = unsafe { (*this).heap_record };
     // The title's root signature declares one descriptor at this slot, but the
     // bound shaders read adjacent heap cells (+32 the PS texture, +64 the VS
     // CBV); mirror the shader window and name the declared count.
     let declared = root_range_count(this, slot, label);
+    if label == "compute table" {
+        compute_note_table_count(this, slot, declared);
+    }
     if std::env::var_os("RIPTIDE_DUMP_ROOT_RANGES").is_some() {
         // SAFETY: the caller checked the list is non-null and live.
         let root = unsafe {
@@ -5055,6 +4917,65 @@ fn mirror_bound_table(
         );
     }
     let range = declared.clamp(4, 32);
+    // The console's logical heap is larger than the host cap. A table whose
+    // base cell is past the host heap cannot be read through the bound host
+    // heap, so copy the declared cells into the reserved tail window and rebase
+    // the table's b0 offset to it. In-range tables keep the title offset.
+    if let Some(window) = table_window_offset(record, slot, offset, range) {
+        native.binding.set_table_offset(slot as u8, window);
+        dump_bound_table_srv(label, record, window);
+        upload_bound_table_srv(this, label, record, window);
+        // Diagnostic: the window copy is verbatim from the title shadow, so print
+        // both cells' eight descriptor dwords and resolve the copied cell's GPU
+        // address. This names a wrong/zero descriptor instead of a texture.
+        static WINDOW_CELLS_LOGGED: AtomicU64 = AtomicU64::new(0);
+        let stride = u64::from(record.stride.max(1));
+        for cell in 0..range {
+            if WINDOW_CELLS_LOGGED.fetch_add(1, Ordering::Relaxed) >= 8 {
+                break;
+            }
+            let source = record
+                .start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let copied = record
+                .host_start
+                .saturating_add(window)
+                .saturating_add(cell.saturating_mul(stride));
+            if source == 0 || !desc_readable(source as usize, 32) {
+                continue;
+            }
+            // SAFETY: desc_readable checked the 32-byte title cell.
+            let source_words = unsafe { std::ptr::read_unaligned(source as *const [u32; 8]) };
+            let mut copied_words = [0u32; 8];
+            if desc_readable(copied as usize, 32) {
+                // SAFETY: desc_readable checked the 32-byte copied cell.
+                copied_words = unsafe { std::ptr::read_unaligned(copied as *const [u32; 8]) };
+            }
+            let gpu = u64::from(copied_words[0]) | (u64::from(copied_words[1]) << 32);
+            eprintln!(
+                "DESC-TABLE-WINDOW-CELL slot={slot} cell={cell} source={source:#x} source_words={source_words:08x?} copied={copied:#x} copied_words={copied_words:08x?} same={}",
+                source_words == copied_words
+            );
+            match resource_by_gpu(gpu) {
+                Some((host, title, cell_offset, desc)) => {
+                    let at = title.saturating_add(cell_offset);
+                    eprintln!(
+                        "DESC-TABLE-WINDOW-RES cell={cell} gpu={gpu:#x} host={host:#x} title={title:#x} offset={cell_offset:#x} at={at:#x} dimension={} width={} height={} depth={} mips={} format={} flags={:#x}",
+                        desc.dimension,
+                        desc.width,
+                        desc.height,
+                        desc.depth_or_array_size,
+                        desc.mip_levels,
+                        desc.format,
+                        desc.flags
+                    );
+                }
+                None => eprintln!("DESC-TABLE-WINDOW-RES cell={cell} gpu={gpu:#x} no-resource"),
+            }
+        }
+        return;
+    }
     // Queue the depth-plane pass for any twin UAV this table binds. The
     // reference's `twin_use` sees the bind; the loader maps the host
     // descriptor handle recorded when the UAV was made.
@@ -5083,8 +5004,8 @@ fn mirror_bound_table(
                         "D3D12-TWIN bind diag {label} slot={slot} start={:#x} host_start={:#x} offset={:#x} range={range} stride={stride} span={span:#x} twin_in_heap={count} min_twin={min_handle:#x} cell_of_min={:#x}",
                         record.start,
                         record.host_start,
-                        *offset,
-                        (min_handle.saturating_sub(record.start)).saturating_sub(*offset) / stride
+                        offset,
+                        (min_handle.saturating_sub(record.start)).saturating_sub(offset) / stride
                     );
                 }
             }
@@ -5093,11 +5014,11 @@ fn mirror_bound_table(
         for cell in 0..range {
             let title_handle = record
                 .start
-                .saturating_add(*offset)
+                .saturating_add(offset)
                 .saturating_add(cell.saturating_mul(stride));
             let host_handle = record
                 .host_start
-                .saturating_add(*offset)
+                .saturating_add(offset)
                 .saturating_add(cell.saturating_mul(stride));
             let request = {
                 let views = twin_views()
@@ -5126,15 +5047,23 @@ fn mirror_bound_table(
     {
         TWIN_VIEW_ZERO_LIST.fetch_add(1, Ordering::Relaxed);
     }
-    let cached = mirrored_this_frame(record, *offset, range);
+    let cached = mirrored_this_frame(record, offset, range);
     let (mirrored, skipped) = if cached {
         (0, Vec::new())
     } else {
-        mirror_table_range(record, *offset, range)
+        mirror_table_range(record, offset, range)
     };
     eprintln!(
         "DESC-TABLE-RANGE {label} slot={slot} declared={declared} cells={range} mirrored={mirrored} cached={cached} skipped={skipped:?}"
     );
+    if watched_descriptor_offset() == Some(offset) {
+        eprintln!(
+            "DESC-TABLE-TARGET frame={} label={label} slot={slot} offset={offset:#x} cached={cached} mirrored={mirrored} skipped={skipped:?} shadow_at={:#x} host_at={:#x}",
+            frame_count(),
+            record.start.saturating_add(offset),
+            record.host_start.saturating_add(offset)
+        );
+    }
     if mirrored == 0 {
         eprintln!(
             "DESC-TABLE-MIRROR {label} slot={slot} offset={offset:#x} skipped start={:#x} host_start={:#x} stride={} logical={}",
@@ -5146,15 +5075,17 @@ fn mirror_bound_table(
             dump_bound_table_srv(label, record, cell_offset);
             upload_bound_table_srv(this, label, record, cell_offset);
         }
-        if watched_descriptor_offset() == Some(*offset) {
+        if watched_descriptor_offset() == Some(offset)
+            || DESC_TABLE_CELLS_LOGGED.fetch_add(1, Ordering::Relaxed) < 8
+        {
             for cell in 0..range {
                 let title_at = record
                     .start
-                    .saturating_add(*offset)
+                    .saturating_add(offset)
                     .saturating_add(cell * 32);
                 let host_at = record
                     .host_start
-                    .saturating_add(*offset)
+                    .saturating_add(offset)
                     .saturating_add(cell * 32);
                 let mut title_words = [0u32; 8];
                 let mut host_words = [0u32; 8];
@@ -5970,6 +5901,566 @@ fn upload_ia_buffer(
 /// a VA. The buffer is retained for the process and refreshed from the title
 /// bytes on every bind. Returns the buffer's GPU VA, or `None` when the range is
 /// empty, unreadable, over the upload limit, or there is no device.
+fn ia_bytes_summary(bytes: &[u8]) -> (usize, String) {
+    let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+    let mut first = String::with_capacity(128);
+    for byte in bytes.iter().take(64) {
+        first.push_str(&format!("{byte:02x}"));
+    }
+    (nonzero, first)
+}
+
+/// The bytes an IA buffer actually holds, and which source supplied them. The
+/// title writes the host mapping at the bind VA; the model shadow behind the
+/// page table can be stale or zero (Run 540: host `20202cff…`, shadow zero).
+/// Prefer the host range when it is a readable committed span; fall back to the
+/// page-table read only when the VA is not directly readable. A zero-length or
+/// unreadable range returns `None` without a dereference.
+fn read_ia_bytes(address: u64, len: usize) -> Option<(Vec<u8>, &'static str)> {
+    if len == 0 {
+        return None;
+    }
+    if title_pointer(address as usize, len).is_ok() {
+        let mut bytes = vec![0u8; len];
+        // SAFETY: title_pointer checked the whole span is readable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len);
+        }
+        return Some((bytes, "host"));
+    }
+    let mut bytes = vec![0u8; len];
+    if crate::hle::xmem::read(address, &mut bytes) {
+        return Some((bytes, "shadow"));
+    }
+    None
+}
+
+/// Per-page summary of the bytes `read_ia_bytes` actually supplied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageMapSummary {
+    pages: usize,
+    nonzero_pages: usize,
+    first_nonzero: Option<usize>,
+    last_nonzero: Option<usize>,
+}
+
+fn page_map_summary(bytes: &[u8], page: usize) -> PageMapSummary {
+    let page = page.max(1);
+    let pages = bytes.len().div_ceil(page);
+    let mut nonzero_pages = 0;
+    let mut first_nonzero = None;
+    let mut last_nonzero = None;
+    for (index, chunk) in bytes.chunks(page).enumerate() {
+        if chunk.iter().any(|&byte| byte != 0) {
+            nonzero_pages += 1;
+        }
+        for (offset, &byte) in chunk.iter().enumerate() {
+            if byte != 0 {
+                let at = index * page + offset;
+                first_nonzero.get_or_insert(at);
+                last_nonzero = Some(at);
+            }
+        }
+    }
+    PageMapSummary {
+        pages,
+        nonzero_pages,
+        first_nonzero,
+        last_nonzero,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct VbViewKey {
+    stride: u32,
+    offset: u32,
+    size: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct IbViewKey {
+    format: u32,
+    offset: u32,
+    size: u32,
+}
+
+#[derive(Clone, Default)]
+struct ViewStat {
+    count: u64,
+    vs: Vec<u32>,
+}
+
+static VB_VIEW_STATS: OnceLock<Mutex<HashMap<VbViewKey, ViewStat>>> = OnceLock::new();
+static IB_VIEW_STATS: OnceLock<Mutex<HashMap<IbViewKey, ViewStat>>> = OnceLock::new();
+static LAST_VB_KEYS: OnceLock<Mutex<Vec<VbViewKey>>> = OnceLock::new();
+static LAST_IB_KEY: OnceLock<Mutex<Option<IbViewKey>>> = OnceLock::new();
+
+fn vb_view_stats() -> &'static Mutex<HashMap<VbViewKey, ViewStat>> {
+    VB_VIEW_STATS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ib_view_stats() -> &'static Mutex<HashMap<IbViewKey, ViewStat>> {
+    IB_VIEW_STATS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn top_counts<K: Ord + Copy>(mut entries: Vec<(K, u64)>, n: usize) -> Vec<(K, u64)> {
+    entries.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+    entries.truncate(n);
+    entries
+}
+
+/// Record one title vertex view: stride, its offset inside the 64 KiB committed
+/// page, and SizeInBytes. Returns the key for the draw-time pipeline join.
+fn note_vb_view(stride: u32, address: u64, size: u32) -> VbViewKey {
+    let key = VbViewKey {
+        stride,
+        offset: (address & 0xffff) as u32,
+        size,
+    };
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        vb_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(key)
+            .or_default()
+            .count += 1;
+    }
+    key
+}
+
+/// Record one title index view: format, its offset inside the 64 KiB committed
+/// page, and SizeInBytes.
+fn note_ib_view(format: u32, address: u64, size: u32) -> IbViewKey {
+    let key = IbViewKey {
+        format,
+        offset: (address & 0xffff) as u32,
+        size,
+    };
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        ib_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(key)
+            .or_default()
+            .count += 1;
+    }
+    key
+}
+
+/// Join the currently bound IA views to the pipeline of the draw that uses
+/// them. `vs` is the translated vertex shader's DXIL length.
+fn note_ia_draw_pipelines(native: &crate::hle::native_bind::ListNative) {
+    if !ia_trace_enabled() || !IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        return;
+    }
+    let vs_len = native
+        .binding
+        .pipeline
+        .vs
+        .as_ref()
+        .map(|vs| vs.dxil.len() as u32)
+        .unwrap_or(0);
+    if vs_len == 0 {
+        return;
+    }
+    let vb_keys: Vec<VbViewKey> = LAST_VB_KEYS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    if !vb_keys.is_empty() {
+        let mut stats = vb_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for key in vb_keys {
+            if let Some(stat) = stats.get_mut(&key)
+                && !stat.vs.contains(&vs_len)
+            {
+                stat.vs.push(vs_len);
+            }
+        }
+    }
+    let ib_key = *LAST_IB_KEY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(key) = ib_key {
+        let mut stats = ib_view_stats()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(stat) = stats.get_mut(&key)
+            && !stat.vs.contains(&vs_len)
+        {
+            stat.vs.push(vs_len);
+        }
+    }
+}
+
+fn log_ia_views(frame: u64) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    let vb: Vec<(VbViewKey, ViewStat)> = vb_view_stats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|(key, stat)| (*key, stat.clone()))
+        .collect();
+    let vb_counts = vb.iter().map(|(key, stat)| (*key, stat.count)).collect();
+    for (key, count) in top_counts(vb_counts, 3) {
+        let vs = vb
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, stat)| stat.vs.clone())
+            .unwrap_or_default();
+        eprintln!(
+            "IA-VIEW-VB frame={frame} stride={} offset={:#x} size={} count={count} vs={vs:?}",
+            key.stride, key.offset, key.size
+        );
+    }
+    let ib: Vec<(IbViewKey, ViewStat)> = ib_view_stats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|(key, stat)| (*key, stat.clone()))
+        .collect();
+    let ib_counts = ib.iter().map(|(key, stat)| (*key, stat.count)).collect();
+    for (key, count) in top_counts(ib_counts, 3) {
+        let vs = ib
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, stat)| stat.vs.clone())
+            .unwrap_or_default();
+        eprintln!(
+            "IA-VIEW-IB frame={frame} format={} offset={:#x} size={} count={count} vs={vs:?}",
+            key.format, key.offset, key.size
+        );
+    }
+}
+
+/// `RIPTIDE_IA_TRACE=1`: read-only write-history diagnostics for the committed
+/// IA ranges (sampled at frame boundaries, plus first-touch logs from every
+/// candidate write path). Off by default.
+fn ia_trace_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_IA_TRACE").is_some())
+}
+
+fn parse_ia_sample_frames(value: Option<&str>) -> Vec<u64> {
+    match value {
+        None => vec![100, 500, 900],
+        Some(text) => text
+            .split(',')
+            .filter_map(|part| part.trim().parse::<u64>().ok())
+            .collect(),
+    }
+}
+
+fn ia_sample_frames() -> &'static [u64] {
+    static FRAMES: OnceLock<Vec<u64>> = OnceLock::new();
+    FRAMES
+        .get_or_init(|| {
+            parse_ia_sample_frames(std::env::var("RIPTIDE_IA_SAMPLE_FRAMES").ok().as_deref())
+        })
+        .as_slice()
+}
+
+static IA_TRACE_COUNTS: OnceLock<Mutex<HashMap<&'static str, u64>>> = OnceLock::new();
+static IA_TRACE_TOUCHED: OnceLock<Mutex<HashSet<(&'static str, u64)>>> = OnceLock::new();
+static IA_PREV_SAMPLE: OnceLock<Mutex<HashMap<u64, (u64, usize)>>> = OnceLock::new();
+
+fn ia_trace_count(key: &'static str) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    *IA_TRACE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(key)
+        .or_insert(0) += 1;
+}
+
+fn ia_ranges() -> Vec<(u64, u32, u64)> {
+    committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|state| (state.address, state.size, state.hash))
+        .collect()
+}
+
+/// The largest vertex range and the index range, for the per-page map. The
+/// label is the bind export that created the range.
+fn ia_page_map_targets() -> Vec<(u64, u32, &'static str)> {
+    let states = committed_ia()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut targets = Vec::new();
+    if let Some(index) = states
+        .iter()
+        .find(|state| state.label == "IASetIndexBuffer")
+    {
+        targets.push((index.address, index.size, index.label));
+    }
+    if let Some(vertex) = states
+        .iter()
+        .filter(|state| state.label == "IASetVertexBuffers")
+        .max_by_key(|state| state.size)
+    {
+        targets.push((vertex.address, vertex.size, vertex.label));
+    }
+    targets
+}
+
+/// `true` when `[address, address+size)` touches any committed IA range. A zero
+/// size is treated as one byte so a bare pointer still matches its range.
+fn ia_range_overlap(address: u64, size: u64, ranges: &[(u64, u32, u64)]) -> Option<(u64, u32)> {
+    if address == 0 {
+        return None;
+    }
+    let end = address.saturating_add(size.max(1));
+    ranges
+        .iter()
+        .find(|(start, len, _)| {
+            let start = *start;
+            let range_end = start.saturating_add(u64::from(*len));
+            address < range_end && start < end
+        })
+        .map(|(start, len, _)| (*start, *len))
+}
+
+/// Log the first call of `path` whose address overlaps a committed IA range.
+fn ia_trace_touch(path: &'static str, address: u64, size: u64, performed: bool, detail: &str) {
+    if !ia_trace_enabled() {
+        return;
+    }
+    let ranges = ia_ranges();
+    let Some((start, len)) = ia_range_overlap(address, size, &ranges) else {
+        return;
+    };
+    ia_trace_count(path);
+    let first = IA_TRACE_TOUCHED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert((path, start));
+    if first {
+        eprintln!(
+            "IA-TOUCH path={path} address={address:#x} size={size} range={start:#x} range_size={len} performed={performed} detail={detail}"
+        );
+    }
+}
+
+/// Sample every committed IA range at the configured frame boundaries: nonzero,
+/// first 64 bytes, the hash at the last upload/refresh, whether the title bytes
+/// now differ from that upload, and whether they changed since the previous
+/// sample.
+/// The first `len` bytes at a host-committed title VA, when the process has
+/// them readable. This is the title's own memory, not the model shadow.
+fn host_preview(address: u64, len: usize) -> Option<String> {
+    if !readable(address, len) {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    // SAFETY: readable() checked the committed range.
+    unsafe { std::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), len) };
+    let (nonzero, first) = ia_bytes_summary(&bytes);
+    Some(format!("nonzero={nonzero} first64={first}"))
+}
+
+fn ia_sample_ranges(frame: u64) {
+    if !ia_trace_enabled() || !ia_sample_frames().contains(&frame) {
+        return;
+    }
+    let ranges = ia_ranges();
+    let mut previous = IA_PREV_SAMPLE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for (address, size, bind_hash) in ranges {
+        let mut bytes = vec![0u8; size as usize];
+        if !crate::hle::xmem::read(address, &mut bytes) {
+            eprintln!("IA-SAMPLE frame={frame} address={address:#x} size={size} read=failed");
+            continue;
+        }
+        let (nonzero, first64) = ia_bytes_summary(&bytes);
+        let hash = fnv1a(&bytes);
+        let changed_since_bind = hash != bind_hash;
+        let changed_since_prev = previous
+            .get(&address)
+            .map(|(previous, _)| *previous != hash);
+        previous.insert(address, (hash, nonzero));
+        eprintln!(
+            "IA-SAMPLE frame={frame} address={address:#x} size={size} nonzero={nonzero} first64={first64} hash={hash:#x} upload_hash={bind_hash:#x} changed_since_upload={changed_since_bind} changed_since_prev={}",
+            changed_since_prev
+                .map(|changed| changed.to_string())
+                .unwrap_or_else(|| "na".to_owned())
+        );
+        // The mapping path: page state/backing, every alias of that backing,
+        // the title's own host bytes at the same VA, and the mapping calls
+        // that produced the range. `xmem::read` reads the model shadow; the
+        // host preview is what the title actually wrote.
+        let state = crate::hle::xmem::page_state(address);
+        let backing = crate::hle::xmem::query_backing(address);
+        let bind_page = address & !0xffff;
+        let aliases: Vec<u64> = backing
+            .map(|(backing, offset)| crate::hle::xmem::backing_alias_pages(backing, offset))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|page| *page != bind_page)
+            .take(3)
+            .collect();
+        let host = host_preview(address, 64);
+        let split = nonzero == 0
+            && host
+                .as_ref()
+                .is_some_and(|text| !text.contains("nonzero=0"));
+        let mut alias_text = Vec::new();
+        for page in aliases {
+            let mut alias_bytes = vec![0u8; 64];
+            let alias_model = if crate::hle::xmem::read(page, &mut alias_bytes) {
+                let (alias_nonzero, alias_first) = ia_bytes_summary(&alias_bytes);
+                format!("nonzero={alias_nonzero} first64={alias_first}")
+            } else {
+                "read=failed".to_owned()
+            };
+            let alias_host = host_preview(page, 64).unwrap_or_else(|| "unreadable".to_owned());
+            alias_text.push(format!(
+                "{page:#x}(model[{alias_model}] host[{alias_host}])"
+            ));
+        }
+        let events = crate::hle::xmem::mapping_events_overlapping(
+            address,
+            address.saturating_add(u64::from(size)),
+        );
+        let event_text = events
+            .iter()
+            .take(4)
+            .map(|event| {
+                format!(
+                    "{} at={:#x} bytes={} host={:#x} frame={}",
+                    event.kind, event.address, event.bytes, event.host, event.frame
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!(
+            "IA-MAP-PATH frame={frame} address={address:#x} size={size} state={state:?} backing={backing:?} bind_page={bind_page:#x} host_readable={} host=[{}] model_nonzero={nonzero} model_vs_host_split={split} aliases=[{}] events=[{event_text}]",
+            host.is_some(),
+            host.as_deref().unwrap_or("unreadable"),
+            alias_text.join(", ")
+        );
+    }
+    drop(previous);
+    let counts = IA_TRACE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let mut parts: Vec<String> = counts
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    parts.sort();
+    eprintln!("IA-TRACE-COUNTERS frame={frame} {}", parts.join(" "));
+    for (address, size, label) in ia_page_map_targets() {
+        let Some((bytes, source)) = read_ia_bytes(address, size as usize) else {
+            eprintln!(
+                "IA-PAGE-MAP frame={frame} label={label} address={address:#x} size={size} unreadable"
+            );
+            continue;
+        };
+        let map = page_map_summary(&bytes, 4096);
+        let zero_pages = map.pages.saturating_sub(map.nonzero_pages);
+        let unreadable = (0..map.pages)
+            .filter(|index| {
+                let at = address as usize + index * 4096;
+                let len = (size as usize - index * 4096).min(4096);
+                title_pointer(at, len).is_err()
+            })
+            .count();
+        eprintln!(
+            "IA-PAGE-MAP frame={frame} label={label} address={address:#x} size={size} source={source} pages={} nonzero_pages={} zero_pages={zero_pages} first_nonzero={:?} last_nonzero={:?} unreadable_pages={unreadable} zero_filled=0",
+            map.pages, map.nonzero_pages, map.first_nonzero, map.last_nonzero
+        );
+    }
+    log_ia_views(frame);
+}
+
+/// The largest IA view the committed fallback will copy in one bind.
+const COMMITTED_IA_LIMIT: u64 = 16 << 20;
+
+fn ia_view_invalid_message(address: u64, size: u32, committed: u64) -> String {
+    format!("IA-VIEW-INVALID address={address:#x} size={size} committed={committed}")
+}
+
+/// A view must be non-empty, within the frame cap, and fully inside the
+/// committed readable run at its address.
+fn ia_view_allowed(size: u32, committed: u64) -> bool {
+    let requested = u64::from(size);
+    requested != 0 && requested <= COMMITTED_IA_LIMIT && requested <= committed
+}
+
+/// The readable bytes in the contiguous run of `page`-sized pages from
+/// `address`, capped at `requested`; `backed` decides one page.
+fn committed_run(
+    address: u64,
+    requested: u64,
+    page: u64,
+    mut backed: impl FnMut(u64) -> bool,
+) -> u64 {
+    if requested == 0 || page == 0 {
+        return 0;
+    }
+    let start = address & !(page - 1);
+    let within = address.saturating_sub(start);
+    let end = address.saturating_add(requested);
+    let mut at = start;
+    let mut run = 0u64;
+    while at < end {
+        if !backed(at) {
+            break;
+        }
+        run = run.saturating_add(page);
+        at = match at.checked_add(page) {
+            Some(next) => next,
+            None => break,
+        };
+    }
+    run.saturating_sub(within).min(requested)
+}
+
+/// Committed readable bytes for a view: the host mapping when it covers the
+/// whole span, else the contiguous committed model pages.
+fn committed_readable_bytes(address: u64, requested: u64) -> u64 {
+    let cap = requested.min(COMMITTED_IA_LIMIT);
+    if cap == 0 {
+        return 0;
+    }
+    if title_pointer(address as usize, cap as usize).is_ok() {
+        return cap;
+    }
+    committed_run(address, cap, riptide_mem::PAGE_SIZE, |at| {
+        crate::hle::xmem::query_backing(at).is_some()
+    })
+}
+
+/// Refuse a view before `read_ia_bytes` allocates or copies when its size is
+/// not backed by a committed readable run. Returns the committed bytes.
+fn ia_view_guard(address: u64, size: u32) -> Option<u64> {
+    let committed = if address == 0 || size == 0 {
+        0
+    } else {
+        committed_readable_bytes(address, u64::from(size))
+    };
+    if address == 0 || !ia_view_allowed(size, committed) {
+        eprintln!("{}", ia_view_invalid_message(address, size, committed));
+        return None;
+    }
+    Some(committed)
+}
+
 fn upload_committed_ia(
     this: *mut ListObject,
     label: &'static str,
@@ -5979,41 +6470,33 @@ fn upload_committed_ia(
     // IA buffers bound from title memory are whole ranges (the console's index
     // and vertex buffers are hundreds of KB to a few MB), not the small
     // one-time copy `ia_upload_eligible` gates. Cap at 16 MiB.
-    const COMMITTED_IA_LIMIT: u64 = 16 << 20;
-    let len = size as usize;
-    if address == 0 || size == 0 || u64::from(size) > COMMITTED_IA_LIMIT {
+    let _committed = ia_view_guard(address, size)?;
+    let len = size as usize; // The title writes the host mapping at the bind VA; the model shadow can be
+    // stale or zero. Prefer the host bytes, and only fall back to the page
+    // table when the range is not directly readable.
+    let Some((bytes, source)) = read_ia_bytes(address, len) else {
         static FAILS: AtomicU64 = AtomicU64::new(0);
         if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
             eprintln!(
-                "IA-COMMITTED {label} address={address:#x} size={size} ineligible (size or address)"
-            );
-        }
-        return None;
-    }
-    // The page table is the source of truth: a committed console range can be
-    // model-only and not host-mapped at its numeric address.
-    let mut bytes = vec![0u8; len];
-    if !crate::hle::xmem::read(address, &mut bytes) {
-        static FAILS: AtomicU64 = AtomicU64::new(0);
-        if FAILS.fetch_add(1, Ordering::Relaxed) < 8 {
-            eprintln!(
-                "IA-COMMITTED {label} address={address:#x} size={size} model read failed (page={:?})",
+                "IA-COMMITTED {label} address={address:#x} size={size} unreadable (host range and model shadow both failed; page={:?})",
                 crate::hle::xmem::query_page(address)
             );
         }
         return None;
-    }
+    };
     {
-        let states = committed_ia()
+        let hash = fnv1a(&bytes);
+        let mut states = committed_ia()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if let Some(state) = states
-            .iter()
+            .iter_mut()
             .find(|state| state.address == address && state.size == size)
         {
             // SAFETY: the persistent mapping holds `len` bytes; the GPU may
             // read while we refresh, which is the console's own UMA behaviour.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.cpu as *mut u8, len) };
+            state.hash = hash;
             return Some(state.gpu);
         }
         if states.len() >= 4096 {
@@ -6111,12 +6594,38 @@ fn upload_committed_ia(
         states.push(CommittedIa {
             address,
             size,
+            label,
+            hash: fnv1a(&bytes),
             _staging: staging as usize,
             cpu: cpu as usize,
             gpu,
         });
+        IA_RANGES_PRESENT.store(true, Ordering::Relaxed);
         states.len()
     };
+    {
+        static SHADOW_LOGGED: AtomicU64 = AtomicU64::new(0);
+        if SHADOW_LOGGED.fetch_add(1, Ordering::Relaxed) < 32 {
+            let sample_len = len.min(64);
+            let mut host_bytes = vec![0u8; sample_len];
+            if sample_len != 0 {
+                // SAFETY: the mapping holds len bytes and was just filled.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        cpu as *const u8,
+                        host_bytes.as_mut_ptr(),
+                        sample_len,
+                    )
+                };
+            }
+            let (nonzero, first64) = ia_bytes_summary(&bytes);
+            let host_nonzero = host_bytes.iter().filter(|&&byte| byte != 0).count();
+            eprintln!(
+                "IA-TITLE-SHADOW label={label} source={source} title={address:#x} size={size} host={staging:p} bytes={len} nonzero={nonzero} host_nonzero={host_nonzero} match={} first64={first64}",
+                host_bytes.as_slice() == &bytes[..sample_len]
+            );
+        }
+    }
     eprintln!("IA-COMMITTED {label} address={address:#x} gpu={gpu:#x} size={size} total={total}");
     Some(gpu)
 }
@@ -7395,6 +7904,7 @@ extern "system" fn copy_descriptors(
     }
     // SAFETY: checked non-null; the device lives for the call.
     let host = unsafe { (*this).host };
+    FRAME_COPY_DESCRIPTORS.fetch_add(1, Ordering::Relaxed);
     if host.is_null() {
         note_missing("Device.CopyDescriptors");
         return E_NOTIMPL as u32 as u64;
@@ -7495,6 +8005,15 @@ extern "system" fn copy_descriptors(
             u64::from(size)
         };
         watch_descriptor_write("CopyDescriptors", dst, count, host, *record);
+        let src = src_starts.first().copied().unwrap_or(0);
+        for cell in 0..count.min(64) {
+            frame_graph_note_cell_writer(
+                dst.saturating_add(cell.saturating_mul(stride)),
+                host.saturating_add(cell.saturating_mul(stride)),
+                "CopyDescriptors",
+                src,
+            );
+        }
     }
     0
 }
@@ -7517,6 +8036,7 @@ extern "system" fn copy_descriptors_simple(
     }
     // SAFETY: checked non-null; the device lives for the call.
     let host = unsafe { (*this).host };
+    FRAME_COPY_DESCRIPTORS_SIMPLE.fetch_add(1, Ordering::Relaxed);
     if host.is_null() {
         note_missing("Device.CopyDescriptorsSimple");
         return E_NOTIMPL as u32 as u64;
@@ -7571,6 +8091,14 @@ extern "system" fn copy_descriptors_simple(
     if bytes != 0 && desc_readable(src, bytes as usize) && desc_readable(dst, bytes as usize) {
         // SAFETY: both ranges were checked readable/committed.
         unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, bytes as usize) };
+    }
+    for cell in 0..u64::from(count).min(64) {
+        frame_graph_note_cell_writer(
+            (dst as u64).saturating_add(cell.saturating_mul(stride)),
+            dst_host.saturating_add(cell.saturating_mul(stride)),
+            "CopyDescriptorsSimple",
+            src as u64,
+        );
     }
     // A copied RTV must resolve through the target registries too.
     if kind == 2 {
@@ -8577,7 +9105,6 @@ type HostCreateCommandQueue = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> i32;
 type HostTimestampFrequency = unsafe extern "system" fn(*mut c_void, *mut u64) -> i32;
-type HostQueueSignal = unsafe extern "system" fn(*mut c_void, *mut c_void, u64) -> i32;
 
 extern "system" fn queue_query(
     _this: *mut QueueObject,
@@ -9114,6 +9641,7 @@ struct PresentPipeline {
     readback: *mut c_void,
     plane_readback: *mut c_void,
     offscreen_readback: *mut c_void,
+    targetb_readback: *mut c_void,
 }
 
 struct PresentState {
@@ -9137,6 +9665,7 @@ impl Drop for PresentState {
                     pipeline.readback,
                     pipeline.plane_readback,
                     pipeline.offscreen_readback,
+                    pipeline.targetb_readback,
                 ] {
                     if !object.is_null() {
                         host_release(object);
@@ -9296,6 +9825,10 @@ fn flush_deferred_destroy() {
 /// Copies the title's presented plane into the swapchain's current back buffer,
 /// reads both back and logs the byte equality and PSNR. Returns an error by
 /// name; the caller still presents so a copy failure does not fake a frame.
+fn readback_target_frame(value: Option<&str>) -> Option<u64> {
+    value.and_then(|text| text.trim().parse::<u64>().ok())
+}
+
 fn present_copy_and_readback(
     device: *mut c_void,
     queue: *mut c_void,
@@ -9316,6 +9849,12 @@ fn present_copy_and_readback(
         let row_pitch = width
             .checked_mul(4)
             .ok_or_else(|| "present row pitch overflow".to_owned())?;
+        let target_frame =
+            readback_target_frame(std::env::var("RIPTIDE_READBACK_TARGETS").ok().as_deref());
+        static TARGET_READBACK_DONE: AtomicBool = AtomicBool::new(false);
+        let read_targets = target_frame.is_some_and(|target| frame_count() >= target)
+            && !TARGET_READBACK_DONE.load(Ordering::Relaxed);
+        let mut target_hosts: Vec<(&'static str, u64, *mut c_void)> = Vec::new();
         if state.pipeline.is_none() {
             let create_allocator = host_method::<HostCreateCommandAllocator>(
                 device,
@@ -9445,8 +9984,28 @@ fn present_copy_and_readback(
                 host_release(allocator);
                 return Err(format!("offscreen readback create failed hr={hr:#x}"));
             }
+            let mut targetb_readback: *mut c_void = std::ptr::null_mut();
+            let hr = create_resource(
+                device,
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                std::ptr::null(),
+                &IID_ID3D12_RESOURCE,
+                &mut targetb_readback,
+            );
+            if hr < 0 || targetb_readback.is_null() {
+                host_release(offscreen_readback);
+                host_release(plane_readback);
+                host_release(readback);
+                host_release(fence);
+                host_release(list);
+                host_release(allocator);
+                return Err(format!("target B readback create failed hr={hr:#x}"));
+            }
             eprintln!(
-                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p}"
+                "D3D12-PRESENT copy pipeline width={width} height={height} bytes={bytes} readback={readback:p} plane_readback={plane_readback:p} offscreen_readback={offscreen_readback:p} targetb_readback={targetb_readback:p}"
             );
             state.pipeline = Some(PresentPipeline {
                 allocator,
@@ -9456,6 +10015,7 @@ fn present_copy_and_readback(
                 readback,
                 plane_readback,
                 offscreen_readback,
+                targetb_readback,
             });
         }
         let pipeline = state.pipeline.as_mut().expect("created above");
@@ -9593,6 +10153,35 @@ fn present_copy_and_readback(
             read_region(pipeline.offscreen_readback, host);
             transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
         }
+        if read_targets {
+            // A is not read: its frame-1000 copy preceded a title Breakpad
+            // (Run 537) and the A fallback was reverted; only B and the present
+            // plane are safe.
+            for (label, title) in [("B", 0x1062120000u64)] {
+                let Some(pointer) = resource_at(title) else {
+                    continue;
+                };
+                // SAFETY: the registry holds live resource objects.
+                let host = (*pointer).host;
+                if host.is_null() {
+                    continue;
+                }
+                let before = *rtv_states()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .get(&(host as usize))
+                    .unwrap_or(&D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(host, before, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                let destination = if label == "A" {
+                    pipeline.offscreen_readback
+                } else {
+                    pipeline.targetb_readback
+                };
+                read_region(destination, host);
+                transition(host, D3D12_RESOURCE_STATE_COPY_SOURCE, before);
+                target_hosts.push((label, title, host));
+            }
+        }
         transition(
             back,
             D3D12_RESOURCE_STATE_COPY_DEST,
@@ -9669,6 +10258,49 @@ fn present_copy_and_readback(
         };
         let presented = read(pipeline.readback)?;
         let plane_pixels = read(pipeline.plane_readback)?;
+        if read_targets {
+            let sample = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] {
+                let w = (width as usize).max(1);
+                let h = (height as usize).max(1);
+                let x = x.min(w - 1);
+                let y = y.min(h - 1);
+                let index = (y * w + x) * 4;
+                [
+                    pixels[index],
+                    pixels[index + 1],
+                    pixels[index + 2],
+                    pixels[index + 3],
+                ]
+            };
+            let log_target = |label: &str, title: u64, host: *mut c_void, pixels: &[u8]| {
+                let w = (width as usize).max(1);
+                let h = (height as usize).max(1);
+                let nonzero = pixels.iter().filter(|&&byte| byte != 0).count();
+                let p00 = sample(pixels, 0, 0);
+                let centre = sample(pixels, w / 2, h / 2);
+                let last = sample(pixels, w - 1, h - 1);
+                let known = sample(pixels, w / 4, h * 3 / 4);
+                eprintln!(
+                    "D3D12-TARGET-READBACK label={label} title={title:#x} resource={host:p} format={} width={width} height={height} bytes={} nonzero={nonzero} hash={:#x} samples=[p00={p00:?}, centre={centre:?}, last={last:?}, known={known:?}]",
+                    plane_desc.format,
+                    pixels.len(),
+                    fnv1a(pixels)
+                );
+            };
+            for &(label, title, host) in &target_hosts {
+                let pixels = if label == "A" {
+                    read(pipeline.offscreen_readback)?
+                } else {
+                    read(pipeline.targetb_readback)?
+                };
+                log_target(label, title, host, &pixels);
+            }
+            let plane_title = resource_by_host(plane as usize)
+                .map(|(title, _, _)| title)
+                .unwrap_or(0);
+            log_target("present", plane_title, plane, &plane_pixels);
+            TARGET_READBACK_DONE.store(true, Ordering::Relaxed);
+        }
         if POST_DRAW_PENDING.swap(false, Ordering::Relaxed) {
             let resource = POST_DRAW_READBACK.load(Ordering::Relaxed) as *mut c_void;
             if !resource.is_null() {
@@ -9730,8 +10362,30 @@ fn present_copy_and_readback(
                                 pixels[start + 3],
                             ]
                         });
+                        let source = POST_DRAW_SOURCE.load(Ordering::Relaxed) as *mut c_void;
+                        let source_format = POST_DRAW_FORMAT.load(Ordering::Relaxed);
+                        let sample_uv = |u: f32, v: f32| -> [u8; 4] {
+                            let w = (width as usize).max(1);
+                            let h = (height as usize).max(1);
+                            let x = ((u * w as f32) as usize).min(w - 1);
+                            let y = ((v * h as f32) as usize).min(h - 1);
+                            let index = (y * w + x) * 4;
+                            [
+                                pixels[index],
+                                pixels[index + 1],
+                                pixels[index + 2],
+                                pixels[index + 3],
+                            ]
+                        };
+                        let uv00 = sample_uv(0.0, 0.0);
+                        let uv01 = sample_uv(0.0, 1.0);
+                        let uv11 = sample_uv(1.0, 1.0);
+                        let uv_nonzero = [uv00, uv01, uv11]
+                            .iter()
+                            .filter(|pixel| pixel.iter().any(|&byte| byte != 0))
+                            .count();
                         eprintln!(
-                            "D3D12-POST-DRAW probe={} resource={resource:p} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} hash={:#x} grid={:?}",
+                            "D3D12-POST-DRAW probe={} resource={resource:p} source={source:p} format={source_format} bytes={} nonzero={nonzero} rgb_nonzero={rgb_nonzero} max_rgb=[{max_r},{max_g},{max_b}] first_rgba={first_rgba:?} uv_nonzero={uv_nonzero}/3 uv00={uv00:?} uv01={uv01:?} uv11={uv11:?} hash={:#x} grid={:?}",
                             frame_probe_active(),
                             pixels.len(),
                             fnv1a(&pixels),
@@ -9807,10 +10461,36 @@ fn present_copy_and_readback(
             );
         }
         let nonzero = presented.iter().filter(|&&byte| byte != 0).count();
+        if std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some() {
+            let w = (width as usize).max(1);
+            let h = (height as usize).max(1);
+            let mut first = None;
+            let mut last = None;
+            let mut rows = 0usize;
+            for y in 0..h {
+                let start = (y * w * 4).min(presented.len());
+                let end = (start + w * 4).min(presented.len());
+                if presented[start..end].iter().any(|&byte| byte != 0) {
+                    first.get_or_insert(y);
+                    last = Some(y);
+                    rows += 1;
+                }
+            }
+            let viewport = *LAST_VIEWPORT
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            eprintln!(
+                "D3D12-PRESENT extent width={w} height={h} first_row={} last_row={} nonzero_rows={rows} viewport={viewport:?}",
+                first.unwrap_or(0),
+                last.unwrap_or(0)
+            );
+        }
         if let Some(path) = std::env::var_os("RIPTIDE_PRESENT_DUMP") {
             static DUMPED: AtomicU64 = AtomicU64::new(0);
             let rgb_nonzero = presented
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
             // Keep the first frame and the first frames that carry RGB colour.
             if (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
@@ -9891,6 +10571,95 @@ fn create_hidden_window() -> HWND {
             std::ptr::null_mut(),
             std::ptr::null(),
         )
+    }
+}
+
+/// `RIPTIDE_PRESENT_WINDOW`: show the present window and pump its messages so
+/// the title's frame is actually visible. Off by default.
+fn present_window_enabled_for(setting: Option<&str>) -> bool {
+    setting.is_some_and(|value| value != "0")
+}
+
+fn present_window_enabled() -> bool {
+    let setting = std::env::var("RIPTIDE_PRESENT_WINDOW").ok();
+    present_window_enabled_for(setting.as_deref())
+}
+
+/// Fit the swapchain aspect into a client area no larger than 1920x1080.
+fn present_window_client(swap_width: u32, swap_height: u32) -> (u32, u32) {
+    let width = swap_width.max(1);
+    let height = swap_height.max(1);
+    if width <= 1920 && height <= 1080 {
+        return (width, height);
+    }
+    let mut client_width = 1920u32;
+    let mut client_height = ((client_width as u64 * height as u64) / width as u64) as u32;
+    if client_height > 1080 {
+        client_height = 1080;
+        client_width = ((client_height as u64 * width as u64) / height as u64) as u32;
+    }
+    (client_width.max(1), client_height.max(1))
+}
+
+fn show_present_window(hwnd: HWND, swap_width: u32, swap_height: u32) {
+    if !present_window_enabled() {
+        return;
+    }
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    let (client_width, client_height) = present_window_client(swap_width, swap_height);
+    let mut actual = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: the window was created on this thread and lives in the present
+    // state; only the window frame is resized and shown.
+    unsafe {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: client_width as i32,
+            bottom: client_height as i32,
+        };
+        AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, 0);
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        GetClientRect(hwnd, &mut actual);
+    }
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "PRESENT-WINDOW shown hwnd={hwnd:p} client={}x{} requested={client_width}x{client_height} swap={swap_width}x{swap_height}",
+            actual.right, actual.bottom
+        );
+    }
+}
+
+/// Bounded per-present pump so the visible window keeps answering.
+fn pump_present_window() {
+    if !present_window_enabled() {
+        return;
+    }
+    // SAFETY: `MSG` is a plain struct and PeekMessageW fills it; the window
+    // belongs to this thread.
+    unsafe {
+        let mut message: MSG = std::mem::zeroed();
+        let mut pumped = 0;
+        while pumped < 64 && PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+            pumped += 1;
+        }
     }
 }
 
@@ -10039,6 +10808,7 @@ extern "system" fn queue_present_x(
                     eprintln!(
                         "D3D12-PRESENT swapchain created width={swap_width} height={swap_height} format={swap_format} buffers=2 queue={host:p} (hidden window; present is submission, not scanout)"
                     );
+                    show_present_window(hwnd, swap_width, swap_height);
                     *slot = Some(PresentState {
                         window: hwnd,
                         swapchain: Some(swapchain),
@@ -10112,6 +10882,7 @@ extern "system" fn queue_present_x(
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
         let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
+        pump_present_window();
         match present_result {
             Ok(result) => {
                 eprintln!(
@@ -10247,12 +11018,6 @@ fn is_fence_object(pointer: *mut c_void) -> bool {
             .contains(&(pointer as usize))
 }
 
-type HostCreateFence =
-    unsafe extern "system" fn(*mut c_void, u64, u32, *const Guid, *mut *mut c_void) -> i32;
-type HostGetCompletedValue = unsafe extern "system" fn(*mut c_void) -> u64;
-type HostSetEventOnCompletion = unsafe extern "system" fn(*mut c_void, u64, *mut c_void) -> i32;
-type HostFenceSignal = unsafe extern "system" fn(*mut c_void, u64) -> i32;
-
 extern "system" fn fence_query(
     _this: *mut FenceObject,
     iid: *const [u8; 16],
@@ -10328,6 +11093,7 @@ extern "system" fn fence_completed(this: *mut FenceObject) -> u64 {
     // SAFETY: checked non-null; mirror the host value for direct reads.
     unsafe { (*this).value.store(value, Ordering::Release) };
     crate::hle::census::note("Fence.GetCompletedValue");
+    crate::hle::census::sample("Fence.GetCompletedValue", value);
     crate::hle::census::first_after_read(
         "Fence.GetCompletedValue",
         "fence",
@@ -10533,7 +11299,6 @@ fn allocator_info(pointer: *mut c_void) -> Option<(u32, u32, *mut c_void)> {
 type HostCreateCommandAllocator =
     unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
 type HostAllocatorReset = unsafe extern "system" fn(*mut c_void) -> i32;
-type HostDeviceRemovedReason = unsafe extern "system" fn(*mut c_void) -> i32;
 
 fn device_removed_reason_name(reason: i32) -> &'static str {
     match reason as u32 {
@@ -11705,6 +12470,8 @@ fn note_root_constants(slot: usize, dest: usize, values: &[u32]) {
 static LAST_TOPOLOGY: AtomicU32 = AtomicU32::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
+static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
+static POST_DRAW_FORMAT: AtomicU32 = AtomicU32::new(0);
 static FIRST_UI_TARGET: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_GPU: AtomicU64 = AtomicU64::new(0);
 static FIRST_UI_TARGET_TITLE: AtomicU64 = AtomicU64::new(0);
@@ -11768,10 +12535,6 @@ type HostCreateCommandList = unsafe extern "system" fn(
 ) -> i32;
 type HostListClose = unsafe extern "system" fn(*mut c_void) -> i32;
 type HostListReset = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
-
-fn describe_caller() -> String {
-    crate::boot::describe(crate::thunks::caller())
-}
 
 /// The stream counts the "no per-draw rebuild" design rests on: calls per list,
 /// lists and frames, draws, dispatches and copies. A frame marker does not exist
@@ -12256,11 +13019,11 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
         if resource_backing != backing || offset < resource_offset {
             continue;
         }
-        let within = address & ((riptide_mem::PAGE_SIZE as u64) - 1);
+        let within = address & (riptide_mem::PAGE_SIZE - 1);
         let resource_bytes = (offset - resource_offset) + within;
         if object.desc.dimension == 1
             && object.desc.width != 0
-            && resource_bytes >= u64::from(object.desc.width)
+            && resource_bytes >= object.desc.width
         {
             continue;
         }
@@ -12273,6 +13036,17 @@ fn host_buffer_address(label: &'static str, address: u64) -> Option<u64> {
     eprintln!(
         "D3D12-LIST {label} address={address:#x} page={state:?} backing={backing} offset={offset:#x} has no registered resource -> E_INVALIDARG"
     );
+    if super::failure::enabled() {
+        super::failure::note(
+            if label.contains("Index") {
+                "IASetIndexBuffer first-stage"
+            } else {
+                "IASetVertexBuffers first-stage"
+            },
+            E_INVALIDARG,
+            crate::thunks::caller(),
+        );
+    }
     None
 }
 
@@ -12351,6 +13125,13 @@ extern "system" fn list_index_buffer(
     else {
         return E_INVALIDARG as u32 as u64;
     };
+    let ib_key = note_ib_view(console.format, console.address, console.size);
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        *LAST_IB_KEY
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(ib_key);
+    }
     let converted = HostIndexBufferView {
         buffer_location: location,
         size_in_bytes: console.size,
@@ -12416,6 +13197,7 @@ extern "system" fn list_vertex_buffers(
     }
     let mut converted = Vec::with_capacity(count as usize);
     let mut ia_views = Vec::with_capacity(count as usize);
+    let mut ia_view_keys = Vec::with_capacity(count as usize);
     for index in 0..count as usize {
         // SAFETY: desc_readable checked the whole console view array.
         let view = unsafe {
@@ -12426,6 +13208,7 @@ extern "system" fn list_vertex_buffers(
         else {
             return E_INVALIDARG as u32 as u64;
         };
+        ia_view_keys.push(note_vb_view(view.stride, view.address, view.size));
         dump_ia_buffer(
             "IASetVertexBuffers",
             view.address,
@@ -12448,6 +13231,12 @@ extern "system" fn list_vertex_buffers(
         });
     }
     *IA_VIEWS.lock().unwrap_or_else(|error| error.into_inner()) = ia_views;
+    if ia_trace_enabled() && IA_RANGES_PRESENT.load(Ordering::Relaxed) {
+        *LAST_VB_KEYS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = ia_view_keys;
+    }
     // SAFETY: a live host list and the translated views.
     unsafe { call(host, start, count, converted.as_ptr()) };
     S_OK as u32 as u64
@@ -12782,6 +13571,122 @@ fn maybe_dump_draw_binding(this: *mut ListObject, native: &crate::hle::native_bi
     dump_draw_binding(this, native, kind);
 }
 
+/// Diagnostic: on the first depth-enabled (producer) draw, name its pipeline
+/// state, the bound table cells (title vs host eight dwords) and the root SRVs
+/// with the title bytes' nonzero count. The host texture is a GPU-local
+/// committed resource with no upload, so a nonzero title here with a zero host
+/// is the upload gap.
+fn probe_producer_bindings(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if std::env::var_os("RIPTIDE_PRODUCER_SRV").is_none() {
+        return;
+    }
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs_len = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps_len = pipeline.host.dxil.len();
+    let (target_count, target, record, root_views) = unsafe {
+        (
+            (*this).target_count,
+            if (*this).target_count > 0 {
+                (*this).target_resources[0]
+            } else {
+                0usize
+            },
+            (*this).heap_record,
+            (*this).root_views,
+        )
+    };
+    let title = resource_by_host(target)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    let b0 = native.binding.dwords().unwrap_or_default();
+    eprintln!(
+        "PRODUCER-PROBE rtv={} dsv={} vs={vs_len} ps={ps_len} blend={} src={} dst={} op={} src_a={} dst_a={} op_a={} write_mask={} targets={target_count} target={target:#x} title={title:#x} b0={b0:08x?} ps_srvs={:?} vs_srvs={:?}",
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.blend_op,
+        pipeline.src_blend_alpha,
+        pipeline.dest_blend_alpha,
+        pipeline.blend_op_alpha,
+        pipeline.write_mask,
+        pipeline.host.root_srvs,
+        pipeline
+            .vs
+            .as_ref()
+            .map(|vs| vs.root_srvs.clone())
+            .unwrap_or_default(),
+    );
+    let stride = u64::from(record.stride.max(1));
+    for (slot, root) in native.binding.roots().iter().enumerate() {
+        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
+            continue;
+        };
+        let offset = *offset;
+        for cell in 0..4u64 {
+            let title_at = record
+                .start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(offset)
+                .saturating_add(cell.saturating_mul(stride));
+            let mut title_words = [0u32; 8];
+            let mut host_words = [0u32; 8];
+            let title_readable = title_at != 0 && desc_readable(title_at as usize, 32);
+            if title_readable {
+                // SAFETY: desc_readable checked the 32-byte title cell.
+                title_words = unsafe { std::ptr::read_unaligned(title_at as *const [u32; 8]) };
+            }
+            if host_at != 0 && desc_readable(host_at as usize, 32) {
+                // SAFETY: desc_readable checked the 32-byte host cell.
+                host_words = unsafe { std::ptr::read_unaligned(host_at as *const [u32; 8]) };
+            }
+            let gpu = u64::from(host_words[0]) | (u64::from(host_words[1]) << 32);
+            let title_gpu = u64::from(title_words[0]) | (u64::from(title_words[1]) << 32);
+            eprintln!(
+                "PRODUCER-TABLE slot={slot} cell={cell} title={title_at:#x} title_readable={title_readable} title_words={title_words:08x?} host={host_at:#x} host_words={host_words:08x?} same={} gpu={gpu:#x} title_gpu={title_gpu:#x}",
+                title_words == host_words
+            );
+        }
+    }
+    for (index, &address) in root_views.iter().enumerate() {
+        if address == 0 {
+            continue;
+        }
+        match resource_by_gpu(address) {
+            Some((host, title, offset, desc)) => {
+                let at = title.saturating_add(offset);
+                let len = usize::try_from(desc.width.min(128)).unwrap_or(0);
+                let readable = title != 0 && desc_readable(at as usize, len);
+                let mut bytes = vec![0u8; len];
+                if readable {
+                    // SAFETY: desc_readable checked the title range.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), len)
+                    };
+                }
+                let nonzero = bytes.iter().filter(|&&byte| byte != 0).count();
+                eprintln!(
+                    "PRODUCER-ROOT slot={index} address={address:#x} host={host:#x} title={title:#x} offset={offset:#x} at={at:#x} dimension={} width={} height={} format={} readable={readable} title_nonzero={nonzero} hash={:#x}",
+                    desc.dimension,
+                    desc.width,
+                    desc.height,
+                    desc.format,
+                    fnv1a(&bytes)
+                );
+            }
+            None => eprintln!("PRODUCER-ROOT slot={index} address={address:#x} no-resource"),
+        }
+    }
+}
+
 /// Dump every distinct depth-enabled (offscreen) pipeline's VS/PS DXIL once,
 /// with its bound target, so the pass that rewrites the offscreen is visible.
 fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
@@ -12789,6 +13694,7 @@ fn maybe_dump_offscreen_pso(this: *mut ListObject, native: &crate::hle::native_b
     {
         return;
     }
+    probe_producer_bindings(this, native);
     let Ok(dir) = std::env::var("RIPTIDE_OFFSCREEN_PSO_DUMP") else {
         return;
     };
@@ -12980,6 +13886,12 @@ fn dwords(bytes: &[u8]) -> Vec<String> {
 /// `b0[32] -> (b0[32] >> 5) -> descriptor heap cell -> CBV -> tint bytes`.
 fn resolve_tint_descriptor(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
     static LOGGED: AtomicU64 = AtomicU64::new(0);
+    // The first vs=2619 draws are the boot UI; the ps=2873 pass into A is the
+    // steady loop. Sample the first steady draws (the frame the readback uses)
+    // so the tint CBV is the one that produced the read-back colour.
+    if frame_count() < 900 {
+        return;
+    }
     let sample = LOGGED.fetch_add(1, Ordering::Relaxed);
     if sample >= 8 {
         return;
@@ -14097,6 +15009,8 @@ fn arm_post_draw_readback(this: *mut ListObject, native: &crate::hle::native_bin
     unsafe { barrier(list, 1, &transition(D3D12_RESOURCE_STATE_COPY_SOURCE, 4)) };
     POST_DRAW_READBACK.store(readback as u64, Ordering::Relaxed);
     POST_DRAW_PENDING.store(true, Ordering::Relaxed);
+    POST_DRAW_SOURCE.store(resource as u64, Ordering::Relaxed);
+    POST_DRAW_FORMAT.store(host_desc.format, Ordering::Relaxed);
     eprintln!(
         "D3D12-POST-DRAW-ARM resource={resource:p} width={width} height={height} format={} row_pitch={row_pitch} bytes={bytes} readback={readback:p}",
         host_desc.format
@@ -14133,6 +15047,7 @@ extern "system" fn list_draw(
         eprintln!("D3D12-LIST DrawInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    note_ia_draw_pipelines(native);
     LAST_DRAW_VERTICES.store(vertices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
@@ -14168,6 +15083,34 @@ extern "system" fn list_draw(
         LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
         false,
+    );
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    order_note_draw(
+        native,
+        "draw",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+    );
+    frame_graph_note_draw(
+        native,
+        "draw",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        native.binding.pipeline.rtv_format,
+        native.binding.pipeline.dsv_format,
+        srv,
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
@@ -14245,6 +15188,7 @@ extern "system" fn list_draw(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        frame_graph_report_composite(this, native, target_resources[0]);
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -14459,6 +15403,7 @@ extern "system" fn list_draw_indexed(
         eprintln!("D3D12-LIST DrawIndexedInstanced with a compute host pipeline -> E_NOTIMPL");
         return E_NOTIMPL as u32 as u64;
     }
+    note_ia_draw_pipelines(native);
     LAST_DRAW_VERTICES.store(indices as u32, Ordering::Relaxed);
     LAST_DRAW_FIRST.store(first as u32, Ordering::Relaxed);
     maybe_dump_draw_binding(this, native);
@@ -14494,6 +15439,34 @@ extern "system" fn list_draw_indexed(
         LAST_DRAW_VERTICES.load(Ordering::Relaxed) as usize,
         LAST_DRAW_FIRST.load(Ordering::Relaxed) as usize,
         true,
+    );
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    order_note_draw(
+        native,
+        "draw_indexed",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+    );
+    frame_graph_note_draw(
+        native,
+        "draw_indexed",
+        if target_count > 0 {
+            target_resources[0]
+        } else {
+            0
+        },
+        native.binding.pipeline.rtv_format,
+        native.binding.pipeline.dsv_format,
+        srv,
     );
     if target_count > 0 && native.binding.pipeline.dsv_format == 0 {
         LAST_UI_TARGET.store(target_resources[0] as u64, Ordering::Relaxed);
@@ -14571,6 +15544,7 @@ extern "system" fn list_draw_indexed(
             }
         }
         let n = UI_DRAW_LOGGED.fetch_add(1, Ordering::Relaxed);
+        frame_graph_report_composite(this, native, target_resources[0]);
         if n < 16 {
             eprintln!(
                 "UI-DRAW #{n} vertices={} first={} target={:#x}",
@@ -14796,21 +15770,83 @@ extern "system" fn list_dispatch(
     // SAFETY: a live host list, the bound compute PSO and the three counts.
     unsafe { call(host, x as u32, y as u32, z as u32) };
     PLANE_TWIN_WRITTEN.store(true, Ordering::Relaxed);
+    compute_note_dispatch(this, native);
+    ia_trace_count("dispatch");
+    if ia_trace_enabled() {
+        // A compute pass writes its bound UAVs. Resolve the resource registry
+        // and name any registered resource whose title range overlaps an IA
+        // range (the IA ranges themselves have no host resource).
+        let ranges = ia_ranges();
+        let wrappers = resource_registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        for wrapper in wrappers {
+            let pointer = wrapper as *const ResourceObject;
+            // SAFETY: the registry holds live resource objects.
+            let (title, width) = unsafe { ((*pointer).title_address, (*pointer).desc.width) };
+            let Some((start, len)) = ia_range_overlap(title, width, &ranges) else {
+                continue;
+            };
+            ia_trace_count("dispatch_resource.hit");
+            let first = IA_TRACE_TOUCHED
+                .get_or_init(|| Mutex::new(HashSet::new()))
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(("dispatch_resource.hit", start));
+            if first {
+                eprintln!(
+                    "IA-TOUCH path=dispatch_resource.hit address={title:#x} size={width} range={start:#x} range_size={len} performed=true detail=compute dispatch"
+                );
+            }
+        }
+    }
+    let srv = unsafe {
+        (*this)
+            .root_views
+            .iter()
+            .filter(|address| **address != 0)
+            .count()
+    };
+    frame_graph_note_dispatch(native, srv, x, y, z);
     S_OK as u32 as u64
 }
 
 extern "system" fn list_copy(
     this: *mut ListObject,
-    _a: usize,
-    _b: usize,
-    _c: usize,
-    _d: usize,
-    _e: usize,
-    _f: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
 ) -> u64 {
     list_call(this, "Copy");
     COPY_CALLS.fetch_add(1, Ordering::Relaxed);
     note_missing("List.Copy");
+    let slot = caller_slot().unwrap_or(0);
+    let path: &'static str = match slot {
+        15 => "copy_buffer_region",
+        16 => "copy_texture_region",
+        17 => "copy_resource",
+        _ => "copy_other",
+    };
+    ia_trace_count(path);
+    static FIRST: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    let first = FIRST
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(slot);
+    if first {
+        eprintln!(
+            "IA-TRACE {path} slot={slot} performed=false reason=List.Copy E_NOTIMPL args=[{a:#x},{b:#x},{c:#x},{d:#x},{e:#x},{f:#x}] from={}",
+            describe_caller()
+        );
+    }
+    for (index, arg) in [a, b, c, d, e, f].into_iter().enumerate() {
+        ia_trace_touch(path, arg as u64, 0, false, &format!("arg{index}"));
+    }
     E_NOTIMPL as u32 as u64
 }
 
@@ -14881,6 +15917,7 @@ extern "system" fn list_copy_texture_region_x(
 ) -> u64 {
     list_call(this, "CopyTextureRegionX");
     let n = COPY_TEXTURE_REGION_X_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    ia_trace_count("copy_texture_x");
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -14891,6 +15928,7 @@ extern "system" fn list_copy_texture_region_x(
     }
     let size = std::mem::size_of::<TextureCopyLocation>();
     if !desc_readable(dst as usize, size) || !desc_readable(src as usize, size) {
+        ia_trace_count("copy_texture_x.refused");
         eprintln!("COPY-TEXTURE-X #{n} location unreadable -> E_INVALIDARG");
         return E_INVALIDARG as u32 as u64;
     }
@@ -14901,6 +15939,7 @@ extern "system" fn list_copy_texture_region_x(
     if dst_location.kind != D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX
         || !(src_location.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX || src_placed)
     {
+        ia_trace_count("copy_texture_x.refused");
         eprintln!(
             "COPY-TEXTURE-X #{n} unsupported dst_kind={} src_kind={} -> E_NOTIMPL",
             dst_location.kind, src_location.kind
@@ -14927,6 +15966,20 @@ extern "system" fn list_copy_texture_region_x(
         resource_by_host(dst_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
     let (src_title, _, src_desc) =
         resource_by_host(src_host as usize).unwrap_or((0, 0, ResourceDesc::default()));
+    ia_trace_touch(
+        "copy_texture_x.dst",
+        dst_title,
+        1,
+        true,
+        "CopyTextureRegionX dst",
+    );
+    ia_trace_touch(
+        "copy_texture_x.src",
+        src_title,
+        1,
+        true,
+        "CopyTextureRegionX src",
+    );
     // Restore both endpoints to the state they held before the copy. The old
     // hardcoded RENDER_TARGET is wrong for a buffer source: D3D12Core rejects
     // that barrier with E_INVALIDARG (run 379, a 182 MB source buffer).
@@ -15205,6 +16258,20 @@ extern "system" fn list_pipeline(
     } else {
         0
     };
+    frame_graph_note_bind(
+        std::sync::Arc::as_ptr(&native.binding.pipeline) as usize,
+        pso,
+        host_pso,
+        pipeline_stage,
+        vs_len,
+        ps_len,
+    );
+    if native.binding.pipeline.host.stage == riptide_shader::HwStage::Cs {
+        if compute_bind_enabled() {
+            COMPUTE_LAST_PSO.store(host_pso as u64, Ordering::Relaxed);
+        }
+        compute_dump(&native.binding.pipeline.host.dxil);
+    }
     let pointer = Box::into_raw(Box::new(native));
     // SAFETY: checked non-null; the box is owned by the list now.
     unsafe { (*this).native = pointer };
@@ -15221,6 +16288,7 @@ extern "system" fn list_pipeline(
         "NATIVE-BIND pipeline pso={pso:#x} host={host_pso:#x} translated graphics={graphics} root={translated_root:p} stage={pipeline_stage} vs={vs_len} ps={ps_len}"
     );
     note_bound_pso(pso, pipeline_stage, vs_len, ps_len);
+    order_note_bind(pso, host_pso, pipeline_stage, vs_len, ps_len);
     crate::hle::census::note(match pipeline_stage {
         "Ms" => "Bind.Ms",
         "Vs" => "Bind.Vs",
@@ -15828,7 +16896,80 @@ macro_rules! missing_list {
     };
 }
 
-missing_list!(list_resolve, "List.ResolveSubresource");
+static RESOLVE_CALLS: AtomicU64 = AtomicU64::new(0);
+static RESOLVE_LAST_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+static RESOLVE_PAIRS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn resolve_pair_key(
+    dst: usize,
+    dst_subresource: usize,
+    src: usize,
+    src_subresource: usize,
+    format: usize,
+) -> String {
+    format!("dst={dst:#x}/{dst_subresource} src={src:#x}/{src_subresource} format={format}")
+}
+
+fn resolve_resource_text(label: &'static str, pointer: usize) -> String {
+    if pointer == 0 {
+        return "title=0x0 host=0x0".to_string();
+    }
+    match host_view_resource(label, pointer as *mut ResourceObject) {
+        None => format!("title={pointer:#x} host=<refused>"),
+        Some(host) => match resource_by_host(host as usize) {
+            Some((title, gpu, desc)) => format!(
+                "title={title:#x} host={host:p} gpu={gpu:#x} dim={} {}x{}x{} format={} samples={}",
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.depth_or_array_size,
+                desc.format,
+                desc.sample_count
+            ),
+            None => format!("title={pointer:#x} host={host:p} desc=<unregistered>"),
+        },
+    }
+}
+
+/// Console list slot 19 `ResolveSubresource`: read-only counter until a host
+/// resolve exists. Every call is counted and the first call of each frame is
+/// named (calls/frame is countable); each distinct resource pair is named once
+/// with its resolved titles, subresources, format and description.
+extern "system" fn list_resolve(
+    this: *mut ListObject,
+    dst: usize,
+    dst_subresource: usize,
+    src: usize,
+    src_subresource: usize,
+    format: usize,
+    _f: usize,
+) -> u64 {
+    list_call(this, "List.ResolveSubresource");
+    let call = RESOLVE_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let frame = frame_count();
+    let key = resolve_pair_key(dst, dst_subresource, src, src_subresource, format);
+    let first_pair = RESOLVE_PAIRS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key);
+    if first_pair {
+        eprintln!(
+            "RESOLVE-SUBRESOURCE pair call={call} frame={frame} dst={} dst_subresource={dst_subresource} src={} src_subresource={src_subresource} format={format}",
+            resolve_resource_text("ResolveSubresource dst", dst),
+            resolve_resource_text("ResolveSubresource src", src)
+        );
+    }
+    let last = RESOLVE_LAST_FRAME.swap(frame, Ordering::Relaxed);
+    if last != frame || call <= 4 {
+        eprintln!(
+            "RESOLVE-SUBRESOURCE call={call} frame={frame} dst_subresource={dst_subresource} src_subresource={src_subresource} format={format}"
+        );
+    }
+    note_missing("List.ResolveSubresource");
+    E_NOTIMPL as u32 as u64
+}
+
 missing_list!(list_barrier, "List.ResourceBarrier");
 missing_list!(list_begin_query, "List.BeginQuery");
 missing_list!(list_end_query, "List.EndQuery");
@@ -16183,6 +17324,10 @@ extern "system" fn list_clear_rtv(
     let title = resource_by_host(resource)
         .map(|(title, _, _)| title)
         .unwrap_or(0);
+    ia_trace_count("clear_rtv");
+    ia_trace_touch("clear_rtv", title, 1, true, "ClearRenderTargetView");
+    frame_graph_note_clear(resource, color, title);
+    order_note_clear(resource, title, color);
     if frame_probe_active() {
         eprintln!(
             "FRAME-PROBE clear frame={} rtv={handle:#x} resource={resource:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}] draws_in_frame={} rects={}",
@@ -16329,6 +17474,11 @@ fn record_write(
     label: &'static str,
 ) -> u64 {
     list_call(this, label);
+    ia_trace_count(if wide {
+        "write_value64"
+    } else {
+        "write_value32"
+    });
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -16526,6 +17676,17 @@ fn apply_writes(this: *mut ListObject) {
             );
             continue;
         }
+        ia_trace_touch(
+            "write_value.applied",
+            write.address,
+            bytes as u64,
+            true,
+            if write.wide {
+                "WriteValue64"
+            } else {
+                "WriteValue32"
+            },
+        );
         // SAFETY: readable() checked the committed range.
         unsafe {
             if write.wide {
@@ -16640,6 +17801,9 @@ fn list_probe_slot(
                 "D3D12-LIST probe pso-field slot={slot} arg={name} ptr={value:#x} first8={first:x?} host_pso_at={host_at:?}"
             );
         }
+    }
+    if super::failure::enabled() {
+        super::failure::note("List.Probe", E_NOTIMPL, crate::thunks::caller());
     }
     E_NOTIMPL as u32 as u64
 }
@@ -17022,28 +18186,6 @@ struct DescriptorHeapObject {
     device: *mut DeviceObject,
     host_count: u32,
     host_start: u64,
-    stride: u32,
-}
-
-/// Where a view creation's CPU handle belongs. A placed heap has a console
-/// shadow start and a distinct host start; an unplaced heap has the same value
-/// for both. The registry lets a view call translate the title's handle to the
-/// host heap and copy the real descriptor back to the shadow.
-#[derive(Clone, Copy, Debug, Default)]
-struct HeapRecord {
-    start: u64,
-    host_start: u64,
-    /// The host descriptor heap COM pointer, and its host-side type/flags/size.
-    host_heap: usize,
-    kind: u32,
-    flags: u32,
-    host_count: u32,
-    /// Slots the title's CPU shadow actually owns. A placed heap is usually
-    /// smaller than the logical console heap; a handle past this is
-    /// `DESC-SHADOW-BOUNDS`, not another allocation.
-    shadow_count: u32,
-    /// Slots in the console's logical heap (the placement.size range).
-    logical_count: u32,
     stride: u32,
 }
 
@@ -17529,6 +18671,11 @@ extern "system" fn create_descriptor_heap(
             "D3D12-DESC placement page={page:?} address={:#x} size={size}",
             placement.address
         );
+        let reserved = crate::hle::xmem::reserve_placement(placement.address, size);
+        eprintln!(
+            "DESC-HEAP-RESERVE-FULL address={:#x} size={size} reserved={} collision={:?}",
+            placement.address, reserved.reserved, reserved.collision
+        );
         shadow = crate::hle::xmem::commit_range(placement.address, size);
         eprintln!(
             "D3D12-DESC placement commit address={:#x} logical={} backed={}",
@@ -17675,25 +18822,6 @@ extern "system" fn create_descriptor_heap(
         ),
     );
     S_OK
-}
-
-fn query_mbi(address: u64) -> Option<(usize, usize, usize, u32, u32)> {
-    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: a valid out structure and its size.
-    let read = unsafe {
-        VirtualQuery(
-            address as *const c_void,
-            &mut mbi,
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        )
-    };
-    (read != 0).then_some((
-        mbi.BaseAddress as usize,
-        mbi.AllocationBase as usize,
-        mbi.RegionSize,
-        mbi.State,
-        mbi.Protect,
-    ))
 }
 
 // ---- the first GPU resource ------------------------------------------------
@@ -19904,9 +21032,83 @@ extern "system" fn resource_parent_device(this: *mut ResourceObject) -> *mut c_v
 /// A CPU shadow for a console `Map` of a GPU-local resource. The console is
 /// UMA; the PC host rejects `Map` on a GPU-local heap. The shadow is filled
 /// from the page-table backing and written back on Unmap.
+const SHADOW_PAGE: usize = 0x1000;
+
+fn shadow_allocation_len(data_len: usize) -> usize {
+    data_len.max(SHADOW_PAGE).next_multiple_of(SHADOW_PAGE)
+}
+
+/// One page-aligned, zeroed allocation for a `Map` shadow. The title may write
+/// a whole page through the pointer even when the resource data is smaller, so
+/// the allocation is a full page (or more) while `data_len` stays the resource
+/// length for copy-out.
+struct ShadowBuffer {
+    ptr: *mut u8,
+    alloc_len: usize,
+    data_len: usize,
+}
+
+// SAFETY: the buffer is only used under the `mapped_shadows` mutex and the
+// title's own pointer; the allocation is plain bytes.
+unsafe impl Send for ShadowBuffer {}
+
+impl ShadowBuffer {
+    fn new(data_len: usize) -> Option<Self> {
+        let alloc_len = shadow_allocation_len(data_len);
+        let layout = std::alloc::Layout::from_size_align(alloc_len, SHADOW_PAGE).ok()?;
+        // SAFETY: a nonzero, page-aligned layout; alloc_zeroed returns a
+        // zeroed block or null.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            return None;
+        }
+        Some(Self {
+            ptr,
+            alloc_len,
+            data_len,
+        })
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.ptr
+    }
+
+    fn data(&self) -> &[u8] {
+        // SAFETY: the allocation is at least `data_len` bytes.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.data_len) }
+    }
+
+    fn data_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the allocation is at least `data_len` bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.data_len) }
+    }
+
+    fn data_len(&self) -> usize {
+        self.data_len
+    }
+
+    fn alloc_len(&self) -> usize {
+        self.alloc_len
+    }
+
+    #[cfg(test)]
+    fn range(&self) -> (usize, usize) {
+        (self.ptr as usize, self.ptr as usize + self.alloc_len)
+    }
+}
+
+impl Drop for ShadowBuffer {
+    fn drop(&mut self) {
+        if let Ok(layout) = std::alloc::Layout::from_size_align(self.alloc_len, SHADOW_PAGE) {
+            // SAFETY: allocated with this exact layout in `new`.
+            unsafe { std::alloc::dealloc(self.ptr, layout) };
+        }
+    }
+}
+
 struct MappedShadow {
     title: u64,
-    bytes: Vec<u8>,
+    buffer: ShadowBuffer,
 }
 
 static MAPPED_SHADOWS: OnceLock<Mutex<HashMap<usize, MappedShadow>>> = OnceLock::new();
@@ -19962,7 +21164,7 @@ fn desc_shadow_len(desc: &ResourceDesc) -> Option<usize> {
 
 /// Provide a page-table-backed CPU shadow in place of the host's E_INVALIDARG
 /// for `Map` on a GPU-local (console UMA) resource.
-fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
+fn map_shadow(this: *mut ResourceObject) -> Option<(*mut c_void, usize, usize)> {
     if this.is_null() {
         return None;
     }
@@ -19973,31 +21175,36 @@ fn map_shadow(this: *mut ResourceObject) -> Option<*mut c_void> {
     if len == 0 {
         return None;
     }
+    let key = this as usize;
     let mut shadows = mapped_shadows()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if !shadows.contains_key(&(this as usize)) && shadows.len() >= 512 {
+    if !shadows.contains_key(&key) && shadows.len() >= 512 {
         // Bound the retained shadow set; a title that maps hundreds of
         // distinct resources keeps the old host-E_INVALIDARG behaviour.
         return None;
     }
-    let entry = shadows
-        .entry(this as usize)
-        .or_insert_with(|| MappedShadow {
-            title,
-            bytes: Vec::new(),
-        });
+    let needs_new = shadows
+        .get(&key)
+        .is_none_or(|entry| entry.buffer.data_len() != len);
+    if needs_new {
+        let buffer = ShadowBuffer::new(len)?;
+        shadows.insert(key, MappedShadow { title, buffer });
+    }
+    let entry = shadows.get_mut(&key).expect("shadow inserted");
     entry.title = title;
-    // Keep the same allocation alive across Maps so a pointer the title still
-    // holds after Unmap never dangles; only a size change reallocates.
-    if entry.bytes.len() != len {
-        entry.bytes = vec![0u8; len];
-    }
     if title != 0 {
-        // Best effort: an unbacked range keeps its previous bytes.
-        crate::hle::xmem::read(title, &mut entry.bytes);
+        // Best effort: an unbacked range keeps its previous bytes. Only the
+        // resource data length is copied, never the page padding.
+        crate::hle::xmem::read(title, entry.buffer.data_mut());
     }
-    Some(entry.bytes.as_mut_ptr() as *mut c_void)
+    let data_len = entry.buffer.data_len();
+    let alloc_len = entry.buffer.alloc_len();
+    Some((
+        entry.buffer.as_mut_ptr() as *mut c_void,
+        data_len,
+        alloc_len,
+    ))
 }
 
 extern "system" fn resource_map(
@@ -20013,6 +21220,9 @@ extern "system" fn resource_map(
     unsafe { out.write(std::ptr::null_mut()) };
     // SAFETY: checked non-null.
     let host = unsafe { (*this).host };
+    let title = unsafe { (*this).title_address };
+    ia_trace_count("map");
+    ia_trace_touch("map", title, 1, !host.is_null(), "Resource.Map");
     if host.is_null() {
         note_missing("Resource.Map");
         return E_NOTIMPL;
@@ -20024,6 +21234,7 @@ extern "system" fn resource_map(
     oracle_after_call(host, "Resource.Map");
     // SAFETY: checked non-null; the out pointer was written by the host.
     let ptr = unsafe { *out };
+    crate::hle::xmem::note_mapping("Resource.Map", title, 1, ptr as u64);
     if hr == 0x887a0005u32 as i32 {
         let device = unsafe { (*this).device };
         let host_device = if device.is_null() {
@@ -20047,17 +21258,20 @@ extern "system" fn resource_map(
             device_removed_reason_name(reason)
         );
     }
-    if hr < 0 {
-        if let Some(shadow) = map_shadow(this) {
-            // SAFETY: checked non-null.
-            unsafe { out.write(shadow) };
-            // SAFETY: checked non-null.
-            let title = unsafe { (*this).title_address };
-            eprintln!(
-                "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} (host hr={hr:#x})"
-            );
-            return S_OK;
-        }
+    if hr < 0
+        && let Some((shadow, data_len, alloc_len)) = map_shadow(this)
+    {
+        // SAFETY: checked non-null.
+        unsafe { out.write(shadow) };
+        // SAFETY: checked non-null.
+        let title = unsafe { (*this).title_address };
+        let start = shadow as usize;
+        eprintln!(
+            "D3D12-RESOURCE map UMA shadow subresource={subresource} title={title:#x} ptr={shadow:p} data={data_len} alloc={alloc_len} range={start:#x}..{:#x} (host hr={hr:#x})",
+            start + alloc_len
+        );
+        crate::hle::xmem::note_mapping("UMA-Shadow", title, alloc_len as u64, shadow as u64);
+        return S_OK;
     }
     eprintln!("D3D12-RESOURCE map subresource={subresource} hr={hr:#x} ptr={ptr:p}");
     hr
@@ -20082,19 +21296,33 @@ extern "system" fn resource_unmap(
         .unwrap_or_else(|error| error.into_inner())
         .get(&(this as usize))
     {
+        let data_len = shadow.buffer.data_len();
+        let alloc_len = shadow.buffer.alloc_len();
         if shadow.title != 0 {
-            crate::hle::xmem::write(shadow.title, &shadow.bytes);
+            ia_trace_count("unmap_shadow");
+            ia_trace_touch(
+                "unmap_shadow",
+                shadow.title,
+                data_len as u64,
+                true,
+                "UMA shadow write-back",
+            );
+            crate::hle::xmem::note_mapping("UMA-Shadow", shadow.title, alloc_len as u64, 0);
+            crate::hle::xmem::write(shadow.title, shadow.buffer.data());
         }
         eprintln!(
-            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={} (retained)",
+            "D3D12-RESOURCE unmap UMA shadow subresource={subresource} title={:#x} bytes={data_len} alloc={alloc_len} (retained)",
             shadow.title,
-            shadow.bytes.len()
         );
         return;
     }
+    let title = unsafe { (*this).title_address };
+    ia_trace_count("unmap");
+    ia_trace_touch("unmap", title, 1, true, "Resource.Unmap");
     let unmap = unsafe { host_method::<HostResourceUnmap>(host, pc::resource::UNMAP) };
     // SAFETY: a host resource and the title's range.
     unsafe { unmap(host, subresource, range) };
+    crate::hle::xmem::note_mapping("Resource.Unmap", title, 1, 0);
     oracle_after_call(host, "Resource.Unmap");
 }
 
@@ -21119,6 +22347,1183 @@ fn next_frame_tick(kind: u32) -> (u64, Duration) {
     (tick, wait.saturating_add(offset))
 }
 
+/// `RIPTIDE_FRAME_GRAPH=1`: aggregate the steady-loop bind/draw/dispatch
+/// inventory per frame, and on the composite draw resolve the sampled
+/// descriptors and the pass that last wrote each one. Read-only: it only
+/// records what the title already bound, and every line goes to stderr.
+fn frame_graph_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RIPTIDE_FRAME_GRAPH").is_some())
+}
+
+fn frame_graph_bind_text(
+    frame: u64,
+    pso: usize,
+    host: usize,
+    stage: &str,
+    vs: usize,
+    ps: usize,
+    count: u64,
+) -> String {
+    format!(
+        "FRAME-BIND frame={frame} pso={pso:#x} host={host:#x} stage={stage} vs={vs} ps={ps} count={count}"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frame_graph_draw_text(
+    frame: u64,
+    kind: &str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv: usize,
+    rtv_fmt: u32,
+    res_fmt: u32,
+    dsv: u32,
+    srv: usize,
+    count: u64,
+) -> String {
+    format!(
+        "FRAME-DRAW frame={frame} kind={kind} pso={pso:#x} vs={vs} ps={ps} rtv={rtv:#x} rtv_fmt={rtv_fmt} res_fmt={res_fmt} dsv={dsv} srv={srv} count={count}"
+    )
+}
+
+#[derive(Clone, Copy)]
+struct FrameBind {
+    stage: &'static str,
+    vs: usize,
+    ps: usize,
+    count: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FrameDrawKey {
+    kind: &'static str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv: usize,
+    rtv_fmt: u32,
+    res_fmt: u32,
+    dsv: u32,
+    srv: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FrameDispatchKey {
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    srv: u8,
+}
+
+#[derive(Default)]
+struct FrameGraph {
+    binds: std::collections::BTreeMap<(usize, usize), FrameBind>,
+    draws: std::collections::BTreeMap<FrameDrawKey, u64>,
+    dispatches: std::collections::BTreeMap<FrameDispatchKey, u64>,
+    /// title VA, resource host, colour bits, count.
+    clears: std::collections::BTreeMap<(u64, usize, [u32; 4]), u64>,
+    binds_total: u64,
+    ms_binds: u64,
+    draws_total: u64,
+    dispatches_total: u64,
+}
+
+#[derive(Clone, Copy)]
+struct FrameWriter {
+    kind: &'static str,
+    pso: usize,
+    vs: usize,
+    ps: usize,
+    rtv_fmt: u32,
+    dsv: u32,
+    frame: u64,
+}
+
+static FRAME_GRAPH: OnceLock<Mutex<FrameGraph>> = OnceLock::new();
+static FRAME_PIPE_HANDLES: OnceLock<Mutex<HashMap<usize, (usize, usize)>>> = OnceLock::new();
+static FRAME_WRITERS: OnceLock<Mutex<HashMap<usize, FrameWriter>>> = OnceLock::new();
+
+#[derive(Clone, Copy)]
+struct FrameCellWriter {
+    label: &'static str,
+    src: u64,
+    gpu: u64,
+}
+
+type FrameWorldTarget = (usize, usize, usize);
+static FRAME_CELL_WRITERS: OnceLock<Mutex<HashMap<u64, FrameCellWriter>>> = OnceLock::new();
+static FRAME_WORLD_TARGETS: OnceLock<Mutex<HashMap<usize, FrameWorldTarget>>> = OnceLock::new();
+static FRAME_TABLE_SIGNATURES: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+static FRAME_COPY_DESCRIPTORS: AtomicU64 = AtomicU64::new(0);
+static FRAME_COPY_DESCRIPTORS_SIMPLE: AtomicU64 = AtomicU64::new(0);
+
+fn frame_cell_writers() -> &'static Mutex<HashMap<u64, FrameCellWriter>> {
+    FRAME_CELL_WRITERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_world_targets() -> &'static Mutex<HashMap<usize, FrameWorldTarget>> {
+    FRAME_WORLD_TARGETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_table_signatures() -> &'static Mutex<HashSet<u64>> {
+    FRAME_TABLE_SIGNATURES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn frame_graph_cell_gpu(words: [u32; 8]) -> u64 {
+    u64::from(words[0]) | (u64::from(words[1]) << 32)
+}
+
+/// Record the last call that wrote a descriptor cell, with the cell's GPU VA at
+/// that moment. Keyed by both the title GPU handle and the host CPU handle.
+fn frame_graph_note_cell_writer(
+    title_handle: u64,
+    host_handle: u64,
+    label: &'static str,
+    src: u64,
+) {
+    if !frame_graph_enabled() || host_handle == 0 {
+        return;
+    }
+    let mut gpu = 0u64;
+    if desc_readable(host_handle as usize, 16) {
+        // SAFETY: desc_readable checked the first 16 bytes of the cell.
+        let words = unsafe { std::ptr::read_unaligned(host_handle as *const [u32; 4]) };
+        gpu = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    }
+    let entry = FrameCellWriter { label, src, gpu };
+    let mut writers = frame_cell_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    writers.insert(host_handle, entry);
+    if title_handle != 0 {
+        writers.insert(title_handle, entry);
+    }
+}
+
+/// Record the first RTV of a non-constant colour pass, so the composite report
+/// can say whether any created SRV names it.
+fn frame_graph_note_world_target(rtv: usize, pso: usize, vs: usize, ps: usize) {
+    if !frame_graph_enabled() || rtv == 0 || ps == 1983 {
+        return;
+    }
+    frame_world_targets()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(rtv)
+        .or_insert((pso, vs, ps));
+}
+
+/// Resolve a host-form descriptor VA, refusing the null VA (a zero cell must
+/// stay null, not match a resource whose `gpu_address` is also zero).
+fn frame_graph_resource_for_gpu(gpu: u64) -> Option<(usize, u64, u64, ResourceDesc)> {
+    if gpu == 0 {
+        return None;
+    }
+    let registry = resource_registry()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.iter().find_map(|&pointer| {
+        // SAFETY: the registry holds live resource wrappers.
+        let resource = unsafe { &*(pointer as *const ResourceObject) };
+        let size = if resource.desc.dimension == 1 {
+            resource.desc.width
+        } else {
+            0
+        };
+        let inside = resource.gpu_address != 0
+            && (resource.gpu_address == gpu
+                || (size != 0
+                    && gpu >= resource.gpu_address
+                    && gpu < resource.gpu_address.saturating_add(size)));
+        inside.then_some((
+            resource.host as usize,
+            resource.title_address,
+            gpu.saturating_sub(resource.gpu_address),
+            resource.desc,
+        ))
+    })
+}
+
+fn frame_graph() -> &'static Mutex<FrameGraph> {
+    FRAME_GRAPH.get_or_init(|| Mutex::new(FrameGraph::default()))
+}
+
+fn frame_pipe_handles() -> &'static Mutex<HashMap<usize, (usize, usize)>> {
+    FRAME_PIPE_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_writers() -> &'static Mutex<HashMap<usize, FrameWriter>> {
+    FRAME_WRITERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn frame_graph_note_bind(
+    pipe: usize,
+    pso: usize,
+    host: usize,
+    stage: &'static str,
+    vs: usize,
+    ps: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pipe, (pso, host));
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    graph.binds_total += 1;
+    if stage == "Ms" {
+        graph.ms_binds += 1;
+    }
+    let entry = graph.binds.entry((pso, host)).or_insert(FrameBind {
+        stage,
+        vs,
+        ps,
+        count: 0,
+    });
+    entry.count += 1;
+}
+
+fn frame_graph_note_draw(
+    native: &crate::hle::native_bind::ListNative,
+    kind: &'static str,
+    rtv: usize,
+    rtv_fmt: u32,
+    dsv: u32,
+    srv: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let res_fmt = resource_by_host(rtv)
+        .map(|(_, _, desc)| desc.format)
+        .unwrap_or(0);
+    let srv = srv.min(u8::MAX as usize) as u8;
+    {
+        let mut graph = frame_graph()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        graph.draws_total += 1;
+        *graph
+            .draws
+            .entry(FrameDrawKey {
+                kind,
+                pso,
+                vs,
+                ps,
+                rtv,
+                rtv_fmt,
+                res_fmt,
+                dsv,
+                srv,
+            })
+            .or_insert(0) += 1;
+    }
+    if dsv != 0 {
+        frame_graph_note_world_target(rtv, pso, vs, ps);
+    }
+    if rtv != 0 {
+        frame_writers()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                rtv,
+                FrameWriter {
+                    kind,
+                    pso,
+                    vs,
+                    ps,
+                    rtv_fmt,
+                    dsv,
+                    frame: frame_count(),
+                },
+            );
+    }
+    coverage_note_draw(native);
+}
+
+#[derive(Default)]
+struct CoveragePipe {
+    draws: u64,
+    zero_viewport: u64,
+    zero_scissor: u64,
+    first_frame: u64,
+    last_frame: u64,
+    viewports: std::collections::BTreeMap<[u32; 4], u64>,
+    scissors: std::collections::BTreeMap<[i32; 4], u64>,
+    blend: bool,
+    write_mask: u8,
+    src_blend: u32,
+    dest_blend: u32,
+    dsv: u32,
+}
+
+#[derive(Default)]
+struct CoverageState {
+    pipelines: std::collections::BTreeMap<(usize, usize, usize), CoveragePipe>,
+    clears: std::collections::BTreeMap<usize, (u64, [u32; 4])>,
+}
+
+static COVERAGE: OnceLock<Mutex<CoverageState>> = OnceLock::new();
+
+fn coverage() -> &'static Mutex<CoverageState> {
+    COVERAGE.get_or_init(|| Mutex::new(CoverageState::default()))
+}
+
+fn coverage_zero_area(viewport: [f32; 6], scissor: [i32; 4]) -> (bool, bool) {
+    (
+        !viewport[2].is_finite()
+            || !viewport[3].is_finite()
+            || viewport[2] <= 0.0
+            || viewport[3] <= 0.0,
+        scissor[2] <= scissor[0] || scissor[3] <= scissor[1],
+    )
+}
+
+/// Record one draw's bound viewport/scissor and the pipeline's blend/write
+/// state. Aggregated per pipeline: distinct viewport/scissor values with
+/// counts, plus zero-area counts.
+fn coverage_note_draw(native: &crate::hle::native_bind::ListNative) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let viewport = *LAST_VIEWPORT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let scissor = *LAST_SCISSOR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let (zero_viewport, zero_scissor) = coverage_zero_area(viewport, scissor);
+    let frame = frame_count();
+    let mut state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    let entry = state
+        .pipelines
+        .entry((pso, vs, ps))
+        .or_insert_with(|| CoveragePipe {
+            first_frame: frame,
+            blend: pipeline.blend_enable,
+            write_mask: pipeline.write_mask,
+            src_blend: pipeline.src_blend,
+            dest_blend: pipeline.dest_blend,
+            dsv: pipeline.dsv_format,
+            ..CoveragePipe::default()
+        });
+    entry.draws += 1;
+    if zero_viewport {
+        entry.zero_viewport += 1;
+    }
+    if zero_scissor {
+        entry.zero_scissor += 1;
+    }
+    entry.last_frame = frame;
+    let viewport_key = [
+        viewport[0].to_bits(),
+        viewport[1].to_bits(),
+        viewport[2].to_bits(),
+        viewport[3].to_bits(),
+    ];
+    *entry.viewports.entry(viewport_key).or_insert(0) += 1;
+    *entry.scissors.entry(scissor).or_insert(0) += 1;
+}
+
+fn coverage_note_clear(target: usize, color: [f32; 4]) {
+    if !frame_graph_enabled() || target == 0 {
+        return;
+    }
+    let bits = color.map(f32::to_bits);
+    let mut state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    let entry = state.clears.entry(target).or_insert((0, bits));
+    entry.0 += 1;
+    entry.1 = bits;
+}
+
+fn coverage_summary(frame: u64) {
+    if !frame_graph_enabled() || frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let state = coverage().lock().unwrap_or_else(|error| error.into_inner());
+    if state.pipelines.is_empty() {
+        return;
+    }
+    eprintln!(
+        "COVERAGE frame={frame} pipelines={} clears={}",
+        state.pipelines.len(),
+        state.clears.len()
+    );
+    for (&(pso, vs, ps), pipeline) in &state.pipelines {
+        let viewports: Vec<String> = pipeline
+            .viewports
+            .iter()
+            .map(|(key, count)| {
+                format!(
+                    "[{},{},{},{}]:{count}",
+                    f32::from_bits(key[0]),
+                    f32::from_bits(key[1]),
+                    f32::from_bits(key[2]),
+                    f32::from_bits(key[3])
+                )
+            })
+            .collect();
+        let scissors: Vec<String> = pipeline
+            .scissors
+            .iter()
+            .map(|(key, count)| format!("[{},{},{},{}]:{count}", key[0], key[1], key[2], key[3]))
+            .collect();
+        eprintln!(
+            "COVERAGE-PIPELINE frame={frame} pso={pso:#x} vs={vs} ps={ps} draws={} zero_viewport={} zero_scissor={} first={} last={} blend={} mask={} src={} dst={} dsv={} viewports={viewports:?} scissors={scissors:?}",
+            pipeline.draws,
+            pipeline.zero_viewport,
+            pipeline.zero_scissor,
+            pipeline.first_frame,
+            pipeline.last_frame,
+            pipeline.blend,
+            pipeline.write_mask,
+            pipeline.src_blend,
+            pipeline.dest_blend,
+            pipeline.dsv
+        );
+    }
+    for (&target, &(count, bits)) in &state.clears {
+        eprintln!(
+            "COVERAGE-CLEAR frame={frame} target={target:#x} color=[{:.3},{:.3},{:.3},{:.3}] count={count}",
+            f32::from_bits(bits[0]),
+            f32::from_bits(bits[1]),
+            f32::from_bits(bits[2]),
+            f32::from_bits(bits[3])
+        );
+    }
+}
+
+#[cfg(test)]
+fn order_capture_active(target: Option<u64>, frame: u64, done: bool) -> bool {
+    !done && target == Some(frame)
+}
+
+static ORDER_TARGET: OnceLock<Option<u64>> = OnceLock::new();
+static ORDER_DONE: AtomicBool = AtomicBool::new(false);
+static ORDER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ORDER_LINES: AtomicU64 = AtomicU64::new(0);
+static ORDER_LAST_PSO: AtomicU64 = AtomicU64::new(0);
+static ORDER_CLEARED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn order_target() -> Option<u64> {
+    *ORDER_TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_FRAME_ORDER")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    })
+}
+
+fn order_cleared() -> &'static Mutex<HashSet<usize>> {
+    ORDER_CLEARED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn order_active() -> bool {
+    ORDER_ACTIVE.load(Ordering::Relaxed) && !ORDER_DONE.load(Ordering::Relaxed)
+}
+
+fn order_print(text: String) {
+    if !order_active() || ORDER_LINES.fetch_add(1, Ordering::Relaxed) >= 50 {
+        return;
+    }
+    eprintln!("{text}");
+}
+
+fn order_frame_marker(frame: u64) {
+    let Some(target) = order_target() else {
+        return;
+    };
+    if frame == target {
+        order_cleared()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+        ORDER_LINES.store(0, Ordering::Relaxed);
+        ORDER_ACTIVE.store(true, Ordering::Relaxed);
+        order_print(format!("ORDER frame={frame} start"));
+    } else if frame > target && ORDER_ACTIVE.load(Ordering::Relaxed) {
+        order_print(format!(
+            "ORDER frame={target} end lines={}",
+            ORDER_LINES.load(Ordering::Relaxed)
+        ));
+        ORDER_ACTIVE.store(false, Ordering::Relaxed);
+        ORDER_DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+fn order_note_bind(pso: usize, host: usize, stage: &str, vs: usize, ps: usize) {
+    if !order_active() {
+        return;
+    }
+    ORDER_LAST_PSO.store(pso as u64, Ordering::Relaxed);
+    order_print(format!(
+        "ORDER bind pso={pso:#x} host={host:#x} stage={stage} vs={vs} ps={ps}"
+    ));
+}
+
+fn order_note_draw(native: &crate::hle::native_bind::ListNative, kind: &str, target: usize) {
+    if !order_active() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = if pipeline.host.stage == riptide_shader::HwStage::Cs {
+        0
+    } else {
+        pipeline.host.dxil.len()
+    };
+    let title = resource_by_host(target)
+        .map(|(title, _, _)| title)
+        .unwrap_or(0);
+    let cleared = order_cleared()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&target);
+    order_print(format!(
+        "ORDER draw kind={kind} pso={:#x} vs={vs} ps={ps} target={target:#x} title={title:#x} rtv_fmt={} dsv={} blend={} src={} dst={} mask={} depth_write={} cleared_before={cleared}",
+        ORDER_LAST_PSO.load(Ordering::Relaxed),
+        pipeline.rtv_format,
+        pipeline.dsv_format,
+        pipeline.blend_enable,
+        pipeline.src_blend,
+        pipeline.dest_blend,
+        pipeline.write_mask,
+        pipeline.depth_write_mask
+    ));
+}
+
+fn order_note_clear(target: usize, title: u64, color: [f32; 4]) {
+    if !order_active() {
+        return;
+    }
+    order_cleared()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(target);
+    order_print(format!(
+        "ORDER clear target={target:#x} title={title:#x} color=[{:.3},{:.3},{:.3},{:.3}]",
+        color[0], color[1], color[2], color[3]
+    ));
+}
+
+fn compute_bind_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RIPTIDE_COMPUTE_BIND").is_some())
+}
+
+fn compute_dump_name(len: usize) -> String {
+    format!("cs-{len}.dxil")
+}
+
+static COMPUTE_DUMPED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn compute_dump(dxil: &[u8]) {
+    let Ok(dir) = std::env::var("RIPTIDE_COMPUTE_DUMP") else {
+        return;
+    };
+    let len = dxil.len();
+    let mut dumped = COMPUTE_DUMPED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !dumped.insert(len) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(
+        std::path::Path::new(&dir).join(compute_dump_name(len)),
+        dxil,
+    );
+}
+
+static COMPUTE_TABLE_COUNTS: OnceLock<Mutex<HashMap<(usize, usize), u64>>> = OnceLock::new();
+static COMPUTE_LAST_PSO: AtomicU64 = AtomicU64::new(0);
+
+fn compute_note_table_count(this: *mut ListObject, slot: usize, declared: u64) {
+    if !compute_bind_enabled() || this.is_null() {
+        return;
+    }
+    COMPUTE_TABLE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert((this as usize, slot), declared);
+}
+
+#[derive(Clone, Copy)]
+struct ComputeBind {
+    dispatches: u64,
+    first: u64,
+    last: u64,
+}
+
+static COMPUTE_BINDS: OnceLock<Mutex<HashMap<String, ComputeBind>>> = OnceLock::new();
+
+fn compute_binds() -> &'static Mutex<HashMap<String, ComputeBind>> {
+    COMPUTE_BINDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// One dispatch's compute bindings, aggregated by content: each declared
+/// descriptor table's base/count and resolved cells, plus root views. The
+/// rotating table offset is named on the first line but kept out of the key so
+/// the same resources aggregate across frames.
+fn compute_note_dispatch(this: *mut ListObject, native: &crate::hle::native_bind::ListNative) {
+    if !compute_bind_enabled() || this.is_null() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    if pipeline.host.stage != riptide_shader::HwStage::Cs {
+        return;
+    }
+    // SAFETY: checked non-null; the caller checked the list is live.
+    let record = unsafe { (*this).heap_record };
+    let stride = u64::from(record.stride.max(1));
+    if stride == 0 {
+        return;
+    }
+    let counts = COMPUTE_TABLE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let srv = srv_descriptors()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let roots = native.binding.roots().to_vec();
+    let mut detail: Vec<String> = Vec::new();
+    let mut key: Vec<String> = Vec::new();
+    for (slot, root) in roots.iter().enumerate() {
+        match root {
+            Some(riptide_render::roots::TitleRoot::Table { offset }) => {
+                let count = counts
+                    .get(&(this as usize, slot))
+                    .copied()
+                    .unwrap_or(32)
+                    .min(32);
+                let mut resources: Vec<String> = Vec::new();
+                let mut nonnull = 0usize;
+                for cell in 0..count {
+                    let at = record
+                        .start
+                        .saturating_add(*offset)
+                        .saturating_add(cell.saturating_mul(stride));
+                    if !desc_readable(at as usize, 32) {
+                        break;
+                    }
+                    // SAFETY: desc_readable checked the 32-byte title cell.
+                    let words = unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) };
+                    let gpu = frame_graph_cell_gpu(words);
+                    if gpu == 0 {
+                        resources.push("null".to_string());
+                        continue;
+                    }
+                    nonnull += 1;
+                    if let Some(record) = srv.get(&words) {
+                        resources.push(format!(
+                            "title={:#x} host={:#x} dim={} {}x{} format={}",
+                            record.title,
+                            record.host,
+                            record.desc.dimension,
+                            record.desc.width,
+                            record.desc.height,
+                            record.desc.format
+                        ));
+                    } else if let Some((host, title, _inner, desc)) =
+                        frame_graph_resource_for_gpu(gpu)
+                    {
+                        resources.push(format!(
+                            "title={title:#x} host={host:#x} dim={} {}x{} format={}",
+                            desc.dimension, desc.width, desc.height, desc.format
+                        ));
+                    } else {
+                        resources.push(format!("va={gpu:#x} unresolved"));
+                    }
+                }
+                detail.push(format!(
+                    "slot={slot} table base={offset:#x} count={count} nonnull={nonnull} resources={resources:?}"
+                ));
+                key.push(format!(
+                    "slot={slot} count={count} nonnull={nonnull} resources={resources:?}"
+                ));
+            }
+            Some(riptide_render::roots::TitleRoot::View { address }) => {
+                let text = match resource_by_gpu(*address) {
+                    Some((host, title, inner, desc)) => format!(
+                        "title={title:#x} host={host:#x} dim={} {}x{} format={} inner={inner:#x}",
+                        desc.dimension, desc.width, desc.height, desc.format
+                    ),
+                    None => format!("address={address:#x} unresolved"),
+                };
+                detail.push(format!("slot={slot} root-view {text}"));
+                key.push(format!("slot={slot} root-view {text}"));
+            }
+            _ => {}
+        }
+    }
+    drop(srv);
+    if detail.is_empty() {
+        return;
+    }
+    let pso = COMPUTE_LAST_PSO.load(Ordering::Relaxed);
+    let signature = format!("pso={pso:#x} {}", key.join(" | "));
+    let frame = frame_count();
+    let mut aggregates = compute_binds()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(entry) = aggregates.get_mut(&signature) {
+        entry.dispatches += 1;
+        entry.last = frame;
+        return;
+    }
+    if aggregates.len() < 24 {
+        eprintln!(
+            "COMPUTE-BIND first frame={frame} pso={pso:#x} {}",
+            detail.join(" | ")
+        );
+    }
+    aggregates.insert(
+        signature,
+        ComputeBind {
+            dispatches: 1,
+            first: frame,
+            last: frame,
+        },
+    );
+}
+
+fn compute_bind_summary(frame: u64) {
+    if !compute_bind_enabled() || frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let aggregates = compute_binds()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for (signature, entry) in aggregates.iter() {
+        eprintln!(
+            "COMPUTE-BIND-SUMMARY frame={frame} dispatches={} first={} last={} {signature}",
+            entry.dispatches, entry.first, entry.last
+        );
+    }
+}
+
+fn frame_graph_note_dispatch(
+    native: &crate::hle::native_bind::ListNative,
+    srv: usize,
+    x: usize,
+    y: usize,
+    z: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let pipe = std::sync::Arc::as_ptr(pipeline) as usize;
+    let (pso, _host) = frame_pipe_handles()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&pipe)
+        .copied()
+        .unwrap_or((0, 0));
+    let cs = pipeline.host.dxil.len();
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    graph.dispatches_total += 1;
+    *graph
+        .dispatches
+        .entry(FrameDispatchKey {
+            pso,
+            vs: cs,
+            ps: 0,
+            srv: srv.min(u8::MAX as usize) as u8,
+        })
+        .or_insert(0) += 1;
+    let _ = (x, y, z);
+}
+
+fn frame_graph_note_clear(resource: usize, color: [f32; 4], title: u64) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let bits = color.map(f32::to_bits);
+    coverage_note_clear(resource, color);
+    {
+        let mut graph = frame_graph()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *graph.clears.entry((title, resource, bits)).or_insert(0) += 1;
+    }
+    if resource != 0 {
+        frame_writers()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                resource,
+                FrameWriter {
+                    kind: "clear",
+                    pso: 0,
+                    vs: 0,
+                    ps: 0,
+                    rtv_fmt: 0,
+                    dsv: 0,
+                    frame: frame_count(),
+                },
+            );
+    }
+}
+
+fn frame_graph_writer_text(resource: usize) -> String {
+    let writer = frame_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&resource)
+        .copied();
+    match writer {
+        Some(writer) => format!(
+            "writer_kind={} writer_pso={:#x} writer_vs={} writer_ps={} writer_rtv_fmt={} writer_dsv={} writer_frame={}",
+            writer.kind, writer.pso, writer.vs, writer.ps, writer.rtv_fmt, writer.dsv, writer.frame
+        ),
+        None => "writer_kind=none".to_string(),
+    }
+}
+
+fn frame_graph_read_cell(at: u64) -> Option<[u32; 8]> {
+    if at == 0 || !desc_readable(at as usize, 32) {
+        return None;
+    }
+    // SAFETY: desc_readable checked the 32-byte cell.
+    Some(unsafe { std::ptr::read_unaligned(at as *const [u32; 8]) })
+}
+
+/// The composite table scan: root slot, byte offset, and each cell's
+/// (title bytes, host bytes).
+type FrameCellWords = ([u32; 8], [u32; 8]);
+type FrameTableScan = (usize, u64, Vec<FrameCellWords>);
+
+/// The composite draw (`UI-DRAW #10`): the table's base offset, stride and slot
+/// count, the title and host bytes of indices 0 and 1, the call that last wrote
+/// each, and whether any created SRV names a non-constant colour target. Logged
+/// once per distinct table signature, never per draw.
+fn frame_graph_report_composite(
+    this: *mut ListObject,
+    native: &crate::hle::native_bind::ListNative,
+    target: usize,
+) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let pipeline = &native.binding.pipeline;
+    let vs = pipeline.vs.as_ref().map(|vs| vs.dxil.len()).unwrap_or(0);
+    let ps = pipeline.host.dxil.len();
+    let (record, roots, root_views) = unsafe {
+        (
+            (*this).heap_record,
+            native.binding.roots().to_vec(),
+            (*this).root_views,
+        )
+    };
+    let stride = u64::from(record.stride.max(1));
+    if stride == 0 {
+        return;
+    }
+    let mut tables: Vec<FrameTableScan> = Vec::new();
+    for (slot, root) in roots.iter().enumerate() {
+        let Some(riptide_render::roots::TitleRoot::Table { offset }) = root else {
+            continue;
+        };
+        let mut cells = Vec::new();
+        for index in 0..32u64 {
+            let title_at = record
+                .start
+                .saturating_add(*offset)
+                .saturating_add(index.saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(*offset)
+                .saturating_add(index.saturating_mul(stride));
+            let title_words = frame_graph_read_cell(title_at).unwrap_or([0; 8]);
+            let host_words = frame_graph_read_cell(host_at).unwrap_or([0; 8]);
+            let title_gpu = frame_graph_cell_gpu(title_words);
+            let host_gpu = frame_graph_cell_gpu(host_words);
+            if index > 0 && title_gpu == 0 && host_gpu == 0 {
+                break;
+            }
+            cells.push((title_words, host_words));
+        }
+        tables.push((slot, *offset, cells));
+    }
+    let mut signature = 0xcbf2_9ce4_8422_2325u64;
+    signature ^= target as u64;
+    for (slot, offset, cells) in &tables {
+        signature ^= (*slot as u64) ^ offset.rotate_left(17);
+        for (title_words, host_words) in cells {
+            for &word in title_words.iter().chain(host_words.iter()) {
+                signature ^= u64::from(word);
+                signature = signature.wrapping_mul(0x100_0000_01b3);
+            }
+        }
+    }
+    for &address in &root_views {
+        signature ^= address;
+        signature = signature.wrapping_mul(0x100_0000_01b3);
+    }
+    if !frame_table_signatures()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(signature)
+    {
+        return;
+    }
+    let b0 = native.binding.dwords().unwrap_or_default();
+    eprintln!(
+        "FRAME-COMPOSITE target={target:#x} vs={vs} ps={ps} dsv={} rtv_fmt={} heap_start={:#x} host_start={:#x} stride={stride} tables={} copy_ranged={} copy_simple={} b0={b0:08x?} {}",
+        pipeline.dsv_format,
+        pipeline.rtv_format,
+        record.start,
+        record.host_start,
+        tables.len(),
+        FRAME_COPY_DESCRIPTORS.load(Ordering::Relaxed),
+        FRAME_COPY_DESCRIPTORS_SIMPLE.load(Ordering::Relaxed),
+        frame_graph_writer_text(target)
+    );
+    for (slot, &address) in root_views.iter().enumerate() {
+        if address == 0 {
+            continue;
+        }
+        match resource_by_gpu(address) {
+            Some((host, title, offset, desc)) => eprintln!(
+                "FRAME-COMPOSITE srv slot={slot} via=root address={address:#x} host={host:#x} title_va={:#x} offset={offset:#x} dim={} {}x{}x{} format={} {}",
+                title.saturating_add(offset),
+                desc.dimension,
+                desc.width,
+                desc.height,
+                desc.depth_or_array_size,
+                desc.format,
+                frame_graph_writer_text(host)
+            ),
+            None => eprintln!(
+                "FRAME-COMPOSITE srv slot={slot} via=root address={address:#x} no-resource"
+            ),
+        }
+    }
+    let writers = frame_cell_writers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    for (slot, offset, cells) in &tables {
+        eprintln!(
+            "FRAME-COMPOSITE table slot={slot} offset={offset:#x} stride={stride} slots={}",
+            cells.len()
+        );
+        for (index, (title_words, host_words)) in cells.iter().take(2).copied().enumerate() {
+            let title_at = record
+                .start
+                .saturating_add(*offset)
+                .saturating_add((index as u64).saturating_mul(stride));
+            let host_at = record
+                .host_start
+                .saturating_add(*offset)
+                .saturating_add((index as u64).saturating_mul(stride));
+            let title_gpu = frame_graph_cell_gpu(title_words);
+            let host_gpu = frame_graph_cell_gpu(host_words);
+            eprintln!(
+                "FRAME-COMPOSITE cell slot={slot} index={index} title_at={title_at:#x} title_words={title_words:08x?} title_gpu={title_gpu:#x} host_at={host_at:#x} host_words={host_words:08x?} host_gpu={host_gpu:#x}"
+            );
+            for (side, gpu) in [("title", title_gpu), ("host", host_gpu)] {
+                match frame_graph_resource_for_gpu(gpu) {
+                    Some((host, title, inner, desc)) => eprintln!(
+                        "FRAME-COMPOSITE cell={index} resource={side} host={host:#x} title_va={:#x} inner={inner:#x} dim={} {}x{}x{} format={}",
+                        title.saturating_add(inner),
+                        desc.dimension,
+                        desc.width,
+                        desc.height,
+                        desc.depth_or_array_size,
+                        desc.format
+                    ),
+                    None if gpu == 0 => {
+                        eprintln!("FRAME-COMPOSITE cell={index} resource={side} null")
+                    }
+                    None => eprintln!(
+                        "FRAME-COMPOSITE cell={index} resource={side} gpu={gpu:#x} no-resource"
+                    ),
+                }
+            }
+            for (side, key) in [("title", title_at), ("host", host_at)] {
+                match writers.get(&key) {
+                    Some(writer) => eprintln!(
+                        "FRAME-COMPOSITE cell={index} writer={side} label={} src={:#x} gpu={:#x}",
+                        writer.label, writer.src, writer.gpu
+                    ),
+                    None => {
+                        eprintln!("FRAME-COMPOSITE cell={index} writer={side} none")
+                    }
+                }
+            }
+        }
+        let table_start = offset / stride;
+        let table_end = table_start + cells.len() as u64;
+        let targets = frame_world_targets()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let mut printed = 0;
+        if !targets.is_empty() {
+            let by_gpu: HashMap<u64, usize> = {
+                let registry = resource_registry()
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                registry
+                    .iter()
+                    .filter_map(|&pointer| {
+                        // SAFETY: the registry holds live resource wrappers.
+                        let resource = unsafe { &*(pointer as *const ResourceObject) };
+                        (resource.gpu_address != 0)
+                            .then_some((resource.gpu_address, resource.host as usize))
+                    })
+                    .collect()
+            };
+            for (handle, writer) in &writers {
+                if !writer.label.contains("ShaderResourceView")
+                    && !writer.label.contains("PlacedSRVX")
+                {
+                    continue;
+                }
+                let Some(&host) = by_gpu.get(&writer.gpu) else {
+                    continue;
+                };
+                let Some(&(pso, world_vs, world_ps)) = targets.get(&host) else {
+                    continue;
+                };
+                let index = if *handle >= record.host_start {
+                    (*handle - record.host_start) / stride
+                } else {
+                    u64::MAX
+                };
+                let inside = index != u64::MAX && index >= table_start && index < table_end;
+                eprintln!(
+                    "FRAME-COMPOSITE world-srv label={} handle={handle:#x} index={index} inside_table={inside} resource={host:#x} pso={pso:#x} vs={world_vs} ps={world_ps}",
+                    writer.label
+                );
+                printed += 1;
+                if printed >= 16 {
+                    break;
+                }
+            }
+        }
+        if printed == 0 {
+            eprintln!("FRAME-COMPOSITE world-srv none");
+        }
+    }
+}
+
+/// Log and reset one frame's aggregate. Frames with no draw or dispatch are
+/// the precompile; they are cleared so the first steady frame starts empty.
+fn frame_graph_frame(frame: u64) {
+    if !frame_graph_enabled() {
+        return;
+    }
+    let mut graph = frame_graph()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let active = graph.draws_total > 0 || graph.dispatches_total > 0 || !graph.clears.is_empty();
+    if !active {
+        graph.binds.clear();
+        graph.binds_total = 0;
+        graph.ms_binds = 0;
+        return;
+    }
+    eprintln!(
+        "FRAME-GRAPH frame={frame} bind_states={} bind_total={} ms_binds={} draws={} dispatches={} clears={}",
+        graph.binds.len(),
+        graph.binds_total,
+        graph.ms_binds,
+        graph.draws_total,
+        graph.dispatches_total,
+        graph.clears.values().sum::<u64>()
+    );
+    for (&(pso, host), bind) in &graph.binds {
+        eprintln!(
+            "{}",
+            frame_graph_bind_text(frame, pso, host, bind.stage, bind.vs, bind.ps, bind.count)
+        );
+    }
+    for (key, count) in &graph.draws {
+        eprintln!(
+            "{}",
+            frame_graph_draw_text(
+                frame,
+                key.kind,
+                key.pso,
+                key.vs,
+                key.ps,
+                key.rtv,
+                key.rtv_fmt,
+                key.res_fmt,
+                key.dsv,
+                key.srv as usize,
+                *count
+            )
+        );
+    }
+    for (key, count) in &graph.dispatches {
+        eprintln!(
+            "FRAME-DISPATCH frame={frame} pso={:#x} vs={} ps={} srv={} count={count}",
+            key.pso, key.vs, key.ps, key.srv
+        );
+    }
+    for ((title, resource, bits), count) in &graph.clears {
+        eprintln!(
+            "FRAME-CLEAR frame={frame} title={title:#x} resource={resource:#x} color=[{:.3},{:.3},{:.3},{:.3}] count={count}",
+            f32::from_bits(bits[0]),
+            f32::from_bits(bits[1]),
+            f32::from_bits(bits[2]),
+            f32::from_bits(bits[3])
+        );
+    }
+    graph.binds.clear();
+    graph.draws.clear();
+    graph.dispatches.clear();
+    graph.clears.clear();
+    graph.binds_total = 0;
+    graph.ms_binds = 0;
+    graph.draws_total = 0;
+    graph.dispatches_total = 0;
+}
+
 /// The per-frame deltas, so `lists_frame` means the lists created since the
 /// previous frame rather than the whole warm-up. `lists_per_frame` is the
 /// cumulative number, which includes the loading phase.
@@ -21146,6 +23551,185 @@ fn log_frame_stream(frame: u64) {
         copies.saturating_sub(base_copies)
     );
     crate::hle::resource_watch::log_line(&format!("frame={frame}"));
+}
+
+/// `RIPTIDE_TITLE_RVA_READ=<frame>`: one read-only sample of the two state
+/// bytes and the object field at the first frame at/after the target.
+fn title_rva_due(target: Option<u64>, frame: u64, done: bool) -> bool {
+    target.is_some_and(|target| !done && frame >= target)
+}
+
+fn title_rva_probe(frame: u64) {
+    static TARGET: OnceLock<Option<u64>> = OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_TITLE_RVA_READ")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    });
+    if !title_rva_due(target, frame, DONE.load(Ordering::Relaxed)) {
+        return;
+    }
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(target) = target else {
+        return;
+    };
+    let Some(base) = crate::boot::main_base() else {
+        eprintln!("TITLE-RVA base=missing target={target} frame={frame}");
+        return;
+    };
+    // SAFETY: read-only reads of the mapped title image; the RVAs are resolved
+    // against the main image base. `read_volatile` keeps the live values.
+    let a = unsafe { std::ptr::read_volatile((base + 0x98f90b4) as *const u8) };
+    let b = unsafe { std::ptr::read_volatile((base + 0x75e1a93) as *const u8) };
+    let obj = unsafe { std::ptr::read_volatile((base + 0x875a900) as *const usize) };
+    let obj18 = if obj != 0 {
+        unsafe { std::ptr::read_volatile((obj + 0x18) as *const u8) }
+    } else {
+        0
+    };
+    eprintln!(
+        "TITLE-RVA base={base:#x} a={a} b={b} obj={obj:#x} obj18={obj18} frame={frame} target={target}"
+    );
+}
+
+/// `RIPTIDE_MOVIE_LOOP=<frame>`: one read-only sample of the front-end movie
+/// job per frame from the target, and at the first frame where the player is
+/// in state 9 and the job's loop word is set, one write of 0 to
+/// `byte[job+0x78]`. That write is the only change; the next 20 frames log the
+/// same fields so the propagation is visible.
+fn movie_loop_due(target: Option<u64>, frame: u64) -> bool {
+    target.is_some_and(|target| frame >= target)
+}
+
+fn movie_loop_job_valid(vtable: usize, base: usize) -> bool {
+    vtable == base + 0x61bd3c0 || vtable == base + 0x61b42b0
+}
+
+fn movie_loop_clear_ready(state: u8, loop_flag: u8) -> bool {
+    state == 9 && loop_flag == 1
+}
+
+fn movie_loop_probe(frame: u64) {
+    static TARGET: OnceLock<Option<u64>> = OnceLock::new();
+    static NOJOB_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CLEAR_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    static LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("RIPTIDE_MOVIE_LOOP")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+    });
+    if !movie_loop_due(target, frame) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the mapped title image; the job, manager and
+    // player pointers are the title's own globals and are null-checked.
+    let g1 = unsafe { std::ptr::read_volatile((base + 0x6863518) as *const usize) };
+    let g2 = unsafe { std::ptr::read_volatile((base + 0x68634e0) as *const usize) };
+    let (job, src) = if g1 != 0 {
+        (g1, "g6863518")
+    } else if g2 != 0 {
+        (g2, "g68634e0")
+    } else {
+        (0, "none")
+    };
+    let vtable = if job != 0 {
+        unsafe { std::ptr::read_volatile(job as *const usize) }
+    } else {
+        0
+    };
+    if job == 0 || !movie_loop_job_valid(vtable, base) {
+        if !NOJOB_LOGGED.swap(true, Ordering::Relaxed) {
+            // SAFETY: the manager global is null-checked; the table and count
+            // are then read only when the manager is nonzero and the scan is
+            // capped.
+            let manager = unsafe { std::ptr::read_volatile((base + 0x7528458) as *const usize) };
+            let count = if manager != 0 {
+                unsafe { std::ptr::read_volatile((manager + 8) as *const u32) }
+            } else {
+                0
+            };
+            let table = if manager != 0 {
+                unsafe { std::ptr::read_volatile((manager + 0x10) as *const usize) }
+            } else {
+                0
+            };
+            let mut player = 0usize;
+            if table != 0 {
+                for index in 0..count.min(64) {
+                    let entry = table + index as usize * 0x110;
+                    let candidate =
+                        unsafe { std::ptr::read_volatile((entry + 0x10) as *const usize) };
+                    if candidate != 0 {
+                        player = candidate;
+                        break;
+                    }
+                }
+            }
+            eprintln!(
+                "MOVIE-LOOP-NOJOB frame={frame} g6863518={g1:#x} g68634e0={g2:#x} vtable={vtable:#x} manager={manager:#x} count={count} table={table:#x} player={player:#x}"
+            );
+        }
+        return;
+    }
+
+    // SAFETY: `job` validated against the two movie-job vtables; `player` is
+    // read from the job and only dereferenced when non-null.
+    let (j60, loop_flag, j7d, j7e, player) = unsafe {
+        (
+            std::ptr::read_volatile((job + 0x60) as *const usize),
+            std::ptr::read_volatile((job + 0x78) as *const u8),
+            std::ptr::read_volatile((job + 0x7d) as *const u32),
+            std::ptr::read_volatile((job + 0x7e) as *const u32),
+            std::ptr::read_volatile((job + 0x68) as *const usize),
+        )
+    };
+    let (p1c0, state, p1c9, p1d0, p1e5) = if player != 0 {
+        // SAFETY: the player pointer is the job's own field; null-checked.
+        unsafe {
+            (
+                std::ptr::read_volatile((player + 0x1c0) as *const usize),
+                std::ptr::read_volatile((player + 0x1c4) as *const u8),
+                std::ptr::read_volatile((player + 0x1c9) as *const u8),
+                std::ptr::read_volatile((player + 0x1d0) as *const usize),
+                std::ptr::read_volatile((player + 0x1e5) as *const u8),
+            )
+        }
+    } else {
+        (0, 0, 0, 0, 0)
+    };
+
+    let cleared = CLEARED.load(Ordering::Relaxed);
+    let clear_frame = CLEAR_FRAME.load(Ordering::Relaxed);
+    let after_clear = cleared && clear_frame != u64::MAX && frame <= clear_frame + 20;
+    let line = LINES.fetch_add(1, Ordering::Relaxed);
+    if after_clear || (!cleared && line < 400) {
+        eprintln!(
+            "MOVIE-LOOP frame={frame} src={src} job={job:#x} vt={vtable:#x} j60={j60:#x} loop={loop_flag} j7d={j7d:#x} j7e={j7e:#x} p={player:#x} p1c0={p1c0:#x} state={state} p1c9={p1c9} p1d0={p1d0:#x} p1e5={p1e5}"
+        );
+    }
+
+    if !cleared
+        && player != 0
+        && movie_loop_clear_ready(state, loop_flag)
+        && CLEARED
+            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        CLEAR_FRAME.store(frame, Ordering::Relaxed);
+        // SAFETY: the only write in this probe; the job was validated
+        // against the movie-job vtables and the loop word is 0x101.
+        unsafe { std::ptr::write_volatile((job + 0x78) as *mut u8, 0) };
+        eprintln!("MOVIE-LOOP-CLEAR frame={frame} job={job:#x} pid={player:#x}");
+    }
 }
 
 /// The frame marker exists once `WaitFrameEventX` hands out an origin token.
@@ -21268,6 +23852,14 @@ extern "system" fn wait_frame_event(
             unsafe { token.write(frame) };
         }
         log_frame_stream(frame);
+        frame_graph_frame(frame);
+        coverage_summary(frame);
+        order_frame_marker(frame);
+        compute_bind_summary(frame);
+        ia_sample_ranges(frame);
+        super::failure::tick(frame);
+        title_rva_probe(frame);
+        movie_loop_probe(frame);
     }
     let n = FRAME_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
     if n <= 10 || n.is_multiple_of(600) {
@@ -21554,38 +24146,6 @@ fn desc_readable(address: usize, len: usize) -> bool {
         && end <= region_end
 }
 
-/// The user address limit: a title-supplied pointer above it cannot be one of
-/// our objects or a committed title page.
-const USER_LIMIT: usize = 0x0000_8000_0000_0000;
-
-const TITLE_POINTER_NULL: &str = "title pointer is null";
-const TITLE_POINTER_OUTSIDE_USER_RANGE: &str = "title pointer is outside the user range";
-const TITLE_POINTER_UNREADABLE: &str = "title pointer is not a readable committed range";
-const TITLE_SPAN_OVERFLOW: &str = "title array size overflows";
-
-/// Check a title-supplied pointer before a probe reads it (run 196: a probe can
-/// be hostile or stale). `Ok` carries the address; `Err` names why the pointer
-/// was refused, so the caller returns without a dereference.
-fn title_pointer(address: usize, len: usize) -> Result<usize, &'static str> {
-    if address == 0 {
-        return Err(TITLE_POINTER_NULL);
-    }
-    if !(0x1_0000..USER_LIMIT).contains(&address) {
-        return Err(TITLE_POINTER_OUTSIDE_USER_RANGE);
-    }
-    if !desc_readable(address, len) {
-        return Err(TITLE_POINTER_UNREADABLE);
-    }
-    Ok(address)
-}
-
-/// Check a title-supplied array before any slice. `count * unit` is checked and
-/// the whole span must be readable; a too-large count fails before arithmetic.
-pub(crate) fn title_span(address: usize, count: usize, unit: usize) -> Result<usize, &'static str> {
-    let len = count.checked_mul(unit).ok_or(TITLE_SPAN_OVERFLOW)?;
-    title_pointer(address, len)
-}
-
 /// `d3d12_xs!D3D12SerializeVersionedRootSignature`: the description is the
 /// host's layout, but the console flags in bits 24 and up must be dropped
 /// before the host serializer sees them.
@@ -21660,6 +24220,84 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_rva_probe_fires_once_at_or_after_the_target() {
+        assert!(!title_rva_due(None, 900, false));
+        assert!(!title_rva_due(Some(900), 899, false));
+        assert!(title_rva_due(Some(900), 900, false));
+        assert!(title_rva_due(Some(900), 901, false));
+        assert!(!title_rva_due(Some(900), 901, true));
+    }
+
+    #[test]
+    fn the_movie_loop_probe_waits_for_state_nine_and_the_hardcoded_loop() {
+        assert!(!movie_loop_due(None, 60));
+        assert!(!movie_loop_due(Some(60), 59));
+        assert!(movie_loop_due(Some(60), 60));
+        assert!(movie_loop_job_valid(0x1000 + 0x61bd3c0, 0x1000));
+        assert!(movie_loop_job_valid(0x1000 + 0x61b42b0, 0x1000));
+        assert!(!movie_loop_job_valid(0, 0x1000));
+        assert!(!movie_loop_job_valid(0x1000 + 0x61bd3c0, 0x2000));
+        assert!(movie_loop_clear_ready(9, 1));
+        assert!(!movie_loop_clear_ready(9, 0));
+        assert!(!movie_loop_clear_ready(0xb, 1));
+        assert!(!movie_loop_clear_ready(0, 1));
+    }
+
+    #[test]
+    fn the_present_window_client_fits_16_by_9_within_1920_by_1080() {
+        assert_eq!(present_window_client(3840, 2160), (1920, 1080));
+        assert_eq!(present_window_client(1920, 1080), (1920, 1080));
+        assert_eq!(present_window_client(1280, 720), (1280, 720));
+        assert_eq!(present_window_client(5120, 1440), (1920, 540));
+        assert_eq!(present_window_client(4000, 1000), (1920, 480));
+        assert_eq!(present_window_client(1000, 2000), (540, 1080));
+        assert_eq!(present_window_client(0, 0), (1, 1));
+    }
+
+    #[test]
+    fn the_present_window_knob_is_off_when_unset_or_zero() {
+        assert!(present_window_enabled_for(Some("1")));
+        assert!(present_window_enabled_for(Some("yes")));
+        assert!(!present_window_enabled_for(Some("0")));
+        assert!(!present_window_enabled_for(None));
+    }
+
+    #[test]
+    fn the_pso_backtrace_gate_logs_once_per_world_or_ui_pair() {
+        let mut seen = HashSet::new();
+        for (first, ps) in PSO_BACKTRACE_PAIRS {
+            assert!(pso_backtrace_wanted(first, ps, &mut seen));
+            assert!(!pso_backtrace_wanted(first, ps, &mut seen));
+        }
+        assert!(!pso_backtrace_wanted(1234, 5678, &mut seen));
+    }
+
+    #[test]
+    fn the_frame_bind_line_names_pipeline_stage_and_count() {
+        assert_eq!(
+            frame_graph_bind_text(7, 0x1234, 0x5678, "Ms", 12, 34, 3),
+            "FRAME-BIND frame=7 pso=0x1234 host=0x5678 stage=Ms vs=12 ps=34 count=3"
+        );
+    }
+
+    #[test]
+    fn the_frame_draw_line_names_kind_target_formats_and_srv_count() {
+        assert_eq!(
+            frame_graph_draw_text(9, "draw_indexed", 0x44, 100, 200, 0xabc, 28, 10, 20, 4, 2),
+            "FRAME-DRAW frame=9 kind=draw_indexed pso=0x44 vs=100 ps=200 rtv=0xabc rtv_fmt=28 res_fmt=10 dsv=20 srv=4 count=2"
+        );
+    }
+
+    #[test]
+    fn the_frame_cell_gpu_reads_the_first_qword_and_nulls_as_zero() {
+        assert_eq!(frame_graph_cell_gpu([0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            frame_graph_cell_gpu([0x1234, 0x5678, 1, 2, 3, 4, 5, 6]),
+            0x5678_0000_1234
+        );
+    }
 
     #[test]
     fn the_pipe_census_names_method_stage_shader_and_pairs() {
@@ -22457,6 +25095,9 @@ mod tests {
     static TEST_TRANSITION_BEFORE: AtomicU32 = AtomicU32::new(0);
     #[cfg(target_arch = "x86_64")]
     static TEST_TRANSITION_AFTER: AtomicU32 = AtomicU32::new(0);
+    /// Serialises the tests that share the clear/transition counters: the suite
+    /// runs in parallel, and the counters and `rtv_states` are process-wide.
+    static RTV_CLEAR_TEST: Mutex<()> = Mutex::new(());
 
     #[cfg(target_arch = "x86_64")]
     extern "system" fn fake_clear(
@@ -22487,6 +25128,9 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_clear_maps_the_rtv_and_transitions_once() {
+        let _guard = RTV_CLEAR_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut host_table = [0usize; 53];
         host_table[26] = fake_transition as *const () as usize;
         host_table[48] = fake_clear as *const () as usize;
@@ -22701,6 +25345,335 @@ mod tests {
     }
 
     #[test]
+    fn the_ia_byte_summary_counts_nonzero_and_prints_the_first_64() {
+        let (nonzero, first) = ia_bytes_summary(&[0, 1, 2, 0]);
+        assert_eq!(nonzero, 2);
+        assert_eq!(first, "00010200");
+    }
+
+    #[test]
+    fn ia_upload_prefers_the_host_mapping_over_a_zero_shadow() {
+        let mut host = [0x11u8; 64];
+        host[0] = 0x20;
+        host[1] = 0x2c;
+        assert_eq!((host[0], host[1]), (0x20, 0x2c));
+        let address = host.as_ptr() as u64;
+        crate::hle::xmem::test_commit_shadow(address, &[0u8; 64]);
+        let (bytes, source) = read_ia_bytes(address, 64).expect("host bytes");
+        assert_eq!(source, "host");
+        assert_eq!(bytes.as_slice(), host.as_slice());
+    }
+
+    #[test]
+    fn ia_upload_uses_the_shadow_when_the_va_is_not_host_readable() {
+        let address = 0x0000_5000_0000_0000u64;
+        let shadow: Vec<u8> = (0..64u8).map(|index| index | 1).collect();
+        crate::hle::xmem::test_commit_shadow(address, &shadow);
+        let (bytes, source) = read_ia_bytes(address, 64).expect("shadow bytes");
+        assert_eq!(source, "shadow");
+        assert_eq!(bytes, shadow);
+    }
+
+    #[test]
+    fn ia_upload_refuses_an_unreadable_range_without_dereferencing() {
+        assert_eq!(read_ia_bytes(0, 16), None);
+        assert_eq!(read_ia_bytes(0x0000_9000_0000_0000, 16), None);
+    }
+
+    #[test]
+    fn ia_upload_reacquires_the_host_bytes_on_each_bind() {
+        let mut host = [1u8; 64];
+        let address = host.as_ptr() as u64;
+        crate::hle::xmem::test_commit_shadow(address, &[0u8; 64]);
+        let (first, first_source) = read_ia_bytes(address, 64).expect("first");
+        assert_eq!(first_source, "host");
+        host[0] = 9;
+        assert_eq!(host[0], 9);
+        let (second, second_source) = read_ia_bytes(address, 64).expect("second");
+        assert_eq!(second_source, "host");
+        assert_eq!(second[0], 9);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn the_page_map_counts_nonzero_pages_and_the_first_and_last_nonzero_offset() {
+        let mut bytes = vec![0u8; 12];
+        bytes[5] = 1;
+        bytes[10] = 2;
+        let map = page_map_summary(&bytes, 4);
+        assert_eq!(map.pages, 3);
+        assert_eq!(map.nonzero_pages, 2);
+        assert_eq!(map.first_nonzero, Some(5));
+        assert_eq!(map.last_nonzero, Some(10));
+        let empty = page_map_summary(&[0u8; 8], 4);
+        assert_eq!(empty.pages, 2);
+        assert_eq!(empty.nonzero_pages, 0);
+        assert_eq!(empty.first_nonzero, None);
+        assert_eq!(empty.last_nonzero, None);
+    }
+
+    #[test]
+    fn the_top_view_keys_order_by_count_then_key_and_truncate() {
+        let entries = vec![
+            (
+                VbViewKey {
+                    stride: 24,
+                    offset: 0,
+                    size: 10,
+                },
+                2,
+            ),
+            (
+                VbViewKey {
+                    stride: 24,
+                    offset: 0,
+                    size: 20,
+                },
+                9,
+            ),
+            (
+                VbViewKey {
+                    stride: 40,
+                    offset: 0,
+                    size: 10,
+                },
+                2,
+            ),
+        ];
+        let top = top_counts(entries, 2);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].0.size, 20);
+        assert_eq!(top[0].1, 9);
+        assert_eq!(top[1].0.stride, 24);
+    }
+
+    #[test]
+    fn an_ia_range_hit_covers_its_whole_extent_and_not_its_neighbours() {
+        let ranges = [(0xd04a02400u64, 0x10u32, 0u64)];
+        assert_eq!(
+            ia_range_overlap(0xd04a02400, 0, &ranges),
+            Some((0xd04a02400, 0x10))
+        );
+        assert_eq!(
+            ia_range_overlap(0xd04a0240f, 1, &ranges),
+            Some((0xd04a02400, 0x10))
+        );
+        assert_eq!(ia_range_overlap(0xd04a023ff, 1, &ranges), None);
+        assert_eq!(ia_range_overlap(0xd04a02410, 1, &ranges), None);
+        assert_eq!(ia_range_overlap(0, 1, &ranges), None);
+    }
+
+    #[test]
+    fn the_ia_sample_frames_default_and_override_parse() {
+        assert_eq!(parse_ia_sample_frames(None), vec![100, 500, 900]);
+        assert_eq!(
+            parse_ia_sample_frames(Some(" 100 , 500,900 ")),
+            vec![100, 500, 900]
+        );
+        assert_eq!(parse_ia_sample_frames(Some("x,7")), vec![7]);
+        assert_eq!(parse_ia_sample_frames(Some("")), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn the_target_readback_frame_parses_trimmed_numbers() {
+        assert_eq!(readback_target_frame(Some("1100")), Some(1100));
+        assert_eq!(readback_target_frame(Some(" 42 ")), Some(42));
+        assert_eq!(readback_target_frame(None), None);
+        assert_eq!(readback_target_frame(Some("x")), None);
+    }
+
+    #[test]
+    fn the_compute_dump_name_is_keyed_by_translated_length() {
+        assert_eq!(compute_dump_name(33784), "cs-33784.dxil");
+    }
+
+    #[test]
+    fn the_order_capture_is_one_frame_and_only_once() {
+        assert!(order_capture_active(Some(1000), 1000, false));
+        assert!(!order_capture_active(Some(1000), 999, false));
+        assert!(!order_capture_active(Some(1000), 1000, true));
+        assert!(!order_capture_active(None, 1000, false));
+    }
+
+    #[test]
+    fn the_coverage_zero_area_flags_an_empty_viewport_or_scissor() {
+        assert_eq!(
+            coverage_zero_area([0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [0, 0, 3840, 2160]),
+            (true, false)
+        );
+        assert_eq!(
+            coverage_zero_area([0.0, 0.0, 3840.0, 2160.0, 0.0, 1.0], [0, 0, 0, 2160]),
+            (false, true)
+        );
+        assert_eq!(
+            coverage_zero_area([10.0, 20.0, 3840.0, 2160.0, 0.0, 1.0], [10, 20, 3850, 2180]),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn the_resolve_pair_key_names_both_resources_and_the_format() {
+        assert_eq!(
+            resolve_pair_key(0x1000, 0, 0x2000, 1, 28),
+            "dst=0x1000/0 src=0x2000/1 format=28"
+        );
+    }
+
+    #[test]
+    fn a_table_cell_past_the_backed_shadow_but_inside_the_logical_range_is_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let bytes = 128usize;
+        // SAFETY: two private allocations owned by this test.
+        let source = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!source.is_null() && !host.is_null());
+        // SAFETY: the source allocation is `bytes` long.
+        unsafe { std::ptr::write_bytes(source as *mut u8, 0xAB, bytes) };
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: 4,
+            shadow_count: 2,
+            logical_count: 4,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // Cells 2 and 3 are past the 2-cell backed shadow but inside the 4-cell
+        // logical heap; the page is committed and readable.
+        let (mirrored, skipped) = mirror_table_range(record, 2 * 32, 2);
+        assert_eq!(mirrored, 2, "an in-logical table cell was not mirrored");
+        assert!(
+            skipped.is_empty(),
+            "in-logical cells were skipped: {skipped:?}"
+        );
+        // SAFETY: both allocations are `bytes` long; the cells were mirrored.
+        let copied = unsafe { std::slice::from_raw_parts((host as *const u8).add(2 * 32), 2 * 32) };
+        assert!(
+            copied.iter().all(|&byte| byte == 0xAB),
+            "the host cell did not take the title words"
+        );
+        // SAFETY: the allocations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
+    fn a_table_cell_on_an_unreadable_page_is_not_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree,
+        };
+        let page = 4096usize;
+        let bytes = 2 * page;
+        // SAFETY: two private allocations owned by this test. The source is
+        // reserved with only its first page committed, so the second page is
+        // unreadable.
+        let source = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE, PAGE_NOACCESS) };
+        assert!(!source.is_null());
+        // SAFETY: committing the first page of the reservation above.
+        let committed = unsafe { VirtualAlloc(source, page, MEM_COMMIT, PAGE_READWRITE) };
+        assert!(!committed.is_null());
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!host.is_null());
+        let cells = (bytes / 32) as u32;
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: cells,
+            shadow_count: cells,
+            logical_count: cells,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // The cell is inside the logical range but on the reserved page; it must
+        // be refused, not dereferenced.
+        let (mirrored, skipped) = mirror_table_range(record, page as u64, 1);
+        assert_eq!(mirrored, 0, "an unreadable page was mirrored");
+        assert_eq!(skipped, vec![0]);
+        // SAFETY: the reservations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
+    fn a_table_cell_past_the_backed_shadow_is_not_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let bytes = 128usize;
+        // SAFETY: two private allocations owned by this test.
+        let source = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        let host = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!source.is_null() && !host.is_null());
+        // SAFETY: the source allocation is `bytes` long.
+        unsafe { std::ptr::write_bytes(source as *mut u8, 0xAB, bytes) };
+        let record = HeapRecord {
+            start: source as u64,
+            host_start: host as u64,
+            host_count: 4,
+            shadow_count: 2,
+            logical_count: 4,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        let (mirrored, skipped) = mirror_table_range(record, 0, 2);
+        assert_eq!(mirrored, 2);
+        assert!(skipped.is_empty());
+        // The table mirror is bounded by the logical heap now, not by the
+        // backed shadow. A cell at/past logical_count (4) is still refused,
+        // before any read: the source allocation ends at this offset.
+        let (mirrored, skipped) = mirror_table_range(record, 4 * 32, 2);
+        assert_eq!(mirrored, 0, "a cell past the logical range was mirrored");
+        assert_eq!(skipped, vec![0, 1]);
+        // SAFETY: the allocations above, released once each.
+        unsafe {
+            VirtualFree(source, 0, MEM_RELEASE);
+            VirtualFree(host, 0, MEM_RELEASE);
+        }
+    }
+
+    #[test]
     fn a_placed_heap_record_translates_its_cpu_handle() {
         let record = HeapRecord {
             start: 0x1000_0000,
@@ -22793,7 +25766,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()
@@ -22814,6 +25787,103 @@ mod tests {
     }
 
     /// A bound range is mirrored in one bind-time copy, cell by cell.
+    /// The window is behind one env gate: default on, `RIPTIDE_DESC_WINDOW=0`
+    /// disables it so the same binary can be compared.
+    #[test]
+    fn the_descriptor_window_gate_defaults_on_and_zero_disables_it() {
+        assert!(desc_window_on(None), "default on");
+        assert!(desc_window_on(Some("1")));
+        assert!(!desc_window_on(Some("0")), "RIPTIDE_DESC_WINDOW=0 disables");
+    }
+
+    /// A table whose base cell lies past the host heap is served from the
+    /// reserved tail window: the declared range is copied from the title shadow
+    /// and the returned offset points at the window, inside the host heap.
+    #[test]
+    fn a_table_past_the_host_heap_is_served_from_the_reserved_window() {
+        let mut title = vec![0u8; 1104 * 32];
+        let host = vec![0u8; 1024 * 32];
+        for (index, byte) in title.iter_mut().enumerate() {
+            *byte = (index * 7) as u8;
+        }
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1104,
+            logical_count: 1104,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        // Base cell 1100 is past host_slots = 1024.
+        let offset = 1100 * 32;
+        let window = table_window_offset(record, 0, offset, 4).expect("a window");
+        let window_cell = window / 32;
+        assert!(
+            window_cell + 4 <= 1024,
+            "the window is inside the host heap: {window_cell}"
+        );
+        assert_eq!(
+            &host[window as usize..window as usize + 4 * 32],
+            &title[offset as usize..offset as usize + 4 * 32],
+            "the declared cells are copied from the title shadow"
+        );
+        // The title cell is kept, and the reserved window is per slot.
+        assert_eq!(
+            &title[offset as usize..offset as usize + 32],
+            &host[window as usize..window as usize + 32]
+        );
+        let other = table_window_offset(record, 1, offset, 4).expect("slot 1 window");
+        assert_ne!(window, other, "each root slot has its own window");
+    }
+
+    /// An in-range table keeps its title offset and copies nothing.
+    #[test]
+    fn an_in_range_table_keeps_its_offset() {
+        let title = vec![0x5a; 1024 * 32];
+        let host = vec![0u8; 1024 * 32];
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1024,
+            logical_count: 1024,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        assert_eq!(table_window_offset(record, 0, 2 * 32, 4), None);
+        assert!(host.iter().all(|&byte| byte == 0), "nothing copied");
+        assert!(
+            title.iter().all(|&byte| byte == 0x5a),
+            "the title is untouched"
+        );
+    }
+
+    /// A title mirror that would land in the reserved window is skipped, so the
+    /// window's copied cells are not overwritten by a later in-range bind.
+    #[test]
+    fn a_title_mirror_skips_the_reserved_window() {
+        let title = vec![0x11u8; 1024 * 32];
+        let host = vec![0u8; 1024 * 32];
+        let record = HeapRecord {
+            start: title.as_ptr() as u64,
+            host_start: host.as_ptr() as u64,
+            host_count: 1024,
+            shadow_count: 1024,
+            logical_count: 1024,
+            stride: 32,
+            ..HeapRecord::default()
+        };
+        let reserved = table_window_reserved_start(record).expect("reserved");
+        let (mirrored, skipped) = mirror_table_range(record, reserved * 32, 2);
+        assert_eq!(
+            mirrored, 0,
+            "the reserved window is not a title mirror target"
+        );
+        assert_eq!(skipped, vec![0, 1]);
+        assert!(host[reserved as usize * 32..].iter().all(|&byte| byte == 0));
+    }
+
     #[test]
     fn a_bound_table_range_mirrors_every_cell() {
         let mut title = [0u8; 256];
@@ -22823,7 +25893,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()
@@ -22842,7 +25912,7 @@ mod tests {
             start: title.as_ptr() as u64,
             host_start: host.as_ptr() as u64,
             host_count: 8,
-            shadow_count: 4,
+            shadow_count: 8,
             logical_count: 8,
             stride: 32,
             ..HeapRecord::default()
@@ -22910,20 +25980,101 @@ mod tests {
         assert!(upload_committed_ia(std::ptr::null_mut(), "test", address, 16).is_none());
         // A Map shadow is sized from the description: a buffer by its byte
         // width, a texture by width*height*4; unknown shapes are refused.
-        let mut buffer = ResourceDesc::default();
-        buffer.dimension = 1;
-        buffer.width = 4096;
+        let buffer = ResourceDesc {
+            dimension: 1,
+            width: 4096,
+            ..Default::default()
+        };
         assert_eq!(desc_shadow_len(&buffer), Some(4096));
-        let mut texture = ResourceDesc::default();
-        texture.dimension = 3;
-        texture.width = 256;
-        texture.height = 1;
+        let texture = ResourceDesc {
+            dimension: 3,
+            width: 256,
+            height: 1,
+            ..Default::default()
+        };
         assert_eq!(desc_shadow_len(&texture), Some(1024));
         assert_eq!(desc_shadow_len(&ResourceDesc::default()), None);
         let mut views = HashSet::new();
         assert!(views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(!views.insert((0x1000usize, 0x400u64, 4080u32)));
         assert!(views.insert((0x1000usize, 0x1400u64, 4080u32)));
+    }
+
+    #[test]
+    fn an_absurd_ia_view_is_refused_by_name() {
+        assert!(!ia_view_allowed(u32::MAX, 4096));
+        assert!(!ia_view_allowed(4096, 4095));
+        assert!(ia_view_allowed(4096, 4096));
+        assert_eq!(
+            ia_view_invalid_message(0x1_0789_4c60, u32::MAX, 4096),
+            "IA-VIEW-INVALID address=0x107894c60 size=4294967295 committed=4096"
+        );
+    }
+
+    #[test]
+    fn the_ten_known_ia_buffer_sizes_pass_the_guard() {
+        // The index buffer and nine vertex buffers that uploaded in Run 548.
+        let sizes = [
+            393_216u32, 1_104_352, 1_113_632, 1_123_808, 1_137_248, 1_153_616, 1_167_728,
+            1_179_264, 1_179_520, 1_179_648,
+        ];
+        for size in sizes {
+            assert!(
+                ia_view_allowed(size, u64::from(size)),
+                "known size {size} must pass"
+            );
+        }
+        assert!(!ia_view_allowed(1_123_808, 1_000_000));
+    }
+
+    #[test]
+    fn a_texture_shadow_allocates_a_full_page() {
+        assert_eq!(shadow_allocation_len(1024), 4096);
+        assert_eq!(shadow_allocation_len(4096), 4096);
+        assert_eq!(shadow_allocation_len(4097), 8192);
+        let shadow = ShadowBuffer::new(1024).expect("shadow");
+        assert_eq!(shadow.data_len(), 1024);
+        assert_eq!(shadow.alloc_len(), 4096);
+        let (start, end) = shadow.range();
+        assert_eq!(end - start, 4096);
+        assert_eq!(start % 4096, 0);
+    }
+
+    #[test]
+    fn a_full_page_write_stays_inside_the_shadow_allocation() {
+        let mut shadow = ShadowBuffer::new(1024).expect("shadow");
+        let ptr = shadow.as_mut_ptr();
+        // SAFETY: the allocation is at least one full page and page-aligned.
+        unsafe { std::ptr::write_bytes(ptr, 0xab, 4096) };
+        assert_eq!(shadow.alloc_len(), 4096);
+        assert_eq!(shadow.data_len(), 1024);
+        assert!(shadow.data().iter().all(|&byte| byte == 0xab));
+    }
+
+    #[test]
+    fn two_live_shadows_get_different_pages() {
+        let first = ShadowBuffer::new(1024).expect("first");
+        let second = ShadowBuffer::new(1024).expect("second");
+        let page = |address: usize| address & !0xfff;
+        assert_ne!(page(first.range().0), page(second.range().0));
+        assert_eq!(first.range().0 % 4096, 0);
+        assert_eq!(second.range().0 % 4096, 0);
+    }
+
+    #[test]
+    fn the_committed_run_stops_at_the_first_unbacked_page() {
+        let page = 0x1000u64;
+        let base = 0x20_0000u64;
+        let address = base + 0x200;
+        let requested = 0x2e00u64;
+        assert_eq!(
+            committed_run(address, requested, page, |at| at < base + 3 * page),
+            0x2e00
+        );
+        assert_eq!(
+            committed_run(address, requested, page, |at| at < base + 2 * page),
+            2 * page - 0x200
+        );
     }
 
     #[test]
@@ -24637,6 +27788,9 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_clear_with_an_overflowing_rect_count_is_refused() {
+        let _guard = RTV_CLEAR_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let host_table = [0usize; 53];
         let mut host_list = host_table.as_ptr();
         let mut list = test_list(std::ptr::from_mut(&mut host_list).cast());
@@ -24653,7 +27807,10 @@ mod tests {
         };
         register_heap(record);
         let handle = shadow.as_ptr() as u64 + 32;
-        let resource = 0x2000usize;
+        // A resource key of its own: this test shares the global rtv_states map
+        // with `a_clear_maps_the_rtv_and_transitions_once` and must not clear
+        // that test's state when the suite runs in parallel.
+        let resource = 0x2001usize;
         rtv_resources().lock().unwrap().insert(handle, resource);
         let color = [0.25f32, 0.5, 0.75, 1.0];
         let rects = [ClearRect {
@@ -25542,6 +28699,180 @@ mod console_pipeline_tests {
         let (root, pairs) = console_pipeline_pairs(0, 4);
         assert_eq!(root, 0);
         assert!(pairs.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod shader_dump_tests {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard};
+
+    use super::*;
+
+    /// Serializes every test that changes the two shader-dump variables.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_env() -> MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Puts both dump variables back when the test ends, including on panic.
+    struct RestoreEnv([(&'static str, Option<OsString>); 2]);
+
+    impl RestoreEnv {
+        fn new() -> Self {
+            Self([
+                (
+                    "RIPTIDE_SHADER_DUMP",
+                    std::env::var_os("RIPTIDE_SHADER_DUMP"),
+                ),
+                (
+                    "RIPTIDE_SHADER_DUMP_HASH",
+                    std::env::var_os("RIPTIDE_SHADER_DUMP_HASH"),
+                ),
+            ])
+        }
+    }
+
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                // SAFETY: the env lock serializes the tests that touch these
+                // variables, and this guard drops before the lock is released.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "riptide-shader-dump-{}-{label}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl std::ops::Deref for TempDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn set_dump(dir: &Path, filter: Option<&str>) {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("RIPTIDE_SHADER_DUMP", dir);
+            match filter {
+                Some(filter) => std::env::set_var("RIPTIDE_SHADER_DUMP_HASH", filter),
+                None => std::env::remove_var("RIPTIDE_SHADER_DUMP_HASH"),
+            }
+        }
+    }
+
+    fn unset_dump(filter: Option<&str>) {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            std::env::remove_var("RIPTIDE_SHADER_DUMP");
+            match filter {
+                Some(filter) => std::env::set_var("RIPTIDE_SHADER_DUMP_HASH", filter),
+                None => std::env::remove_var("RIPTIDE_SHADER_DUMP_HASH"),
+            }
+        }
+    }
+
+    fn short(bytes: &[u8]) -> String {
+        blake3::hash(bytes).to_hex()[..16].to_string()
+    }
+
+    #[test]
+    fn a_container_is_written_as_its_blake3_prefix_and_is_idempotent() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("name");
+        set_dump(&dir, None);
+        let bytes = b"synthetic slot-67 container bytes";
+
+        assert!(dump_shader_container(bytes));
+        let path = dir.join(format!("{}.bin", short(bytes)));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        assert!(dump_shader_container(bytes));
+        let files: Vec<_> = std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files.len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn the_hash_filter_admits_only_matching_containers() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("filter");
+        let wanted = b"synthetic wanted container";
+        let other = b"synthetic other container";
+        set_dump(&dir, Some(&short(wanted)[..8]));
+
+        assert!(!dump_shader_container(other));
+        assert!(!dir.join(format!("{}.bin", short(other))).exists());
+        assert!(dump_shader_container(wanted));
+        assert_eq!(
+            std::fs::read(dir.join(format!("{}.bin", short(wanted)))).unwrap(),
+            wanted
+        );
+    }
+
+    #[test]
+    fn an_unset_dump_directory_writes_nothing() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("unset");
+        unset_dump(Some(&short(b"synthetic filtered container")[..8]));
+
+        assert!(!dump_shader_container(b"synthetic unset container"));
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_missing_or_dxbc_slot67_container_is_skipped() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        let dir = TempDir::new("slot67-none");
+        set_dump(&dir, None);
+
+        assert!(!dump_slot67_container(None, false));
+        assert!(!dir.exists());
+
+        let dxbc = b"synthetic slot-67 DXBC container";
+        assert!(!dump_slot67_container(Some(dxbc), true));
+        assert!(!dir.join(format!("{}.bin", short(dxbc))).exists());
+
+        let bytes = b"synthetic slot-67 FSPX container";
+        assert!(dump_slot67_container(Some(bytes), false));
+        assert_eq!(
+            std::fs::read(dir.join(format!("{}.bin", short(bytes)))).unwrap(),
+            bytes
+        );
     }
 }
 

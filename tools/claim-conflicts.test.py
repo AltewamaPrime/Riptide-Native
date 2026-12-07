@@ -10,8 +10,10 @@ import contextlib
 import importlib.util
 import io
 import os
+import subprocess
 import sys
 import unittest
+from unittest import mock
 
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
@@ -107,9 +109,10 @@ ALL_ISSUES = {
 class FakeClient:
     """A GitHub client with the fixture payloads and no network."""
 
-    def __init__(self, pulls, issues):
+    def __init__(self, pulls, issues, missing=()):
         self._pulls = {pull["number"]: pull for pull in pulls}
         self._issues = dict(issues)
+        self._missing = set(missing)
         self.pull_calls = []
         self.issue_calls = []
 
@@ -122,6 +125,11 @@ class FakeClient:
 
     def issue(self, number):
         self.issue_calls.append(number)
+        if number in self._missing:
+            raise _mod.NotFound(
+                f"error: gh api repos/{REPO}/issues/{number} failed "
+                "(exit 1): gh: Not Found (HTTP 404)"
+            )
         return self._issues[number]
 
 
@@ -149,6 +157,67 @@ class ParsingTests(unittest.TestCase):
 
     def test_no_keyword_means_no_closing_issue(self):
         self.assertEqual(_mod.parse_closing_issues("Refs #7 and #8", REPO), ())
+
+    def test_ignores_a_fenced_code_reference(self):
+        body = "Example:\n```text\nCloses #950\n```\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_an_inline_code_reference(self):
+        self.assertEqual(
+            _mod.parse_closing_issues("Use `Closes #950` in the body.\n", REPO),
+            (),
+        )
+
+    def test_unterminated_fence_does_not_leak_its_content(self):
+        body = "Closes #957\n\n```text\nCloses #950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_fenced_example_does_not_hide_a_real_reference(self):
+        body = "Example:\n```\nCloses #950\n```\n\nCloses #957\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_ignores_a_tilde_fenced_code_reference(self):
+        body = "~~~\nCloses #950\n~~~\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_a_blockquote_fenced_code_reference(self):
+        body = "> ~~~\n> Closes #950\n> ~~~\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_blockquote_fence_ends_with_its_container(self):
+        body = "> ```\n> Closes #950\n\nCloses #957\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_fence_removal_separates_the_surrounding_paragraphs(self):
+        body = "Use `\n```\ncode\n```\nCloses #957 and `x\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_accepts_a_full_issue_url_for_the_audited_repository(self):
+        body = "Closes https://github.com/Nixitov/Riptide-Native/issues/950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (950,))
+
+    def test_ignores_a_full_issue_url_for_another_repository(self):
+        body = "Closes https://github.com/other/repo/issues/950\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_ignores_a_full_issue_url_inside_inline_code(self):
+        body = "`Closes https://github.com/Nixitov/Riptide-Native/issues/950`\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_unmatched_backticks_do_not_span_paragraphs(self):
+        body = "Use `one.\n\nCloses #957\n\nUse `two.\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (957,))
+
+    def test_inline_code_can_span_lines_within_a_paragraph(self):
+        body = "Use `code\nCloses #950\nmore` here.\n"
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), ())
+
+    def test_deduplicates_url_and_short_forms_of_the_same_issue(self):
+        body = (
+            "Closes https://github.com/Nixitov/Riptide-Native/issues/12\n"
+            "Fixes #12\n"
+        )
+        self.assertEqual(_mod.parse_closing_issues(body, REPO), (12,))
 
 
 class PayloadTests(unittest.TestCase):
@@ -193,6 +262,33 @@ class DecodeTests(unittest.TestCase):
         )
 
 
+class ApiErrorTests(unittest.TestCase):
+    def api(self, returncode, stderr):
+        completed = subprocess.CompletedProcess(
+            args=["gh", "api"],
+            returncode=returncode,
+            stdout="",
+            stderr=stderr,
+        )
+        client = _mod.GitHub(REPO)
+        with mock.patch.object(_mod.subprocess, "run", return_value=completed):
+            return client._api("repos/x/y/issues/999999")
+
+    def test_http_404_becomes_not_found(self):
+        with self.assertRaises(_mod.NotFound):
+            self.api(1, "gh: Not Found (HTTP 404)\n")
+
+    def test_http_500_stays_a_fatal_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.api(1, "gh: Server Error (HTTP 500)\n")
+        self.assertNotIsInstance(caught.exception, _mod.NotFound)
+        self.assertEqual(
+            caught.exception.code,
+            "error: gh api repos/x/y/issues/999999 failed "
+            "(exit 1): gh: Server Error (HTTP 500)",
+        )
+
+
 class RowTests(unittest.TestCase):
     def rows(self, pulls, issues=ALL_ISSUES, allowed=()):
         return _mod.evaluate(pulls, issues, frozenset(allowed))
@@ -226,8 +322,8 @@ class RowTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def client(self, pulls=ALL_PULLS, issues=ALL_ISSUES):
-        return FakeClient(pulls, issues)
+    def client(self, pulls=ALL_PULLS, issues=ALL_ISSUES, missing=()):
+        return FakeClient(pulls, issues, missing)
 
     def test_check_exits_one_on_conflict_or_no_close(self):
         code, lines = run_main(["--check"], self.client())
@@ -256,6 +352,76 @@ class CliTests(unittest.TestCase):
             ],
         )
 
+    def test_check_reports_missing_issue_and_keeps_other_rows(self):
+        code, lines = run_main(["--check"], self.client(missing={950}))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            lines,
+            [
+                "#935 NO-CLOSE author=@AltewamaPrime",
+                "#936 closes #909 claim=@ashishdhillon author=@AltewamaPrime CONFLICT",
+                "#955 closes #950 claim=missing author=@AltewamaPrime CONFLICT",
+                "#970 closes #42 claim=@same-user author=@same-user OK",
+                "#971 closes #77 claim=unclaimed author=@someone OK",
+            ],
+        )
+
+    def test_allow_marks_a_missing_issue_and_does_not_fail(self):
+        code, lines = run_main(
+            ["--check", "--allow", "955"],
+            self.client([PR_955], missing={950}),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            lines,
+            [
+                "#955 closes #950 claim=missing author=@AltewamaPrime "
+                "CONFLICT allowed",
+            ],
+        )
+
+    def test_non_404_failure_still_aborts_the_audit(self):
+        fake = self.client()
+
+        def fail(number):
+            raise SystemExit(
+                f"error: gh api repos/{REPO}/issues/{number} failed "
+                "(exit 1): gh: Server Error (HTTP 500)"
+            )
+
+        fake.issue = fail
+        with self.assertRaises(SystemExit) as caught:
+            run_main(["--check"], fake)
+        self.assertNotIsInstance(caught.exception, _mod.NotFound)
+
+    def test_not_found_from_pull_endpoint_still_aborts(self):
+        fake = self.client()
+
+        def fail(number):
+            raise _mod.NotFound(
+                f"error: gh api repos/{REPO}/pulls/{number} failed "
+                "(exit 1): gh: Not Found (HTTP 404)"
+            )
+
+        fake.pull = fail
+        with self.assertRaises(_mod.NotFound):
+            run_main(["--pr", "936"], fake)
+        self.assertEqual(fake.issue_calls, [])
+
+    def test_not_found_from_open_pulls_endpoint_still_aborts(self):
+        fake = self.client()
+
+        def fail():
+            raise _mod.NotFound(
+                f"error: gh api repos/{REPO}/pulls?state=open failed "
+                "(exit 1): gh: Not Found (HTTP 404)"
+            )
+
+        fake.open_pulls = fail
+        with self.assertRaises(_mod.NotFound):
+            run_main(["--check"], fake)
+        self.assertEqual(fake.issue_calls, [])
+
     def test_pr_mode_prints_one_row_and_does_not_gate(self):
         fake = self.client()
         code, lines = run_main(["--pr", "936"], fake)
@@ -273,6 +439,14 @@ class CliTests(unittest.TestCase):
         code, lines = run_main(["--pr", "935"], self.client())
         self.assertEqual(code, 0)
         self.assertEqual(lines, ["#935 NO-CLOSE author=@AltewamaPrime"])
+
+    def test_pr_mode_reports_missing_issue_and_still_exits_zero(self):
+        code, lines = run_main(["--pr", "955"], self.client(missing={950}))
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            lines,
+            ["#955 closes #950 claim=missing author=@AltewamaPrime CONFLICT"],
+        )
 
 
 if __name__ == "__main__":

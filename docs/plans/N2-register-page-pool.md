@@ -5,10 +5,12 @@ Status: implemented. The contract below is the shipped native behaviour:
 [`crates/riptide-loader/src/hle/page_pool.rs:67`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/page_pool.rs#L67),
 and the device table wires slots 74/75 at
 [`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328).
-Issue #905 cites the device-table range as
-[`crates/riptide-loader/src/hle/d3d12_xs.rs:20802-20803`](https://github.com/Nixitov/Riptide-Native/issues/905);
-that range comes from a longer snapshot of the file, not the `upstream/master`
-tree at `d42dd79`, where the same two assignments are at lines 12327-12328. The sections below record what
+[Issue #905](https://github.com/Nixitov/Riptide-Native/issues/905) cites a
+device-table range from a longer snapshot of the file (lines 20802-20803). That
+range is not in the `upstream/master` tree at `d42dd79`; the same two
+assignments are at
+[`crates/riptide-loader/src/hle/d3d12_xs.rs:12327-12328`](https://github.com/Nixitov/Riptide-Native/blob/d42dd79ac05a1793018a142322fc49c4e1f0db23/crates/riptide-loader/src/hle/d3d12_xs.rs#L12327-L12328).
+The sections below record what
 the title calls, what the reference translator does, and why the port is stricter.
 This documentation update touches no source file.
 

@@ -3,7 +3,7 @@
 //! fail by name. The factory ABI follows the reference translator's
 //! `dstorage.rs:38-64, 261-278`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void};
 use std::fs::File;
 use std::io::Read as _;
@@ -218,6 +218,9 @@ fn note_missing_kind(method: &'static str, kind: Option<u64>) {
             eprintln!("MISSING-DSTORAGE {method} from {from} -> failure");
         }
         tracing::error!(method, ?kind, from = %from, "MISSING-DSTORAGE");
+    }
+    if super::failure::enabled() {
+        super::failure::note(method, E_NOTIMPL, crate::thunks::caller());
     }
 }
 
@@ -562,14 +565,183 @@ fn status_entry(this: StatusRef, index: u32) -> i32 {
         .map_or(E_INVALIDARG, |entry| entry.load(Ordering::Acquire))
 }
 
+/// One status marker's enqueue: the last read before it in the batch, and how
+/// many reads the marker covers.
+#[derive(Clone, Default)]
+struct EnqueueInfo {
+    offset: u64,
+    source_size: u32,
+    destination_size: u32,
+    batch_reads: u32,
+    frame: u64,
+}
+
+#[derive(Clone)]
+struct PendingInfo {
+    index: u32,
+    offset: u64,
+    source_size: u32,
+    destination_size: u32,
+    batch_reads: u32,
+    enqueue_frame: u64,
+    first_pending_frame: u64,
+    last_pending_frame: u64,
+    array: Arc<[AtomicI32]>,
+}
+
+/// Bounded bookkeeping for `CONTENT-PENDING`: the first 32 distinct status
+/// indices that return `E_PENDING`, plus the set still pending at 270 s.
+#[derive(Default)]
+struct PendingBook {
+    entries: HashMap<(usize, u32), PendingInfo>,
+    suppressed: u64,
+}
+
+impl PendingBook {
+    fn record(
+        &mut self,
+        key: (usize, u32),
+        index: u32,
+        array: Arc<[AtomicI32]>,
+        enqueue: EnqueueInfo,
+        frame: u64,
+    ) -> bool {
+        if let Some(info) = self.entries.get_mut(&key) {
+            info.last_pending_frame = frame;
+            return false;
+        }
+        if self.entries.len() >= 32 {
+            self.suppressed += 1;
+            return false;
+        }
+        self.entries.insert(
+            key,
+            PendingInfo {
+                index,
+                offset: enqueue.offset,
+                source_size: enqueue.source_size,
+                destination_size: enqueue.destination_size,
+                batch_reads: enqueue.batch_reads,
+                enqueue_frame: enqueue.frame,
+                first_pending_frame: frame,
+                last_pending_frame: frame,
+                array,
+            },
+        );
+        true
+    }
+
+    fn still_pending(&self) -> Vec<PendingInfo> {
+        let mut pending: Vec<PendingInfo> = self
+            .entries
+            .values()
+            .filter(|info| {
+                info.array
+                    .get(info.index as usize)
+                    .is_some_and(|entry| entry.load(Ordering::Acquire) == E_PENDING)
+            })
+            .cloned()
+            .collect();
+        pending.sort_by_key(|info| info.index);
+        pending
+    }
+}
+
+fn pending_book() -> &'static Mutex<PendingBook> {
+    static BOOK: OnceLock<Mutex<PendingBook>> = OnceLock::new();
+    BOOK.get_or_init(|| Mutex::new(PendingBook::default()))
+}
+
+fn enqueue_map() -> &'static Mutex<HashMap<(usize, u32), EnqueueInfo>> {
+    static MAP: OnceLock<Mutex<HashMap<(usize, u32), EnqueueInfo>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_enqueue(key: (usize, u32), enqueue: EnqueueInfo) {
+    enqueue_map()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key, enqueue);
+}
+
+fn note_pending(this: StatusRef, index: u32) {
+    // SAFETY: the caller holds a live status array reference.
+    let array = unsafe { &*this }.state.0.clone();
+    let key = (array.as_ptr() as usize, index);
+    let enqueue = enqueue_map()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        .cloned();
+    let mapped = enqueue
+        .as_ref()
+        .is_some_and(|enqueue| enqueue.batch_reads > 0);
+    let enqueue = enqueue.unwrap_or_default();
+    let frame = crate::hle::d3d12_xs::frame_count();
+    let logged = pending_book()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .record(key, index, array, enqueue.clone(), frame);
+    if logged {
+        eprintln!(
+            "CONTENT-PENDING index={index} offset={} source_size={} dest_size={} batch_reads={} enqueue_frame={} first_frame={frame} mapped={mapped}",
+            enqueue.offset,
+            enqueue.source_size,
+            enqueue.destination_size,
+            enqueue.batch_reads,
+            enqueue.frame
+        );
+    }
+    pending_dump_tick();
+}
+
+fn pending_dump_tick() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(270));
+            pending_dump();
+        });
+    });
+}
+
+fn pending_dump() {
+    let book = pending_book()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let still = book.still_pending();
+    eprintln!(
+        "CONTENT-PENDING-SET at_s=270 tracked={} suppressed={} still_pending={}",
+        book.entries.len(),
+        book.suppressed,
+        still.len()
+    );
+    for info in still {
+        eprintln!(
+            "CONTENT-PENDING-SET index={} offset={} source_size={} dest_size={} batch_reads={} enqueue_frame={} first_frame={} last_frame={}",
+            info.index,
+            info.offset,
+            info.source_size,
+            info.destination_size,
+            info.batch_reads,
+            info.enqueue_frame,
+            info.first_pending_frame,
+            info.last_pending_frame
+        );
+    }
+}
+
 extern "system" fn is_complete(this: StatusRef, index: u32) -> bool {
     note_slot("StatusArray.IsComplete", 3, None);
     let hr = status_entry(this, index);
+    crate::hle::census::note("DStorage.IsComplete");
+    crate::hle::census::sample("DStorage.IsComplete", hr as u32 as u64);
     let done = hr != E_PENDING;
     if hr == S_OK {
         COMPLETE_OK.fetch_add(1, Ordering::Relaxed);
     } else if hr == E_PENDING {
         COMPLETE_PENDING.fetch_add(1, Ordering::Relaxed);
+        note_pending(this, index);
     } else {
         COMPLETE_ERR.fetch_add(1, Ordering::Relaxed);
     }
@@ -585,7 +757,10 @@ extern "system" fn is_complete(this: StatusRef, index: u32) -> bool {
 
 extern "system" fn get_hresult(this: StatusRef, index: u32) -> i32 {
     note_slot("StatusArray.GetHResult", 4, None);
-    status_entry(this, index)
+    let hr = status_entry(this, index);
+    crate::hle::census::note("DStorage.GetHResult");
+    crate::hle::census::sample("DStorage.GetHResult", hr as u32 as u64);
+    hr
 }
 
 /// The five-slot status interface has no Reset (`dstorage.rs:509-547`).
@@ -1106,6 +1281,41 @@ extern "system" fn enqueue_status(this: QueueRef, array: StatusRef, index: u32) 
         tracing::warn!(index, "DSTORAGE status index out of range");
         return;
     };
+    // The status marker fences the reads already queued ahead of it. Record the
+    // last read and the batch size so a pending index maps back to a request.
+    let key = (array.as_ptr() as usize, index as u32);
+    let mut batch_reads = 0u32;
+    let mut last_read = None;
+    for command in state.pending.iter().rev() {
+        if let Command::Read(Ok(read)) = command {
+            if last_read.is_none() {
+                last_read = Some((
+                    read.offset,
+                    read.source_size as u32,
+                    read.destination_size as u32,
+                ));
+            }
+            batch_reads += 1;
+        }
+    }
+    if batch_reads > 0 {
+        let (offset, source_size, destination_size) = last_read.unwrap_or((0, 0, 0));
+        remember_enqueue(
+            key,
+            EnqueueInfo {
+                offset,
+                source_size,
+                destination_size,
+                batch_reads,
+                frame: crate::hle::d3d12_xs::frame_count(),
+            },
+        );
+    } else {
+        enqueue_map()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&key);
+    }
     if entry
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |hr| {
             (hr != E_PENDING).then_some(if state.closed { E_ABORT } else { E_PENDING })
@@ -1539,6 +1749,49 @@ mod tests {
         enqueue_status(&queue, &status, 0);
         drop(queue);
         assert_eq!(result(&status, 0), 0x8000_4004_u32 as i32);
+    }
+
+    #[test]
+    fn the_pending_book_tracks_only_the_first_32_distinct_indices() {
+        let mut book = PendingBook::default();
+        let array: Arc<[AtomicI32]> = Arc::from(vec![AtomicI32::new(E_PENDING)]);
+        let enqueue = EnqueueInfo {
+            offset: 0x1000,
+            source_size: 0x2000,
+            destination_size: 0x2000,
+            batch_reads: 1,
+            frame: 42,
+        };
+        for index in 0..40u32 {
+            let logged = book.record((7, index), index, Arc::clone(&array), enqueue.clone(), 100);
+            assert_eq!(logged, index < 32, "index {index}");
+        }
+        assert_eq!(book.entries.len(), 32);
+        assert_eq!(book.suppressed, 8);
+        // A repeated index updates the last-seen frame, but logs only once.
+        assert!(!book.record((7, 0), 0, Arc::clone(&array), enqueue, 101));
+        assert_eq!(book.entries.len(), 32);
+        assert_eq!(book.entries[&(7, 0)].last_pending_frame, 101);
+    }
+
+    #[test]
+    fn the_pending_snapshot_reports_only_entries_still_pending() {
+        let mut book = PendingBook::default();
+        let array: Arc<[AtomicI32]> =
+            Arc::from(vec![AtomicI32::new(E_PENDING), AtomicI32::new(S_OK)]);
+        let enqueue = EnqueueInfo {
+            offset: 0x10,
+            source_size: 0x20,
+            destination_size: 0x20,
+            batch_reads: 1,
+            frame: 7,
+        };
+        book.record((9, 0), 0, Arc::clone(&array), enqueue.clone(), 1);
+        book.record((9, 1), 1, Arc::clone(&array), enqueue, 2);
+        let still = book.still_pending();
+        assert_eq!(still.len(), 1);
+        assert_eq!(still[0].index, 0);
+        assert_eq!(still[0].offset, 0x10);
     }
 
     #[test]

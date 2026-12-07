@@ -9,7 +9,16 @@
   path, a relative -LockPath resolves against the repository root, the default
   lock path holds in a repos-nested maintainer layout, a cache parent that is a
   file is refused, and a complete validation exits 0 without creating the cache
-  or leaving the lock behind.
+  or leaving the lock behind. A -RealDevice validation without
+  RIPTIDE_NATIVE_PACK, or with a path that does not exist, is refused before
+  the lock because a run without a pack makes zero draws; with an existing pack
+  file, the same validation passes. A RIPTIDE_NATIVE_PACK path inside the
+  repository is refused before the lock, while an outside path keeps the
+  existing behavior. A RIPTIDE_SHADER_DUMP path inside the repository is
+  refused before the lock, while an outside path and an unset variable keep the
+  existing behavior. A relative dump or pack path is resolved against the
+  repository root and forwarded as an absolute path, so a run from a
+  subdirectory cannot make the runner resolve the same path inside the tree.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/run-bounded.tests.ps1
@@ -23,19 +32,31 @@ $hostExe = (Get-Process -Id $PID).Path
 $repo = Split-Path -Parent $PSScriptRoot
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('run-bounded-selftest-' + [guid]::NewGuid().ToString('N'))
 $repoRelativeLock = Join-Path $repo ('tools\run-bounded-selftest-' + [guid]::NewGuid().ToString('N') + '.lock')
+$repoPackArtifacts = @()
+$outsideRoots = @()
 
 function Invoke-RunBounded {
     param(
         [string[]]$Arguments,
         [string]$ScriptPath = $script,
-        [string]$WorkingDirectory = $root
+        [string]$WorkingDirectory = $root,
+        [hashtable]$Environment = @{}
     )
+
+    $saved = @{}
+    foreach ($name in $Environment.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $Environment[$name], 'Process')
+    }
 
     Push-Location -LiteralPath $WorkingDirectory
     try {
         $output = & $hostExe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments 2>&1 | Out-String
     } finally {
         Pop-Location
+        foreach ($name in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+        }
     }
     [pscustomobject]@{
         ExitCode = $LASTEXITCODE
@@ -168,6 +189,231 @@ try {
         throw 'Missing-executable check took the lock.'
     }
 
+    # 9. A -RealDevice validation without RIPTIDE_NATIVE_PACK is refused before
+    #    the lock: the title would run with no shader pack and make zero draws.
+    $packDir = Join-Path $root 'pack'
+    New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+    $packMissingLock = Join-Path $packDir 'missing-pack.lock'
+    $packMissingCache = Join-Path $root 'cache-f'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packMissingCache, '-LockPath', $packMissingLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $null }
+    Assert-RunBounded $result 9 'RIPTIDE_NATIVE_PACK MISSING' @('VALIDATE OK', 'RIPTIDE_NATIVE_PACK INSIDE REPO')
+    if (-not $result.Output.Contains('-RealDevice requires RIPTIDE_NATIVE_PACK')) {
+        throw "Missing-pack refusal did not name the required variable: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('zero draws')) {
+        throw "Missing-pack refusal did not name the zero-draw outcome: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $packMissingLock) {
+        throw 'Missing-pack refusal created the lock.'
+    }
+    if (Test-Path -LiteralPath $packMissingCache) {
+        throw 'Missing-pack refusal created the cache.'
+    }
+
+    # 10. A set -RealDevice pack path that is not a file is refused before the
+    #     lock: a moved or mistyped pack would otherwise repeat the zero-draw run.
+    $packGoneLock = Join-Path $packDir 'gone-pack.lock'
+    $packGoneCache = Join-Path $root 'cache-g'
+    $packGonePath = Join-Path $root 'missing-pack.hsh'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packGoneCache, '-LockPath', $packGoneLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $packGonePath }
+    Assert-RunBounded $result 9 'RIPTIDE_NATIVE_PACK not found' @('VALIDATE OK', 'RIPTIDE_NATIVE_PACK INSIDE REPO')
+    if (-not $result.Output.Contains($packGonePath)) {
+        throw "Missing-pack-file refusal did not name the path: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $packGoneLock) {
+        throw 'Missing-pack-file refusal created the lock.'
+    }
+    if (Test-Path -LiteralPath $packGoneCache) {
+        throw 'Missing-pack-file refusal created the cache.'
+    }
+
+    # 11. With an existing RIPTIDE_NATIVE_PACK, -RealDevice validation passes
+    #     and releases the lock.
+    $packSetLock = Join-Path $packDir 'set-pack.lock'
+    $packSetCache = Join-Path $root 'cache-h'
+    $packPath = Join-Path $root 'test-pack.hsh'
+    Set-Content -LiteralPath $packPath -Value 'synthetic pack placeholder' -Encoding ascii
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $packSetCache, '-LockPath', $packSetLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $packPath }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK MISSING', 'RIPTIDE_NATIVE_PACK not found', 'RIPTIDE_NATIVE_PACK INSIDE REPO')
+    if (Test-Path -LiteralPath $packSetLock) {
+        throw 'Real-device validation left the lock behind.'
+    }
+    if (Test-Path -LiteralPath $packSetCache) {
+        throw 'Real-device validation created the cache.'
+    }
+
+    # 12. -ValidateOnly without -RealDevice keeps its current behavior when the
+    #     pack is unset: it validates the paths and lock and launches nothing.
+    $plainLock = Join-Path $packDir 'plain.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-i'), '-LockPath', $plainLock, '-ValidateOnly') -Environment @{ RIPTIDE_NATIVE_PACK = $null }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_NATIVE_PACK MISSING', 'RIPTIDE_NATIVE_PACK not found', 'RIPTIDE_NATIVE_PACK INSIDE REPO')
+    if (Test-Path -LiteralPath $plainLock) {
+        throw 'Plain ValidateOnly left the lock behind.'
+    }
+
+    # 13. A relative shader-dump path inside the repository resolves against the
+    #     repository root and is refused by name before the lock: the dumped
+    #     containers are game-derived and must not land in the tree.
+    $dumpLockDir = Join-Path $root 'dump-lock'
+    New-Item -ItemType Directory -Path $dumpLockDir -Force | Out-Null
+    $insideDumpRelative = 'target\run-bounded-dump-' + [guid]::NewGuid().ToString('N')
+    $insideDumpFull = Join-Path $repo $insideDumpRelative
+    $insideLock = Join-Path $dumpLockDir 'inside.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-j'), '-LockPath', $insideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $insideDumpRelative }
+    Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+    if (-not $result.Output.Contains($repo)) {
+        throw "Inside-repo dump refusal did not name the repository: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('game-derived')) {
+        throw "Inside-repo dump refusal did not say why: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $insideLock) {
+        throw 'Inside-repo dump refusal took the lock.'
+    }
+    if (Test-Path -LiteralPath $insideDumpFull) {
+        throw 'Inside-repo dump refusal created the dump directory.'
+    }
+
+    # 14. An absolute shader-dump path inside the repository is refused the
+    #     same way, before the lock.
+    $insideAbsolute = Join-Path $repo ('target\run-bounded-dump-' + [guid]::NewGuid().ToString('N'))
+    $insideAbsoluteLock = Join-Path $dumpLockDir 'inside-absolute.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-k'), '-LockPath', $insideAbsoluteLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $insideAbsolute }
+    Assert-RunBounded $result 8 'RIPTIDE_SHADER_DUMP INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $insideAbsoluteLock) {
+        throw 'Absolute inside-repo dump refusal took the lock.'
+    }
+    if (Test-Path -LiteralPath $insideAbsolute) {
+        throw 'Absolute inside-repo dump refusal created the dump directory.'
+    }
+
+    # 15. A shader-dump path outside the repository is accepted without a
+    #     refusal. The path shares the repository's prefix but is a sibling,
+    #     so a plain prefix check must not refuse it.
+    $outsideDump = $repo + '-dump-' + [guid]::NewGuid().ToString('N')
+    $outsideLock = Join-Path $dumpLockDir 'outside.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-l'), '-LockPath', $outsideLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $outsideDump }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (Test-Path -LiteralPath $outsideLock) {
+        throw 'Outside dump validation left the lock behind.'
+    }
+    if (Test-Path -LiteralPath $outsideDump) {
+        throw 'Outside dump validation created the dump directory.'
+    }
+
+    # 16. With RIPTIDE_SHADER_DUMP unset, validation is unchanged.
+    $unsetLock = Join-Path $dumpLockDir 'unset.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-m'), '-LockPath', $unsetLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $null }
+    Assert-RunBounded $result 0 'VALIDATE OK' @('RIPTIDE_SHADER_DUMP INSIDE REPO')
+    if (Test-Path -LiteralPath $unsetLock) {
+        throw 'Unset dump validation left the lock behind.'
+    }
+
+    # 17. A relative native-pack path inside the repository resolves against
+    #     the repository root and is refused by name before the lock: the pack
+    #     holds game-derived bytes and must not land in the tree.
+    $insidePackRelative = 'target\run-bounded-pack-' + [guid]::NewGuid().ToString('N') + '.hsh'
+    $insidePackFull = Join-Path $repo $insidePackRelative
+    $repoPackArtifacts += $insidePackFull
+    New-Item -ItemType Directory -Path (Split-Path -Parent $insidePackFull) -Force | Out-Null
+    Set-Content -LiteralPath $insidePackFull -Value 'synthetic pack placeholder' -Encoding ascii
+    $insidePackLock = Join-Path $packDir 'inside-pack.lock'
+    $insidePackCache = Join-Path $root 'cache-n'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', $insidePackCache, '-LockPath', $insidePackLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $insidePackRelative }
+    Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+    if (-not $result.Output.Contains($repo)) {
+        throw "Inside-repo pack refusal did not name the repository: $($result.Output)"
+    }
+    if (-not $result.Output.Contains('game-derived')) {
+        throw "Inside-repo pack refusal did not say why: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $insidePackLock) {
+        throw 'Inside-repo pack refusal took the lock.'
+    }
+    if (Test-Path -LiteralPath $insidePackCache) {
+        throw 'Inside-repo pack refusal created the cache.'
+    }
+
+    # 18. An absolute native-pack path inside the repository is refused the
+    #     same way, before the lock.
+    $insidePackAbsolute = Join-Path $repo ('target\run-bounded-pack-' + [guid]::NewGuid().ToString('N') + '.hsh')
+    $repoPackArtifacts += $insidePackAbsolute
+    Set-Content -LiteralPath $insidePackAbsolute -Value 'synthetic pack placeholder' -Encoding ascii
+    $insidePackAbsoluteLock = Join-Path $packDir 'inside-pack-absolute.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-o'), '-LockPath', $insidePackAbsoluteLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $insidePackAbsolute }
+    Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $insidePackAbsoluteLock) {
+        throw 'Absolute inside-repo pack refusal took the lock.'
+    }
+
+    # 19. The repository root itself is refused as a pack path before the lock.
+    $packRootLock = Join-Path $packDir 'pack-root.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-p'), '-LockPath', $packRootLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $repo }
+    Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+    if (-not $result.Output.Contains($repo)) {
+        throw "Repository-root pack refusal did not name the repository: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $packRootLock) {
+        throw 'Repository-root pack refusal took the lock.'
+    }
+
+    # 19b. An extended-length \\?\ path to the same in-repo pack is refused.
+    $extendedPackLock = Join-Path $packDir 'extended-pack.lock'
+    $result = Invoke-RunBounded -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-p2'), '-LockPath', $extendedPackLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = ('\\?\' + $insidePackAbsolute) }
+    Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $extendedPackLock) {
+        throw 'Extended-length inside-repo pack refusal took the lock.'
+    }
+
+    # 20. A relative pack path is resolved from the repository root and
+    #     forwarded as that absolute path: from <repo>\tools the same relative
+    #     path would otherwise resolve inside the checkout at launch.
+    $outsideRoot = Join-Path (Split-Path -Parent $repo) ('run-bounded-outside-' + [guid]::NewGuid().ToString('N'))
+    $outsideRoots += $outsideRoot
+    New-Item -ItemType Directory -Path $outsideRoot -Force | Out-Null
+    $outsidePack = Join-Path $outsideRoot 'pack.hsh'
+    Set-Content -LiteralPath $outsidePack -Value 'synthetic pack placeholder' -Encoding ascii
+    $outsidePackFull = [IO.Path]::GetFullPath($outsidePack)
+    $outsidePackRelative = '..\' + (Split-Path -Leaf $outsideRoot) + '\pack.hsh'
+    $launchBaseLock = Join-Path $packDir 'launch-base-pack.lock'
+    $result = Invoke-RunBounded -WorkingDirectory (Join-Path $repo 'tools') -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-q'), '-LockPath', $launchBaseLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = $outsidePackRelative }
+    Assert-RunBounded $result 0 'VALIDATE OK'
+    if (-not $result.Output.Contains("pack=$outsidePackFull")) {
+        throw "Launch-base pack check did not forward the resolved path: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $launchBaseLock) {
+        throw 'Launch-base pack validation left the lock behind.'
+    }
+
+    # 21. The shader dump uses the same base: a relative path that is outside
+    #     from the repository root is forwarded absolute, so it stays outside
+    #     when launched from <repo>\tools.
+    $outsideDump = Join-Path $outsideRoot 'dump'
+    $outsideDumpFull = [IO.Path]::GetFullPath($outsideDump)
+    $outsideDumpRelative = '..\' + (Split-Path -Leaf $outsideRoot) + '\dump'
+    $launchBaseDumpLock = Join-Path $packDir 'launch-base-dump.lock'
+    $result = Invoke-RunBounded -WorkingDirectory (Join-Path $repo 'tools') -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-r'), '-LockPath', $launchBaseDumpLock, '-ValidateOnly') -Environment @{ RIPTIDE_SHADER_DUMP = $outsideDumpRelative }
+    Assert-RunBounded $result 0 'VALIDATE OK'
+    if (-not $result.Output.Contains("dump=$outsideDumpFull")) {
+        throw "Launch-base dump check did not forward the resolved path: $($result.Output)"
+    }
+    if (Test-Path -LiteralPath $launchBaseDumpLock) {
+        throw 'Launch-base dump validation left the lock behind.'
+    }
+
+    # 22. From <repo>\tools, a relative pack path that is in the checkout is
+    #     still refused before the lock.
+    $toolsPackName = 'run-bounded-pack-' + [guid]::NewGuid().ToString('N') + '.hsh'
+    $toolsPack = Join-Path $repo ('tools\' + $toolsPackName)
+    $repoPackArtifacts += $toolsPack
+    Set-Content -LiteralPath $toolsPack -Value 'synthetic pack placeholder' -Encoding ascii
+    $toolsPackLock = Join-Path $packDir 'tools-pack.lock'
+    $result = Invoke-RunBounded -WorkingDirectory (Join-Path $repo 'tools') -Arguments @('-Exe', $exe, '-Cache', (Join-Path $root 'cache-s'), '-LockPath', $toolsPackLock, '-ValidateOnly', '-RealDevice') -Environment @{ RIPTIDE_NATIVE_PACK = ('tools\' + $toolsPackName) }
+    Assert-RunBounded $result 8 'RIPTIDE_NATIVE_PACK INSIDE REPO' @('VALIDATE OK')
+    if (Test-Path -LiteralPath $toolsPackLock) {
+        throw 'Tools-side inside-repo pack refusal took the lock.'
+    }
+
     Write-Output 'PASS run-bounded self-test'
     exit 0
 } finally {
@@ -176,5 +422,15 @@ try {
     }
     if (Test-Path -LiteralPath $repoRelativeLock) {
         Remove-Item -LiteralPath $repoRelativeLock -Force
+    }
+    foreach ($artifact in $repoPackArtifacts) {
+        if (Test-Path -LiteralPath $artifact) {
+            Remove-Item -LiteralPath $artifact -Force
+        }
+    }
+    foreach ($outside in $outsideRoots) {
+        if (Test-Path -LiteralPath $outside) {
+            Remove-Item -LiteralPath $outside -Recurse -Force
+        }
     }
 }

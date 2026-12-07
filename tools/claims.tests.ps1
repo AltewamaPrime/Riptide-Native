@@ -3,12 +3,13 @@
   Offline self-test for tools/claims.ps1 with a temporary fake gh on PATH.
 
 .DESCRIPTION
-  The fake gh serves a 31-issue fixture and mirrors gh's 30-issue default when
+  The fake gh serves a 32-issue fixture and mirrors gh's 30-issue default when
   --limit is absent, so the test fails on the pre-#817 truncation instead of
   only checking the command line. The table and -Json runs each start from the
-  unlabeled fixture: the table proves 31 rows and one label edit, and the -Json
-  run proves a fresh title-only claim still yields parseable raw JSON. No
-  network and no real gh binary are used.
+  unlabeled fixture: the table proves 32 rows and one label edit, the
+  assignee-only claim stays unlabelled, and the -Json run proves a fresh
+  title-only claim still yields parseable raw JSON. No network and no real gh
+  binary are used.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/claims.tests.ps1
@@ -19,6 +20,17 @@ param()
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'claims.ps1'
 $hostExe = (Get-Process -Id $PID).Path
+$python = $null
+foreach ($name in 'python', 'py') {
+    $command = Get-Command $name -ErrorAction SilentlyContinue
+    if ($command) {
+        $python = $command.Source
+        break
+    }
+}
+if (-not $python) {
+    throw 'Python 3 is required by claims.ps1 and is not on PATH.'
+}
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('claims-selftest-' + [guid]::NewGuid().ToString('N'))
 $shimDir = Join-Path $root 'bin'
 $log = Join-Path $root 'gh.log'
@@ -29,7 +41,7 @@ $labeledFixture = Join-Path $root 'issues-labeled.json'
 
 $previousPath = $env:PATH
 $previousEnv = @{}
-foreach ($name in 'GH_FAKE_LOG', 'GH_FAKE_EDITS', 'GH_FAKE_MARKER', 'GH_FAKE_UNLABELED', 'GH_FAKE_LABELED') {
+foreach ($name in 'GH_FAKE_LOG', 'GH_FAKE_EDITS', 'GH_FAKE_MARKER', 'GH_FAKE_UNLABELED', 'GH_FAKE_LABELED', 'CLAIM_STATE_PYTHON') {
     $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -62,7 +74,7 @@ function Assert-ListCalls {
         if ($line -notmatch '--limit 200') {
             throw "gh issue list did not carry --limit 200: $line"
         }
-        if ($line -notmatch '--json number,title,labels,body') {
+        if ($line -notmatch '--json number,title,labels,body,assignees') {
             throw "gh issue list lost the JSON field list: $line"
         }
     }
@@ -87,6 +99,7 @@ try {
                 number = $number
                 title = "labeled claim $number"
                 labels = @([pscustomobject]@{ name = 'claim' })
+                assignees = @()
                 body = "Owner: @tester`nStatus: active`n"
             }
         }
@@ -94,7 +107,15 @@ try {
             number = 131
             title = '[claim] title-only claim 131'
             labels = @()
+            assignees = @()
             body = "Owner: @tester`nStatus: active`n"
+        }
+        [pscustomobject]@{
+            number = 132
+            title = 'assigned claim 132'
+            labels = @()
+            assignees = @([pscustomobject]@{ login = 'holder' })
+            body = "Owner: @holder`nStatus: active`n"
         }
     )
     $labeled = @(
@@ -103,6 +124,7 @@ try {
                 number = $issue.number
                 title = $issue.title
                 labels = @([pscustomobject]@{ name = 'claim' })
+                assignees = $issue.assignees
                 body = $issue.body
             }
         }
@@ -145,25 +167,27 @@ exit 0
     [IO.File]::WriteAllText((Join-Path $shimDir 'gh.ps1'), $shim, $utf8)
 
     # The shim directory is the whole PATH, so the test cannot reach a real gh.
+    # Python is passed by absolute path for the shared claim rule.
     $env:PATH = $shimDir
+    $env:CLAIM_STATE_PYTHON = $python
     $env:GH_FAKE_LOG = $log
     $env:GH_FAKE_EDITS = $edits
     $env:GH_FAKE_MARKER = $marker
     $env:GH_FAKE_UNLABELED = $unlabeledFixture
     $env:GH_FAKE_LABELED = $labeledFixture
 
-    # 1. The table lists every claim, including the 31st title-only one, and
-    #    repairs its label exactly once.
+    # 1. The table lists every claim, including the 31st title-only one and the
+    #    32nd assignee-only one, and repairs only the title's label.
     Reset-FakeGh
     $table = Invoke-Claims
     if ($table.ExitCode -ne 0) {
         throw "claims.ps1 exited $($table.ExitCode): $($table.Output)"
     }
     $rows = [regex]::Matches($table.Output, '(?m)^#\d+\s')
-    if ($rows.Count -ne 31) {
-        throw "Expected 31 claim rows, got $($rows.Count): $($table.Output)"
+    if ($rows.Count -ne 32) {
+        throw "Expected 32 claim rows, got $($rows.Count): $($table.Output)"
     }
-    foreach ($number in 101..131) {
+    foreach ($number in 101..132) {
         if ($table.Output -notmatch ("(?m)^#" + $number + "\s")) {
             throw "Claim #$number is missing from the table: $($table.Output)"
         }
@@ -172,7 +196,7 @@ exit 0
     Assert-OneEdit
 
     # 2. A fresh title-only queue makes -Json return parseable raw JSON with
-    #    all 31 issues, not the 30-row default and not a repair notice.
+    #    all 32 issues, not the 30-row default and not a repair notice.
     Reset-FakeGh
     $json = Invoke-Claims @('-Json')
     if ($json.ExitCode -ne 0) {
@@ -184,13 +208,13 @@ exit 0
     $parsed = @($json.Output | ConvertFrom-Json)
     # Windows PowerShell 5.1 returns a JSON array as one nested array object.
     if ($parsed.Count -eq 1 -and $parsed[0] -is [array]) { $parsed = @($parsed[0]) }
-    if ($parsed.Count -ne 31) {
-        throw "Expected 31 JSON issues, got $($parsed.Count): $($json.Output)"
+    if ($parsed.Count -ne 32) {
+        throw "Expected 32 JSON issues, got $($parsed.Count): $($json.Output)"
     }
     Assert-ListCalls
     Assert-OneEdit
 
-    Write-Output 'PASS: claims.ps1 lists all 31 claims, every gh issue list call carries --limit 200, a fresh title-only queue yields 31 parseable JSON issues, and each run edits exactly one title-only claim.'
+    Write-Output 'PASS: claims.ps1 lists all 32 claims, every gh issue list call carries --limit 200 and the assignees field, a fresh title-only queue yields 32 parseable JSON issues, and each run edits exactly one title-only claim.'
 } finally {
     $env:PATH = $previousPath
     foreach ($name in $previousEnv.Keys) {

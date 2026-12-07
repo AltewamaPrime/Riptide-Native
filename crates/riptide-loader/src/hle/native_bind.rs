@@ -544,6 +544,12 @@ impl BindingState {
         Ok(())
     }
 
+    /// Rebase a table root to a host window the caller has copied its cells
+    /// into (the title's offset lies past the host heap).
+    pub fn set_table_offset(&mut self, slot: u8, offset: u64) {
+        *self.slot(slot) = Some(TitleRoot::Table { offset });
+    }
+
     /// Record title root constants, growing the slot to `dest + values.len()`.
     pub fn record_constants(&mut self, slot: u8, dest: u32, values: &[u32]) {
         let end = dest as usize + values.len();
@@ -680,6 +686,19 @@ mod tests {
             input_layout: Vec::new(),
             first_container: [0; 32],
         }))
+    }
+
+    /// A table rebased to a host window (its title offset lay past the host
+    /// heap) reaches b0 as the window offset, not the title offset.
+    #[test]
+    fn a_rebased_table_offset_reaches_b0() {
+        let mut state = binding_state();
+        state.set_heap_start(0x1000);
+        state.record_table(0, 0x1000 + 0x0219_a0a0).unwrap();
+        state.record_constants(1, 0, &[7, 8, 9]);
+        state.set_table_offset(0, 0x01e8_0000);
+        let dwords = state.dwords().unwrap();
+        assert_eq!(dwords[4], 0x01e8_0000, "the window offset");
     }
 
     #[test]
@@ -882,5 +901,39 @@ mod tests {
         state.set_heap_start(0);
         let error = state.dwords().unwrap_err();
         assert!(error.to_string().contains("cannot be expressed"));
+    }
+
+    #[test]
+    fn a_gpu_table_handle_maps_to_the_host_heap() {
+        let mut state = BindingState::new(Arc::new(TranslatedPipeline {
+            host: host(),
+            vs: None,
+            ms: None,
+            root: 0,
+            dsv_format: 0,
+            rtv_format: 0,
+            blend_enable: false,
+            write_mask: 0,
+            src_blend: 0,
+            dest_blend: 0,
+            blend_op: 0,
+            src_blend_alpha: 0,
+            dest_blend_alpha: 0,
+            blend_op_alpha: 0,
+            alpha_to_coverage: false,
+            depth_enable: false,
+            depth_write_mask: 0,
+            depth_func: 0,
+            primitive: 0,
+            fill_mode: 0,
+            cull_mode: 0,
+            front_ccw: false,
+            depth_clip: false,
+            input_layout: Vec::new(),
+            first_container: [0; 32],
+        }));
+        state.set_heap_start(0x1_0000_0000);
+        state.record_table(0, 0x1_0000_0000 + 0x60).unwrap();
+        assert_eq!(state.roots()[0], Some(TitleRoot::Table { offset: 0x60 }));
     }
 }

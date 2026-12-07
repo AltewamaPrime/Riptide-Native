@@ -723,6 +723,9 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     if result == E_PENDING {
         return;
     }
+    if result < 0 && super::failure::enabled() {
+        super::failure::note("XAsyncComplete", result, crate::thunks::caller());
+    }
     if call.claimed.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -756,6 +759,11 @@ fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_
     }
 }
 
+fn note_status(hr: HRESULT) {
+    crate::hle::census::note("XAsyncGetStatus");
+    crate::hle::census::sample("XAsyncGetStatus", hr as u32 as u64);
+}
+
 pub fn XAsyncGetStatus(block: *mut AsyncBlock, wait: bool) -> HRESULT {
     if block.is_null() {
         return E_INVALIDARG;
@@ -766,12 +774,15 @@ pub fn XAsyncGetStatus(block: *mut AsyncBlock, wait: bool) -> HRESULT {
         tests::resume_cleanup_if_waiting();
         loop {
             if let Some(result) = *done {
+                note_status(result);
                 return result;
             }
             done = call.finished.wait(done).unwrap_or_else(|e| e.into_inner());
         }
     }
-    status(block)
+    let hr = status(block);
+    note_status(hr);
+    hr
 }
 
 pub fn XAsyncGetResultSize(block: *mut AsyncBlock, out: *mut usize) -> HRESULT {

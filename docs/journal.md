@@ -3670,3 +3670,9 @@ native_refused=18`; the frame was black 103/103.
   `DispatchMesh` are 0; the first call after the last content read is one
   `Fence.GetCompletedValue` returning value 426 (no error), and `Queue.Wait`
   (E_NOTIMPL) is never called.
+
+## 2026-12-05 — Issue #909 / claim #921
+
+- Marked `docs/plans/N3-typed-load-writer.md` as a historical route analysis, linked merged PR #108, ADR 0026 and the current N3 status row, and preserved the dated measurements and route history. Updated the status row and `NEXT.md` so they no longer present the completed port as current work.
+- Verification: `git diff --check` passed; seven focused structural assertions passed for the banner, current-status link, stale wording removal, preserved route measurements, PR/ADR links and current status row. No build or runtime code changed.
+- Local branch: `docs/909-historical-writer-plan`. Publication remains pending because this account has read-only access to upstream and no Ashish-owned fork currently exists.

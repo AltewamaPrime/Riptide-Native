@@ -1,4 +1,5 @@
 title: Native pack merge fails closed on failed or mismatched rows (#735, claim #774)
+host: Windows, offline (no GPU); cargo test -p riptide-render --test native_pack
 command: cargo test -p riptide-render --test native_pack
 result: A failed or mismatched manifest row now exits 1 and writes no pack by default; --allow-partial reproduces the historical partial pack and successful merges keep identical bytes.
 

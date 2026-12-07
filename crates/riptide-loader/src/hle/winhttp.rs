@@ -77,6 +77,13 @@ pub extern "system" fn connect(
         eprintln!(
             "NET-REFUSE api=WinHttpConnect host={host:?} count={count} -> ERROR_WINHTTP_NAME_NOT_RESOLVED ({ERROR_WINHTTP_NAME_NOT_RESOLVED})"
         );
+        if super::failure::enabled() {
+            super::failure::note(
+                "WinHttpConnect",
+                0x8007_2ee7u32 as i32,
+                crate::thunks::caller(),
+            );
+        }
         // SAFETY: a plain thread-local error write.
         unsafe { SetLastError(ERROR_WINHTTP_NAME_NOT_RESOLVED) };
         return std::ptr::null_mut();
@@ -86,6 +93,13 @@ pub extern "system" fn connect(
         Some(connect) => unsafe { connect(session, server, port, reserved) },
         None => {
             eprintln!("NET-REFUSE api=WinHttpConnect host={host:?} host-export-missing");
+            if super::failure::enabled() {
+                super::failure::note(
+                    "WinHttpConnect",
+                    0x8007_2ee7u32 as i32,
+                    crate::thunks::caller(),
+                );
+            }
             // SAFETY: a plain thread-local error write.
             unsafe { SetLastError(ERROR_WINHTTP_NAME_NOT_RESOLVED) };
             std::ptr::null_mut()

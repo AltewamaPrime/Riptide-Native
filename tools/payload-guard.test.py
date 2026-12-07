@@ -275,5 +275,161 @@ class DiffRangeTest(unittest.TestCase):
         self.assertIn("switch.txt", paths)
 
 
+FIXTURE_DIR = "crates/riptide-shader/tests/fixtures/instructions"
+
+
+class FixtureGuardTest(unittest.TestCase):
+    def test_fixture_text_and_markdown_pass(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.txt",
+                b"case\nwords: be850385 bf810000\ntext: s_mov_b32 s5, 5\n"
+                b"value: 0x00000005\nscc: untouched\n",
+            )
+            _write(root, f"{FIXTURE_DIR}/notes.md", b"# Instruction fixtures\n")
+            result = _run(
+                root, f"{FIXTURE_DIR}/s_mov_b32.txt", f"{FIXTURE_DIR}/notes.md"
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("PAYLOAD_GUARD_", result.stderr)
+
+    def test_fixture_other_extension_is_named(self):
+        with _tmpdir() as root:
+            _write(root, f"{FIXTURE_DIR}/dump.bin", b"case\n")
+            result = _run(root, f"{FIXTURE_DIR}/dump.bin")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_FILE: {FIXTURE_DIR}/dump.bin", result.stderr
+        )
+
+    def test_fixture_over_four_kib_is_named(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.txt",
+                b"#" * (int(_mod.FIXTURE_MAX_BYTES) + 1),
+            )
+            result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.txt")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_SIZE: {FIXTURE_DIR}/s_mov_b32.txt",
+            result.stderr,
+        )
+        self.assertIn(str(_mod.FIXTURE_MAX_BYTES), result.stderr)
+
+    def test_fixture_words_line_with_three_dwords_is_named(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.txt",
+                b"case\nwords: 00000001 00000002 00000003\n",
+            )
+            result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.txt")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_WORDS: {FIXTURE_DIR}/s_mov_b32.txt",
+            result.stderr,
+        )
+        self.assertIn(f"at most {_mod.FIXTURE_MAX_WORDS}", result.stderr)
+
+    def test_fixture_bom_and_indentation_do_not_hide_words(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.txt",
+                b"\xef\xbb\xbf    words: 11111111 22222222 33333333\n",
+            )
+            result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.txt")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_WORDS: {FIXTURE_DIR}/s_mov_b32.txt",
+            result.stderr,
+        )
+
+    def test_fixture_repeated_hex_prefix_is_named(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.txt",
+                b"case\nwords: 0x11111111 0x0x22222222\n",
+            )
+            result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.txt")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_WORDS: {FIXTURE_DIR}/s_mov_b32.txt",
+            result.stderr,
+        )
+        self.assertIn("0x0x22222222", result.stderr)
+
+    def test_fixture_uppercase_extension_is_checked(self):
+        with _tmpdir() as root:
+            _write(
+                root,
+                f"{FIXTURE_DIR}/s_mov_b32.TXT",
+                b"case\nwords: 11111111 22222222 33333333\n",
+            )
+            result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.TXT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"PAYLOAD_GUARD_FIXTURE_WORDS: {FIXTURE_DIR}/s_mov_b32.TXT",
+            result.stderr,
+        )
+
+    def test_fixture_from_nested_cwd_keeps_every_fixture_rule(self):
+        cases = (
+            ("dump.rs", b"case\n", "PAYLOAD_GUARD_FIXTURE_FILE"),
+            (
+                "large.txt",
+                b"#" * (int(_mod.FIXTURE_MAX_BYTES) + 1),
+                "PAYLOAD_GUARD_FIXTURE_SIZE",
+            ),
+            (
+                "words.txt",
+                b"case\nwords: 11111111 22222222 33333333\n",
+                "PAYLOAD_GUARD_FIXTURE_WORDS",
+            ),
+            ("magic.txt", b"case\n# DXBC\n", "PAYLOAD_GUARD_FIXTURE_MAGIC"),
+        )
+        for name, data, code in cases:
+            with self.subTest(name=name):
+                with _tmpdir() as root:
+                    _git(root, "init", "-q")
+                    _write(root, f"{FIXTURE_DIR}/{name}", data)
+                    nested = Path(root) / "crates" / "riptide-shader"
+                    nested.mkdir(parents=True, exist_ok=True)
+                    result = _run(nested, f"tests/fixtures/instructions/{name}")
+                self.assertEqual(
+                    result.returncode, 1, result.stdout + result.stderr
+                )
+                self.assertIn(
+                    f"{code}: tests/fixtures/instructions/{name}", result.stderr
+                )
+
+    def test_fixture_container_magic_is_named_anywhere(self):
+        for magic in (b"DXBC", b"DXIL", b"ACCC", b"XEX2"):
+            with self.subTest(magic=magic):
+                with _tmpdir() as root:
+                    _write(
+                        root,
+                        f"{FIXTURE_DIR}/s_mov_b32.txt",
+                        b"case\nwords: bf810000\n# " + magic + b"\n",
+                    )
+                    result = _run(root, f"{FIXTURE_DIR}/s_mov_b32.txt")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(
+                    f"PAYLOAD_GUARD_FIXTURE_MAGIC: {FIXTURE_DIR}/s_mov_b32.txt",
+                    result.stderr,
+                )
+                self.assertIn(magic.decode("ascii"), result.stderr)
+
+    def test_words_outside_the_fixture_prefix_are_not_limited(self):
+        with _tmpdir() as root:
+            _write(root, "docs/notes.txt", b"words: 00000001 00000002 00000003\n")
+            result = _run(root, "docs/notes.txt")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("PAYLOAD_GUARD_", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
