@@ -1,4 +1,4 @@
-command: CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine xvfb-run -a cargo test -p riptide-render --target x86_64-pc-windows-gnu
+command: xvfb-run -a wine "$TMPDIR/bin/gpu_repack_pso.exe" --ignored --nocapture --exact gpu_compute_pso_from_repacked_container
 date: 2026-12-02
 host: Linux; NVIDIA GeForce RTX 5070 Ti (10de:2c05), driver 620.73.04; Wine 11.23, GE-Proton 11-15, Xvfb
 result: the repacked DXIL container creates a real host compute PSO; the GPU test passes.

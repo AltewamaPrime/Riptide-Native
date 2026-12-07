@@ -28,8 +28,13 @@ Reference: the reference translator, `list.rs:2143-2180` and
 
 With the repository's pinned Rust toolchain on Linux:
 
-```sh
-cargo test -p riptide-render
+```text
+RED: cargo test -p riptide-render indirect::tests exited 101 with E0432 (the new tests imported the decoder API before it existed)
+GREEN: cargo test -p riptide-render indirect::tests passed 11 tests
+cargo test -p riptide-render: 32 passed
+cargo clippy -p riptide-render --all-targets -- -D warnings: passed
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings: passed (no Windows tests)
+cargo fmt --all -- --check and cargo build --locked: passed
 ```
 
 - RED: `cargo test -p riptide-render indirect::tests` exited 101 with `E0432`

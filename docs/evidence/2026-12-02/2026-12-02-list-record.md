@@ -76,8 +76,12 @@ same live COM pointer/vtable lookup pattern as `d3d12_xs.rs:615-625`.
 
 ## Verification
 
-```sh
-cargo test -p riptide-loader --target x86_64-pc-windows-gnu hle::record::tests
+```text
+RED: the signed indexed-draw test failed to compile with missing decode and RecordedCall
+GREEN: cargo test -p riptide-loader --target x86_64-pc-windows-gnu hle::record::tests passed 3 tests
+x86_64-w64-mingw32-gcc -std=c11 -x c -fsyntax-only -: passed
+Windows GNU loader suite: 144 loader tests and one example test passed; two Wine PAGE_GUARD tests skipped
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings, cargo fmt --all -- --check, cargo build --locked: passed on Rust 1.98.1
 ```
 
 - RED: the signed indexed-draw test failed to compile with missing `decode`

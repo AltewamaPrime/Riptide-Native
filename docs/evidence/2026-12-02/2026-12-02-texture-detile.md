@@ -56,8 +56,13 @@ addresses. No title data was used.
 
 ## Checks
 
-```sh
-cargo test -p riptide-texture
+```text
+RED: cargo test -p riptide-texture --test reference_decode failed with E0432
+GREEN: cargo test -p riptide-texture: 23 unit and 2 integration tests passed
+cargo clippy -p riptide-texture --all-targets -- -D warnings: passed
+cargo check --workspace --locked, cargo test --locked --workspace --exclude riptide-loader, cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings: passed
+CARGO_TARGET_DIR=/arboretum/riptide-detile-target cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings: passed
+cargo fmt --all -- --check and cargo build --locked: passed
 ```
 
 - RED: `cargo test -p riptide-texture --test reference_decode` failed with

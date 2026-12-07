@@ -38,8 +38,12 @@ and [D3D12 read/write state rules](https://learn.microsoft.com/en-us/windows/win
 Rust 1.98.1 on Linux. `CARGO_TARGET_DIR=/arboretum/riptide-barrier-target`
 for all Cargo checks.
 
-```sh
-cargo test -p riptide-render
+```text
+RED: cargo test -p riptide-render --test barrier exited 101 with E0432 (could not find barrier in riptide_render)
+GREEN: cargo test -p riptide-render passed 21 tests, including the 10 new cases in crates/riptide-render/tests/barrier.rs
+cargo clippy -p riptide-render --all-targets -- -D warnings exited 0
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings exited 0
+cargo fmt --all -- --check and cargo build --locked both exited 0
 ```
 
 - RED: `cargo test -p riptide-render --test barrier` exited 101 with E0432
