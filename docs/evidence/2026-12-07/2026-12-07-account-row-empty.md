@@ -86,6 +86,30 @@ frame 600, and `GetState`/`GetGamertag` are still never called.
 So the title's cached sign-in state is not fed by the completion's timing, by
 `GetState`, by the handle identity, by the facade, or by any provider we serve.
 
+## The signed-in bit alone does not move the row
+
+The native lane resolved the real flag (my earlier `0x388490` was a `.text`
+thunk, so the probe had been printing code bytes):
+
+```
+idx    = [0x6c31b50] & 3
+record = 0x98482b8 + idx*0x150
+flag   = byte[record + 0x144] & 0x02
+gate   = byte[0x98489c0]
+```
+
+`RIPTIDE_ROW_SEED` set the bit and the id the tracker is said to read:
+
+```
+ROW-SEED frame=120 idx=3 flags=0xe0->0xe2
+[0x98489c8] = 0x9000000000001
+ROW-PROBE frame=720 ... pid=0x0 pflag=0 sid=0x9000000000001
+```
+
+The tracker's pending id and flag stay 0 and the row stays empty, so the id on
+the signed-in branch is not the plain u64 at `0x98489c8`:
+`0x220ee70 -> 0x12b7e30 -> 0x420350(&0x98489c8)` must produce it another way.
+
 ## The sign-in chain
 
 ```
