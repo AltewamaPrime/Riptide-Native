@@ -618,6 +618,13 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
                 Some(a.wrapping_add(b))
             }
+            "v_mul_lo_i32" => {
+                // Signedness only changes the operand modifiers, which this
+                // tracer does not apply; the low 32 bits are the same product.
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                Some(a.wrapping_mul(b))
+            }
             "v_mad_i64_i32" => {
                 let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
