@@ -3940,7 +3940,7 @@ mod windows_impl {
                         eprintln!("REGCLASS-CHECK n={n} atom={result} last_error={error}");
                     }
                 }
-                if index >= 44 {
+                if (44..=46).contains(&index) {
                     // 0x2224350 is the gameconfig -> host clone, 0x1994630 the
                     // host insert it calls at 0x2224401, and 0x5b1f6a0 the
                     // account row factory. If the insert never fires the
