@@ -61,13 +61,14 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 33] = [
+    const HOOK_RVAS: [usize; 34] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
+        0x2ef0e0,
     ];
-    const HOOK_NAMES: [&str; 33] = [
+    const HOOK_NAMES: [&str; 34] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -101,8 +102,10 @@ mod windows_impl {
         "stall-retry",
         "beat",
         "main-exit",
+        "movie-step",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 33] = [
+    static HOOK_ADDRESS: [AtomicUsize; 34] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -137,7 +140,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 33] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 34] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -345,6 +349,7 @@ mod windows_impl {
         // `RIPTIDE_STALL_UNWIND` installs only the one-shot retry hook and the
         // table sampler, so no hot hook races another thread's single-step.
         let stall_unwind = std::env::var_os("RIPTIDE_STALL_UNWIND").is_some();
+        let movie_hook = std::env::var_os("RIPTIDE_MOVIE_HOOK").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -402,6 +407,9 @@ mod windows_impl {
                 continue;
             }
             if (index == 29 || index == 31 || index == 32) && !stall_probe {
+                continue;
+            }
+            if index == 33 && !movie_hook {
                 continue;
             }
             let address = base + rva;
@@ -3552,6 +3560,39 @@ mod windows_impl {
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
+                    }
+                }
+                if index == 33 {
+                    // The movie player step `0x2ef0e0` takes the player in rcx.
+                    // Clear the loop flag the descriptor wrote (+0x1c9) and the
+                    // cached copy (+0x1e5) so the movie ends instead of seeking.
+                    static MOVIE_STEP: AtomicUsize = AtomicUsize::new(0);
+                    let n = MOVIE_STEP.fetch_add(1, Ordering::Relaxed);
+                    let player = unsafe { (*context).Rcx as usize };
+                    let valid = player >= 0x1000 && readable_len(player, 0x210) == 0x210;
+                    let frames = if valid {
+                        unsafe { *((player + 0x208) as *const u32) }
+                    } else {
+                        0
+                    };
+                    let state = if valid {
+                        unsafe { *((player + 0x1c4) as *const u32) }
+                    } else {
+                        0xffff_ffff
+                    };
+                    let sane = valid && (1..100_000).contains(&frames) && state <= 0x10;
+                    if n < 8 {
+                        eprintln!(
+                            "MOVIE-STEP n={n} player={player:#x} valid={valid} frames={frames} state={state} sane={sane} tid={}",
+                            unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                    if sane && std::env::var_os("RIPTIDE_MOVIE_NOLOOP").is_some() {
+                        // SAFETY: validated range inside the player object.
+                        unsafe {
+                            *((player + 0x1c9) as *mut u8) = 0;
+                            *((player + 0x1e5) as *mut u8) = 0;
+                        }
                     }
                 }
                 if index != 2 && hits < 16 {
