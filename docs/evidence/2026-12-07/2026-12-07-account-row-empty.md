@@ -64,6 +64,18 @@ XUID/gamertag into `0xaad5e70`'s fields and the `0x78ace58` global — not the
 facade. That writer is title code, so the question is which platform response it
 consumes.
 
+## Further negatives, same night
+
+| change | result |
+| --- | --- |
+| `XUserGetState` served as 1 (`SignedInToLive`) via `RIPTIDE_USER_STATE` | the title **never calls GetState**; `0x388490` bit `0x02` stays clear |
+| user handle written into local-player slot 0 (`RIPTIDE_PLAYER_SHIM`) | row id stays 0, name stays empty |
+| `0x388490` / `0x98489c8` read in the row probe | `0x00000be9` (bit `0x02` clear) / `0` |
+
+The title queries the provider, registers a change callback, calls AddAsync, gets
+the result handle and calls GetId — and stops there. It never asks our object for
+state or gamertag, so the manager's sign-in slot does not reach this object.
+
 ## Counters
 
 | metric | value |
