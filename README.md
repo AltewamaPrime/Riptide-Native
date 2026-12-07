@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 438** · **Closed issues: 739**
+**Merged PRs: 439** · **Closed issues: 741**
 
 **Merged PRs**
+- [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
 - [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
 - [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
 - [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
 - [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
-- [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
-- _... and 428 more._
+- _... and 429 more._
 
 **Closed issues**
+- [#1256 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/issues/1256)
+- [#1305 \[claim\] implement s_cmovk_i32 (#1226)](https://github.com/Nixitov/Riptide-Native/issues/1305)
 - [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
 - [#1297 \[claim\] implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/issues/1297)
 - [#1223 feat(shader): implement v_add_nc_i32](https://github.com/Nixitov/Riptide-Native/issues/1223)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1295 \[claim\] refuse a merge-manifest output that aliases a row container (#1233)](https://github.com/Nixitov/Riptide-Native/issues/1295)
 - [#1233 fix(native_pack): refuse a merge-manifest output that aliases a manifest container](https://github.com/Nixitov/Riptide-Native/issues/1233)
 - [#1293 \[claim\] implement s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/issues/1293)
-- [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
-- [#1289 \[claim\] parse all slot-86 pipeline stages (#1274)](https://github.com/Nixitov/Riptide-Native/issues/1289)
-- _... and 729 more._
+- _... and 731 more._
 <!-- dashboard:end -->
 
 ## The pipeline
