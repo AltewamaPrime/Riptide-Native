@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, rustc 1.98.1
 result: parse ok: 10 sections, 68 import modules / 587 symbols, 0 delay imports, 1 export (__XMemAllocationHooks__ at RVA 0x6844380), 2 TLS callbacks, relocations/exception/load-config present. First line: 8 ours / 56 host / 4 title / 0 stub; GameInput is ours (#1); 24 ordinals. Title DLLs are real PE modules, not shims. Actual binding is not attempted in this report.
 
+```text
 == report ==
 summary: parse ok; 8 ours / 56 host / 4 title / 0 stub; symbols 38 / 477 / 72 / 0; 24 ordinals; GameInput is ours (#1)
 == parsed ==
@@ -132,6 +133,7 @@ codeview: Some("X:/americas/src/sub_story/game/vs_project/Gaming.Xbox.Scarlett.x
   ordinal import: GameInput.dll!#1
 
 needs attention: 24
+```
 
 == note ==
 This is the parse half of the first loader report. "bound" is a dry-run classification, not an IAT write. The next step is riptide-loader (prepare, map, bind, TLS redirect, entry); prepare() is now ported and tested separately (2026-12-02-loader-prepare.md). The live report follows docs/BOOT_REPORT.md, failure first. The title was not launched.

@@ -1,3 +1,8 @@
+command: cargo run --locked -p riptide-verify -- crates/riptide-dxbc/tests/fixtures/cs_6_0.dxbc
+date: 2026-12-02
+host: Wine with Windows x64 DXC v1.10.2611; no GPU
+result: the verifier cross-checks container and module metadata; nine tests pass, and the accepted controls validate with the pinned DXC validator.
+
 # DXBC container and module cross-check (#230, claim #234)
 
 ```sh

@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, Python 3.13.15
 result: the local ws2_32.dll export table maps all 23 imported ordinals to names, and GameInput.dll #1 is GameInputCreate. These are the local build's names; the loader reads the loaded module's export table at run time and never hardcodes the table.
 
+```text
 == ws2_32.dll ==
 file: C:\Windows\System32\ws2_32.dll
 name: WS2_32.dll
@@ -44,6 +45,7 @@ sha256: 28e72f14b45113f1c6e93116dd111c4bf48d02bb29cacc1c9654070373d5d2b5
   #2 -> DllCanUnloadNow
   #3 -> DllGetClassObject
 exported: 3
+```
 
 == use ==
 - The table above is evidence for this Windows build, not a source of truth. The loader resolves an ordinal from the loaded module's export directory at run time; if the name is missing or the export does not exist, the bind fails and is listed.

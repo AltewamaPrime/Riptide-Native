@@ -1,3 +1,8 @@
+command: cargo test -p riptide-mem
+date: 2026-12-02
+host: Linux x86-64; GNU time; no GPU
+result: the synthetic ring replay passes; the wrong-alias control reports a named mismatch and the local checks are clean.
+
 # Synthetic N2 ring replay
 
 Date: 2026-12-02. Evidence for #115 and claim #119.

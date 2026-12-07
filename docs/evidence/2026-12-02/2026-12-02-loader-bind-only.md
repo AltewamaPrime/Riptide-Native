@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, rustc 1.98.1
 result: bind-only, no entry, no title code. The prepared image and four title DLLs map; static TLS was redirected (index 2, 53,246 loads patched). Main binding: 1 HLE (accept stub), 476 host, 72 title, 38 missing; first missing is xmem.dll!XMemAlloc. Title DLLs: XboxBvhBuilder 55 host/2 missing, amd_fidelityfx 22 host, libHttpClient 198 host, Bink 58 host/2 missing.
 
+```text
 == stdout/stderr ==
 [2m2026-12-02T04:17:36.746575Z[0m [32m INFO[0m [2mriptide_loader::tls[0m[2m:[0m static TLS redirected [3mindex[0m[2m=[0m2 [3mpatched[0m[2m=[0m53246
 [2m2026-12-02T04:17:36.746615Z[0m [32m INFO[0m [2mriptide_loader::win[0m[2m:[0m image mapped [3mbase[0m[2m=[0m0x7ff88fe50000 [3mpreferred[0m[2m=[0m0x140000000 [3mpath[0m[2m=[0mC:\Users\Nix\AppData\Local\Temp\opencode\riptide-bind\riptide-image-b99f876b74d4a77f.dll
@@ -71,6 +72,7 @@ missing: AcpHal.dll!ApuFree
 missing: AcpHal.dll!ApuIsVirtualAddressValid
 missing: AcpHal.dll!ApuMapApuAddress
 missing: AcpHal.dll!ApuMapVirtualAddress
+```
 
 == note ==
 No title entry point ran, no TLS callback of the title ran, and no game lock was needed: the loader maps prepared copies (entry 0, imports cleared) and writes IAT slots only. The live entry run still needs the lock and a confirmation.
