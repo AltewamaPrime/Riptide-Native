@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 480** · **Closed issues: 823**
+**Merged PRs: 481** · **Closed issues: 824**
 
 **Merged PRs**
+- [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
 - [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
 - [#1396 feat(xgameruntime): answer QueryInterface on the identity objects](https://github.com/Nixitov/Riptide-Native/pull/1396)
 - [#1394 test(xgamesave): land the final named-order read fixes](https://github.com/Nixitov/Riptide-Native/pull/1394)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
 - [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
 - [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
-- [#1376 feat(xgamesave): read stored blobs through slot 20](https://github.com/Nixitov/Riptide-Native/pull/1376)
-- _... and 470 more._
+- _... and 471 more._
 
 **Closed issues**
+- [#1250 feat(xasync): register wait handles on a task-queue port (0xa0/0xa8)](https://github.com/Nixitov/Riptide-Native/issues/1250)
 - [#1397 \[claim\] implement xgamesave submit async slots 28/29 (#1245)](https://github.com/Nixitov/Riptide-Native/issues/1397)
 - [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
 - [#1395 \[claim\] give the xgameruntime identity objects a real QueryInterface (#1249)](https://github.com/Nixitov/Riptide-Native/issues/1395)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
 - [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
 - [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
-- [#1384 \[claim\] refresh the XGameSave and XUser HLE rows (#1383)](https://github.com/Nixitov/Riptide-Native/issues/1384)
-- _... and 813 more._
+- _... and 814 more._
 <!-- dashboard:end -->
 
 ## The pipeline
