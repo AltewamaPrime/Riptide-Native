@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 444** · **Closed issues: 751**
+**Merged PRs: 445** · **Closed issues: 753**
 
 **Merged PRs**
+- [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
 - [#1319 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/pull/1319)
 - [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
 - [#1314 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/pull/1314)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
 - [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
 - [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
-- [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
-- _... and 434 more._
+- _... and 435 more._
 
 **Closed issues**
+- [#1225 feat(shader): establish and implement v_cvt_pknorm_u16_f32](https://github.com/Nixitov/Riptide-Native/issues/1225)
+- [#1318 \[claim\] define the UI-STATE line in the glossary (#1255)](https://github.com/Nixitov/Riptide-Native/issues/1318)
 - [#1255 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/issues/1255)
 - [#1313 \[claim\] mark the capture workflow plans implemented (#1259)](https://github.com/Nixitov/Riptide-Native/issues/1313)
 - [#1259 docs(plans): mark the capture workflow plans implemented, not draft](https://github.com/Nixitov/Riptide-Native/issues/1259)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1309 \[claim\] implement v_mad_i64_i32 (#1224)](https://github.com/Nixitov/Riptide-Native/issues/1309)
 - [#1224 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/issues/1224)
 - [#1304 \[claim\] stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/issues/1304)
-- [#1276 fix(loader): RIPTIDE_PLANE_READBACK=1 panics the loader after PRESENT](https://github.com/Nixitov/Riptide-Native/issues/1276)
-- [#1308 \[claim\] define G-buffer and SV_CullDistance (#1256)](https://github.com/Nixitov/Riptide-Native/issues/1308)
-- _... and 741 more._
+- _... and 743 more._
 <!-- dashboard:end -->
 
 ## The pipeline
