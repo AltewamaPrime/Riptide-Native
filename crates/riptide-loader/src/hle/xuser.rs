@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 
 use super::xasync::{
     AsyncBlock, E_INVALIDARG, OP_BEGIN, OP_DO_WORK, OP_GET_RESULT, ProviderData, XAsyncBegin,
-    XAsyncComplete, XAsyncGetResult, XAsyncSchedule,
+    XAsyncComplete, XAsyncGetResult, XAsyncSchedule, finished,
 };
 use super::xgameruntime::{Guid, Methods, Object, add_ref, missing};
 
@@ -490,6 +490,48 @@ extern "system" fn user_check_privilege(
     S_OK
 }
 
+/// Identity of the privilege grant's result. The call always grants and carries
+/// no result data, so the result has a size of zero.
+static PRIVILEGE_ID: u8 = 0;
+fn privilege_identity() -> *const core::ffi::c_void {
+    &PRIVILEGE_ID as *const u8 as *const core::ffi::c_void
+}
+
+extern "system" fn user_resolve_privilege_async(
+    _: *const Object,
+    handle: *mut core::ffi::c_void,
+    _options: u32,
+    _privilege: u32,
+    block: *mut AsyncBlock,
+) -> HResult {
+    if block.is_null() || !valid(handle) {
+        return E_INVALIDARG;
+    }
+    // Consistent with `user_check_privilege`: every privilege is granted, and
+    // the UI path completes at once with no result data.
+    let hr = finished(block, privilege_identity(), S_OK);
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER resolve-privilege-with-ui first call -> granted, begin hr={hr:#010x}");
+    }
+    hr
+}
+
+extern "system" fn user_resolve_privilege_result(
+    _: *const Object,
+    block: *mut AsyncBlock,
+) -> HResult {
+    // `XAsyncGetResult` returns a zero-size result before it checks the
+    // identity, so this names the begin's identity for symmetry.
+    XAsyncGetResult(
+        block,
+        privilege_identity(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
+}
+
 extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi::c_void) -> u8 {
     1
 }
@@ -627,56 +669,56 @@ static GAMERTAG_VTABLE: Methods<4> = Methods([
 ]);
 
 static VTABLE: Methods<50> = Methods([
-    query_interface as *const (),        // 0  QueryInterface
-    add_ref as *const (),                // 1  AddRef
-    add_ref as *const (),                // 2  Release (static)
-    user_duplicate as *const (),         // 3  XUserDuplicateHandle
-    user_close as *const (),             // 4  XUserCloseHandle
-    user_compare as *const (),           // 5  XUserCompare
-    user_max_users as *const (),         // 6  XUserGetMaxUsers
-    user_add_async as *const (),         // 7  XUserAddAsync
-    user_add_result as *const (),        // 8  XUserAddResult
-    user_get_local_id as *const (),      // 9  XUserGetLocalId
-    user_find_by_local_id as *const (),  // 10 XUserFindUserByLocalId
-    user_get_id as *const (),            // 11 XUserGetId
-    user_find_by_id as *const (),        // 12 XUserFindUserById
-    user_is_guest as *const (),          // 13 XUserGetIsGuest
-    user_state as *const (),             // 14 XUserGetState
-    missing::<15> as *const (),          // 15 unknown in the docs
-    fail as *const (),                   // 16 XUserGetGamerPictureAsync
-    fail as *const (),                   // 17 ...ResultSize
-    fail as *const (),                   // 18 ...Result
-    user_age_group as *const (),         // 19 XUserGetAgeGroup
-    user_check_privilege as *const (),   // 20 XUserCheckPrivilege
-    missing::<21> as *const (),          // 21 XUserResolvePrivilegeWithUiAsync
-    missing::<22> as *const (),          // 22 ...Result
-    fail as *const (),                   // 23 XUserGetTokenAndSignatureAsync
-    fail as *const (),                   // 24 ...ResultSize
-    fail as *const (),                   // 25 ...Result
-    fail as *const (),                   // 26 ...Utf16Async
-    fail as *const (),                   // 27 ...Utf16ResultSize
-    fail as *const (),                   // 28 ...Utf16Result
-    fail as *const (),                   // 29 XUserResolveIssueWithUiAsync
-    fail as *const (),                   // 30 ...Result
-    fail as *const (),                   // 31 ...Utf16Async
-    fail as *const (),                   // 32 ...Utf16Result
-    user_register_change as *const (),   // 33 XUserRegisterForChangeEvent
-    user_unregister_change as *const (), // 34 XUserUnregisterForChangeEvent
-    missing::<35> as *const (),          // 35 XUserGetSignOutDeferral
-    missing::<36> as *const (),          // 36 XUserCloseSignOutDeferralHandle
-    missing::<37> as *const (),          // 37 XUserAddByIdWithUiAsync (2)
-    missing::<38> as *const (),          // 38 ...Result (2)
-    fail as *const (),                   // 39 XUserGetMsaTokenSilentlyAsync (3)
-    fail as *const (),                   // 40 ...Result (3)
-    fail as *const (),                   // 41 ...ResultSize (3)
-    user_is_store_user as *const (),     // 42 XUserIsStoreUser (4)
-    fail as *const (),                   // 43 PC remote connect (5)
-    fail as *const (),                   // 44 PC remote connect (5)
-    fail as *const (),                   // 45 PC spop (5)
-    fail as *const (),                   // 46 PC spop (5)
-    signout_present as *const (),        // 47 XUserIsSignOutPresent (6)
-    missing::<48> as *const (),          // 48 XUserSignOutAsync (6)
-    missing::<49> as *const (),          // 49 XUserSignOutResult (6)
+    query_interface as *const (),               // 0  QueryInterface
+    add_ref as *const (),                       // 1  AddRef
+    add_ref as *const (),                       // 2  Release (static)
+    user_duplicate as *const (),                // 3  XUserDuplicateHandle
+    user_close as *const (),                    // 4  XUserCloseHandle
+    user_compare as *const (),                  // 5  XUserCompare
+    user_max_users as *const (),                // 6  XUserGetMaxUsers
+    user_add_async as *const (),                // 7  XUserAddAsync
+    user_add_result as *const (),               // 8  XUserAddResult
+    user_get_local_id as *const (),             // 9  XUserGetLocalId
+    user_find_by_local_id as *const (),         // 10 XUserFindUserByLocalId
+    user_get_id as *const (),                   // 11 XUserGetId
+    user_find_by_id as *const (),               // 12 XUserFindUserById
+    user_is_guest as *const (),                 // 13 XUserGetIsGuest
+    user_state as *const (),                    // 14 XUserGetState
+    missing::<15> as *const (),                 // 15 unknown in the docs
+    fail as *const (),                          // 16 XUserGetGamerPictureAsync
+    fail as *const (),                          // 17 ...ResultSize
+    fail as *const (),                          // 18 ...Result
+    user_age_group as *const (),                // 19 XUserGetAgeGroup
+    user_check_privilege as *const (),          // 20 XUserCheckPrivilege
+    user_resolve_privilege_async as *const (),  // 21 XUserResolvePrivilegeWithUiAsync
+    user_resolve_privilege_result as *const (), // 22 ...Result
+    fail as *const (),                          // 23 XUserGetTokenAndSignatureAsync
+    fail as *const (),                          // 24 ...ResultSize
+    fail as *const (),                          // 25 ...Result
+    fail as *const (),                          // 26 ...Utf16Async
+    fail as *const (),                          // 27 ...Utf16ResultSize
+    fail as *const (),                          // 28 ...Utf16Result
+    fail as *const (),                          // 29 XUserResolveIssueWithUiAsync
+    fail as *const (),                          // 30 ...Result
+    fail as *const (),                          // 31 ...Utf16Async
+    fail as *const (),                          // 32 ...Utf16Result
+    user_register_change as *const (),          // 33 XUserRegisterForChangeEvent
+    user_unregister_change as *const (),        // 34 XUserUnregisterForChangeEvent
+    missing::<35> as *const (),                 // 35 XUserGetSignOutDeferral
+    missing::<36> as *const (),                 // 36 XUserCloseSignOutDeferralHandle
+    missing::<37> as *const (),                 // 37 XUserAddByIdWithUiAsync (2)
+    missing::<38> as *const (),                 // 38 ...Result (2)
+    fail as *const (),                          // 39 XUserGetMsaTokenSilentlyAsync (3)
+    fail as *const (),                          // 40 ...Result (3)
+    fail as *const (),                          // 41 ...ResultSize (3)
+    user_is_store_user as *const (),            // 42 XUserIsStoreUser (4)
+    fail as *const (),                          // 43 PC remote connect (5)
+    fail as *const (),                          // 44 PC remote connect (5)
+    fail as *const (),                          // 45 PC spop (5)
+    fail as *const (),                          // 46 PC spop (5)
+    signout_present as *const (),               // 47 XUserIsSignOutPresent (6)
+    missing::<48> as *const (),                 // 48 XUserSignOutAsync (6)
+    missing::<49> as *const (),                 // 49 XUserSignOutResult (6)
 ]);
 
 #[cfg(test)]
@@ -847,5 +889,65 @@ mod tests {
         );
         assert_eq!(token, 1);
         assert_eq!(user_unregister_change(std::ptr::null(), token, 0), 1);
+    }
+
+    #[test]
+    fn resolve_privilege_async_completes_and_its_result_takes_it() {
+        type Begin = extern "system" fn(
+            *const Object,
+            *mut core::ffi::c_void,
+            u32,
+            u32,
+            *mut AsyncBlock,
+        ) -> HResult;
+        type Result = extern "system" fn(*const Object, *mut AsyncBlock) -> HResult;
+        let begin: Begin = crate::hle::xgameruntime::method(&OBJECT, 21 * 8);
+        let result: Result = crate::hle::xgameruntime::method(&OBJECT, 22 * 8);
+        let handle = new_handle();
+        // SAFETY: an all-zero block is what the title passes for a new call.
+        let mut block: AsyncBlock = unsafe { std::mem::zeroed() };
+
+        assert_eq!(begin(&OBJECT, handle, 0, 0, &mut block), S_OK);
+        assert_eq!(
+            crate::hle::xasync::XAsyncGetStatus(&mut block, false),
+            S_OK,
+            "the call is already over before the title waits"
+        );
+        assert_eq!(
+            crate::hle::xasync::XAsyncGetStatus(&mut block, true),
+            S_OK,
+            "the wait path agrees"
+        );
+        let mut size = usize::MAX;
+        assert_eq!(
+            crate::hle::xasync::XAsyncGetResultSize(&mut block, &mut size),
+            S_OK
+        );
+        assert_eq!(size, 0, "the grant carries no result data");
+        assert_eq!(result(&OBJECT, &mut block), S_OK);
+
+        assert_eq!(
+            begin(&OBJECT, handle, 0, 0, std::ptr::null_mut()),
+            E_INVALIDARG
+        );
+        assert_eq!(
+            begin(&OBJECT, std::ptr::null_mut(), 0, 0, &mut block),
+            E_INVALIDARG
+        );
+        let closed = new_handle();
+        user_close(std::ptr::null(), closed);
+        assert_eq!(begin(&OBJECT, closed, 0, 0, &mut block), E_INVALIDARG);
+        assert_eq!(result(&OBJECT, std::ptr::null_mut()), E_INVALIDARG);
+        user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn the_privilege_async_leaves_the_token_and_sign_out_slots_alone() {
+        for slot in 23..=32 {
+            assert_eq!(VTABLE.0[slot], fail as *const (), "slot {slot}");
+        }
+        assert_eq!(VTABLE.0[47], signout_present as *const ());
+        assert_eq!(VTABLE.0[48], missing::<48> as *const ());
+        assert_eq!(VTABLE.0[49], missing::<49> as *const ());
     }
 }
