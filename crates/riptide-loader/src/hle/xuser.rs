@@ -496,7 +496,6 @@ extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi:
 
 static CHANGE_CALLBACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static CHANGE_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static CHANGE_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 extern "system" fn user_register_change(
     _: *const Object,
