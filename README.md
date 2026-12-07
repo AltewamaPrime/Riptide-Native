@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 491** · **Closed issues: 847**
+**Merged PRs: 492** · **Closed issues: 849**
 
 **Merged PRs**
+- [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
 - [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
 - [#1303 docs(live-runs): keep the gate table in one block](https://github.com/Nixitov/Riptide-Native/pull/1303)
 - [#1419 fix(shader): accept v_mul_lo_i32 in the wave-local idiom](https://github.com/Nixitov/Riptide-Native/pull/1419)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
 - [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
 - [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
-- [#1404 test(render): cover duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/pull/1404)
-- _... and 481 more._
+- _... and 482 more._
 
 **Closed issues**
+- [#1413 docs(specs): re-anchor the instruction INDEX lowering links (27 of 29 rows are stale)](https://github.com/Nixitov/Riptide-Native/issues/1413)
+- [#1423 \[claim\] fix the XGameSave stub note (#1414)](https://github.com/Nixitov/Riptide-Native/issues/1423)
 - [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
 - [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
 - [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
 - [#1418 \[claim\] accept v_mul_lo_i32 in the wave-local idiom (#1416)](https://github.com/Nixitov/Riptide-Native/issues/1418)
 - [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
-- [#1420 \[claim\] add the XTaskQueue waiter signature claims (#1417)](https://github.com/Nixitov/Riptide-Native/issues/1420)
-- [#1417 feat(bind): add the XTaskQueue waiter signature claims missed by #1401](https://github.com/Nixitov/Riptide-Native/issues/1417)
-- _... and 837 more._
+- _... and 839 more._
 <!-- dashboard:end -->
 
 ## The pipeline
