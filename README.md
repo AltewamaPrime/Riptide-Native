@@ -54,11 +54,12 @@ started from it yet; the open work is the local-player record that adds that ent
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-29..2026-12-06)
+### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 427** · **Closed issues: 721**
+**Merged PRs: 428** · **Closed issues: 722**
 
 **Merged PRs**
+- [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
 - [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
 - [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
 - [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
@@ -68,8 +69,7 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1221 feat(gameinput): RIPTIDE_VINPUT_DEVICE=gamepad gate; Run 560 the title ignores the pad](https://github.com/Nixitov/Riptide-Native/pull/1221)
 - [#1220 docs(evidence): Run 559 - no non-benign refused call; the six late PSOs are the world/G-buffer set, not UI](https://github.com/Nixitov/Riptide-Native/pull/1220)
 - [#1219 fix(xnetwork): online preferred UDP port (3074); Run 558 has no failing runtime provider call](https://github.com/Nixitov/Riptide-Native/pull/1219)
-- [#1218 docs(evidence): Run 557 - Internet hint (level 3), but the preferred-UDP-port async still returns E_NETWORK_UNREACHABLE](https://github.com/Nixitov/Riptide-Native/pull/1218)
-- _... and 417 more._
+- _... and 418 more._
 
 **Closed issues**
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
@@ -82,7 +82,7 @@ started from it yet; the open work is the local-player record that adds that ent
 - [#1131 fix(loader): dump slot-67 shader containers under RIPTIDE_SHADER_DUMP](https://github.com/Nixitov/Riptide-Native/issues/1131)
 - [#1197 \[claim\] refuse an in-repo shader dump in the Proton runner (#1192)](https://github.com/Nixitov/Riptide-Native/issues/1197)
 - [#1192 tools: refuse an in-repo shader dump in the Proton runner](https://github.com/Nixitov/Riptide-Native/issues/1192)
-- _... and 711 more._
+- _... and 712 more._
 <!-- dashboard:end -->
 
 ## The pipeline
