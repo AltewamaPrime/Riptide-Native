@@ -10080,6 +10080,14 @@ fn present_stats_wanted() -> bool {
         || std::env::var_os("RIPTIDE_READBACK_VA").is_some()
 }
 
+/// Keep the first present and the first few that carry any content at all.
+///
+/// The old test looked only at RGB, so a frame whose content sits in another
+/// channel (the UI plane is copied with alpha set on black) was never kept.
+fn dump_present_now(dumped: u64, any_nonzero: bool) -> bool {
+    dumped == 0 || any_nonzero
+}
+
 fn present_copy_and_readback(
     device: *mut c_void,
     queue: *mut c_void,
@@ -10757,13 +10765,14 @@ fn present_copy_and_readback(
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
                 .is_some_and(|target| frame_count() >= target);
+            let any_nonzero = nonzero > 0;
             let should_dump = if at_target {
                 !AT_DONE.swap(true, Ordering::Relaxed)
             } else {
-                (DUMPED.load(Ordering::Relaxed) == 0 || rgb_nonzero)
+                dump_present_now(DUMPED.load(Ordering::Relaxed), any_nonzero)
                     && DUMPED.fetch_add(1, Ordering::Relaxed) < 6
             };
-            // Keep the first frame and the first frames that carry RGB colour.
+            // Keep the first frame and the first frames that carry content.
             if should_dump {
                 match std::fs::write(&path, &presented) {
                     Ok(()) => eprintln!(
@@ -29979,5 +29988,21 @@ mod present_stats_tests {
             unsafe { std::env::set_var(key, "1") };
             assert!(present_stats_wanted(), "{key} must request the readback");
         }
+    }
+
+    #[test]
+    fn the_first_frame_and_every_frame_with_any_content_are_dumped() {
+        assert!(
+            dump_present_now(0, false),
+            "the first present is always kept"
+        );
+        assert!(
+            dump_present_now(4, true),
+            "a frame with any non-zero byte is kept, even without RGB"
+        );
+        assert!(
+            !dump_present_now(4, false),
+            "later all-zero frames are not dumped"
+        );
     }
 }
