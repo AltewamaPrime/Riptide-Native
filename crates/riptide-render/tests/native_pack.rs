@@ -196,3 +196,40 @@ fn merge_manifest_output_aliasing_a_row_container_is_refused() {
     }
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn merge_manifest_rejects_a_malformed_row_with_its_line_before_writing() {
+    let dir = temp_dir("merge-manifest-malformed");
+    let existing = dir.join("existing.hsh");
+    let output = dir.join("merged.hsh");
+    let sidecar = dir.join("merged.hsh.fingerprint");
+    fs::write(&existing, b"existing-pack").unwrap();
+
+    for (name, row) in [
+        ("bad-node-mask", "container\tnotanumber\t0\n"),
+        ("two-columns", "container\t0\n"),
+        ("five-columns", "container\t0\t0\tabc\textra\n"),
+    ] {
+        let manifest = dir.join(format!("{name}.tsv"));
+        fs::write(
+            &manifest,
+            format!("container\tnode_mask\tpso_flags\texpected-key\n{row}"),
+        )
+        .unwrap();
+        let result = run(&[
+            "--merge-manifest".as_ref(),
+            output.as_os_str(),
+            existing.as_os_str(),
+            manifest.as_os_str(),
+        ]);
+        assert_ne!(result.status.code(), Some(0), "{name}: {:?}", result.stderr);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("NATIVE-PACK manifest line 2:"),
+            "{name}: {stderr}"
+        );
+        assert!(!output.exists(), "{name}: output pack was written");
+        assert!(!sidecar.exists(), "{name}: output sidecar was written");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
