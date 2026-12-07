@@ -563,8 +563,8 @@ impl Shader {
         self.annotate(block, h, props.0, props.1)
     }
 
-    /// The finished container.
-    pub fn finish(mut self) -> Vec<u8> {
+    /// The finished container; a failed #526 hop is an error, not the unhopped bytes.
+    pub fn finish(mut self) -> Result<Vec<u8>, crate::ShaderError> {
         if self.pixel {
             // Reading a per-vertex value with attributeAtVertex needs a
             // constant input, even when the source declaration was smooth.
@@ -918,7 +918,7 @@ impl Shader {
         self.m.named_md("dx.entryPoints", vec![entry]);
 
         let bitcode = self.m.write();
-        let dxil = dxil_part(&self.m, bitcode, kind);
+        let dxil = dxil_part(&self.m, bitcode, kind)?;
 
         let mut features = 0u64;
         if self.flags & flags::DOUBLES != 0 {
@@ -985,7 +985,7 @@ impl Shader {
             parts.push((b"PSG1", &psg1));
         }
         parts.extend([(b"PSV0", &psv0[..]), (b"HASH", &hash), (b"DXIL", &dxil)]);
-        container::build(&parts)
+        Ok(container::build(&parts))
     }
 
     /// The user-data buffer's annotation carries its size, known only now.
@@ -1043,8 +1043,8 @@ impl Shader {
 ///
 /// The row's counts are `m`'s instruction kinds before the hop. The hop adds
 /// only an alloca, store and load, so the `dx.op` counts stay the same.
-fn dxil_part(m: &Module, bitcode: Vec<u8>, kind: u32) -> Vec<u8> {
-    let bitcode = super::workaround::dependency_hop(&bitcode).unwrap_or(bitcode);
+fn dxil_part(m: &Module, bitcode: Vec<u8>, kind: u32) -> Result<Vec<u8>, crate::ShaderError> {
+    let bitcode = hop_bitcode(bitcode)?;
     super::bitcode::census::note(m, &bitcode);
     let mut dxil = Vec::with_capacity(24 + bitcode.len());
     dxil.extend((kind << 16 | 0x66).to_le_bytes());
@@ -1054,13 +1054,48 @@ fn dxil_part(m: &Module, bitcode: Vec<u8>, kind: u32) -> Vec<u8> {
     dxil.extend(16u32.to_le_bytes());
     dxil.extend((bitcode.len() as u32).to_le_bytes());
     dxil.extend(&bitcode);
-    dxil
+    Ok(dxil)
+}
+
+/// Apply the hop, or refuse the translation when a recognised pattern cannot
+/// be hopped. The error itself is logged by the hop; the translation never
+/// falls back to the bytes the hop was meant to replace.
+fn hop_bitcode(bitcode: Vec<u8>) -> Result<Vec<u8>, crate::ShaderError> {
+    hop_bitcode_with(bitcode, super::workaround::dependency_hop)
+}
+
+fn hop_bitcode_with(
+    bitcode: Vec<u8>,
+    hop: impl FnOnce(&[u8]) -> Result<Option<Vec<u8>>, super::workaround::HopError>,
+) -> Result<Vec<u8>, crate::ShaderError> {
+    match hop(&bitcode) {
+        Ok(Some(hopped)) => Ok(hopped),
+        Ok(None) => Ok(bitcode),
+        Err(_) => Err(crate::ShaderError::Malformed(
+            "SHADER-HOP: the volatile hop failed; refusing the unhopped module",
+        )),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::workaround::HopError;
     use super::*;
     use crate::emit::bitcode::{Bin, Cast, Rmw, Term};
+
+    #[test]
+    fn a_failed_hop_is_a_named_error_not_the_unhopped_module() {
+        let bitcode = vec![0xde, 0xad, 0xbe, 0xef];
+        let error =
+            hop_bitcode_with(bitcode, |_| Err(HopError::MissingOne)).expect_err("hop failure");
+        assert!(
+            matches!(
+                error,
+                crate::ShaderError::Malformed(message) if message.starts_with("SHADER-HOP")
+            ),
+            "a failed hop must name SHADER-HOP: {error}"
+        );
+    }
 
     /// A module with the #526 pattern when `hop`: a raw load feeding the
     /// atomic through a bitcast and a subtraction. Without it the atomic takes
@@ -1146,7 +1181,7 @@ mod tests {
             let pre = m.write();
             let before = calls(&pre);
             let pre_instructions = instructions(&pre);
-            let dxil = dxil_part(&m, pre, 5);
+            let dxil = dxil_part(&m, pre, 5).expect("dxil part");
             let after = calls(&dxil[24..]);
             let after_instructions = instructions(&dxil[24..]);
             assert_eq!(before, after, "hop={hop}: the hop must add no call");

@@ -3103,7 +3103,7 @@ impl<'a> Lower<'a> {
             early_depth: self.s.flags & flags::EARLY_DEPTH_STENCIL != 0,
             #[cfg(test)]
             scalar_values,
-            dxil: self.s.finish(),
+            dxil: self.s.finish().map_err(Stop::Fail)?,
             user_data,
             samplers: self.samplers,
         })
