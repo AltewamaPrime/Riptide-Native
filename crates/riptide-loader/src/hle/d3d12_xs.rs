@@ -25302,6 +25302,58 @@ fn ui_manager_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_TEXT_PROBE=1`: report the UI text object, the string pool and the
+/// default string table every 60 frames.
+///
+/// `[0x764b3f0]` is the 0x50-byte text object the init `0x5b555a0` creates; zero
+/// means the UI/text init `0x227b160` never ran. `[0x98d4b30]` is the 0x30-byte
+/// string pool (capacity at `+0`, count at `+0xc`, table at `+0x10`), created
+/// early and left empty when the text init is missing. `0xaad45b0 + 8 + kind*8`
+/// holds the default group's strings.
+fn text_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_TEXT_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let dword = |address: usize| -> u32 {
+        if desc_readable(address, 4) {
+            // SAFETY: desc_readable checked the dword.
+            unsafe { std::ptr::read_volatile(address as *const u32) }
+        } else {
+            u32::MAX
+        }
+    };
+    let text = word(base + 0x764b3f0);
+    let pool = word(base + 0x98d4b30);
+    let (capacity, count, table) = if pool != 0 {
+        (dword(pool), dword(pool + 0xc), word(pool + 0x10))
+    } else {
+        (u32::MAX, u32::MAX, 0)
+    };
+    let mut strings = [0usize; 3];
+    for (kind, slot) in strings.iter_mut().enumerate() {
+        *slot = word(base + 0xaad45b0 + 8 + kind * 8);
+    }
+    eprintln!(
+        "TEXT frame={frame} text={text:#x} pool={pool:#x} cap={capacity} count={count} table={table:#x} s0={:#x} s1={:#x} s2={:#x}",
+        strings[0], strings[1], strings[2],
+    );
+}
+
 /// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
 /// `RIPTIDE_PLATFORM_READY_AT` (default frame 40).
 ///
@@ -26189,6 +26241,7 @@ extern "system" fn wait_frame_event(
         account_row_probe(frame);
         ui_gate_probe(frame);
         ui_manager_probe(frame);
+        text_probe(frame);
         row_seed_once(frame);
         page_ready_once(frame);
         account_commit_once(frame);
