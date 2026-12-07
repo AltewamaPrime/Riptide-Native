@@ -178,6 +178,33 @@ impl ImportResolver for BootResolver {
             };
         }
 
+        // The console model comes from one registry value
+        // (`...\CurrentVersion\OEM` -> `ConsoleMode`). The shim answers that key
+        // and forwards every other registry call to the host's advapi32.
+        if (lower == "advapi32.dll"
+            || lower == "kernelbase.dll"
+            || lower == "api-ms-win-core-registry-l1-1-0.dll")
+            && let ImportSymbol::Name { name, .. } = symbol
+        {
+            let function = if name.eq_ignore_ascii_case("RegOpenKeyW") {
+                Some(crate::hle::registry::RegOpenKeyW as *const ())
+            } else if name.eq_ignore_ascii_case("RegOpenKeyExW") {
+                Some(crate::hle::registry::RegOpenKeyExW as *const ())
+            } else if name.eq_ignore_ascii_case("RegQueryValueExW") {
+                Some(crate::hle::registry::RegQueryValueExW as *const ())
+            } else if name.eq_ignore_ascii_case("RegCloseKey") {
+                Some(crate::hle::registry::RegCloseKey as *const ())
+            } else {
+                None
+            };
+            if let Some(function) = function {
+                return Resolution::Found {
+                    address: function as usize,
+                    provenance: Provenance::Hle,
+                };
+            }
+        }
+
         // The crash upload is refused by exact host name; every other WinHTTP
         // call and host stays the host's own. This is a single import override,
         // not an HLE module, so `LoadLibraryW("winhttp.dll")` still returns the
