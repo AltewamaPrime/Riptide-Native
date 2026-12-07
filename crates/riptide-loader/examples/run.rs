@@ -61,14 +61,14 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 37] = [
+    const HOOK_RVAS: [usize; 38] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
-        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20,
+        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650,
     ];
-    const HOOK_NAMES: [&str; 37] = [
+    const HOOK_NAMES: [&str; 38] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -106,8 +106,10 @@ mod windows_impl {
         "acct-tracker",
         "acct-row",
         "acct-init",
+        "ui-update",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 37] = [
+    static HOOK_ADDRESS: [AtomicUsize; 38] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -146,7 +148,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 37] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 38] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -360,6 +363,7 @@ mod windows_impl {
         let stall_unwind = std::env::var_os("RIPTIDE_STALL_UNWIND").is_some();
         let movie_hook = std::env::var_os("RIPTIDE_MOVIE_HOOK").is_some();
         let acct_hook = std::env::var_os("RIPTIDE_ACCT_HOOK").is_some();
+        let ui_hook = std::env::var_os("RIPTIDE_UI_HOOK").is_some();
         let skip_resource = std::env::var_os("RIPTIDE_SKIP_RESOURCE_ERASE").is_some();
         for (index, rva) in HOOK_RVAS.iter().enumerate() {
             if index == 2 && !phase_probe {
@@ -423,6 +427,9 @@ mod windows_impl {
                 continue;
             }
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
+                continue;
+            }
+            if index == 37 && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -3721,6 +3728,36 @@ mod windows_impl {
                         eprintln!(
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index == 37 {
+                    // 0x5268650 receives the per-screen object in rcx; the
+                    // translator's gate is `cmp byte [rcx+0x42c],1`.
+                    static UIH: AtomicUsize = AtomicUsize::new(0);
+                    let n = UIH.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        let ctx = unsafe { (*context).Rcx as usize };
+                        let byte = |address: usize| -> u8 {
+                            if readable_len(address, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const u8) }
+                            } else {
+                                0xff
+                            }
+                        };
+                        let device = if readable_len(ctx + 0x10, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(ctx as *const usize).add(2) }
+                        } else {
+                            0
+                        };
+                        eprintln!(
+                            "UI-HIT n={n} ctx={ctx:#x} act={} v434={} v438={} dev={device:#x} dev63={:#x}",
+                            byte(ctx + 0x42c),
+                            byte(ctx + 0x434),
+                            byte(ctx + 0x438),
+                            byte(device + 0x63),
                         );
                     }
                 }
