@@ -219,7 +219,22 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_REINSERT: AtomicUsize = AtomicUsize::new(0);
+    // The site whose original byte is running under the trap flag. This must be
+    // per thread: two threads that take a hook at the same time would otherwise
+    // overwrite one another's site, and the loser's single-step trap would be
+    // left unhandled (a second-chance 0x80000004 inside the title, which is the
+    // frame-105..1560 dump).
+    thread_local! {
+        static PENDING_HOOK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn set_pending_hook(address: usize) {
+        PENDING_HOOK.with(|slot| slot.set(address));
+    }
+
+    fn take_pending_hook() -> usize {
+        PENDING_HOOK.with(|slot| slot.replace(0))
+    }
     static HOOK_REDIRECT: AtomicUsize = AtomicUsize::new(0);
     static INSERT_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static INSERT_CHECKS: AtomicUsize = AtomicUsize::new(0);
@@ -2172,13 +2187,13 @@ mod windows_impl {
         let address = HOOK_ADDRESS[index].load(Ordering::Acquire);
         let original = HOOK_ORIGINAL[index].load(Ordering::Acquire) as u8;
         set_byte(address, original);
-        HOOK_REINSERT.store(address, Ordering::Release);
+        set_pending_hook(address);
         address
     }
 
     fn reinsert_hook(address: usize) {
         set_byte(address, 0xCC);
-        HOOK_REINSERT.store(0, Ordering::Release);
+        set_pending_hook(0);
     }
 
     fn module_at(address: usize) -> Option<(usize, String)> {
@@ -2849,7 +2864,7 @@ mod windows_impl {
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
             }
-            let target = HOOK_REINSERT.swap(0, Ordering::AcqRel);
+            let target = take_pending_hook();
             if target != 0 {
                 if !context.is_null() {
                     // SAFETY: the context the system passes, to continue from.
@@ -5280,6 +5295,25 @@ mod windows_impl {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn the_pending_hook_site_is_per_thread() {
+            use super::{set_pending_hook, take_pending_hook};
+            set_pending_hook(0x1234);
+            let other = std::thread::Builder::new()
+                .stack_size(4 << 20)
+                .spawn(|| {
+                    let initial = take_pending_hook();
+                    set_pending_hook(0x5678);
+                    (initial, take_pending_hook())
+                })
+                .expect("spawn")
+                .join()
+                .unwrap();
+            assert_eq!(other.0, 0, "a new thread must not inherit the site");
+            assert_eq!(other.1, 0x5678, "the other thread keeps its own site");
+            assert_eq!(take_pending_hook(), 0x1234, "this thread keeps its site");
+        }
+
         use super::readable_len;
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
