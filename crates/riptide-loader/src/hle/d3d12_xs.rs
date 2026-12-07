@@ -25393,8 +25393,31 @@ fn movie_noloop(frame: u64) {
             return;
         }
         static LOGGED: AtomicU64 = AtomicU64::new(0);
-        let diagnose = LOGGED.fetch_add(1, Ordering::Relaxed) < 1;
+        let diag_enabled = std::env::var_os("RIPTIDE_MOVIE_NOLOOP_DIAG").is_some();
+        let diagnose =
+            diag_enabled && frame.is_multiple_of(120) && LOGGED.fetch_add(1, Ordering::Relaxed) < 6;
         let mut cleared = 0u32;
+        // The lane's SetPlayerLoop path writes the *current* player at
+        // [[0x51b60]+8]; try it before the manager walk.
+        if desc_readable(base + 0x51b60, 8) {
+            let owner = std::ptr::read_volatile((base + 0x51b60) as *const usize);
+            if owner != 0 && desc_readable(owner, 0x10) {
+                let player = std::ptr::read_volatile((owner + 8) as *const usize);
+                if player != 0 && desc_readable(player, 0x210) {
+                    let frames = std::ptr::read_volatile((player + 0x208) as *const u32);
+                    let state = std::ptr::read_volatile((player + 0x1c4) as *const u32);
+                    std::ptr::write_volatile((player + 0x1c9) as *mut u8, 0);
+                    std::ptr::write_volatile((player + 0x1e5) as *mut u8, 0);
+                    cleared += 1;
+                    static LOGGED_GLOBAL: AtomicU64 = AtomicU64::new(0);
+                    if LOGGED_GLOBAL.fetch_add(1, Ordering::Relaxed) < 3 {
+                        eprintln!(
+                            "MOVIE-GLOBAL frame={frame} player={player:#x} frames={frames} state={state}"
+                        );
+                    }
+                }
+            }
+        }
         for index in 0..count as usize {
             let entry = entries + index * 0x110;
             if !desc_readable(entry, 0x20) {
@@ -25440,7 +25463,24 @@ fn movie_noloop(frame: u64) {
             }
             if player == 0 {
                 if diagnose {
-                    eprintln!("MOVIE-PLAYER i={index} none");
+                    eprintln!("MOVIE-PLAYER i={index} none owner={owner:#x}");
+                    for offset in [8usize, 0x50, 0x68, 0x70, 0x78] {
+                        if !desc_readable(owner + offset, 8) {
+                            continue;
+                        }
+                        let raw = std::ptr::read_volatile((owner + offset) as *const usize);
+                        let (frames, state) = if raw != 0 && desc_readable(raw, 0x210) {
+                            (
+                                std::ptr::read_volatile((raw + 0x208) as *const u32),
+                                std::ptr::read_volatile((raw + 0x1c4) as *const u32),
+                            )
+                        } else {
+                            (0, 0)
+                        };
+                        eprintln!(
+                            "MOVIE-CAND i={index} off={offset:#x} p={raw:#x} frames={frames} state={state}"
+                        );
+                    }
                 }
                 continue;
             }
