@@ -4,6 +4,9 @@ host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Pr
 result: the run froze the whole machine at frame 121 (Kernel-Power 41 and EventLog 6008, no bugcheck, no display TDR event); the watchdog was added so an unattended run cannot leave a black desktop
 title: The title can freeze the machine, not only the device (#1388)
 
+```text
+tools/run-bounded.ps1 -TimeoutSeconds 160 -RealDevice with RIPTIDE_USER_STABLE=1 RIPTIDE_XPACKAGE=1 RIPTIDE_ROW_PROBE=1 RIPTIDE_ACCOUNT_PROBE=1 RIPTIDE_VINPUT_MENU=1 RIPTIDE_PRESENT_DUMP_AT=900
+```
 # The title can freeze the machine, not only the device
 
 A run that had survived 1,000+ frames in earlier configurations froze the host at

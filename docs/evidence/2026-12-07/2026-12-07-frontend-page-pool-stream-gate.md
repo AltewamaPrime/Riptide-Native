@@ -4,6 +4,9 @@ host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Pr
 result: the front-end page pool is a static 58-slot table whose only initializer is skipped when a thread-local platform bit is unset; when it does run there is exactly one live page (id 243) with `+0x5f2`=1 but `+0x515`=0 and `+0x5e8`=0, and the setter chain `0x20b9d0 <- 0x20b9a0 <- 0x20b5e0` never fires, so no page-based movie launch is possible
 title: Front-end page pool, its boot guard and the stream gate before Bink (#1371, #1372)
 
+```text
+native session: debugger attach after frame 100, breakpoints at 0x3a1934d, 0x20b5e0 and the Bink IAT
+```
 # Front-end page pool, its boot guard and the stream gate before Bink
 
 Four earlier models of the intro movie were disproved at runtime (the movie
