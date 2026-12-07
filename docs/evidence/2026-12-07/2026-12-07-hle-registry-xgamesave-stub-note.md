@@ -75,13 +75,13 @@ $ python tools/citation-check.py --path docs/hle/README.md
 citation-check: checked 42 citation(s) in 1 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 454 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 456 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
 docs/evidence/INDEX.md is up to date
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
-checked 386 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 388 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Changed upstream/master -Strict
 checked 1 evidence files in strict mode (changed since upstream/master); 0 missing; allowlist 143 entries, 0 stale
