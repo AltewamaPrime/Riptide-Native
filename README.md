@@ -58,7 +58,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 480** · **Closed issues: 822**
+**Merged PRs: 480** · **Closed issues: 823**
 
 **Merged PRs**
 - [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
@@ -74,6 +74,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - _... and 470 more._
 
 **Closed issues**
+- [#1397 \[claim\] implement xgamesave submit async slots 28/29 (#1245)](https://github.com/Nixitov/Riptide-Native/issues/1397)
 - [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
 - [#1395 \[claim\] give the xgameruntime identity objects a real QueryInterface (#1249)](https://github.com/Nixitov/Riptide-Native/issues/1395)
 - [#1249 feat(xgameruntime): give the identity objects a real QueryInterface](https://github.com/Nixitov/Riptide-Native/issues/1249)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
 - [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
 - [#1384 \[claim\] refresh the XGameSave and XUser HLE rows (#1383)](https://github.com/Nixitov/Riptide-Native/issues/1384)
-- [#1383 docs(hle): refresh the XGameSave and XUser rows after slots 20 and 21/22 landed](https://github.com/Nixitov/Riptide-Native/issues/1383)
-- _... and 812 more._
+- _... and 813 more._
 <!-- dashboard:end -->
 
 ## The pipeline
