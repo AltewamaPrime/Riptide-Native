@@ -173,6 +173,21 @@ registry therefore stays empty and `platform:` is never mounted.
 So the last wall is the engine's boot init dispatch - not the platform mask, not
 the storage provider, and not a missing HLE call.
 
+## Correction: the registry is populated, not empty
+
+Hooking `0x2746960` (the registry append) gives **six** hits in a surviving run:
+
+```
+VFS-REGISTER n=0..5  rcx=0xd08cfe190  rdx=<descriptor>  r8=base+0x77be560
+```
+
+The descriptors include `base+0x7455a30`, the game-root thunk descriptor, so the
+title does register its mount/IO providers. The earlier "registry empty" line in
+this document was a misread: the table's first qword is not a pointer.
+
+Still true: `0x275f870` (mount init) and `0x2574a40` (mount API) have zero hits,
+and `0x1d0ca90` has no static pointer. The registry is filled but never consumed.
+
 ## Next
 
 Dissect the `0x2756dc9` crash: the scene pipeline runs for the first time when
