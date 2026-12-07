@@ -131,7 +131,7 @@ jobs:
         run: bash tools/dashboard-commit.test.sh
 
       # The Proton runner's full path needs Proton, a title and a GPU, but
-      # --selftest exercises only the offline pack-location guard (#1193).
+      # --selftest exercises the offline pack- and dump-location guards (#1193, #1203).
       - name: Self-test run-bounded-proton
         run: bash tools/run-bounded-proton.sh --selftest
 

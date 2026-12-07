@@ -63,15 +63,39 @@ done
 need realpath
 repo=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
 
+# Strip Windows extended-length and device prefixes before the repository
+# comparison. \\?\UNC\server\share is the extended spelling of a UNC path.
+normalize_windows_path() {
+    local path=$1
+    if [[ $path == '\\?\'[Uu][Nn][Cc]'\'* ]]; then
+        path="\\\\${path:8}"
+    elif [[ $path == '//?/'[Uu][Nn][Cc]'/'* ]]; then
+        path="\\\\${path:8}"
+        path=${path//\//\\}
+    elif [[ $path == '\\?\'* ]]; then
+        path=${path:4}
+    elif [[ $path == '//?/'* ]]; then
+        path=${path:4}
+    elif [[ $path == '\\.\'* ]]; then
+        path=${path:4}
+    elif [[ $path == '//./'* ]]; then
+        path=${path:4}
+    fi
+    printf '%s\n' "$path"
+}
+
 # The native pack holds game-derived shaders. Refuse a path inside the checkout
 # before the lock. Accept the Linux path a caller sees, a repo-relative path,
 # and the Z: form the Wine runner sees for the same file.
 guard_pack_path() {
     local pack=${RIPTIDE_NATIVE_PACK-}
     [[ -n $pack ]] || return 0
+    pack=$(normalize_windows_path "$pack")
     # A non-Z: Windows drive maps into the dedicated prefix, and a UNC path
-    # names a network share; both are outside the checkout. Preserve them.
+    # names a network share; both are outside the checkout. Preserve the
+    # normalized form.
     if [[ $pack == [A-Za-z]:* && $pack != [Zz]:* ]] || [[ ${pack:0:2} == '\\' ]]; then
+        RIPTIDE_NATIVE_PACK=$pack
         export RIPTIDE_NATIVE_PACK
         return 0
     fi
@@ -100,9 +124,12 @@ guard_pack_path() {
 guard_dump_path() {
     local dump=${RIPTIDE_SHADER_DUMP-}
     [[ -n $dump ]] || return 0
+    dump=$(normalize_windows_path "$dump")
     # A non-Z: Windows drive maps into the dedicated prefix, and a UNC path
-    # names a network share; both are outside the checkout. Preserve them.
+    # names a network share; both are outside the checkout. Preserve the
+    # normalized form.
     if [[ $dump == [A-Za-z]:* && $dump != [Zz]:* ]] || [[ ${dump:0:2} == '\\' ]]; then
+        RIPTIDE_SHADER_DUMP=$dump
         export RIPTIDE_SHADER_DUMP
         return 0
     fi
@@ -123,7 +150,8 @@ guard_dump_path() {
 # shellcheck disable=SC2329
 pack_selftest() {
     local tmp out lock rc outside prefix_sibling zwindows
-    local dump_cache dump_relative zdump
+    local dump_cache dump_relative zdump zoutside_dump extended_zdump
+    local extended_zwindows extended_zoutside extended_unc_pack extended_unc_dump
     tmp=$(mktemp -d)
     selftest_tmp=$tmp
     trap 'rm -rf -- "$selftest_tmp"' EXIT
@@ -133,6 +161,13 @@ pack_selftest() {
     prefix_sibling=$repo-outside/pack.hsh
     zwindows="Z:\\${repo#/}"
     zwindows=${zwindows//\//\\}
+    extended_zwindows='\\?\'"$zwindows"
+    zoutside_dump="Z:\\${tmp#/}\\dump-outside"
+    zoutside_dump=${zoutside_dump//\//\\}
+    extended_zoutside='\\?\'"Z:\\${tmp#/}\\pack-outside.hsh"
+    extended_zdump='\\?\'"$zoutside_dump"
+    extended_unc_pack='\\?\UNC\server\share\pack.hsh'
+    extended_unc_dump='\\?\UNC\server\share\dump'
 
     selftest_fail() {
         printf 'selftest: %s\n' "$*" >&2
@@ -168,12 +203,12 @@ pack_selftest() {
     }
 
     expect_accepted() {
-        local path=$1 label=$2 expected
+        local path=$1 label=$2 expected=${3-}
         rc=0
         run_guard "$path" || rc=$?
         [[ $rc == 0 ]] || selftest_fail "$label: expected acceptance, got exit $rc: $(<"$out")"
         [[ -e $lock ]] || selftest_fail "$label: accepted path did not reach the lock"
-        expected=$(win_path "$(realpath -m -- "$path")")
+        [[ -n $expected ]] || expected=$(win_path "$(realpath -m -- "$path")")
         [[ $(<"$tmp/pack-after") == "$expected" ]] ||
             selftest_fail "$label: launch pack is not the resolved absolute path: $(<"$tmp/pack-after") != $expected"
         rm -f -- "$lock"
@@ -260,12 +295,18 @@ pack_selftest() {
         rm -f -- "$lock"
     }
 
+    ln -sT -- "$repo" "$tmp/repo-link"
     expect_refused "$repo/target/selftest-pack.hsh" 'absolute in-repo pack'
     expect_refused 'target/selftest-pack.hsh' 'relative in-repo pack'
     expect_refused "$repo" 'repository root as pack'
     expect_refused "$zwindows" 'Z: in-repo pack'
+    expect_refused "$extended_zwindows\\target\\selftest-pack.hsh" 'extended-length Z: in-repo pack'
+    expect_refused "$tmp/repo-link/target/selftest-pack.hsh" 'symlink to repository pack'
     expect_accepted "$outside" 'outside pack'
     expect_accepted "$prefix_sibling" 'sibling with the repository prefix'
+    expect_accepted "$extended_zoutside" 'extended-length outside pack' "$(win_path "$tmp/pack-outside.hsh")"
+    expect_accepted "$extended_unc_pack" 'extended-length UNC pack' '\\server\share\pack.hsh'
+    expect_accepted '\\?\unc\server\share\pack.hsh' 'lowercase extended-length UNC pack' '\\server\share\pack.hsh'
     expect_accepted_preserved 'C:\packs\outside.hsh' 'non-Z drive pack'
     expect_accepted_preserved '\\server\share\pack.hsh' 'UNC pack'
     expect_accepted_missing 'missing pack'
@@ -274,9 +315,14 @@ pack_selftest() {
     expect_dump_refused "$repo" 'repository root as dump'
     expect_dump_refused "$zwindows" 'Z: in-repo dump'
     expect_dump_refused "$zwindows\\target\\selftest-dump" 'Z: nested in-repo dump'
+    expect_dump_refused "$extended_zwindows\\target\\selftest-dump" 'extended-length Z: in-repo dump'
+    expect_dump_refused "$tmp/repo-link/target/selftest-dump" 'symlink to repository dump'
     expect_dump_accepted "$tmp/dump-outside" 'outside dump' "$(win_path "$tmp/dump-outside")"
     expect_dump_accepted "$repo-outside/dump" 'dump sibling with the repository prefix' \
         "$(win_path "$repo-outside/dump")"
+    expect_dump_accepted "$extended_zdump" 'extended-length Z: outside dump' "$(win_path "$tmp/dump-outside")"
+    expect_dump_accepted "$extended_unc_dump" 'extended-length UNC dump' '\\server\share\dump'
+    expect_dump_accepted '\\?\unc\server\share\dump' 'lowercase extended-length UNC dump' '\\server\share\dump'
     zdump="Z:\\${tmp#/}\\dump-outside"
     zdump=${zdump//\//\\}
     expect_dump_accepted "$zdump" 'Z: outside dump' "$(win_path "$tmp/dump-outside")"
@@ -292,7 +338,7 @@ pack_selftest() {
 }
 
 if ((selftest)); then
-    for cmd in mktemp grep rm; do need "$cmd"; done
+    for cmd in mktemp grep rm ln; do need "$cmd"; done
     pack_selftest
     exit 0
 fi
