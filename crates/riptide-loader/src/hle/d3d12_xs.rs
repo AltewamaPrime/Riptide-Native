@@ -24744,6 +24744,112 @@ fn player_trace(frame: u64) {
     );
 }
 
+/// `RIPTIDE_ACCOUNT_PAGE_BUILD=1`: once, after the signed-in user exists, call
+/// the account page's UI-element build (`page->vt[0x80]` = `0x5af53b0`), which
+/// creates the picker at `page+0x78`.
+///
+/// **Result: the title crashed at the trigger frame (120) and never logged the
+/// picker fields.** Static follow-up shows why: `0x654f30` is a data table (the
+/// element class), reached as `page_vt + 0x80`; calling it as a function enters
+/// data. This stays behind its variable as a refusal record, not a fix.
+fn account_page_build_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ACCOUNT_PAGE_BUILD").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the title's .data singletons and player slot,
+    // then one call into the title's own page build with the page it owns.
+    unsafe {
+        let handle = std::ptr::read_volatile((base + 0x9ab3020 + 0x2a8 + 8) as *const u64);
+        if handle == 0 {
+            return;
+        }
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page == 0 || std::ptr::read_volatile(page as *const usize) != base + 0x654ceb0 {
+            return;
+        }
+        let build: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void) =
+            std::mem::transmute(base + 0x5af53b0);
+        build(
+            page as *mut core::ffi::c_void,
+            (page + 0x10) as *mut core::ffi::c_void,
+        );
+        let picker = std::ptr::read_volatile((page + 0x78) as *const usize);
+        let picker_vt = if picker != 0 {
+            std::ptr::read_volatile(picker as *const usize)
+        } else {
+            0
+        };
+        let rows = if picker != 0 && picker_vt == base + 0x654d200 {
+            std::ptr::read_volatile((picker + 0x300) as *const u32)
+        } else {
+            0
+        };
+        eprintln!(
+            "PAGE-BUILD frame={frame} page={page:#x} picker={picker:#x} picker_vt={picker_vt:#x} want_vt={:#x} rows={rows}",
+            base + 0x654d200
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `RIPTIDE_ACCOUNT_PROBE=1`: read the account facade and page state once every
+/// 120 frames. `impl` is the platform provider the facade attaches; a zero
+/// there means the account content path never started, which would explain a
+/// static account row that no input can act on.
+fn account_probe(frame: u64) {
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    if std::env::var_os("RIPTIDE_ACCOUNT_PROBE").is_none()
+        || frame < 120
+        || !frame.is_multiple_of(120)
+        || LOGGED.fetch_add(1, Ordering::Relaxed) >= 8
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: every read below is gated on the loader's readability check for
+    // the exact range; a wrong RVA is logged instead of faulting.
+    unsafe {
+        if !desc_readable(base + 0xaad5e08 + 0x08, 8) || !desc_readable(base + 0x98f84d8, 8) {
+            eprintln!("ACCOUNT-PROBE frame={frame} facade or page static is not readable");
+            return;
+        }
+        let facade = base + 0xaad5e08;
+        let impl_ = std::ptr::read_volatile((facade + 0x08) as *const usize);
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        if page != 0 && !desc_readable(page, 0x80) {
+            eprintln!("ACCOUNT-PROBE frame={frame} page={page:#x} is not readable");
+            return;
+        }
+        let picker = if page != 0 {
+            std::ptr::read_volatile((page + 0x78) as *const usize)
+        } else {
+            0
+        };
+        let page_state = if page != 0 {
+            std::ptr::read_volatile((page + 0x68) as *const u32)
+        } else {
+            0
+        };
+        let page_flag = if page != 0 {
+            std::ptr::read_volatile((page + 0x3c) as *const u8)
+        } else {
+            0
+        };
+        eprintln!(
+            "ACCOUNT-PROBE frame={frame} impl={impl_:#x} page={page:#x} picker={picker:#x} page_state={page_state} page_flag={page_flag}"
+        );
+    }
+}
+
 /// `RIPTIDE_PICKER_REBUILD=1`: once, after the signed-in user exists, arm the
 /// account picker's one-shot rebuild latch and run its rebuild. The latch is
 /// set by the picker constructor and consumed by the first rebuild; nothing
@@ -25143,6 +25249,8 @@ extern "system" fn wait_frame_event(
         dev_state_probe(frame);
         player_trace(frame);
         picker_rebuild_once(frame);
+        account_page_build_once(frame);
+        account_probe(frame);
         crate::hle::xuser::deliver_user_change();
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
