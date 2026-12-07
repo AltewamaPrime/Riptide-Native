@@ -58,9 +58,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 454** · **Closed issues: 772**
+**Merged PRs: 456** · **Closed issues: 776**
 
 **Merged PRs**
+- [#1343 fix(loader): fully remove a DOS device when its root changed](https://github.com/Nixitov/Riptide-Native/pull/1343)
+- [#1342 fix(dxil): reject truncated code-38 atomicrmw and round-trip addrspace(3)](https://github.com/Nixitov/Riptide-Native/pull/1342)
 - [#1338 fix(shader): record the census after the dependency hop](https://github.com/Nixitov/Riptide-Native/pull/1338)
 - [#1339 fix(dxil): reject a dropped extract whose result survives](https://github.com/Nixitov/Riptide-Native/pull/1339)
 - [#1337 test(render): pin native_pack merge to the adapter wave profile](https://github.com/Nixitov/Riptide-Native/pull/1337)
@@ -69,11 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1327 feat(shader): implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/pull/1327)
 - [#1325 docs(evidence): backfill 2026-12-02 headers (#1260)](https://github.com/Nixitov/Riptide-Native/pull/1325)
 - [#1323 feat(shader): implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/pull/1323)
-- [#1322 docs(glossary): define the UMA shadow](https://github.com/Nixitov/Riptide-Native/pull/1322)
-- [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
-- _... and 444 more._
+- _... and 446 more._
 
 **Closed issues**
+- [#1341 \[claim\] atomicrmw round-trip and five-operand rejection (#762)](https://github.com/Nixitov/Riptide-Native/issues/1341)
+- [#1335 \[claim\] record the shader census after the hop (#760)](https://github.com/Nixitov/Riptide-Native/issues/1335)
 - [#1336 \[claim\] reject a dropped extract whose result survives (#761)](https://github.com/Nixitov/Riptide-Native/issues/1336)
 - [#1332 \[claim\] pin native_pack merge to adapter wave profiles (#736)](https://github.com/Nixitov/Riptide-Native/issues/1332)
 - [#1330 \[claim\] implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/issues/1330)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1326 \[claim\] implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/issues/1326)
 - [#1228 feat(shader): implement s_sext_i32_i16](https://github.com/Nixitov/Riptide-Native/issues/1228)
 - [#1324 \[claim\] backfill the 2026-12-02 evidence headers (#1260)](https://github.com/Nixitov/Riptide-Native/issues/1324)
-- [#1260 docs(evidence): backfill the 2026-12-02 allowlist headers](https://github.com/Nixitov/Riptide-Native/issues/1260)
-- [#1321 \[claim\] implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/issues/1321)
-- _... and 762 more._
+- _... and 766 more._
 <!-- dashboard:end -->
 
 ## The pipeline

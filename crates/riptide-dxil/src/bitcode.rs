@@ -43,6 +43,8 @@ pub enum Error {
     BadAbbrev,
     #[error("bad record")]
     BadRecord,
+    #[error("truncated atomicrmw record with {0} operands (expected 6)")]
+    TruncatedAtomicRmw(usize),
     #[error("no module block")]
     NoModule,
     #[error("unknown instruction record code {0}")]
