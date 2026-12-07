@@ -3776,6 +3776,7 @@ fn stream_pipeline(
     {
         return E_INVALIDARG;
     }
+    let pre_start = std::time::Instant::now();
     let parsed =
         parse_pipeline_stream(unsafe { std::slice::from_raw_parts(desc.stream, desc.size) });
     let stage_bytes = |stage: StreamShader| -> Option<&[u8]> {
@@ -3999,6 +4000,10 @@ fn stream_pipeline(
     {
         hosts.push(shader);
     }
+    PRE_ROOT_NS.fetch_add(
+        pre_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+        Ordering::Relaxed,
+    );
     // A root signature depends only on the shaders' reflection, not on the
     // fixed-function state, so the ~56k pipeline permutations share a few
     // hundred of them. Measured: 2.20 ms each without reuse (~124 s a boot),
@@ -11423,7 +11428,7 @@ extern "system" fn queue_present_x(
         let frame = frame_count();
         if seconds > 0.0 && frame.is_multiple_of(60) {
             eprintln!(
-                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_host_ms={:.3} root_ms={:.3} root_reused={}",
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_host_ms={:.3} root_ms={:.3} root_reused={} pre_ms={:.3}",
                 frame as f64 / seconds,
                 PSO_CREATED.load(Ordering::Relaxed),
                 PSO_REUSED.load(Ordering::Relaxed),
@@ -11435,7 +11440,11 @@ extern "system" fn queue_present_x(
                     let calls = PSOCALL.load(Ordering::Relaxed).max(1);
                     ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
                 },
-                ROOT_REUSED.load(Ordering::Relaxed)
+                ROOT_REUSED.load(Ordering::Relaxed),
+                {
+                    let calls = PSOCALL.load(Ordering::Relaxed).max(1);
+                    PRE_ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
+                }
             );
         }
     }
@@ -13062,6 +13071,8 @@ fn root_signature_cache() -> &'static Mutex<RootSignatureMap> {
 
 static ROOT_NS: AtomicU64 = AtomicU64::new(0);
 static ROOT_REUSED: AtomicU64 = AtomicU64::new(0);
+/// Nanoseconds from stream parse to root creation (parse, layout, translation).
+static PRE_ROOT_NS: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
