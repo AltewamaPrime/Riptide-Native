@@ -263,6 +263,13 @@ extern "system" fn user_add_result(
         let user = unsafe { *(out as *const usize) };
         PENDING_USER.store(user, std::sync::atomic::Ordering::Relaxed);
     }
+    static RESULT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !RESULT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: `out` holds one handle when `hr >= 0`, and the pointer itself
+        // is valid either way.
+        let user = unsafe { *(out as *const usize) };
+        eprintln!("XUSER add-result hr={hr:#x} user={user:#x}");
+    }
     hr
 }
 
@@ -285,12 +292,15 @@ pub fn deliver_user_change() {
     // SAFETY: the title registered this callback and context with
     // XUserRegisterForChangeEvent; the signature is
     // XUserChangeEventCallback(user, event, context).
-    let notify: unsafe extern "system" fn(
-        *mut core::ffi::c_void,
-        u32,
-        *mut core::ffi::c_void,
-    ) = unsafe { std::mem::transmute(callback) };
-    unsafe { notify(user as *mut core::ffi::c_void, 0, context as *mut core::ffi::c_void) };
+    let notify: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut core::ffi::c_void) =
+        unsafe { std::mem::transmute(callback) };
+    unsafe {
+        notify(
+            user as *mut core::ffi::c_void,
+            0,
+            context as *mut core::ffi::c_void,
+        )
+    };
     eprintln!("XUSER change event delivered user={user:#x} event=0");
 }
 
