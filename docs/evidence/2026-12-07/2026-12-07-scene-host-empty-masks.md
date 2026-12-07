@@ -62,6 +62,22 @@ code at `0x2756dc9` and its callers. That is a different class of problem from
 "the mask drops everything" - it says the loader is missing something the scene
 path needs once entries pass.
 
+## The text subsystem does initialise
+
+A read-only probe corrects the earlier inference that the string table was never
+built:
+
+```
+TEXT frame=660 text=0xd012ce1a0 pool=0xd01539ad0 count=1000
+     table=0xd015a8010 s0=0x7ff8f2071560 s1=0x7ff8f2071460 s2=0x7ff8f2072808
+```
+
+`[0x764b3f0]` is live, the pool holds 1000 entries and the default-group strings
+are non-null. So the crash under `RIPTIDE_UI_ALLOW` was caused by admitting
+**every** entry - including scenes whose strings are not in the table - not by a
+missing text init. That makes the correct fix the selective one: `mask20 = 0x0B`
+so the console-tagged entries survive and the others do not.
+
 ## State
 
 Both experiments are gated and off by default (`RIPTIDE_CONSOLE_REG`,
