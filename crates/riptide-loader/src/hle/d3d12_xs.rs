@@ -25200,6 +25200,55 @@ fn row_seed_once(frame: u64) {
     DONE.store(true, Ordering::Relaxed);
 }
 
+/// `RIPTIDE_UI_PROBE=1`: report the screen object's UI-input gates every 60
+/// frames.
+///
+/// `[0xaad3ce0]` is a 0x10-byte wrapper (`+8` inner); the screen object is
+/// `inner+0x848`. `0x5268890` emits pad action ids only when `[+0x42c]==1`,
+/// and `0x5268650` adds `[+0x434]==1`, `[+0x438]==1`, device `[+0x63]&2` and
+/// `[0x8011520]==1`. The ctor sets `+0x42c=2`, so an unactivated screen reads 2
+/// and the translator never runs.
+fn ui_gate_probe(frame: u64) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_UI_PROBE").is_some()) {
+        return;
+    }
+    if frame == 0 || !frame.is_multiple_of(60) {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let byte = |address: usize| -> u8 {
+        if desc_readable(address, 1) {
+            // SAFETY: desc_readable checked the byte.
+            unsafe { std::ptr::read_volatile(address as *const u8) }
+        } else {
+            0xff
+        }
+    };
+    let word = |address: usize| -> usize {
+        if desc_readable(address, 8) {
+            // SAFETY: desc_readable checked the word.
+            unsafe { std::ptr::read_volatile(address as *const usize) }
+        } else {
+            0
+        }
+    };
+    let wrapper = word(base + 0xaad3ce0);
+    let inner = if wrapper != 0 { word(wrapper + 8) } else { 0 };
+    let ctx = inner.wrapping_add(0x848);
+    let device = word(ctx + 0x10);
+    eprintln!(
+        "UI-GATE frame={frame} wrapper={wrapper:#x} inner={inner:#x} ctx={ctx:#x} act={} v434={} v438={} dev={device:#x} dev63={:#x} boot={}",
+        byte(ctx + 0x42c),
+        byte(ctx + 0x434),
+        byte(ctx + 0x438),
+        byte(device + 0x63),
+        byte(base + 0x8011520),
+    );
+}
+
 /// `RIPTIDE_PLATFORM_READY=1`: report the platform ready flag once, at
 /// `RIPTIDE_PLATFORM_READY_AT` (default frame 40).
 ///
@@ -26085,6 +26134,7 @@ extern "system" fn wait_frame_event(
         account_mode_once(frame);
         platform_ready_once(frame);
         account_row_probe(frame);
+        ui_gate_probe(frame);
         row_seed_once(frame);
         page_ready_once(frame);
         account_commit_once(frame);
