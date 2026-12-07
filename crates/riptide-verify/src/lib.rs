@@ -255,13 +255,13 @@ fn verify_module_with_psv0(
                 ValidatorVersionMetadata,
                 "PSV0 is present, but the module has no readable !dx.valver.",
             ),
-            (_, Some((_, version)))
-                if check_psv0
-                    && let Some((summary, parsed)) = &module
+            (_, Some((_, version))) if check_psv0 => {
+                if let Some((summary, parsed)) = &module
                     && let Some(model) = &summary.shader_model
-                    && let Some(stage) = psv_stage(&model.stage) =>
-            {
-                check_psv0_resources(payload, version, parsed, stage, &mut errors);
+                    && let Some(stage) = psv_stage(&model.stage)
+                {
+                    check_psv0_resources(payload, version, parsed, stage, &mut errors);
+                }
             }
             _ => {}
         }

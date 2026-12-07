@@ -220,3 +220,18 @@ jobs:
 
       - name: Clippy host-buildable crates
         run: cargo clippy --locked --workspace --exclude riptide-loader --all-targets -- -D warnings
+
+  # `rust-toolchain.toml` pins 1.98.1, so the 1.88 declared in Cargo.toml is
+  # only exercised here (#1236).
+  msrv:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.88.0
+        run: rustup toolchain install 1.88.0 --profile minimal
+
+      - name: Check the workspace on the declared MSRV
+        run: cargo +1.88.0 check --locked --workspace --all-targets
