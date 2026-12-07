@@ -60,6 +60,23 @@ saw `243` in slot 0. Either `+0x4c8` is a page-type hash rather than the id, or 
 different page occupies slot 0 at different times. The next probe scans all 58
 slots instead of slot 0 to settle which page holds the movie gate.
 
+## Slot scan (second run)
+
+The probe now walks all 58 slots. In a second 300 s run (1,754 frames) the
+answer is the same and sharper: **one** live slot, slot 0, for the whole run.
+
+```
+frame=60    count=58 flag=1 live=true slots=0
+frame=120   slot=0 id=1409750259 b694=1 b5f2=1 b515=0 movie=0xd03ff7720 mstate=3 asset=0x0 gate=no-path
+frame=1740  slot=0 id=1409750259 b694=1 b5f2=1 b515=0 movie=0xd03ff7720 mstate=3 asset=0x0 gate=no-path
+```
+
+Two facts follow. There is no second page hiding in another slot, so the earlier
+`243` came from a different run state rather than a different slot. And the
+movie object itself is ready (`mstate=3`), so the gate test
+`[[page+8]+0x1c5]==3` passes; only `+0x515`/`+0x5e8` are missing. The movie
+exists and waits for a path that is never registered.
+
 ## Counters
 
 | metric | value |
