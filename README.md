@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 433** · **Closed issues: 729**
+**Merged PRs: 434** · **Closed issues: 731**
 
 **Merged PRs**
+- [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
 - [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
 - [#1288 fix: XUser change event, --fingerprint mask, .fingerprint guard, IA glossary](https://github.com/Nixitov/Riptide-Native/pull/1288)
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1281 feat(d3d12): env-gated visible present window; the movie job does not validate at frame 60](https://github.com/Nixitov/Riptide-Native/pull/1281)
 - [#1279 feat(loader): title RVA probe and 02-07 knobs - the shared-init state byte is 0 at frames 4/5/900](https://github.com/Nixitov/Riptide-Native/pull/1279)
 - [#1273 docs(evidence): title render-state static check + Run 564 PSO creation backtrace (shared caller +0x2479a8d, guards 0x98f90b4==2 / \[0x875a900\]+0x18==0)](https://github.com/Nixitov/Riptide-Native/pull/1273)
-- [#1272 feat(census): frame-range and value-sampling census; Run 563 finds no pending/0 success poll, the loop is title-side](https://github.com/Nixitov/Riptide-Native/pull/1272)
-- _... and 423 more._
+- _... and 424 more._
 
 **Closed issues**
+- [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
+- [#1289 \[claim\] parse all slot-86 pipeline stages (#1274)](https://github.com/Nixitov/Riptide-Native/issues/1289)
 - [#1274 fix(loader): parse all stages in the slot-86 pipeline stream (DS/HS/GS/AS/MS)](https://github.com/Nixitov/Riptide-Native/issues/1274)
 - [#1286 \[claim\] reject repeated --node-mask/--flags in native_pack_coverage (#1237)](https://github.com/Nixitov/Riptide-Native/issues/1286)
 - [#1237 fix(native_pack_coverage): reject a repeated --node-mask or --flags](https://github.com/Nixitov/Riptide-Native/issues/1237)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1207 \[claim\] canonicalize runner guard paths against aliases (#1203)](https://github.com/Nixitov/Riptide-Native/issues/1207)
 - [#1203 tools: canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/issues/1203)
 - [#1202 \[claim\] restore the pack fingerprint sidecar writer and merge check (#1201)](https://github.com/Nixitov/Riptide-Native/issues/1202)
-- [#1139 \[claim\] define the input layout and vertex stream vocabulary (#1136)](https://github.com/Nixitov/Riptide-Native/issues/1139)
-- [#1212 docs(live-runs): repair the log-prefix table citations after #500](https://github.com/Nixitov/Riptide-Native/issues/1212)
-- _... and 719 more._
+- _... and 721 more._
 <!-- dashboard:end -->
 
 ## The pipeline
