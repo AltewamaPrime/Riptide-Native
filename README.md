@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 461** · **Closed issues: 788**
+**Merged PRs: 462** · **Closed issues: 790**
 
 **Merged PRs**
+- [#1355 test(render): prove an unknown vendor resets the wave cap](https://github.com/Nixitov/Riptide-Native/pull/1355)
 - [#1356 fix(shader): finish volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/pull/1356)
 - [#1352 docs(hle): add the env-gated provider registry (#930)](https://github.com/Nixitov/Riptide-Native/pull/1352)
 - [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1342 fix(dxil): reject truncated code-38 atomicrmw and round-trip addrspace(3)](https://github.com/Nixitov/Riptide-Native/pull/1342)
 - [#1338 fix(shader): record the census after the dependency hop](https://github.com/Nixitov/Riptide-Native/pull/1338)
 - [#1339 fix(dxil): reject a dropped extract whose result survives](https://github.com/Nixitov/Riptide-Native/pull/1339)
-- [#1337 test(render): pin native_pack merge to the adapter wave profile](https://github.com/Nixitov/Riptide-Native/pull/1337)
-- _... and 451 more._
+- _... and 452 more._
 
 **Closed issues**
+- [#1240 test(render): prove an unknown vendor resets the translator wave cap](https://github.com/Nixitov/Riptide-Native/issues/1240)
+- [#1357 \[claim\] finish the volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/issues/1357)
 - [#1349 \[claim\] add the HLE provider registry docs/hle/README.md (#930)](https://github.com/Nixitov/Riptide-Native/issues/1349)
 - [#1348 \[claim\] harden the volatile-hop pass (#759)](https://github.com/Nixitov/Riptide-Native/issues/1348)
 - [#1232 fix(native_pack): derive the --fingerprint key with the stage node mask](https://github.com/Nixitov/Riptide-Native/issues/1232)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1346 \[claim\] use ERROR_NETWORK_UNREACHABLE 1231 in xnetwork (#1244)](https://github.com/Nixitov/Riptide-Native/issues/1346)
 - [#1244 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE (1231), not 1232](https://github.com/Nixitov/Riptide-Native/issues/1244)
 - [#1344 \[claim\] write the volatile-hop ADR (#770)](https://github.com/Nixitov/Riptide-Native/issues/1344)
-- [#1340 \[claim\] remove all DOS device definitions on a root change (#767)](https://github.com/Nixitov/Riptide-Native/issues/1340)
-- [#1341 \[claim\] atomicrmw round-trip and five-operand rejection (#762)](https://github.com/Nixitov/Riptide-Native/issues/1341)
-- _... and 778 more._
+- _... and 780 more._
 <!-- dashboard:end -->
 
 ## The pipeline
