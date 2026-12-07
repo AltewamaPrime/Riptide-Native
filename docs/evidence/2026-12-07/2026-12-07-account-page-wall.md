@@ -71,6 +71,26 @@ EXCEPTION first code=0xc0000005 rip=0x7ff7b3ff92af info0=0x0 info1=0xfffffffffff
 The AV is at a host address, consistent with entering the element table rather
 than a function. Do not retry the direct call.
 
+## The page's element is never instantiated anywhere
+
+A whole-`.text` scan (native lane) settles it:
+
+- `0x654cf30` is the **element object's vtable** (object size 0x98); its getter
+  `0x19db790` allocates the single instance and stores it at `0x98c1040`. Slot 0
+  `0x5af53b0` takes `rcx` = element, `rdx` = parent, stores the parent at
+  `+0x10` and allocates three child nodes. There is **no direct call** and only
+  one `call 0x5800410` in the image; the slot is reachable only through the
+  element vtable, and no page-bound element is ever constructed.
+- Page registration (`0x5a917a0`) inserts the page into the **global lifetime
+  list** (`0x1b0bc20`, head `0x9aea338`); it does not register it with the UI.
+- The UI pass `0x19db7e0` never reads `0x9aea338`, `0x98f84d8` or `0xaad5e18`.
+- The on-screen account row is the static node `0xaad5e70`, owned by
+  `0x40ebec0`/`0x40ebf40`, independent of the page.
+
+Consequence: the picker cannot be built in this build by any path we have, and
+the `PLAYER` row is not a picker entry. The account screen is the static row
+plus the platform's own UI, which Riptide does not emulate.
+
 ## Corrections
 
 - `0xa6c31b50` is outside the image (`SizeOfImage = 0xb06d000`). The sign-in
