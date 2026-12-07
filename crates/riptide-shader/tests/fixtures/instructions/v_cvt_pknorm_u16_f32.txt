@@ -1,7 +1,8 @@
 # D3D11.3 FLOAT -> UNORM: NaN gives 0, the value clamps to [0,1], is scaled
 # by 65535, then 0.5 is added and the fraction dropped. 0.5 * 65535 is
 # 32767.5, so the high half is 0x8000; truncating instead of rounding gives
-# 0x7fff.
+# 0x7fff. 0x37000080 scales to exactly 0.5 in f32, which ties-up rounds to 1
+# and ties-even rounds to 0; the last case pins that choice.
 case
 words: be8503ff 00000000
 words: be8603ff 3f000000
@@ -21,8 +22,10 @@ text:  v_cvt_pknorm_u16_f32 v0, s5, s6
 value: 0x4000ffff
 scc:   untouched
 
-# 2.5 clamps to 1.0 (0xffff) and -0.5 clamps to 0.0: the scale alone would
-# leave 2.5 * 65535 + 0.5 = 163838 and a negative two's-complement product.
+# 2.5 clamps to 1.0 (0xffff); the scale alone would leave
+# 2.5 * 65535 + 0.5 = 163838. The negative source reaches 0 through the
+# D3D ftou clamp even without the explicit lower clamp, so this case pins
+# the upper clamp and negative-input handling, not the lower clamp alone.
 case
 words: be8503ff 40200000
 words: be8603ff bf000000
@@ -40,4 +43,16 @@ words: d7690000 00000c05
 words: bf810000
 text:  v_cvt_pknorm_u16_f32 v0, s5, s6
 value: 0xffff0000
+scc:   untouched
+
+# The ties-up rule: 0x37000080 is just below 0.5 / 65535, and its f32
+# product with 65535 rounds to exactly 0.5. Adding 0.5 and dropping the
+# fraction gives 1; round-to-nearest-even would give 0.
+case
+words: be8503ff 37000080
+words: be8603ff 00000000
+words: d7690000 00000c05
+words: bf810000
+text:  v_cvt_pknorm_u16_f32 v0, s5, s6
+value: 0x00000001
 scc:   untouched

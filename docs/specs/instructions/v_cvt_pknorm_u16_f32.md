@@ -20,10 +20,10 @@ unorm16(c):
     return floor(c * 65535.0 + 0.5)
 ```
 
-The rounding is round-to-nearest with ties away from zero on the positive
-side: the conversion adds 0.5 and drops the fraction. It is not
-round-to-nearest-even. SCC is untouched, and the result is an integer, so the
-VOP3 CLAMP and OMOD output modifiers do not apply.
+The rounding is ties-up (toward positive infinity after the clamp): the
+conversion adds 0.5 and drops the fraction. It is not round-to-nearest-even.
+SCC is untouched, and the result is an integer, so the VOP3 CLAMP and OMOD
+output modifiers do not apply.
 
 ## Citation
 
@@ -83,8 +83,10 @@ round-to-nearest rather than the round-to-nearest-even default, and section
 round-toward-zero float-to-unsigned conversion used for the integer step.
 
 The verdict is **VERIFIED** for the conversion rule: the instruction is the
-DX FLOAT -> UNORM16 conversion, and D3D11.3 defines that conversion exactly.
-CLRX's *GcnInstrsVop3* page offers a different pseudo-code with
+DX FLOAT -> UNORM16 conversion, and D3D11.3 defines the ideal conversion.
+Section 3.2.3.6 also permits 0.6 ULP tolerance on the integer side; this
+arm follows the ideal `+ 0.5` rule, and no console silicon measurement was
+made. CLRX's *GcnInstrsVop3* page offers a different pseudo-code with
 `RNDNEINT` while marking its own rounding note `(??)`; it is a secondary
 source with no primary citation for that detail, so this spec follows
 AMD's "DX" designation and the D3D rule instead.
@@ -93,13 +95,15 @@ AMD's "DX" designation and the D3D rule instead.
 
 VOP3A, opcode 0x369 (873). `crates/riptide-shader/src/gfx10/opcodes.rs:763`.
 The opcode takes two sources, not three
-(`crates/riptide-shader/src/gfx10/fields.rs:717-720`), and a 32-bit VGPR
+(`crates/riptide-shader/src/gfx10/fields.rs:718`), and a 32-bit VGPR
 destination.
 
 ## Operand widths and modifiers
 
 Both sources are 32-bit floats and the destination is one dword. The source
-abs/neg modifiers are read with the shared float-source path. CLAMP and OMOD
+abs/neg modifiers are read with the shared float-source path (`fsrc`); no
+fixture case sets those bits, so their handling is not fixture-covered.
+CLAMP and OMOD
 are output modifiers for floating-point results and are ignored for integer
 or bit results (RDNA 1.0 guide, section 6.2, page 45 of 259); the shared
 integer write refuses them instead of applying them, exactly as the sibling
@@ -133,13 +137,17 @@ uses `s_mov_b32 s5` and `s_mov_b32 s6` for the two sources, then
 | --- | --- | --- | --- | --- |
 | 1 | 0.0 | 0.5 | `0x80000000` | rounding (0x8000) from truncation (0x7fff) |
 | 2 | 1.0 | 0.25 | `0x4000ffff` | the top of the range and a non-tie fraction |
-| 3 | 2.5 | -0.5 | `0x0000ffff` | the upper and lower clamps |
+| 3 | 2.5 | -0.5 | `0x0000ffff` | the upper clamp and negative-input handling |
 | 4 | qNaN | 1.0 | `0xffff0000` | NaN gives 0, not 0xffff |
+| 5 | `0x37000080` | 0.0 | `0x00000001` | ties-up from ties-even |
 
 Case 3's unclamped scale would be `2.5 * 65535 + 0.5 = 163838` for the low
-half, and the negative source would wrap; the expected `0x0000ffff` fails
-both. Case 1's `0.5 * 65535 = 32767.5` rounds to 0x8000 and truncates to
-0x7fff, so the high half pins the chosen rule.
+half, so the upper clamp is pinned. The negative high half reaches 0 through
+`ftou` even without the explicit `saturate`, because D3D's `ftou` saturates
+negatives to 0; that half therefore pins negative-input handling, not the
+lower clamp on its own. Case 1's `0.5 * 65535 = 32767.5` rounds to 0x8000
+and truncates to 0x7fff. Case 5's `0x37000080 * 65535` rounds to exactly 0.5
+in f32: adding 0.5 gives 1, while round-to-nearest-even would give 0.
 
 ## Evidence
 
