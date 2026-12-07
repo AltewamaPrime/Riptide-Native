@@ -29,6 +29,12 @@ pub mod resource;
 pub mod spill;
 pub mod structure;
 
+// The build script scans the sources with this module. It is compiled only for
+// tests so the unreadable-tree path has a regression test; it is not part of
+// the runtime library.
+#[cfg(test)]
+mod build_scan;
+
 pub use dxbc::{Container, FourCC, Part};
 pub use dxil::{DxilProgram, ShaderKind, XboxExtras};
 pub use native::{
@@ -46,4 +52,21 @@ pub enum ShaderError {
     /// Valid code the translator cannot handle yet: an opcode name or a construct.
     #[error("GFX10 code at {offset:#x}: {what} is not supported")]
     Unsupported { offset: usize, what: &'static str },
+}
+
+#[cfg(test)]
+mod build_output_tests {
+    /// The scan must reach the sources that read switches. The translator
+    /// reads `VICTORY_SHADER_CENSUS` in `emit/bitcode/census.rs`.
+    #[test]
+    fn the_build_script_emits_a_known_translator_switch() {
+        let switches = env!("VICTORY_SHADER_SWITCHES");
+        assert!(!switches.is_empty(), "empty VICTORY_SHADER_SWITCHES");
+        assert!(
+            switches
+                .split(',')
+                .any(|name| name == "VICTORY_SHADER_CENSUS"),
+            "VICTORY_SHADER_CENSUS missing from {switches}"
+        );
+    }
 }
