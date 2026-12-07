@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 442** · **Closed issues: 747**
+**Merged PRs: 443** · **Closed issues: 749**
 
 **Merged PRs**
+- [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
 - [#1314 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/pull/1314)
 - [#1312 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/pull/1312)
 - [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
 - [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
 - [#1294 feat(shader): lower s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/pull/1294)
-- [#1292 fix(loader): parse every stage in the slot-86 pipeline stream](https://github.com/Nixitov/Riptide-Native/pull/1292)
-- _... and 432 more._
+- _... and 433 more._
 
 **Closed issues**
+- [#1259 docs(plans): mark the capture workflow plans implemented, not draft](https://github.com/Nixitov/Riptide-Native/issues/1259)
+- [#1311 \[claim\] define stream pipeline in the glossary (#1258)](https://github.com/Nixitov/Riptide-Native/issues/1311)
 - [#1258 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/issues/1258)
 - [#1309 \[claim\] implement v_mad_i64_i32 (#1224)](https://github.com/Nixitov/Riptide-Native/issues/1309)
 - [#1224 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/issues/1224)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1308 \[claim\] define G-buffer and SV_CullDistance (#1256)](https://github.com/Nixitov/Riptide-Native/issues/1308)
 - [#1256 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/issues/1256)
 - [#1305 \[claim\] implement s_cmovk_i32 (#1226)](https://github.com/Nixitov/Riptide-Native/issues/1305)
-- [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
-- [#1297 \[claim\] implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/issues/1297)
-- _... and 737 more._
+- _... and 739 more._
 <!-- dashboard:end -->
 
 ## The pipeline
