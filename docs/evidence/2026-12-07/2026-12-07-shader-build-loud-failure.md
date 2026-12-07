@@ -111,12 +111,20 @@ After the revert, `cargo test --locked -p riptide-shader` reran the build script
 The output file under `target/debug/build/riptide-shader-*/output` held:
 
 ```text
-cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH=bc98712213c9c9f594942b893d730c10
+cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH=afc301a6145fe1f0fbfcb8c748684021
 cargo:rustc-env=VICTORY_SHADER_SWITCHES=VICTORY_BVH_BOUNDS,VICTORY_BVH_FENCES,VICTORY_DESC_WHY,VICTORY_EARLY_DEPTH,VICTORY_F16_NEAREST,VICTORY_FILTER_3D,VICTORY_FIRSTLANE_OWN,VICTORY_FIRST_HALF,VICTORY_FOLD_DUMP,VICTORY_FORMS,VICTORY_GROUP_SYNC,VICTORY_HELPER_OWN,VICTORY_HOST_FLOAT,VICTORY_LDS_BOUNDS,VICTORY_LDS_FIRST_INIT,VICTORY_LDS_LOOP_ATOMICS,VICTORY_LOOPS_WAVE,VICTORY_MESH_OUTPUT_STRICT,VICTORY_RDNA_FLOAT,VICTORY_SHADER_CENSUS,VICTORY_SHADER_LOOP_LIMIT,VICTORY_SHADER_OPT,VICTORY_SHADER_SOURCE_HASH,VICTORY_SHADER_SWITCHES,VICTORY_STRICT_JOINS,VICTORY_WATER_ALL_WRITE,VICTORY_WATER_LOCAL_PLAIN,VICTORY_WATER_TILE_APPEND,VICTORY_WAVE_DEEP_SKIPS,VICTORY_WAVE_FOLDED,VICTORY_WAVE_FOLDED_ONLY,VICTORY_WAVE_FOLDED_SKIP,VICTORY_WAVE_LOCAL,VICTORY_WAVE_OWN_BITS,VICTORY_WAVE_WHY,VICTORY_WAVE_WIDE
 ```
 
 `build_output_tests::the_build_script_emits_a_known_translator_switch` asserts
 the list is non-empty and contains `VICTORY_SHADER_CENSUS`.
+
+## Upstream merge
+
+`upstream/master` moved from `6668785` to `94f74d9` before the push, so the
+branch merged it rather than rebasing. The merge brought #1236's CI files and
+evidence; this change does not touch them. `docs/evidence/INDEX.md` was
+regenerated after the merge (365 entries) and every gate below was rerun on the
+merged tree.
 
 ## Tests and gates
 
@@ -152,7 +160,7 @@ EXIT=0
 ```text
 > cargo clippy --locked -p riptide-shader --all-targets -- -D warnings
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.36s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.22s
 EXIT=0
 ```
 
@@ -180,7 +188,7 @@ EXIT=0
 ```text
 > python tools/anchor-check.py
 
-anchor-check: checked 50 anchor link(s) in 432 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 433 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 EXIT=0
 ```
 
@@ -200,6 +208,6 @@ EXIT=0
 ```text
 > powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
 
-checked 364 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 365 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 EXIT=0
 ```
