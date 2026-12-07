@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
+use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
+use windows_sys::Win32::System::Threading::SetEvent;
+
 use super::xgameruntime::{Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing};
 
 /// The task-queue provider; it is also the interface id titles ask for.
@@ -203,11 +206,20 @@ impl Pool {
     }
 }
 
+/// A registered wait handle: signal it when a task is submitted to `port`.
+struct Waiter {
+    token: u64,
+    port: u32,
+    event: usize,
+}
+
 /// A queue handle is `Arc::into_raw` of this; duplicating and closing a
 /// handle add and drop a reference.
 pub struct Queue {
     ports: [Arc<Port>; 2],
     monitors: Mutex<Vec<(u64, usize, usize)>>,
+    /// Wait handles signalled when a task reaches their port.
+    waiters: Mutex<Vec<Waiter>>,
     terminated: AtomicBool,
     /// Delayed callbacks still waiting out their delay, in submission
     /// order: terminating the queue cancels them with the queued ones.
@@ -219,6 +231,7 @@ impl Queue {
         Arc::new(Queue {
             ports,
             monitors: Mutex::default(),
+            waiters: Mutex::default(),
             terminated: AtomicBool::new(false),
             delayed: Mutex::default(),
         })
@@ -268,13 +281,49 @@ impl Queue {
     }
 
     fn deliver(self: &Arc<Self>, port: u32, task: Task) {
-        self.ports[port as usize].submit(task);
+        let target = &self.ports[port as usize];
+        // An immediate port runs the task inside `submit`; signal first so the
+        // event is set while the task is being submitted, not after it returns.
+        if target.mode == Mode::Immediate {
+            self.signal_waiters(port);
+            target.submit(task);
+        } else {
+            target.submit(task);
+            self.signal_waiters(port);
+        }
         // Copied out: a monitor may unregister itself.
         let monitors = lock(&self.monitors).clone();
         for (_, context, callback) in monitors {
             // SAFETY: stored from a `MonitorCallback` in `register_monitor`.
             let callback: MonitorCallback = unsafe { std::mem::transmute(callback) };
             callback(context as *mut c_void, Arc::as_ptr(self), port);
+        }
+    }
+
+    /// Signals every wait handle registered for `port`.
+    fn signal_waiters(&self, port: u32) {
+        let tracing = trace_queue();
+        let mut failed = Vec::new();
+        {
+            let waiters = lock(&self.waiters);
+            for waiter in waiters.iter().filter(|waiter| waiter.port == port) {
+                // SAFETY: the title registered this handle and keeps it open;
+                // unregistering stops the signal but does not close it.
+                let signaled = unsafe { SetEvent(waiter.event as HANDLE) };
+                if signaled == 0 {
+                    // SAFETY: immediately after the failed Win32 call.
+                    let error = unsafe { GetLastError() };
+                    if tracing {
+                        failed.push((waiter.event, waiter.token, error));
+                    }
+                }
+            }
+        }
+        // Outside the lock: stderr is not part of the registration state.
+        for (event, token, error) in failed {
+            eprintln!(
+                "QUEUE-TRACE set-event failed handle={event:#x} token={token} port={port} error={error}"
+            );
         }
     }
 }
@@ -488,6 +537,45 @@ pub fn XTaskQueueRegisterMonitor(
 pub fn XTaskQueueUnregisterMonitor(handle: *const Queue, token: u64) {
     if let Some(queue) = queue(handle) {
         lock(&queue.monitors).retain(|m| m.0 != token);
+    }
+}
+
+/// `XTaskQueueRegisterWaiter(queue, port, handle, context, callback, token)`
+/// (Microsoft's `XTaskQueue.h`): keeps `handle` and signals it whenever a
+/// task is submitted to `port`. The callback and context are accepted for
+/// the API's shape but never invoked. The handle must stay open until it is
+/// unregistered; closing the queue does not unregister it, and this never
+/// closes the title's handle.
+pub fn XTaskQueueRegisterWaiter(
+    handle: *const Queue,
+    port: u32,
+    wait_handle: HANDLE,
+    _context: *mut c_void,
+    _callback: Option<Callback>,
+    token: *mut u64,
+) -> HRESULT {
+    let Some(queue) = queue(handle) else {
+        return E_INVALIDARG;
+    };
+    if port > COMPLETION || wait_handle.is_null() || token.is_null() {
+        return E_INVALIDARG;
+    }
+    let id = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    lock(&queue.waiters).push(Waiter {
+        token: id,
+        port,
+        event: wait_handle as usize,
+    });
+    // SAFETY: checked non-null.
+    unsafe { token.write(id) };
+    S_OK
+}
+
+/// Stops signalling the handle registered under `token`. The handle
+/// belongs to the title, so this does not close it.
+pub fn XTaskQueueUnregisterWaiter(handle: *const Queue, token: u64) {
+    if let Some(queue) = queue(handle) {
+        lock(&queue.waiters).retain(|waiter| waiter.token != token);
     }
 }
 
@@ -1129,6 +1217,20 @@ extern "system" fn m_submit_delayed(
 ) -> HRESULT {
     XTaskQueueSubmitDelayedCallback(q, port, delay, context, callback)
 }
+extern "system" fn m_register_waiter(
+    _: This,
+    q: *const Queue,
+    port: u32,
+    wait: HANDLE,
+    context: *mut c_void,
+    callback: Option<Callback>,
+    token: *mut u64,
+) -> HRESULT {
+    XTaskQueueRegisterWaiter(q, port, wait, context, callback, token)
+}
+extern "system" fn m_unregister_waiter(_: This, q: *const Queue, token: u64) {
+    XTaskQueueUnregisterWaiter(q, token)
+}
 extern "system" fn m_terminate(
     _: This,
     q: *const Queue,
@@ -1181,8 +1283,8 @@ static VTABLE: Methods<31> = Methods([
     m_close as *const (),              // 0x88
     m_submit as *const (),             // 0x90
     m_submit_delayed as *const (),     // 0x98
-    missing::<20> as *const (),        // 0xa0 register a wait handle
-    missing::<21> as *const (),        // 0xa8 unregister it
+    m_register_waiter as *const (),    // 0xa0 register a wait handle
+    m_unregister_waiter as *const (),  // 0xa8 unregister it
     m_terminate as *const (),          // 0xb0
     m_register_monitor as *const (),   // 0xb8
     m_unregister_monitor as *const (), // 0xc0
@@ -1224,6 +1326,9 @@ pub const METHOD_NAMES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
+
     #[test]
     fn every_provider_method_has_a_signature_claim() {
         for name in METHOD_NAMES {
@@ -2179,6 +2284,317 @@ mod tests {
         // Its delay passes without it running.
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(*lock(&EVENTS), ["canceled", "terminated"]);
+        XTaskQueueCloseHandle(q);
+    }
+
+    type RegisterWaiter = extern "system" fn(
+        This,
+        *const Queue,
+        u32,
+        HANDLE,
+        *mut c_void,
+        Option<Callback>,
+        *mut u64,
+    ) -> HRESULT;
+    type UnregisterWaiter = extern "system" fn(This, *const Queue, u64);
+
+    /// Registration signals the title's event when work reaches its port;
+    /// unregistering stops that, and the callback it names never runs.
+    #[test]
+    fn a_waiter_signals_on_a_submission_until_it_is_unregistered() {
+        static CALLED: AtomicU32 = AtomicU32::new(0);
+        extern "system" fn waiter_callback(_: *mut c_void, _: bool) {
+            CALLED.fetch_add(1, Ordering::SeqCst);
+        }
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                std::ptr::null_mut(),
+                Some(waiter_callback),
+                &mut token,
+            ),
+            S_OK
+        );
+        assert_ne!(token, 0, "a registration token is nonzero");
+
+        let none = std::ptr::null_mut();
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_OBJECT_0);
+        assert_eq!(CALLED.load(Ordering::SeqCst), 0, "the callback ran");
+
+        // SAFETY: the event is ours and still open.
+        assert_ne!(unsafe { ResetEvent(event) }, 0, "ResetEvent failed");
+        slot::<UnregisterWaiter>(0xa8)(this, q, token);
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and no longer registered.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// An immediate port runs its callback inside `submit`, so the event
+    /// must already be set while that callback runs.
+    #[test]
+    fn an_immediate_port_signals_before_its_callback_runs() {
+        static SAW_OBJECT: AtomicBool = AtomicBool::new(false);
+        extern "system" fn observes(context: *mut c_void, _: bool) {
+            // SAFETY: the context is the test's event, open for the call.
+            SAW_OBJECT.store(
+                unsafe { WaitForSingleObject(context, 0) } == WAIT_OBJECT_0,
+                Ordering::SeqCst,
+            );
+        }
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        // 3 = Immediate for the work port.
+        assert_eq!(XTaskQueueCreate(3, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            S_OK
+        );
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, event, Some(observes)),
+            S_OK
+        );
+        assert!(
+            SAW_OBJECT.load(Ordering::SeqCst),
+            "the event was not set before the callback ran"
+        );
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and no longer registered.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// The queued modes beyond manual signal too; the wait is bounded so a
+    /// regression fails instead of hanging.
+    #[test]
+    fn waiters_signal_on_thread_pool_and_serialized_ports() {
+        extern "system" fn quiet(_: *mut c_void, _: bool) {}
+        let this: This = &OBJECT;
+        // 1 = ThreadPool, 2 = SerializedThreadPool for the work port.
+        for mode in [1, 2] {
+            let mut q = std::ptr::null();
+            assert_eq!(XTaskQueueCreate(mode, 0, &mut q), S_OK);
+            // SAFETY: a plain manual-reset event with no name.
+            let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+            assert!(!event.is_null(), "CreateEventW failed");
+            let mut token = 0;
+            assert_eq!(
+                slot::<RegisterWaiter>(0xa0)(
+                    this,
+                    q,
+                    WORK,
+                    event,
+                    std::ptr::null_mut(),
+                    Some(quiet),
+                    &mut token,
+                ),
+                S_OK
+            );
+            assert_eq!(
+                XTaskQueueSubmitDelayedCallback(q, WORK, 0, std::ptr::null_mut(), Some(quiet)),
+                S_OK
+            );
+            // SAFETY: the event is ours and still open.
+            assert_eq!(
+                unsafe { WaitForSingleObject(event, 5000) },
+                WAIT_OBJECT_0,
+                "mode {mode} did not signal its waiter"
+            );
+            slot::<UnregisterWaiter>(0xa8)(this, q, token);
+            XTaskQueueCloseHandle(q);
+            // SAFETY: the event is ours and no longer registered.
+            unsafe { CloseHandle(event) };
+        }
+    }
+
+    /// A submission signals only the handles on its port and only those still
+    /// registered, not every handle on the queue.
+    #[test]
+    fn waiters_signal_only_their_own_port_and_token() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: plain manual-reset events with no name.
+        let work_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        // SAFETY: as above.
+        let second_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        // SAFETY: as above.
+        let completion_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(
+            !work_event.is_null() && !second_event.is_null() && !completion_event.is_null(),
+            "CreateEventW failed"
+        );
+
+        let none = std::ptr::null_mut();
+        let mut work_token = 0;
+        let mut second_token = 0;
+        let mut completion_token = 0;
+        let register = |port, event, token: &mut u64| {
+            slot::<RegisterWaiter>(0xa0)(this, q, port, event, none, Some(count), token)
+        };
+        assert_eq!(register(WORK, work_event, &mut work_token), S_OK);
+        assert_eq!(register(WORK, second_event, &mut second_token), S_OK);
+        assert_eq!(
+            register(COMPLETION, completion_event, &mut completion_token),
+            S_OK
+        );
+
+        let submit = |port| XTaskQueueSubmitDelayedCallback(q, port, 0, none, Some(count));
+        assert_eq!(submit(WORK), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_TIMEOUT);
+            assert_ne!(ResetEvent(work_event), 0);
+            assert_ne!(ResetEvent(second_event), 0);
+        }
+
+        // Unregistering one token leaves the other waiter on the same port.
+        slot::<UnregisterWaiter>(0xa8)(this, q, work_token);
+        assert_eq!(submit(WORK), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_TIMEOUT);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_TIMEOUT);
+            assert_ne!(ResetEvent(second_event), 0);
+        }
+
+        assert_eq!(submit(COMPLETION), S_OK);
+        // SAFETY: the events are ours and still open.
+        unsafe {
+            assert_eq!(WaitForSingleObject(completion_event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(work_event, 0), WAIT_TIMEOUT);
+            assert_eq!(WaitForSingleObject(second_event, 0), WAIT_TIMEOUT);
+        }
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the events are ours and no longer registered.
+        unsafe {
+            CloseHandle(work_event);
+            CloseHandle(second_event);
+            CloseHandle(completion_event);
+        }
+    }
+
+    /// Only the two documented ports accept a registration.
+    #[test]
+    fn waiter_registration_on_an_unknown_port_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                2,
+                event,
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            E_INVALIDARG
+        );
+        assert_eq!(token, 0);
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and still open.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// A registration without a token has nowhere to put its identifier.
+    #[test]
+    fn waiter_registration_without_a_token_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        // SAFETY: a plain manual-reset event with no name.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!event.is_null(), "CreateEventW failed");
+
+        let none = std::ptr::null_mut();
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                event,
+                none,
+                Some(count),
+                std::ptr::null_mut(),
+            ),
+            E_INVALIDARG
+        );
+        // Nothing was registered, so the submission does not signal it.
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, none, Some(count)),
+            S_OK
+        );
+        // SAFETY: the event is ours and still open.
+        assert_eq!(unsafe { WaitForSingleObject(event, 0) }, WAIT_TIMEOUT);
+
+        XTaskQueueCloseHandle(q);
+        // SAFETY: the event is ours and still open.
+        unsafe { CloseHandle(event) };
+    }
+
+    /// A registration without a handle has nothing to signal.
+    #[test]
+    fn waiter_registration_without_an_event_is_invalid() {
+        let this: This = &OBJECT;
+        let mut q = std::ptr::null();
+        assert_eq!(XTaskQueueCreate(0, 0, &mut q), S_OK);
+        let mut token = 0;
+        assert_eq!(
+            slot::<RegisterWaiter>(0xa0)(
+                this,
+                q,
+                WORK,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                Some(count),
+                &mut token,
+            ),
+            E_INVALIDARG
+        );
+        assert_eq!(token, 0);
         XTaskQueueCloseHandle(q);
     }
 }
