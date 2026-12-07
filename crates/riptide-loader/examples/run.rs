@@ -933,6 +933,51 @@ mod windows_impl {
         1
     }
 
+    /// `RIPTIDE_UI_ALLOW=1`: make the `gameconfig` platform filter accept every
+    /// entry, so we learn whether the empty scene host is the filter or the load.
+    ///
+    /// The predicate `0x2224530` returns 1 for a surviving entry; patching its
+    /// entry with `mov eax,1; ret` removes the platform-mask decision without
+    /// touching the console device type (which crashed the title when the
+    /// registry returned `0x60`).
+    fn install_ui_allow(base: usize) {
+        if std::env::var_os("RIPTIDE_UI_ALLOW").is_none() {
+            return;
+        }
+        let site = base + 0x2224530;
+        // SAFETY: the site is the mapped title .text.
+        let before = unsafe { std::slice::from_raw_parts(site as *const u8, 6) }.to_vec();
+        let patch = [0xb8u8, 0x01, 0x00, 0x00, 0x00, 0xc3]; // mov eax,1; ret
+        let mut old = 0u32;
+        // SAFETY: the site is title .text; make six bytes writable.
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("UI-ALLOW refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the six bytes are writable.
+        unsafe {
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), site as *mut u8, patch.len());
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                patch.len(),
+                old,
+                &mut old,
+            );
+        }
+        eprintln!(
+            "UI-ALLOW patched site={site:#x} before={:02x?} after={:02x?}",
+            before, patch
+        );
+    }
+
     fn install_erase_metadata_guard(base: usize) {
         let guard = std::env::var_os("RIPTIDE_ERASE_GUARD").is_some();
         let noop = std::env::var_os("RIPTIDE_ERASE_NOOP").is_some();
@@ -4603,6 +4648,7 @@ mod windows_impl {
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
         install_arena_guard(main.base());
+        install_ui_allow(main.base());
         install_erase_delta_signed(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
