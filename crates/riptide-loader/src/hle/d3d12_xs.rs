@@ -1991,6 +1991,29 @@ struct HostDepthStencilDesc {
     back_face: HostStencilOpDesc,
 }
 
+/// The host's 56-byte `D3D12_DEPTH_STENCIL_DESC1`. `DepthBoundsTestEnable` is
+/// the last field at `+0x34`; this is the structure a pipeline-state stream's
+/// `DEPTH_STENCIL1` subobject takes. The written stream's kind-21 payload is
+/// the same host struct (the reference reads `D3D12_DEPTH_STENCIL_DESC1` in
+/// `pipeline/host.rs`), so the parser reads it with this type too.
+#[repr(C)]
+struct HostDepthStencilDesc1 {
+    depth_enable: i32,
+    depth_write_mask: u32,
+    depth_func: u32,
+    stencil_enable: i32,
+    stencil_read_mask: u8,
+    stencil_write_mask: u8,
+    _pad: [u8; 2],
+    front_face: HostStencilOpDesc,
+    back_face: HostStencilOpDesc,
+    depth_bounds_test_enable: i32,
+}
+
+const _: () = assert!(std::mem::size_of::<HostDepthStencilDesc1>() == 0x38);
+const _: () =
+    assert!(std::mem::offset_of!(HostDepthStencilDesc1, depth_bounds_test_enable) == 0x34);
+
 #[repr(C)]
 struct HostInputElementDesc {
     semantic_name: *const u8,
@@ -2084,11 +2107,12 @@ const SUBOBJECT_PS: u32 = 2;
 const SUBOBJECT_BLEND: u32 = 8;
 const SUBOBJECT_SAMPLE_MASK: u32 = 9;
 const SUBOBJECT_RASTERIZER: u32 = 10;
-const SUBOBJECT_DEPTH_STENCIL: u32 = 11;
 const SUBOBJECT_PRIMITIVE_TOPOLOGY: u32 = 14;
 const SUBOBJECT_RENDER_TARGET_FORMATS: u32 = 15;
 const SUBOBJECT_DEPTH_STENCIL_FORMAT: u32 = 16;
 const SUBOBJECT_SAMPLE_DESC: u32 = 17;
+const SUBOBJECT_DEPTH_STENCIL1: u32 = 21;
+const SUBOBJECT_AS: u32 = 24;
 const SUBOBJECT_MS: u32 = 25;
 const PIPELINE_TOPOLOGY_TRIANGLE: u32 = 3;
 
@@ -2099,12 +2123,13 @@ const DEVICE_CREATE_PIPELINE_STATE: usize = 47;
 #[repr(C)]
 struct MeshPipelineStream {
     root: PipelineSubobject<*mut c_void>,
+    amplification: PipelineSubobject<ComputeShaderBytecode>,
     ms: PipelineSubobject<ComputeShaderBytecode>,
     ps: PipelineSubobject<ComputeShaderBytecode>,
     blend: PipelineSubobject<HostBlendDesc>,
     mask: PipelineSubobject<u32>,
     raster: PipelineSubobject<HostRasterizerDesc>,
-    depth: PipelineSubobject<HostDepthStencilDesc>,
+    depth: PipelineSubobject<HostDepthStencilDesc1>,
     targets: PipelineSubobject<HostRtFormatArray>,
     dsv: PipelineSubobject<u32>,
     samples: PipelineSubobject<HostSampleDesc>,
@@ -2183,6 +2208,25 @@ fn host_depth_stencil(desc: &riptide_render::pso::DepthStencilDesc) -> HostDepth
         _pad: [0; 2],
         front_face: host_stencil(&desc.front_face),
         back_face: host_stencil(&desc.back_face),
+    }
+}
+
+fn host_depth_stencil1(
+    desc: &riptide_render::pso::DepthStencilDesc,
+    depth_bounds_test_enable: bool,
+) -> HostDepthStencilDesc1 {
+    let depth = host_depth_stencil(desc);
+    HostDepthStencilDesc1 {
+        depth_enable: depth.depth_enable,
+        depth_write_mask: depth.depth_write_mask,
+        depth_func: depth.depth_func,
+        stencil_enable: depth.stencil_enable,
+        stencil_read_mask: depth.stencil_read_mask,
+        stencil_write_mask: depth.stencil_write_mask,
+        _pad: depth._pad,
+        front_face: depth.front_face,
+        back_face: depth.back_face,
+        depth_bounds_test_enable: i32::from(depth_bounds_test_enable),
     }
 }
 
@@ -2267,6 +2311,10 @@ impl PipelineDevice for HostPipelineDevice {
                     kind: SUBOBJECT_ROOT_SIGNATURE,
                     data: *desc.root_signature,
                 },
+                amplification: PipelineSubobject {
+                    kind: SUBOBJECT_AS,
+                    data: bytecode(desc.as_),
+                },
                 ms: PipelineSubobject {
                     kind: SUBOBJECT_MS,
                     data: bytecode(Some(ms)),
@@ -2288,8 +2336,11 @@ impl PipelineDevice for HostPipelineDevice {
                     data: host_rasterizer(&desc.rasterizer_state),
                 },
                 depth: PipelineSubobject {
-                    kind: SUBOBJECT_DEPTH_STENCIL,
-                    data: host_depth_stencil(&desc.depth_stencil_state),
+                    kind: SUBOBJECT_DEPTH_STENCIL1,
+                    data: host_depth_stencil1(
+                        &desc.depth_stencil_state,
+                        desc.depth_bounds_test_enable,
+                    ),
                 },
                 targets: PipelineSubobject {
                     kind: SUBOBJECT_RENDER_TARGET_FORMATS,
@@ -2351,9 +2402,12 @@ impl PipelineDevice for HostPipelineDevice {
             root_signature: *desc.root_signature,
             vs: bytecode(desc.vs),
             ps: bytecode(desc.ps),
-            ds: bytecode(None),
-            hs: bytecode(None),
-            gs: bytecode(None),
+            // The legacy D3D12_GRAPHICS_PIPELINE_STATE_DESC has no
+            // DepthBoundsTestEnable field; the pipeline-state stream path
+            // (mesh) carries DESC1 instead.
+            ds: bytecode(desc.ds),
+            hs: bytecode(desc.hs),
+            gs: bytecode(desc.gs),
             stream_output: HostStreamOutputDesc {
                 so_declaration: std::ptr::null(),
                 num_entries: 0,
@@ -3416,6 +3470,238 @@ fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
     }
 }
 
+/// One shader stage in the written stream: the code pointer and byte size at
+/// the stage subobject's `+8`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct StreamShader {
+    code: u64,
+    size: u64,
+}
+
+impl StreamShader {
+    fn present(self) -> bool {
+        self.code != 0 && self.size != 0
+    }
+}
+
+/// The input-layout pointer/count pair from kind 12. The elements are read
+/// after the caller proves the array readable.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct StreamInputLayout {
+    elements: u64,
+    count: u32,
+}
+
+/// The stages and fixed-function state of the written pipeline stream. This is
+/// the pure parse step: it reads only offsets inside the caller's stream and
+/// never dereferences the shader code or input-layout pointers.
+///
+/// The `0x00` header is `{u64 0; u64 token}`, 16 bytes. The token is the
+/// descriptor's shader-set/root word; this parser skips it, and the pipeline
+/// rebuilds the root signature from the translated stages' reflection, which is
+/// the existing behaviour. Key derivation is unchanged.
+#[derive(Debug)]
+struct ParsedPipelineStream {
+    vs: StreamShader,
+    ps: StreamShader,
+    ds: StreamShader,
+    hs: StreamShader,
+    gs: StreamShader,
+    ms: StreamShader,
+    as_: StreamShader,
+    blend: riptide_render::pso::BlendDesc,
+    rasterizer: riptide_render::pso::RasterizerDesc,
+    depth: riptide_render::pso::DepthStencilDesc,
+    depth_bounds_test_enable: bool,
+    sample_mask: u32,
+    topology: u32,
+    rtv_formats: [u32; 8],
+    num_render_targets: u32,
+    dsv_format: u32,
+    sample_desc: riptide_render::pso::SampleDesc,
+    input_layout: StreamInputLayout,
+    kinds: Vec<(u32, usize)>,
+}
+
+fn read_stream_u32(stream: &[u8], at: usize) -> u32 {
+    let mut bytes = [0u8; 4];
+    bytes.copy_from_slice(&stream[at..at + 4]);
+    u32::from_le_bytes(bytes)
+}
+
+fn read_stream_u64(stream: &[u8], at: usize) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&stream[at..at + 8]);
+    u64::from_le_bytes(bytes)
+}
+
+fn parse_pipeline_stream(stream: &[u8]) -> ParsedPipelineStream {
+    let defaults = riptide_render::pso::GraphicsState::default();
+    let mut parsed = ParsedPipelineStream {
+        vs: StreamShader::default(),
+        ps: StreamShader::default(),
+        ds: StreamShader::default(),
+        hs: StreamShader::default(),
+        gs: StreamShader::default(),
+        ms: StreamShader::default(),
+        as_: StreamShader::default(),
+        blend: defaults.blend_state,
+        rasterizer: defaults.rasterizer_state,
+        depth: defaults.depth_stencil_state,
+        depth_bounds_test_enable: false,
+        sample_mask: u32::MAX,
+        topology: 0,
+        rtv_formats: [0; 8],
+        num_render_targets: 0,
+        dsv_format: 0,
+        sample_desc: riptide_render::pso::SampleDesc {
+            count: 1,
+            quality: 0,
+        },
+        input_layout: StreamInputLayout::default(),
+        kinds: Vec::new(),
+    };
+    let mut at = 0usize;
+    while at + 8 <= stream.len() {
+        let kind = read_stream_u32(stream, at);
+        let Some((size, _stage)) = subobject(kind) else {
+            break;
+        };
+        if at + size > stream.len() {
+            break;
+        }
+        parsed.kinds.push((kind, size));
+        let data = at + 4;
+        match kind {
+            1 | 2 | 3 | 4 | 5 | 23 | 24 => {
+                let code = read_stream_u64(stream, at + 8);
+                let shader_size = read_stream_u64(stream, at + 16);
+                let shader = StreamShader {
+                    code,
+                    size: shader_size,
+                };
+                match kind {
+                    1 => parsed.vs = shader,
+                    2 => parsed.ps = shader,
+                    3 => parsed.ds = shader,
+                    4 => parsed.hs = shader,
+                    5 => parsed.gs = shader,
+                    23 => parsed.as_ = shader,
+                    24 => parsed.ms = shader,
+                    _ => unreachable!(),
+                }
+            }
+            8 => {
+                // SAFETY: `subobject` gives 336 bytes and the blend is 0x148
+                // bytes at +4.
+                let value = unsafe {
+                    std::ptr::read_unaligned(stream.as_ptr().add(data) as *const HostBlendDesc)
+                };
+                parsed.blend.alpha_to_coverage_enable = value.alpha_to_coverage_enable != 0;
+                parsed.blend.independent_blend_enable = value.independent_blend_enable != 0;
+                for (target, source) in parsed
+                    .blend
+                    .render_target
+                    .iter_mut()
+                    .zip(value.render_target.iter())
+                {
+                    *target = riptide_render::pso::RenderTargetBlendDesc {
+                        blend_enable: source.blend_enable != 0,
+                        logic_op_enable: source.logic_op_enable != 0,
+                        src_blend: source.src_blend,
+                        dest_blend: source.dest_blend,
+                        blend_op: source.blend_op,
+                        src_blend_alpha: source.src_blend_alpha,
+                        dest_blend_alpha: source.dest_blend_alpha,
+                        blend_op_alpha: source.blend_op_alpha,
+                        logic_op: source.logic_op,
+                        render_target_write_mask: source.write_mask,
+                    };
+                }
+            }
+            9 => parsed.sample_mask = read_stream_u32(stream, data),
+            10 => {
+                // SAFETY: `subobject` gives 48 bytes and the rasterizer is
+                // 0x2c bytes at +4.
+                let value = unsafe {
+                    std::ptr::read_unaligned(stream.as_ptr().add(data) as *const HostRasterizerDesc)
+                };
+                parsed.rasterizer = riptide_render::pso::RasterizerDesc {
+                    fill_mode: value.fill_mode,
+                    cull_mode: value.cull_mode,
+                    front_counter_clockwise: value.front_counter_clockwise != 0,
+                    depth_bias: value.depth_bias,
+                    depth_bias_clamp: value.depth_bias_clamp,
+                    slope_scaled_depth_bias: value.slope_scaled_depth_bias,
+                    depth_clip_enable: value.depth_clip_enable != 0,
+                    multisample_enable: value.multisample_enable != 0,
+                    antialiased_line_enable: value.antialiased_line_enable != 0,
+                    forced_sample_count: value.forced_sample_count,
+                    conservative_raster: value.conservative_raster,
+                };
+            }
+            21 => {
+                // SAFETY: `subobject` gives 64 bytes and the stream's
+                // D3D12_DEPTH_STENCIL_DESC1 is 0x38 bytes at +4. The reference
+                // reads the same host struct (host.rs, depth-bounds path).
+                let value = unsafe {
+                    std::ptr::read_unaligned(
+                        stream.as_ptr().add(data) as *const HostDepthStencilDesc1
+                    )
+                };
+                parsed.depth = riptide_render::pso::DepthStencilDesc {
+                    depth_enable: value.depth_enable != 0,
+                    depth_write_mask: value.depth_write_mask,
+                    depth_func: value.depth_func,
+                    stencil_enable: value.stencil_enable != 0,
+                    stencil_read_mask: value.stencil_read_mask,
+                    stencil_write_mask: value.stencil_write_mask,
+                    front_face: riptide_render::pso::StencilOpDesc {
+                        stencil_fail_op: value.front_face.stencil_fail_op,
+                        stencil_depth_fail_op: value.front_face.stencil_depth_fail_op,
+                        stencil_pass_op: value.front_face.stencil_pass_op,
+                        stencil_func: value.front_face.stencil_func,
+                    },
+                    back_face: riptide_render::pso::StencilOpDesc {
+                        stencil_fail_op: value.back_face.stencil_fail_op,
+                        stencil_depth_fail_op: value.back_face.stencil_depth_fail_op,
+                        stencil_pass_op: value.back_face.stencil_pass_op,
+                        stencil_func: value.back_face.stencil_func,
+                    },
+                };
+                parsed.depth_bounds_test_enable = value.depth_bounds_test_enable != 0;
+            }
+            14 => parsed.topology = read_stream_u32(stream, data),
+            15 => {
+                parsed.num_render_targets = read_stream_u32(stream, data + 32);
+                for (index, format) in parsed.rtv_formats.iter_mut().enumerate() {
+                    *format = read_stream_u32(stream, data + index * 4);
+                }
+            }
+            16 => parsed.dsv_format = read_stream_u32(stream, data),
+            17 => {
+                parsed.sample_desc = riptide_render::pso::SampleDesc {
+                    count: read_stream_u32(stream, data),
+                    quality: read_stream_u32(stream, data + 4),
+                };
+            }
+            12 => {
+                // SAFETY: the input-layout desc is at +8: pad, elements, count.
+                let layout = unsafe {
+                    std::ptr::read_unaligned(stream.as_ptr().add(at + 8) as *const InputLayoutDesc)
+                };
+                parsed.input_layout = StreamInputLayout {
+                    elements: layout.elements as u64,
+                    count: layout.count,
+                };
+            }
+            _ => {}
+        }
+        at += size;
+    }
+    parsed
+}
+
 fn probe_pso86_translation(call: u64, desc: &StreamDesc) {
     if desc.stream.is_null() || desc.size == 0 || !desc_readable(desc.stream as usize, desc.size) {
         return;
@@ -3467,7 +3753,10 @@ fn probe_pso86_translation(call: u64, desc: &StreamDesc) {
 }
 
 /// Build one host graphics PSO from the written stream: the state is the
-/// title's host-shaped subobjects, the VS/PS are translated through the pack.
+/// title's host-shaped subobjects, and every present stage is translated
+/// through the pack. The `0x00` header token is not consumed here; the root
+/// signature is rebuilt from the translated stages' reflection, exactly as
+/// before, so the pack key derivation is unchanged.
 fn stream_pipeline(
     host: *mut c_void,
     iid: *const Guid,
@@ -3481,193 +3770,71 @@ fn stream_pipeline(
     {
         return E_INVALIDARG;
     }
-    let mut vs_container: Option<&[u8]> = None;
-    let mut ps_container: Option<&[u8]> = None;
-    let mut ms_container: Option<&[u8]> = None;
-    let mut as_container: Option<&[u8]> = None;
-    let defaults = riptide_render::pso::GraphicsState::default();
-    let mut blend = defaults.blend_state;
-    let mut rasterizer = defaults.rasterizer_state;
-    let mut depth = defaults.depth_stencil_state;
-    let mut sample_mask = u32::MAX;
-    let mut topology = riptide_render::pso::PrimitiveTopologyType::Undefined;
-    let mut rtv_formats = [riptide_render::pso::Format::UNKNOWN; 8];
-    let mut num_render_targets = 0u32;
-    let mut dsv_format = riptide_render::pso::Format::UNKNOWN;
-    let mut sample_desc = riptide_render::pso::SampleDesc {
-        count: 1,
-        quality: 0,
+    let parsed =
+        parse_pipeline_stream(unsafe { std::slice::from_raw_parts(desc.stream, desc.size) });
+    let stage_bytes = |stage: StreamShader| -> Option<&[u8]> {
+        if !stage.present() {
+            return None;
+        }
+        let code = usize::try_from(stage.code).ok()?;
+        let size = usize::try_from(stage.size).ok()?;
+        if !desc_readable(code, size) {
+            return None;
+        }
+        // SAFETY: `desc_readable` checked the whole stage at a live address.
+        Some(unsafe { std::slice::from_raw_parts(code as *const u8, size) })
     };
+    let vs_container = stage_bytes(parsed.vs);
+    let ps_container = stage_bytes(parsed.ps);
+    let ds_container = stage_bytes(parsed.ds);
+    let hs_container = stage_bytes(parsed.hs);
+    let gs_container = stage_bytes(parsed.gs);
+    let ms_container = stage_bytes(parsed.ms);
+    let as_container = stage_bytes(parsed.as_);
     let mut inputs: Vec<riptide_render::pso::InputElementDesc> = Vec::new();
-    let mut kinds: Vec<(u32, usize)> = Vec::new();
-    let mut at = 0usize;
-    while at + 8 <= desc.size {
-        // SAFETY: inside the readable stream.
-        let kind = unsafe { *(desc.stream.add(at) as *const u32) };
-        let Some((size, stage)) = subobject(kind) else {
-            break;
+    if parsed.input_layout.elements != 0
+        && parsed.input_layout.count > 0
+        && parsed.input_layout.count <= 32
+        && desc_readable(
+            parsed.input_layout.elements as usize,
+            parsed.input_layout.count as usize * std::mem::size_of::<InputElement>(),
+        )
+    {
+        // SAFETY: checked readable.
+        let elements = unsafe {
+            std::slice::from_raw_parts(
+                parsed.input_layout.elements as *const InputElement,
+                parsed.input_layout.count as usize,
+            )
         };
-        if at + size > desc.size {
-            break;
+        for element in elements {
+            let name = if element.name.is_null() {
+                c"?"
+            } else {
+                // SAFETY: a bounded semantic name in the title's memory.
+                unsafe { std::ffi::CStr::from_ptr(element.name.cast()) }
+            };
+            inputs.push(riptide_render::pso::InputElementDesc {
+                semantic_name: name,
+                semantic_index: element.semantic_index,
+                format: riptide_render::pso::Format(element.format),
+                input_slot: element.input_slot,
+                aligned_byte_offset: element.offset,
+                input_slot_class: element.class,
+                instance_data_step_rate: element.step,
+            });
         }
-        kinds.push((kind, size));
-        let data = unsafe { desc.stream.add(at + 4) };
-        match kind {
-            1 | 2 | 23 | 24 => {
-                // SAFETY: a shader subobject has its Bytecode at +8.
-                let code = unsafe { &*(desc.stream.add(at + 8) as *const Bytecode) };
-                if !code.code.is_null()
-                    && code.size > 0
-                    && desc_readable(code.code as usize, code.size)
-                {
-                    // SAFETY: checked readable.
-                    let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
-                    if stage == Some("vertex") {
-                        vs_container = Some(bytes);
-                    } else if stage == Some("pixel") {
-                        ps_container = Some(bytes);
-                    } else if stage == Some("mesh") {
-                        ms_container = Some(bytes);
-                    } else if stage == Some("amplification") {
-                        as_container = Some(bytes);
-                    }
-                }
-            }
-            8 => {
-                // SAFETY: the subobject is the host D3D12_BLEND_DESC.
-                let value = unsafe { std::ptr::read_unaligned(data as *const HostBlendDesc) };
-                blend.alpha_to_coverage_enable = value.alpha_to_coverage_enable != 0;
-                blend.independent_blend_enable = value.independent_blend_enable != 0;
-                for (target, source) in blend
-                    .render_target
-                    .iter_mut()
-                    .zip(value.render_target.iter())
-                {
-                    *target = riptide_render::pso::RenderTargetBlendDesc {
-                        blend_enable: source.blend_enable != 0,
-                        logic_op_enable: source.logic_op_enable != 0,
-                        src_blend: source.src_blend,
-                        dest_blend: source.dest_blend,
-                        blend_op: source.blend_op,
-                        src_blend_alpha: source.src_blend_alpha,
-                        dest_blend_alpha: source.dest_blend_alpha,
-                        blend_op_alpha: source.blend_op_alpha,
-                        logic_op: source.logic_op,
-                        render_target_write_mask: source.write_mask,
-                    };
-                }
-            }
-            9 => sample_mask = unsafe { *(data as *const u32) },
-            10 => {
-                // SAFETY: the subobject is the host D3D12_RASTERIZER_DESC.
-                let value = unsafe { std::ptr::read_unaligned(data as *const HostRasterizerDesc) };
-                rasterizer = riptide_render::pso::RasterizerDesc {
-                    fill_mode: value.fill_mode,
-                    cull_mode: value.cull_mode,
-                    front_counter_clockwise: value.front_counter_clockwise != 0,
-                    depth_bias: value.depth_bias,
-                    depth_bias_clamp: value.depth_bias_clamp,
-                    slope_scaled_depth_bias: value.slope_scaled_depth_bias,
-                    depth_clip_enable: value.depth_clip_enable != 0,
-                    multisample_enable: value.multisample_enable != 0,
-                    antialiased_line_enable: value.antialiased_line_enable != 0,
-                    forced_sample_count: value.forced_sample_count,
-                    conservative_raster: value.conservative_raster,
-                };
-            }
-            21 => {
-                // SAFETY: the subobject is the host D3D12_DEPTH_STENCIL_DESC1.
-                let value =
-                    unsafe { std::ptr::read_unaligned(data as *const HostDepthStencilDesc) };
-                depth = riptide_render::pso::DepthStencilDesc {
-                    depth_enable: value.depth_enable != 0,
-                    depth_write_mask: value.depth_write_mask,
-                    depth_func: value.depth_func,
-                    stencil_enable: value.stencil_enable != 0,
-                    stencil_read_mask: value.stencil_read_mask,
-                    stencil_write_mask: value.stencil_write_mask,
-                    front_face: riptide_render::pso::StencilOpDesc {
-                        stencil_fail_op: value.front_face.stencil_fail_op,
-                        stencil_depth_fail_op: value.front_face.stencil_depth_fail_op,
-                        stencil_pass_op: value.front_face.stencil_pass_op,
-                        stencil_func: value.front_face.stencil_func,
-                    },
-                    back_face: riptide_render::pso::StencilOpDesc {
-                        stencil_fail_op: value.back_face.stencil_fail_op,
-                        stencil_depth_fail_op: value.back_face.stencil_depth_fail_op,
-                        stencil_pass_op: value.back_face.stencil_pass_op,
-                        stencil_func: value.back_face.stencil_func,
-                    },
-                };
-            }
-            14 => topology = pso_topology(unsafe { *(data as *const u32) }),
-            15 => {
-                num_render_targets = unsafe { *(data.add(32) as *const u32) };
-                for (index, format) in rtv_formats.iter_mut().enumerate() {
-                    *format = riptide_render::pso::Format(unsafe {
-                        *(data.add(index * 4) as *const u32)
-                    });
-                }
-            }
-            16 => dsv_format = riptide_render::pso::Format(unsafe { *(data as *const u32) }),
-            17 => {
-                sample_desc = riptide_render::pso::SampleDesc {
-                    count: unsafe { *(data as *const u32) },
-                    quality: unsafe { *(data.add(4) as *const u32) },
-                }
-            }
-            12 => {
-                // SAFETY: the subobject's input layout desc is at +8.
-                let layout = unsafe { &*(desc.stream.add(at + 8) as *const InputLayoutDesc) };
-                if !layout.elements.is_null()
-                    && layout.count > 0
-                    && layout.count <= 32
-                    && desc_readable(
-                        layout.elements as usize,
-                        layout.count as usize * std::mem::size_of::<InputElement>(),
-                    )
-                {
-                    // SAFETY: checked readable.
-                    let elements = unsafe {
-                        std::slice::from_raw_parts(layout.elements, layout.count as usize)
-                    };
-                    for element in elements {
-                        let name = if element.name.is_null() {
-                            c"?"
-                        } else {
-                            // SAFETY: a bounded semantic name in the title's memory.
-                            unsafe { std::ffi::CStr::from_ptr(element.name.cast()) }
-                        };
-                        inputs.push(riptide_render::pso::InputElementDesc {
-                            semantic_name: name,
-                            semantic_index: element.semantic_index,
-                            format: riptide_render::pso::Format(element.format),
-                            input_slot: element.input_slot,
-                            aligned_byte_offset: element.offset,
-                            input_slot_class: element.class,
-                            instance_data_step_rate: element.step,
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
-        at += size;
     }
     // The PSO's formats must match the host resources and views: map the
     // console number, then the target/depth stand-in the resource uses.
-    let rtv_formats = rtv_formats.map(|format| {
-        let format = pc_format(format.0);
+    let rtv_formats = parsed.rtv_formats.map(|format| {
+        let format = pc_format(format);
         riptide_render::pso::Format(target_stand_in(format).unwrap_or(format))
     });
     let dsv_format = {
-        let format = pc_format(dsv_format.0);
+        let format = pc_format(parsed.dsv_format);
         riptide_render::pso::Format(depth_stand_in(format).unwrap_or(format))
     };
-    if as_container.is_some() {
-        eprintln!("D3D12-PSO graphics stream has an amplification shader; not translated yet");
-        return E_NOTIMPL;
-    }
     let (first_container, first_label, is_mesh) = match (ms_container, vs_container) {
         (Some(ms), None) => (ms, "Ms", true),
         (None, Some(vs)) => (vs, "Vs", false),
@@ -3679,26 +3846,48 @@ fn stream_pipeline(
             static LOGGED: AtomicU64 = AtomicU64::new(0);
             if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
                 eprintln!(
-                    "D3D12-PSO graphics stream has no VS/MS size={} kinds={kinds:?} from={}",
+                    "D3D12-PSO graphics stream has no VS/MS size={} kinds={:?} from={}",
                     desc.size,
+                    parsed.kinds,
                     describe_caller()
                 );
             }
             return E_INVALIDARG;
         }
     };
+    if as_container.is_some() && ms_container.is_none() {
+        eprintln!("D3D12-PSO graphics stream has an amplification shader without a mesh shader");
+        return E_INVALIDARG;
+    }
     note_graphics_shader(first_label, first_container);
     if let Some(ps) = ps_container {
         note_graphics_shader("Ps", ps);
     }
-    let first = match crate::hle::shader::prepare_with_state(first_container, 0, 0) {
-        Ok(crate::hle::shader::Prepared::Translated(host)) => host,
-        Ok(_) => return E_NOTIMPL,
-        Err(error) => {
-            eprintln!("D3D12-PSO graphics {first_label} {error}");
-            return E_NOTIMPL;
+    fn translate_stream_stage(
+        label: &str,
+        container: &[u8],
+    ) -> Result<riptide_shader::emit::HostShader, i32> {
+        match crate::hle::shader::prepare_with_state(container, 0, 0) {
+            Ok(crate::hle::shader::Prepared::Translated(host)) => Ok(host),
+            Ok(_) => {
+                eprintln!("D3D12-PSO graphics {label} is not a translated native shader");
+                Err(E_NOTIMPL)
+            }
+            Err(error) => {
+                eprintln!("D3D12-PSO graphics {label} {error}");
+                Err(E_NOTIMPL)
+            }
         }
-    };
+    }
+    macro_rules! stage_or_return {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(hr) => return hr,
+            }
+        };
+    }
+    let first = stage_or_return!(translate_stream_stage(first_label, first_container));
     // A one-shot dump of the first-stage shader whose user data is a table:
     // this is the UI VS. It writes the title's console container and the
     // translated DXIL, so the bound container and its transform can be
@@ -3751,17 +3940,31 @@ fn stream_pipeline(
         }
     }
     // A depth-only pass (shadow/depth prepass) has no pixel shader.
-    let ps = match ps_container {
-        Some(bytes) => match crate::hle::shader::prepare_with_state(bytes, 0, 0) {
-            Ok(crate::hle::shader::Prepared::Translated(host)) => Some(host),
-            Ok(_) => return E_NOTIMPL,
-            Err(error) => {
-                eprintln!("D3D12-PSO graphics PS {error}");
-                return E_NOTIMPL;
-            }
-        },
-        None => None,
-    };
+    let ps = stage_or_return!(
+        ps_container
+            .map(|bytes| translate_stream_stage("PS", bytes))
+            .transpose()
+    );
+    let ds = stage_or_return!(
+        ds_container
+            .map(|bytes| translate_stream_stage("DS", bytes))
+            .transpose()
+    );
+    let hs = stage_or_return!(
+        hs_container
+            .map(|bytes| translate_stream_stage("HS", bytes))
+            .transpose()
+    );
+    let gs = stage_or_return!(
+        gs_container
+            .map(|bytes| translate_stream_stage("GS", bytes))
+            .transpose()
+    );
+    let as_shader = stage_or_return!(
+        as_container
+            .map(|bytes| translate_stream_stage("AS", bytes))
+            .transpose()
+    );
     static SHADER_LOGGED: AtomicU64 = AtomicU64::new(0);
     if SHADER_LOGGED.fetch_add(1, Ordering::Relaxed) < 2 {
         let shaders = std::iter::once((first_label, &first)).chain(ps.iter().map(|ps| ("PS", ps)));
@@ -3777,29 +3980,44 @@ fn stream_pipeline(
             );
         }
     }
-    let hosts: Vec<&riptide_shader::emit::HostShader> = match ps.as_ref() {
-        Some(ps) => vec![&first, ps],
-        None => vec![&first],
-    };
+    let mut hosts: Vec<&riptide_shader::emit::HostShader> = vec![&first];
+    for shader in [
+        ps.as_ref(),
+        ds.as_ref(),
+        hs.as_ref(),
+        gs.as_ref(),
+        as_shader.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        hosts.push(shader);
+    }
     let Some(root) = crate::hle::native_bind::create_root_signature_many(host, &hosts) else {
         return E_FAIL;
     };
     let root_pointer = root;
+    let topology = pso_topology(parsed.topology);
     let pipeline = riptide_render::pso::GraphicsPipelineDesc {
         root_signature: &root_pointer,
         vs: if is_mesh { None } else { Some(&first.dxil) },
         ps: ps.as_ref().map(|ps| ps.dxil.as_slice()),
+        ds: ds.as_ref().map(|ds| ds.dxil.as_slice()),
+        hs: hs.as_ref().map(|hs| hs.dxil.as_slice()),
+        gs: gs.as_ref().map(|gs| gs.dxil.as_slice()),
         ms: if is_mesh { Some(&first.dxil) } else { None },
+        as_: as_shader.as_ref().map(|as_| as_.dxil.as_slice()),
         input_layout: &inputs,
-        blend_state: blend,
-        sample_mask,
-        rasterizer_state: rasterizer,
-        depth_stencil_state: depth,
+        blend_state: parsed.blend,
+        sample_mask: parsed.sample_mask,
+        rasterizer_state: parsed.rasterizer,
+        depth_stencil_state: parsed.depth,
+        depth_bounds_test_enable: parsed.depth_bounds_test_enable,
         primitive_topology_type: topology,
-        num_render_targets,
+        num_render_targets: parsed.num_render_targets,
         rtv_formats,
         dsv_format,
-        sample_desc,
+        sample_desc: parsed.sample_desc,
         node_mask: 0,
         flags: 0,
     };
@@ -3829,23 +4047,23 @@ fn stream_pipeline(
                 root,
                 dsv_format.0,
                 rtv_formats[0].0,
-                blend.render_target[0].blend_enable,
-                blend.render_target[0].render_target_write_mask,
-                blend.render_target[0].src_blend,
-                blend.render_target[0].dest_blend,
-                blend.render_target[0].blend_op,
-                blend.render_target[0].src_blend_alpha,
-                blend.render_target[0].dest_blend_alpha,
-                blend.render_target[0].blend_op_alpha,
-                blend.alpha_to_coverage_enable,
-                depth.depth_enable,
-                depth.depth_write_mask,
-                depth.depth_func,
+                parsed.blend.render_target[0].blend_enable,
+                parsed.blend.render_target[0].render_target_write_mask,
+                parsed.blend.render_target[0].src_blend,
+                parsed.blend.render_target[0].dest_blend,
+                parsed.blend.render_target[0].blend_op,
+                parsed.blend.render_target[0].src_blend_alpha,
+                parsed.blend.render_target[0].dest_blend_alpha,
+                parsed.blend.render_target[0].blend_op_alpha,
+                parsed.blend.alpha_to_coverage_enable,
+                parsed.depth.depth_enable,
+                parsed.depth.depth_write_mask,
+                parsed.depth.depth_func,
                 topology as u32,
-                rasterizer.fill_mode,
-                rasterizer.cull_mode,
-                rasterizer.front_counter_clockwise,
-                rasterizer.depth_clip_enable,
+                parsed.rasterizer.fill_mode,
+                parsed.rasterizer.cull_mode,
+                parsed.rasterizer.front_counter_clockwise,
+                parsed.rasterizer.depth_clip_enable,
                 inputs
                     .iter()
                     .map(|element| {
@@ -3874,9 +4092,10 @@ fn stream_pipeline(
                 });
             }
             eprintln!(
-                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={num_render_targets} topology={:?} from={}",
+                "D3D12-PSO graphics object={object:p} root={root:p} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
                 rtv_formats[0].0,
                 dsv_format.0,
+                parsed.num_render_targets,
                 topology,
                 describe_caller()
             );
@@ -3894,8 +4113,13 @@ fn stream_pipeline(
         }
         Err(error) => {
             eprintln!(
-                "D3D12-PSO graphics failed hr={:#x} stage={first_label} mesh={is_mesh} rtv={} dsv={} targets={num_render_targets} topology={:?} kinds={kinds:?}",
-                error.0 as u32, rtv_formats[0].0, dsv_format.0, topology
+                "D3D12-PSO graphics failed hr={:#x} stage={first_label} mesh={is_mesh} rtv={} dsv={} targets={} topology={:?} kinds={:?}",
+                error.0 as u32,
+                rtv_formats[0].0,
+                dsv_format.0,
+                parsed.num_render_targets,
+                topology,
+                parsed.kinds
             );
             error.0
         }
@@ -4053,7 +4277,7 @@ fn dump_pso86(folder: &std::path::Path, call: u64, desc: &StreamDesc) {
                         text.push_str(&format!(
                             "    depth enable={} write={} func={} stencil={} read={} writeMask={} bounds={}\n",
                             word(0), word(4), word(8), word(12), unsafe { *data.add(16) },
-                            unsafe { *data.add(17) }, word(60)
+                            unsafe { *data.add(17) }, word(0x34)
                         ));
                     }
                     14 => text.push_str(&format!("    topology={}\n", word(0))),
@@ -24544,6 +24768,249 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stream_fixture() -> Vec<u8> {
+        // The written stream's fixed subobject layout: header, five stage
+        // slots, blend, sample mask, rasterizer, depth/stencil, samples, input
+        // layout, topology, render-target formats, depth format.
+        let mut stream = vec![0u8; 0x2b0];
+        for (at, kind) in [
+            (0x10, 1),
+            (0x28, 2),
+            (0x40, 3),
+            (0x58, 4),
+            (0x70, 5),
+            (0x88, 8),
+            (0x1d8, 9),
+            (0x1e0, 10),
+            (0x210, 21),
+            (0x250, 17),
+            (0x260, 12),
+            (0x278, 14),
+            (0x280, 15),
+            (0x2a8, 16),
+        ] {
+            put_kind(&mut stream, at, kind);
+        }
+        put_u32(&mut stream, 0x254, 1); // sample count
+        stream
+    }
+
+    fn put_kind(stream: &mut [u8], at: usize, kind: u32) {
+        stream[at..at + 4].copy_from_slice(&kind.to_le_bytes());
+    }
+
+    fn put_shader(stream: &mut [u8], at: usize, kind: u32, code: u64, size: u64) {
+        put_kind(stream, at, kind);
+        stream[at + 8..at + 16].copy_from_slice(&code.to_le_bytes());
+        stream[at + 16..at + 24].copy_from_slice(&size.to_le_bytes());
+    }
+
+    fn put_u32(stream: &mut [u8], at: usize, value: u32) {
+        stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    #[test]
+    fn stream_shader_pairing_reads_the_header_and_two_stages() {
+        let mut stream = stream_fixture();
+        // 0x00 header {u64 0; u64 token}; the token stays unused.
+        stream[8..16].copy_from_slice(&0xfeed_face_u64.to_le_bytes());
+        put_shader(&mut stream, 0x10, 1, 0x1000, 0x40);
+        put_shader(&mut stream, 0x28, 2, 0x2000, 0x80);
+
+        let parsed = parse_pipeline_stream(&stream);
+        assert_eq!(
+            parsed.vs,
+            StreamShader {
+                code: 0x1000,
+                size: 0x40
+            }
+        );
+        assert_eq!(
+            parsed.ps,
+            StreamShader {
+                code: 0x2000,
+                size: 0x80
+            }
+        );
+        assert!(!parsed.ds.present());
+        assert!(!parsed.hs.present());
+        assert!(!parsed.gs.present());
+        assert!(!parsed.ms.present());
+        assert!(!parsed.as_.present());
+        assert_eq!(&parsed.kinds[..3], &[(0, 16), (1, 24), (2, 24)]);
+    }
+
+    #[test]
+    fn stream_all_graphics_stages_keep_their_code_and_size() {
+        let mut stream = stream_fixture();
+        for (at, kind, code, size) in [
+            (0x10, 1, 0x1000, 0x40),
+            (0x28, 2, 0x2000, 0x80),
+            (0x40, 3, 0x3000, 0xc0),
+            (0x58, 4, 0x4000, 0x100),
+            (0x70, 5, 0x5000, 0x140),
+        ] {
+            put_shader(&mut stream, at, kind, code, size);
+        }
+
+        let parsed = parse_pipeline_stream(&stream);
+        assert_eq!(
+            parsed.vs,
+            StreamShader {
+                code: 0x1000,
+                size: 0x40
+            }
+        );
+        assert_eq!(
+            parsed.ps,
+            StreamShader {
+                code: 0x2000,
+                size: 0x80
+            }
+        );
+        assert_eq!(
+            parsed.ds,
+            StreamShader {
+                code: 0x3000,
+                size: 0xc0
+            }
+        );
+        assert_eq!(
+            parsed.hs,
+            StreamShader {
+                code: 0x4000,
+                size: 0x100
+            }
+        );
+        assert_eq!(
+            parsed.gs,
+            StreamShader {
+                code: 0x5000,
+                size: 0x140
+            }
+        );
+        assert!(!parsed.ms.present());
+        assert!(!parsed.as_.present());
+        assert_eq!(
+            &parsed.kinds[..6],
+            &[(0, 16), (1, 24), (2, 24), (3, 24), (4, 24), (5, 24)]
+        );
+    }
+
+    #[test]
+    fn stream_ui_vs_world_rt_count_and_dsv() {
+        for (targets, levels, dsv) in [(1u32, [1u32, 0, 0, 0], 0u32), (4, [1, 2, 3, 4], 32)] {
+            let mut stream = stream_fixture();
+            put_shader(&mut stream, 0x10, 1, 0x1000, 0x40);
+            put_shader(&mut stream, 0x28, 2, 0x2000, 0x80);
+            put_kind(&mut stream, 0x280, 15);
+            for (index, level) in levels.iter().enumerate() {
+                put_u32(&mut stream, 0x284 + index * 4, *level);
+            }
+            put_u32(&mut stream, 0x2a4, targets);
+            put_kind(&mut stream, 0x2a8, 16);
+            put_u32(&mut stream, 0x2ac, dsv);
+
+            let parsed = parse_pipeline_stream(&stream);
+            assert_eq!(parsed.num_render_targets, targets);
+            assert_eq!(parsed.dsv_format, dsv);
+            assert_eq!(
+                parsed.vs,
+                StreamShader {
+                    code: 0x1000,
+                    size: 0x40
+                }
+            );
+            assert_eq!(
+                parsed.ps,
+                StreamShader {
+                    code: 0x2000,
+                    size: 0x80
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn stream_mesh_tags_are_parsed_as_ms_and_as() {
+        // Red first: the extracted parser was written with the kinds 1/2 the
+        // issue records, so this fixture left both stages absent. The tags
+        // now populate MS/AS, so the no-VS/MS `E_INVALIDARG` gate sees a mesh
+        // pipeline. Translation stays pack-gated: the pack builder still has
+        // no AS/HS/DS/GS stage, so an MS+AS stream returns `E_NOTIMPL` until
+        // that separate slice lands; this fixture proves the parse only.
+        let mut stream = stream_fixture();
+        put_shader(&mut stream, 0x10, 0x18, 0x3000, 0x50);
+        put_shader(&mut stream, 0x28, 0x17, 0x4000, 0x60);
+
+        let parsed = parse_pipeline_stream(&stream);
+        assert_eq!(
+            parsed.ms,
+            StreamShader {
+                code: 0x3000,
+                size: 0x50
+            }
+        );
+        assert_eq!(
+            parsed.as_,
+            StreamShader {
+                code: 0x4000,
+                size: 0x60
+            }
+        );
+        assert!(!parsed.vs.present());
+        assert!(!parsed.ps.present());
+        assert_eq!(&parsed.kinds[..3], &[(0, 16), (24, 24), (23, 24)]);
+    }
+
+    #[test]
+    fn stream_depth_stencil_desc1_reads_depth_bounds_at_offset_0x34() {
+        let mut stream = stream_fixture();
+        put_shader(&mut stream, 0x10, 1, 0x1000, 0x40);
+        put_kind(&mut stream, 0x210, 21);
+        let data = 0x214usize;
+        put_u32(&mut stream, data, 1); // depth_enable
+        put_u32(&mut stream, data + 4, 2); // depth_write_mask
+        put_u32(&mut stream, data + 8, 3); // depth_func
+        put_u32(&mut stream, data + 0x0c, 1); // stencil_enable
+        stream[data + 0x10] = 5; // stencil_read_mask
+        stream[data + 0x11] = 6; // stencil_write_mask
+        for (index, value) in [7u32, 8, 9, 10].iter().enumerate() {
+            put_u32(&mut stream, data + 0x14 + index * 4, *value);
+        }
+        for (index, value) in [11u32, 12, 13, 14].iter().enumerate() {
+            put_u32(&mut stream, data + 0x24 + index * 4, *value);
+        }
+        put_u32(&mut stream, data + 0x34, 1); // depth_bounds_test_enable
+
+        let parsed = parse_pipeline_stream(&stream);
+        assert!(parsed.depth.depth_enable);
+        assert_eq!(parsed.depth.depth_write_mask, 2);
+        assert_eq!(parsed.depth.depth_func, 3);
+        assert!(parsed.depth.stencil_enable);
+        assert_eq!(parsed.depth.stencil_read_mask, 5);
+        assert_eq!(parsed.depth.stencil_write_mask, 6);
+        assert_eq!(
+            parsed.depth.front_face,
+            riptide_render::pso::StencilOpDesc {
+                stencil_fail_op: 7,
+                stencil_depth_fail_op: 8,
+                stencil_pass_op: 9,
+                stencil_func: 10,
+            }
+        );
+        assert_eq!(
+            parsed.depth.back_face,
+            riptide_render::pso::StencilOpDesc {
+                stencil_fail_op: 11,
+                stencil_depth_fail_op: 12,
+                stencil_pass_op: 13,
+                stencil_func: 14,
+            }
+        );
+        assert!(parsed.depth_bounds_test_enable);
+    }
 
     #[test]
     fn the_title_rva_probe_fires_once_at_or_after_the_target() {

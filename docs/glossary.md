@@ -794,7 +794,7 @@ These are the fields `docs/live-runs.md` asks a contributor to record. `MESH-BIN
 
 **Definition.** `draws` is the total of the draw-call handlers the loader maps, `DrawInstanced` and `DrawIndexedInstanced`, counted in `DRAW_CALLS` and printed as `draws=N` in `D3D12-STREAM`. The three draw forms are the non-indexed `DrawInstanced`, the indexed `DrawIndexedInstanced` and an `ExecuteIndirect` draw; on this tree only the first two handlers exist, so an indirect draw contributes only if it reaches one of them, while `Dispatch` is not a draw and is counted separately as `dispatches`. The counter advances when the call reaches the handler, not when the host GPU executes it, so it counts submitted draw calls.
 
-**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:7629` (`DRAW_CALLS`), `:8020-8023` and `:8035-8038` (the two handlers), `:9532-9533` (the two vtable slots), `:7685` (`D3D12-STREAM` field).
+**Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:12654` (`DRAW_CALLS`), `:15442-15452` and `:15806-15816` (the two handlers), `:18337-18338` (the two vtable slots), `:12817` (`D3D12-STREAM` field).
 
 **Example.** Run 480 records `draws=19499` (`docs/evidence/2026-12-05/2026-12-05-steady-state-counters.md:5,30-34`).
 
