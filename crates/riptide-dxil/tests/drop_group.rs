@@ -10,7 +10,12 @@
 
 use std::env;
 
-use riptide_dxil::{Module, TypedLoadLowering, drop_calls, drop_calls_window, lower_with};
+use riptide_dxil::module::{Function as ModuleFunction, Value, ValueKind};
+use riptide_dxil::{
+    BasicBlock, Block, ConstKind, Constant, ConstantTable, Error, FunctionBody, Inst, Metadata,
+    Module, Op, Term, TyId, TypeDef, TypeTable, TypedLoadLowering, ValueRef, drop_calls,
+    drop_calls_window, lower_with,
+};
 
 const GROUP: &[&str] = &[
     "dx.op.rawBufferLoad.f32",
@@ -22,6 +27,155 @@ const GROUP: &[&str] = &[
     "dx.op.unary.f32",
     "dx.op.binary.f32",
 ];
+
+#[test]
+fn rejects_a_dropped_extract_that_still_has_users() {
+    let mut module = dropped_extract_module(TyId(1), ConstantTable::default());
+    let error =
+        drop_calls(&mut module, &["test.call"]).expect_err("the surviving add must be rejected");
+    assert_eq!(
+        error,
+        Error::Unsupported("the dropped result 3 escapes the selected group".into())
+    );
+}
+
+#[test]
+fn replaces_a_dropped_float_extract_that_still_has_users() {
+    let constants = ConstantTable {
+        defs: vec![Constant {
+            ty: 2,
+            kind: ConstKind::Float(0),
+        }],
+    };
+    let mut module = dropped_extract_module(TyId(2), constants);
+    assert_eq!(drop_calls(&mut module, &["test.call"]).unwrap(), 2);
+    let body = module.functions[1].body.as_ref().expect("body");
+    let Op::Bin { lhs, rhs, .. } = &body.insts[2].op else {
+        panic!("expected the surviving add");
+    };
+    assert_eq!((lhs.id, rhs.id), (2, 2), "the add reads the float fallback");
+    lower_with(&module, TypedLoadLowering::Keep).expect("the dropped module lowers");
+}
+
+/// One body with `call @test.call -> extract 0 -> add`, where the add survives
+/// the drop and still reads the dropped extract's result of `element_ty`.
+///
+/// Type IDs: 0 void, 1 i32, 2 float, 3 `{ element_ty }`, 4 the callee's
+/// struct-returning function, 5 the body's void-returning function.
+fn dropped_extract_module(element_ty: TyId, constants: ConstantTable) -> Module {
+    let struct_ty = TyId(3);
+    let fn_ty = TyId(4);
+    let body_fn_ty = TyId(5);
+    let value_base = 2 + constants.defs.len() as u32;
+    let callee = ValueRef {
+        id: 0,
+        declared: None,
+    };
+    let aggregate = ValueRef {
+        id: value_base,
+        declared: None,
+    };
+    let extract = ValueRef {
+        id: value_base + 1,
+        declared: None,
+    };
+    Module {
+        triple: "dxil-ms-xb2".into(),
+        data_layout: "e-m:e-p:32:32".into(),
+        types: TypeTable {
+            defs: vec![
+                TypeDef::Void,
+                TypeDef::Integer(32),
+                TypeDef::Float,
+                TypeDef::Struct {
+                    name: None,
+                    fields: vec![element_ty],
+                },
+                TypeDef::Function {
+                    vararg: false,
+                    ret: struct_ty,
+                    params: Vec::new(),
+                },
+                TypeDef::Function {
+                    vararg: false,
+                    ret: TyId(0),
+                    params: Vec::new(),
+                },
+            ],
+        },
+        values: vec![
+            Value {
+                ty: fn_ty,
+                kind: ValueKind::Function(0),
+            },
+            Value {
+                ty: body_fn_ty,
+                kind: ValueKind::Function(1),
+            },
+        ],
+        globals: Vec::new(),
+        functions: vec![
+            ModuleFunction {
+                name: "test.call".into(),
+                ty: fn_ty,
+                declaration: true,
+                param_attrs: 0,
+                body: None,
+            },
+            ModuleFunction {
+                name: "main".into(),
+                ty: body_fn_ty,
+                declaration: false,
+                param_attrs: 0,
+                body: Some(FunctionBody {
+                    constants: ConstantTable::default(),
+                    value_base,
+                    block_count: 1,
+                    blocks: vec![BasicBlock {
+                        phis: Vec::new(),
+                        body: vec![0, 1, 2],
+                        term: Some(Term::Ret(None)),
+                    }],
+                    insts: vec![
+                        Inst {
+                            value: Some(value_base),
+                            ty: Some(struct_ty),
+                            op: Op::Call {
+                                fnty: fn_ty,
+                                callee,
+                                args: Vec::new(),
+                            },
+                        },
+                        Inst {
+                            value: Some(value_base + 1),
+                            ty: Some(element_ty),
+                            op: Op::Extract {
+                                aggregate,
+                                indices: vec![0],
+                            },
+                        },
+                        Inst {
+                            value: Some(value_base + 2),
+                            ty: Some(element_ty),
+                            op: Op::Bin {
+                                op: 0,
+                                lhs: extract,
+                                rhs: extract,
+                            },
+                        },
+                    ],
+                }),
+            },
+        ],
+        constants,
+        metadata: Metadata::default(),
+        root: Block {
+            id: 0,
+            records: Vec::new(),
+            children: Vec::new(),
+        },
+    }
+}
 
 #[test]
 #[ignore = "requires RIPTIDE_PSO526_DXIL"]

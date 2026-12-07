@@ -58,33 +58,33 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 448** · **Closed issues: 759**
+**Merged PRs: 468** · **Closed issues: 800**
 
 **Merged PRs**
-- [#1325 docs(evidence): backfill 2026-12-02 headers (#1260)](https://github.com/Nixitov/Riptide-Native/pull/1325)
-- [#1323 feat(shader): implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/pull/1323)
-- [#1322 docs(glossary): define the UMA shadow](https://github.com/Nixitov/Riptide-Native/pull/1322)
-- [#1317 feat(shader): implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/pull/1317)
-- [#1319 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/pull/1319)
-- [#1315 docs(plans): mark capture workflow plans implemented](https://github.com/Nixitov/Riptide-Native/pull/1315)
-- [#1314 docs(glossary): define stream pipeline](https://github.com/Nixitov/Riptide-Native/pull/1314)
-- [#1312 feat(shader): implement v_mad_i64_i32](https://github.com/Nixitov/Riptide-Native/pull/1312)
-- [#1306 fix(loader): stop the plane-readback panic after PRESENT (#1276)](https://github.com/Nixitov/Riptide-Native/pull/1306)
-- [#1310 docs(glossary): define G-buffer and SV_CullDistance](https://github.com/Nixitov/Riptide-Native/pull/1310)
-- _... and 438 more._
+- [#1369 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/pull/1369)
+- [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
+- [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
+- [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
+- [#1362 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/pull/1362)
+- [#1353 ci(msrv): pin the Rust 1.88 check and fix the verify guard (#1236)](https://github.com/Nixitov/Riptide-Native/pull/1353)
+- [#1355 test(render): prove an unknown vendor resets the wave cap](https://github.com/Nixitov/Riptide-Native/pull/1355)
+- [#1356 fix(shader): finish volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/pull/1356)
+- [#1352 docs(hle): add the env-gated provider registry (#930)](https://github.com/Nixitov/Riptide-Native/pull/1352)
+- [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
+- _... and 458 more._
 
 **Closed issues**
-- [#1260 docs(evidence): backfill the 2026-12-02 allowlist headers](https://github.com/Nixitov/Riptide-Native/issues/1260)
-- [#1321 \[claim\] implement v_cvt_pk_u16_u32 (#1227)](https://github.com/Nixitov/Riptide-Native/issues/1321)
-- [#1227 feat(shader): implement v_cvt_pk_u16_u32](https://github.com/Nixitov/Riptide-Native/issues/1227)
-- [#1320 \[claim\] distinguish the UMA shadow from the model shadow (#1253)](https://github.com/Nixitov/Riptide-Native/issues/1320)
-- [#1253 docs(glossary): distinguish the UMA shadow from the model shadow](https://github.com/Nixitov/Riptide-Native/issues/1253)
-- [#1316 \[claim\] implement v_cvt_pknorm_u16_f32 (#1225)](https://github.com/Nixitov/Riptide-Native/issues/1316)
-- [#1225 feat(shader): establish and implement v_cvt_pknorm_u16_f32](https://github.com/Nixitov/Riptide-Native/issues/1225)
-- [#1318 \[claim\] define the UI-STATE line in the glossary (#1255)](https://github.com/Nixitov/Riptide-Native/issues/1318)
-- [#1255 docs(glossary): define the UI-STATE line](https://github.com/Nixitov/Riptide-Native/issues/1255)
-- [#1313 \[claim\] mark the capture workflow plans implemented (#1259)](https://github.com/Nixitov/Riptide-Native/issues/1313)
-- _... and 749 more._
+- [#1243 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/issues/1243)
+- [#1367 \[claim\] pin every pack stage name before the round-trip (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1367)
+- [#1366 \[claim\] make the shader switch sentinel prove a source read (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1366)
+- [#1360 \[claim\] round-trip every pack stage name through from_name (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1360)
+- [#1359 \[claim\] fail the shader build loudly on unreadable sources (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1359)
+- [#1358 fix(shader): fail the build loudly when the build script cannot read a shader source](https://github.com/Nixitov/Riptide-Native/issues/1358)
+- [#1239 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/issues/1239)
+- [#1351 \[claim\] pin a Rust 1.88 MSRV check in CI (#1236)](https://github.com/Nixitov/Riptide-Native/issues/1351)
+- [#1236 ci: check the declared Rust 1.88 MSRV with a pinned toolchain](https://github.com/Nixitov/Riptide-Native/issues/1236)
+- [#1354 \[claim\] prove an unknown vendor resets the wave cap (#1240)](https://github.com/Nixitov/Riptide-Native/issues/1354)
+- _... and 790 more._
 <!-- dashboard:end -->
 
 ## The pipeline

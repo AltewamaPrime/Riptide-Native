@@ -549,7 +549,7 @@ extern "system" fn signout_present(_: *const Object) -> u64 {
 extern "system" fn user_get_gamertag(
     _: *const Object,
     handle: *mut core::ffi::c_void,
-    _component: u32,
+    component: u32,
     size: usize,
     out: *mut c_char,
     used: *mut usize,
@@ -560,7 +560,10 @@ extern "system" fn user_get_gamertag(
     if !valid(handle) {
         return E_INVALIDARG;
     }
-    let tag = gamertag();
+    // Component 2 is the modern suffix, which this offline user has none of:
+    // a single NUL. Components 0 (classic), 1 (modern) and 3 (unique modern)
+    // all carry the tag.
+    let tag: &[u8] = if component == 2 { &[] } else { gamertag() };
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("XUSER get-gamertag first call");
@@ -746,6 +749,90 @@ mod tests {
         user_close(std::ptr::null(), handle);
         assert!(!valid(handle));
         // Closing again is a no-op.
+        user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn gamertag_tag_components_return_the_tag() {
+        let handle = new_handle();
+        let expected = gamertag();
+        for component in [0, 1, 3] {
+            let mut tag = [0x5a_u8; 16];
+            let mut used = 0usize;
+            assert_eq!(
+                user_get_gamertag(
+                    std::ptr::null(),
+                    handle,
+                    component,
+                    tag.len(),
+                    tag.as_mut_ptr().cast::<c_char>(),
+                    &mut used
+                ),
+                S_OK
+            );
+            assert_eq!(used, expected.len() + 1);
+            assert_eq!(&tag[..expected.len()], expected);
+            assert_eq!(tag[expected.len()], 0);
+            if std::env::var_os("RIPTIDE_GAMERTAG").is_none() {
+                assert_eq!(&tag[..b"Player\0".len()], b"Player\0");
+            }
+        }
+        user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn gamertag_component_two_returns_only_a_nul_suffix() {
+        let handle = new_handle();
+        let mut tag = [0x5a_u8; 16];
+        let mut used = usize::MAX;
+        assert_eq!(
+            user_get_gamertag(
+                std::ptr::null(),
+                handle,
+                2,
+                tag.len(),
+                tag.as_mut_ptr().cast::<c_char>(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!(used, 1);
+        assert_eq!(tag[0], 0);
+        user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn gamertag_component_two_keeps_the_size_contract() {
+        let handle = new_handle();
+        let mut tag = [0x5a_u8; 16];
+        let mut used = usize::MAX;
+        assert_eq!(
+            user_get_gamertag(
+                std::ptr::null(),
+                handle,
+                2,
+                0,
+                tag.as_mut_ptr().cast::<c_char>(),
+                &mut used
+            ),
+            E_INSUFFICIENT_BUFFER
+        );
+        assert_eq!(used, 1);
+        assert_eq!(tag, [0x5a_u8; 16]);
+
+        let mut used = usize::MAX;
+        assert_eq!(
+            user_get_gamertag(
+                std::ptr::null(),
+                handle,
+                2,
+                0,
+                std::ptr::null_mut(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!(used, 1);
         user_close(std::ptr::null(), handle);
     }
 

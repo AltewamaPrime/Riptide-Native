@@ -672,6 +672,37 @@ mod tests {
     }
 
     #[test]
+    fn stage_names_round_trip_case_insensitively_and_reject_unknown_or_empty() {
+        assert_eq!(
+            Stage::ALL.map(Stage::name),
+            ["VS", "PS", "CS", "GS", "HS", "DS", "MS", "AS"],
+            "Stage::ALL must name every stage in wire order"
+        );
+        for stage in Stage::ALL {
+            let name = stage.name();
+            let lower = name.to_ascii_lowercase();
+            let mixed = format!("{}{}", &name[..1], name[1..].to_ascii_lowercase());
+            assert_eq!(
+                Stage::from_name(name),
+                Some(stage),
+                "{name} must parse back to {stage:?}"
+            );
+            assert_eq!(
+                Stage::from_name(&mixed),
+                Some(stage),
+                "{mixed} must parse to {stage:?}"
+            );
+            assert_eq!(
+                Stage::from_name(&lower),
+                Some(stage),
+                "{lower} must parse to {stage:?}"
+            );
+        }
+        assert_eq!(Stage::from_name(""), None);
+        assert_eq!(Stage::from_name("XX"), None);
+    }
+
+    #[test]
     fn native_stage_rejects_empty_and_four_byte_dxbc() {
         assert_eq!(native_stage(&[]), None);
         assert_eq!(native_stage(b"DXBC"), None);

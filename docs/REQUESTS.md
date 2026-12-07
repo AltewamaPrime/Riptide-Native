@@ -725,3 +725,29 @@ answer can trade a naming issue for a wrong texture layout.
 **Do not.** Do not merge or implement an `xg.rs` `pitch_texels` change until that call-site
 answer is recorded. Queued after the current title heap/allocator wall (`+0xabfe1b`), not part
 of the XMem scatter slice.
+
+## 2026-12-07 - Fix the 1.88 guard instead of raising the MSRV (decided)
+
+**Question.** The new Rust 1.88 MSRV CI job fails on the pre-fix match-arm
+`if let` guard at `crates/riptide-verify/src/lib.rs:259`. Fix the code to compile
+on 1.88, or raise `rust-version` above 1.88?
+
+**Options.**
+
+1. Rewrite the guard as an outer `if check_psv0` plus an inner `if let` chain.
+   Local, reversible, keeps the declared 1.88 promise.
+2. Raise `rust-version` to 1.89 or newer and keep the guard. Changes the declared
+   minimum for every crate.
+
+**Recommendation.** Option 1.
+
+**Cost.** One local guard rewrite in `riptide-verify`; no API, data or behaviour
+change.
+
+**Default taken (lead extension, 2026-12-07).** Option 1, labelled
+`DECISION-DEFAULT`. The lead extended the task to fix the code. The rewrite is
+committed on `ci-1236-msrv`; the 1.88 check and the crate's default-toolchain
+tests, fmt and clippy pass. Raising `rust-version` remains the maintainer's
+alternative.
+
+**Evidence.** `docs/evidence/2026-12-07/2026-12-07-msrv-188-ci.md`.

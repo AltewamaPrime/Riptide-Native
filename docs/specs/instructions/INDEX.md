@@ -25,6 +25,7 @@ instruction has been taken.
 | `s_bcnt0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bcnt0_i32_b64.txt) | yes, [`lower.rs:6986`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_ff0_i32_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b32.txt) | yes, [`lower.rs:7338`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_ff0_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_ff0_i32_b64.txt) | yes, [`lower.rs:7009`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_flbit_i32_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_flbit_i32_b64.txt) | yes, [`lower.rs:7061`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_bitset0_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset0_b64.txt) | yes, [`lower.rs:7194`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_bitset1_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_bitset1_b64.txt) | yes, [`lower.rs:7194`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_brev_b64` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_brev_b64.txt) | yes, [`lower.rs:7034`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
