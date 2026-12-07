@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 481** · **Closed issues: 824**
+**Merged PRs: 482** · **Closed issues: 826**
 
 **Merged PRs**
+- [#1404 test(render): cover duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/pull/1404)
 - [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
 - [#1398 feat(xgamesave): serve SubmitUpdateAsync and Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/pull/1398)
 - [#1396 feat(xgameruntime): answer QueryInterface on the identity objects](https://github.com/Nixitov/Riptide-Native/pull/1396)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1391 docs(hle): refresh the XGameSave, XUser and XNetworking rows (#1383, claim #1384)](https://github.com/Nixitov/Riptide-Native/pull/1391)
 - [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
 - [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
-- [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
-- _... and 471 more._
+- _... and 472 more._
 
 **Closed issues**
+- [#1238 test(render): cover the duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/issues/1238)
+- [#1399 \[claim\] register xasync waiters on a task-queue port (#1250)](https://github.com/Nixitov/Riptide-Native/issues/1399)
 - [#1250 feat(xasync): register wait handles on a task-queue port (0xa0/0xa8)](https://github.com/Nixitov/Riptide-Native/issues/1250)
 - [#1397 \[claim\] implement xgamesave submit async slots 28/29 (#1245)](https://github.com/Nixitov/Riptide-Native/issues/1397)
 - [#1245 feat(xgamesave): implement SubmitUpdateAsync/Result (slots 28/29)](https://github.com/Nixitov/Riptide-Native/issues/1245)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1393 \[claim\] land the final xgamesave named-order review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1393)
 - [#1390 \[claim\] report last_modified_time in xgamesave container info (#1248)](https://github.com/Nixitov/Riptide-Native/issues/1390)
 - [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
-- [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
-- [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
-- _... and 814 more._
+- _... and 816 more._
 <!-- dashboard:end -->
 
 ## The pipeline
