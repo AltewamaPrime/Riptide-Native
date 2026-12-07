@@ -14,8 +14,8 @@ type HResult = i32;
 const S_OK: HResult = 0;
 const E_POINTER: HResult = 0x8000_4003_u32 as i32;
 const E_NOINTERFACE: HResult = 0x8000_4002_u32 as i32;
-/// `HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE)` (1232).
-const E_NETWORK_UNREACHABLE: HResult = 0x8007_04D0_u32 as i32;
+/// `HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE)` (1231).
+const E_NETWORK_UNREACHABLE: HResult = 0x8007_04CF_u32 as i32;
 
 const NETWORKING_CLASS: Guid = Guid::new(
     0x37e5_6907,
@@ -252,6 +252,11 @@ static VTABLE: Methods<21> = Methods([
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_network_unreachable_hresult_is_win32_1231() {
+        assert_eq!(E_NETWORK_UNREACHABLE, 0x8007_04CFu32 as i32);
+    }
 
     #[test]
     fn the_offline_hint_says_no_connectivity_and_is_initialized() {
