@@ -98,6 +98,29 @@ is closed at the movie's own state, not at the page.
 and `0x39cc4c0` matches eight fixed keys at `0xab42e40..0xab42e5c`. `0xF3` (243)
 is a low key of the same field; `0x540714F3` is a full-width one.
 
+## Correction: the descriptor is populated
+
+A later in-process read of the same fields (300 s run, 1,994 frames, clean)
+reverses the "empty descriptor" reading:
+
+```
+frame=30    defs=2  slots=0
+frame=120   defs=2  slot=0 id=1409750259 b5f2=1 b515=0 movie=0x104250f60
+            mstate(+0x1c5)=3  asset=0  d100(+0x798)=0x6D6D6F63 ("comm")
+frame=1994  identical
+```
+
+The definition table already held both entries at frame 30, **before** the page
+existed, and the page's descriptor now begins with the `common:/...` filename.
+So the definition was applied, the `[desc+0x100]==0` bail does not apply in this
+state, and the ordering hypothesis (page created before its definition arrived)
+is disproved.
+
+What remains is the state byte: `movie+0x1c4` stays 3 for the whole run, so the
+3->4 enqueue path `0x3a18bd0 -> 0x442ee50 -> 0x20eebc0` never runs and the movie
+task never executes. The next question is what calls `0x3a18bd0` and under which
+gate.
+
 ## Counters
 
 | metric | value |

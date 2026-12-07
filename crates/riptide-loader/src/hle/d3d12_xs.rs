@@ -25396,20 +25396,23 @@ fn page_gate_verdict(
     "open"
 }
 
-/// `RIPTIDE_PAGE_PROBE=1`: once every 60 frames, report every live front-end
+/// `RIPTIDE_PAGE_PROBE=1`: once every 30 frames, report every live front-end
 /// page and its movie gate.
 ///
 /// The pool `base+0x9165b98` holds 58 slots of `0x940`; `base+0x9187418` is the
-/// slot count and `base+0x91874b2` the loop flag. A slot is live when its id at
-/// `+0x4c8` is nonzero. The gate is the page's `+0x5f2` (ready), `+0x515`
-/// (movie path registered), the movie at `+8` in state 3, `+0x5e8` (asset) and
-/// the asset's `+0x100` (loaded). All reads are guarded diagnostics.
+/// slot count and `base+0x91874b2` the loop flag. `base+0x9165908` is the count
+/// of the page-definition table the gate's filename is copied from. A slot is
+/// live when its id at `+0x4c8` is nonzero. The gate is the page's `+0x5f2`
+/// (ready), `+0x515` (movie path registered), the movie at `+8` in state 3,
+/// `+0x5e8` (asset), the asset's `+0x100` (loaded) and the descriptor's
+/// `+0x798` (first byte of the Bink filename). All reads are guarded
+/// diagnostics.
 fn page_gate_probe(frame: u64) {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_PAGE_PROBE").is_some()) {
         return;
     }
-    if frame == 0 || !frame.is_multiple_of(60) {
+    if frame == 0 || !frame.is_multiple_of(30) {
         return;
     }
     let Some(base) = crate::boot::main_base() else {
@@ -25441,8 +25444,9 @@ fn page_gate_probe(frame: u64) {
     };
     let count = word(base + 0x9187418);
     let flag = byte(base + 0x91874b2);
+    let defs = word(base + 0x9165908);
     if !page_pool_live(count, flag) {
-        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} live=false");
+        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} live=false");
         return;
     }
     let mut live = 0u32;
@@ -25462,10 +25466,18 @@ fn page_gate_probe(frame: u64) {
         } else {
             0xff
         };
+        let m1c4 = if movie != 0 {
+            byte(movie + 0x1c4)
+        } else {
+            0xff
+        };
         let loaded = if asset != 0 { byte(asset + 0x100) } else { 0 };
         let desc100 = word(slot + 0x798);
+        let e50e = byte(slot + 0x50e);
+        let f50f = byte(slot + 0x50f);
+        let k4cc = word(slot + 0x4cc);
         eprintln!(
-            "PAGE-POOL frame={frame} count={count} flag={flag} slot={index} id={id} b694={b694} b5f2={ready} b515={path} movie={movie:#x} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
+            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} slot={index} id={id} key4cc={k4cc} t50e={e50e} made50f={f50f} b694={b694} b5f2={ready} b515={path} movie={movie:#x} m1c4={m1c4} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
             page_gate_verdict(ready, path, movie_state, asset, loaded)
         );
         live += 1;
@@ -25475,7 +25487,9 @@ fn page_gate_probe(frame: u64) {
         }
     }
     if live == 0 {
-        eprintln!("PAGE-POOL frame={frame} count={count} flag={flag} live=true slots=0");
+        eprintln!(
+            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} live=true slots=0"
+        );
     }
 }
 
