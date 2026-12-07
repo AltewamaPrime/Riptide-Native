@@ -1104,6 +1104,158 @@ mod windows_impl {
         );
     }
 
+    /// `RIPTIDE_ERASE_ARENA=1`: refuse a bucket head whose span is not a live
+    /// arena span, at the pop itself.
+    ///
+    /// `0x538d710` is `mov rax,[rcx+r8*8+8]`, the bucket-head load, and
+    /// `0x538d715` is the first unlink store, so this is the only point where
+    /// the node can be refused before the list is touched. The helper is a leaf
+    /// that uses volatile registers only, and its caller treats a null result as
+    /// the not-found path (`0x538d444`), so returning `rax=0` is the caller's own
+    /// refusal. The classifier reads the span behind `[node+0x10]` and applies
+    /// `is_active_span` from `resource_container` (the #1415 predicate).
+    extern "system" fn arena_guard_classify(node: usize) -> usize {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let read = |address: usize| -> usize {
+            if address >= 0x10000 && readable_len(address, 8) == 8 {
+                // SAFETY: checked readable.
+                unsafe { *(address as *const usize) }
+            } else {
+                0
+            }
+        };
+        let span_address = read(node.wrapping_add(0x10));
+        let span0 = if span_address != 0 {
+            read(span_address)
+        } else {
+            0
+        };
+        let span8 = if span_address != 0 {
+            read(span_address.wrapping_add(8))
+        } else {
+            0
+        };
+        let page_base = if span_address != 0 {
+            read(span_address.wrapping_add(0x18))
+        } else {
+            0
+        };
+        let page_word = if page_base != 0 { read(page_base) } else { 0 };
+        let span = riptide_loader::hle::resource_container::ArenaSpan {
+            address: span_address as u64,
+            span0: span0 as u64,
+            span8: span8 as u64,
+            page_base: page_base as u64,
+            page_word: page_word as u64,
+        };
+        let valid = riptide_loader::hle::resource_container::is_active_span(node as u64, span);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 8 {
+            eprintln!(
+                "ERASE-ARENA n={n} node={node:#x} span={span_address:#x} s0={span0:#x} s8={span8:#x} page={page_base:#x} word={page_word:#x} valid={valid} tid={}",
+                unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+            );
+        }
+        usize::from(!valid)
+    }
+
+    fn install_arena_guard(base: usize) {
+        if std::env::var_os("RIPTIDE_ERASE_ARENA").is_none() {
+            return;
+        }
+        let site = base + 0x538d710;
+        let original = [0x4a, 0x8b, 0x44, 0xc1, 0x08];
+        let resume = base + 0x538d715;
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { std::slice::from_raw_parts(site as *const u8, original.len()) };
+        if current != original {
+            eprintln!(
+                "ERASE-ARENA refused site={site:#x} found={}",
+                current
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            return;
+        }
+        let mut page = 0usize;
+        for delta in [0x2000_0000usize, 0x3000_0000, 0x4000_0000, 0x1000_0000] {
+            let candidate = base.wrapping_add(delta);
+            // SAFETY: requests a private RWX page near the title.
+            let p = unsafe {
+                windows_sys::Win32::System::Memory::VirtualAlloc(
+                    candidate as *const _,
+                    0x1000,
+                    windows_sys::Win32::System::Memory::MEM_COMMIT
+                        | windows_sys::Win32::System::Memory::MEM_RESERVE,
+                    windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                page = p as usize;
+                break;
+            }
+        }
+        if page == 0 {
+            eprintln!("ERASE-ARENA refused no page near {base:#x}");
+            return;
+        }
+        let helper = arena_guard_classify as *const () as usize;
+        let mut code: Vec<u8> = Vec::new();
+        // The replaced instruction: mov rax,[rcx+r8*8+8].
+        code.extend_from_slice(&[0x4a, 0x8b, 0x44, 0xc1, 0x08]);
+        // push rax: keeps the node and aligns the stack for the call.
+        code.push(0x50);
+        code.extend_from_slice(&[0x48, 0x89, 0xc1]); // mov rcx,rax
+        code.extend_from_slice(&[0x48, 0xb8]); // mov rax,imm64
+        code.extend_from_slice(&helper.to_le_bytes());
+        code.extend_from_slice(&[0xff, 0xd0]); // call rax
+        code.push(0x5a); // pop rdx: the node back
+        code.extend_from_slice(&[0x84, 0xc0]); // test al,al
+        let je = code.len();
+        code.extend_from_slice(&[0x74, 0]); // je ok
+        code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // xor eax,eax; ret
+        let ok = code.len();
+        code.extend_from_slice(&[0x48, 0x89, 0xd0]); // mov rax,rdx
+        code.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+        code.extend_from_slice(&resume.to_le_bytes());
+        code[je + 1] = (ok as i32 - (je as i32 + 2)) as u8;
+        // SAFETY: the page is RWX and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        let relative = page as i64 - (site as i64 + 5);
+        if relative < i32::MIN as i64 || relative > i32::MAX as i64 {
+            eprintln!("ERASE-ARENA refused trampoline out of rel32 range");
+            return;
+        }
+        let mut old = 0u32;
+        let changed = unsafe {
+            windows_sys::Win32::System::Memory::VirtualProtect(
+                site as *const _,
+                5,
+                windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+                &mut old,
+            )
+        };
+        if changed == 0 {
+            eprintln!("ERASE-ARENA refused VirtualProtect at {site:#x}");
+            return;
+        }
+        // SAFETY: the 5 bytes are writable and the trampoline page is mapped.
+        unsafe {
+            *(site as *mut u8) = 0xe9;
+            std::ptr::copy_nonoverlapping(
+                (relative as i32).to_le_bytes().as_ptr(),
+                (site + 1) as *mut u8,
+                4,
+            );
+            windows_sys::Win32::System::Memory::VirtualProtect(site as *const _, 5, old, &mut old);
+        }
+        eprintln!(
+            "ERASE-ARENA installed site={site:#x} trampoline={page:#x} bytes={} resume={resume:#x}",
+            code.len()
+        );
+    }
+
     /// Fix the negative `(state << 4) - key` delta at its source.
     ///
     /// The `sub rax,r15` at `0x538d48e` sets the borrow when `state << 4 < key`.
@@ -4389,6 +4541,7 @@ mod windows_impl {
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
+        install_arena_guard(main.base());
         install_erase_delta_signed(main.base());
         // SAFETY: the title image is mapped; each deviation checks its own
         // original bytes and is enabled only by its environment variable.
