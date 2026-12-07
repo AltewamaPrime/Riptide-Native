@@ -184,9 +184,9 @@ Changed:
 - `docs/evidence/2026-12-07/2026-12-07-xgamesave-read-blob-data.md` (this file)
 - `docs/evidence/INDEX.md` (regenerated; the title now names claim #1393)
 
-`docs/hle/README.md:36,48` still lists slot 20 as a stub and XGameSave as
-`19/33` implemented. That registry row and its slot note need a docs follow-up;
-updating them is outside this claim's file scope, so this change does not widen
-into that file.
+`docs/hle/README.md:36` now records XGameSave as `20/33` with slot 20
+implemented, because the same master merge brought the registry refresh. No
+registry follow-up remains for this row, and this change does not widen into
+that file.
 
 No game data and no GPU workload were used.
