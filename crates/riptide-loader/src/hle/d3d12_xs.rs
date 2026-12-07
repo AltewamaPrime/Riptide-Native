@@ -24066,6 +24066,61 @@ fn player_trace(frame: u64) {
     );
 }
 
+/// `RIPTIDE_PICKER_REBUILD=1`: once, after the signed-in user exists, arm the
+/// account picker's one-shot rebuild latch and run its rebuild. The latch is
+/// set by the picker constructor and consumed by the first rebuild; nothing
+/// re-arms it, so a user who arrives later is never listed as a row.
+fn picker_rebuild_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_PICKER_REBUILD").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: read-only reads of the title's .data page singleton and player
+    // slot, then one rebuild call on the title's own picker object.
+    unsafe {
+        let handle = std::ptr::read_volatile((base + 0x9ab3020 + 0x2a8 + 8) as *const u64);
+        static PROBED: AtomicBool = AtomicBool::new(false);
+        let probe = !PROBED.swap(true, Ordering::Relaxed);
+        let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
+        let page_vt = if page != 0 { std::ptr::read_volatile(page as *const usize) } else { 0 };
+        let picker = if page_vt == base + 0x654ceb0 {
+            std::ptr::read_volatile((page + 0x78) as *const usize)
+        } else {
+            0
+        };
+        let picker_vt = if picker != 0 {
+            std::ptr::read_volatile(picker as *const usize)
+        } else {
+            0
+        };
+        if probe {
+            eprintln!(
+                "PICKER-PROBE frame={frame} handle={handle:#x} page={page:#x} page_vt={page_vt:#x} want_page={:#x} picker={picker:#x} picker_vt={picker_vt:#x} want_picker={:#x}",
+                base + 0x654ceb0,
+                base + 0x654d200
+            );
+        }
+        if handle == 0 || page_vt != base + 0x654ceb0 {
+            return;
+        }
+        if picker == 0 || picker_vt != base + 0x654d200 {
+            return;
+        }
+        std::ptr::write_volatile((picker + 0x28) as *mut u32, 1);
+        let rebuild: unsafe extern "system" fn(*mut core::ffi::c_void) =
+            std::mem::transmute(base + 0x3db7d0);
+        rebuild(picker as *mut core::ffi::c_void);
+        DONE.store(true, Ordering::Relaxed);
+        eprintln!("PICKER-REBUILD frame={frame} picker={picker:#x} handle={handle:#x}");
+    }
+}
+
 /// `RIPTIDE_DEV_STATE=<frame>`: one read-only sample of the title's draw
 /// submission state. The draw emitters return without drawing when the
 /// render-state block pointer (`dev+0x32148`) is null, so this separates "the
@@ -24405,6 +24460,7 @@ extern "system" fn wait_frame_event(
         title_rva_probe(frame);
         dev_state_probe(frame);
         player_trace(frame);
+        picker_rebuild_once(frame);
         crate::hle::xuser::deliver_user_change();
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);

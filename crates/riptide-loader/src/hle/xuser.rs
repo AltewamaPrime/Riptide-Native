@@ -99,8 +99,13 @@ fn close_handle(handle: *mut core::ffi::c_void) {
         .unwrap_or_else(|error| error.into_inner())
         .remove(&(handle as usize));
     if removed {
+        // Do **not** free the allocation. The title keeps its own copy of the
+        // handle in the local-player record and can hand that pointer back to
+        // its allocator later; freeing it here leaves the copy dangling and the
+        // allocator walks the 8-byte block as a hash node (fault at handle+0x5ec).
+        // Retire validity only; eight bytes per user is a cheap leak.
         // SAFETY: we allocated it and just took it out of the live set.
-        unsafe { drop(Box::from_raw(handle as *mut UserHandle)) };
+        std::mem::forget(unsafe { Box::from_raw(handle as *mut UserHandle) });
     }
 }
 
