@@ -19,6 +19,8 @@ use super::{HleExport, HleModule};
 
 pub const S_OK: i32 = 0;
 pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`.
+pub const E_NOTFOUND: i32 = 0x8007_0490_u32 as i32;
 pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 /// `GAMEINPUT_E_READING_NOT_FOUND`: no reading after the reference (the
@@ -135,7 +137,6 @@ missing_method!(stop_callback, "StopCallback", 0);
 missing_method!(unregister_callback, "UnregisterCallback", 0);
 missing_method!(create_dispatcher, "CreateDispatcher", MISSING_HRESULT);
 missing_method!(create_aggregate, "CreateAggregate", MISSING_HRESULT);
-missing_method!(find_by_id, "FindDeviceFromId", MISSING_HRESULT);
 missing_method!(find_by_object, "FindDeviceFromObject", 0);
 missing_method!(find_by_handle, "FindDeviceFromPlatformHandle", 0);
 missing_method!(find_by_string, "FindDeviceFromPlatformString", 0);
@@ -584,6 +585,49 @@ fn device_object() -> *const Object {
             })
             .as_ptr(),
     })
+}
+
+/// `FindDeviceFromId`: the title may ask for a persisted 32-byte device id
+/// (content or user data) rather than the id we minted. With a virtual pad
+/// there is exactly one device, so any non-zero id resolves to it; answering
+/// NOT_FOUND leaves that user with no pad at all.
+fn find_by_id_pad(id: &[u8; 32], has_pad: bool) -> Option<*const Object> {
+    if !has_pad || id.iter().all(|byte| *byte == 0) {
+        return None;
+    }
+    Some(device_object())
+}
+
+extern "system" fn find_by_id(
+    this: *const Object,
+    value: *const u8,
+    out: *mut *const Object,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> u64 {
+    if this.is_null() || out.is_null() || value.is_null() {
+        return E_INVALIDARG as u32 as u64;
+    }
+    // SAFETY: the caller passes the documented 32-byte APP_LOCAL_DEVICE_ID.
+    let id = unsafe { std::ptr::read_unaligned(value as *const [u8; 32]) };
+    match find_by_id_pad(&id, vinput()) {
+        Some(device) => {
+            note_device_method("FindDeviceFromId");
+            // The scripted pad is a live object.
+            add_ref(device);
+            // SAFETY: checked non-null out pointer.
+            unsafe { *out = device };
+            S_OK as u32 as u64
+        }
+        None => {
+            note_missing("FindDeviceFromId(miss)");
+            // SAFETY: checked non-null out pointer.
+            unsafe { *out = std::ptr::null() };
+            E_NOTFOUND as u32 as u64
+        }
+    }
 }
 
 fn reading_vtable() -> &'static [usize; 25] {
@@ -1482,6 +1526,14 @@ mod tests {
         assert_eq!(sweep_buttons(14_000), GAMEPAD_B);
         // The pattern repeats after 10 buttons * 4 s.
         assert_eq!(sweep_buttons(2000 + 40_000), GAMEPAD_MENU);
+    }
+
+    #[test]
+    fn find_device_from_id_binds_any_non_zero_id_to_the_scripted_pad() {
+        let pad = [7u8; 32];
+        assert_eq!(find_by_id_pad(&pad, true), Some(device_object()));
+        assert_eq!(find_by_id_pad(&[0u8; 32], true), None);
+        assert_eq!(find_by_id_pad(&pad, false), None);
     }
 
     #[test]
