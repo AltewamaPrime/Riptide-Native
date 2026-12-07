@@ -110,6 +110,19 @@ The tracker's pending id and flag stay 0 and the row stays empty, so the id on
 the signed-in branch is not the plain u64 at `0x98489c8`:
 `0x220ee70 -> 0x12b7e30 -> 0x420350(&0x98489c8)` must produce it another way.
 
+## The supplier never runs
+
+`RIPTIDE_ACCT_HOOK` hooks `0x27ee220` (tracker poll) and `0x27ee380` (row
+update). A full run to frame 703, with the signed-in bit and the id seeded, gave
+**zero hits** on both. Statically `0x27ee220` has no direct caller: its address is
+slot 12 of a vtable at `.rdata 0x62ec508`, table start `0x62ec4a8`, a cluster of
+account functions. The object that owns that table is never constructed here.
+
+So the row is not fed badly - nothing feeds it. The visible screen's entries come
+from a different structure, the local-player table at `manager+0x2a8` (four slots
+of `0xa0`, qualifying on an XUser handle at `+8` or a device count at `+0x24`),
+which `RIPTIDE_PLAYER_TRACE` dumps.
+
 ## The sign-in chain
 
 ```
