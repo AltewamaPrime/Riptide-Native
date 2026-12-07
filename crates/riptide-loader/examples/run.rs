@@ -61,14 +61,15 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 41] = [
+    const HOOK_RVAS: [usize; 42] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
+        0x1621ae0,
     ];
-    const HOOK_NAMES: [&str; 41] = [
+    const HOOK_NAMES: [&str; 42] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -110,8 +111,10 @@ mod windows_impl {
         "vfs-mount",
         "vfs-init",
         "vfs-register",
+        "vfs-open",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 41] = [
+    static HOOK_ADDRESS: [AtomicUsize; 42] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -154,7 +157,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 41] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 42] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -438,7 +442,7 @@ mod windows_impl {
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
                 continue;
             }
-            if (index == 37 || index == 38 || index == 39 || index == 40) && !ui_hook {
+            if (index >= 37) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -3837,6 +3841,40 @@ mod windows_impl {
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
+                    }
+                }
+                if index == 41 {
+                    // 0x1621ae0(vfs, path, &out) is the engine's file open.
+                    // Logging the requested paths shows what the title wants
+                    // and which scheme it expects to be mounted.
+                    static VO: AtomicUsize = AtomicUsize::new(0);
+                    let n = VO.fetch_add(1, Ordering::Relaxed);
+                    if n < 48 {
+                        let vfs = unsafe { (*context).Rcx as usize };
+                        let path = unsafe { (*context).Rdx as usize };
+                        let mut text = String::new();
+                        for offset in 0..120 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            if byte == 0 {
+                                break;
+                            }
+                            text.push(
+                                if byte.is_ascii_graphic()
+                                    || byte == b' '
+                                    || byte == b'/'
+                                    || byte == b':'
+                                {
+                                    byte as char
+                                } else {
+                                    '?'
+                                },
+                            );
+                        }
+                        eprintln!("VFS-OPEN n={n} vfs={vfs:#x} path={text:?}");
                     }
                 }
                 if index == 40 {
