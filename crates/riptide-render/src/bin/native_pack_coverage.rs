@@ -154,8 +154,8 @@ fn read_pack_fingerprint(pack: &Path) -> Result<Option<Vec<u8>>, String> {
 
 fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<Options, String> {
     let mut dump = None;
-    let mut node_mask = 0;
-    let mut flags = 0;
+    let mut node_mask = None;
+    let mut flags = None;
     let mut expect_fingerprint = None;
     let mut positional = Vec::new();
     let mut args = args;
@@ -169,17 +169,23 @@ fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<O
             }
             Some("--node-mask") => {
                 let value = args.next().ok_or("--node-mask needs a number")?;
-                node_mask = value
+                let parsed = value
                     .to_str()
                     .and_then(number)
                     .ok_or("--node-mask needs a decimal or 0x hex number")?;
+                if node_mask.replace(parsed).is_some() {
+                    return Err("--node-mask was given twice".to_owned());
+                }
             }
             Some("--flags") => {
                 let value = args.next().ok_or("--flags needs a number")?;
-                flags = value
+                let parsed = value
                     .to_str()
                     .and_then(number)
                     .ok_or("--flags needs a decimal or 0x hex number")?;
+                if flags.replace(parsed).is_some() {
+                    return Err("--flags was given twice".to_owned());
+                }
             }
             Some("--expect-fingerprint") => {
                 let value = args
@@ -206,8 +212,8 @@ fn parse_args(args: impl Iterator<Item = OsString>, full_len: usize) -> Result<O
     Ok(Options {
         dump,
         pack,
-        node_mask,
-        flags,
+        node_mask: node_mask.unwrap_or(0),
+        flags: flags.unwrap_or(0),
         expect_fingerprint,
     })
 }
@@ -2118,6 +2124,29 @@ call=4 size=24 stream=0xb000
                     full_len,
                 )
                 .is_err()
+            );
+        }
+
+        for (repeated, expected) in [
+            (
+                &["--node-mask", "1", "--node-mask", "2", "dumps", "pack.hsh"][..],
+                "--node-mask was given twice",
+            ),
+            (
+                &["--flags", "1", "--flags", "2", "dumps", "pack.hsh"][..],
+                "--flags was given twice",
+            ),
+        ] {
+            assert_eq!(
+                parse_args(
+                    repeated
+                        .iter()
+                        .map(OsString::from)
+                        .collect::<Vec<_>>()
+                        .into_iter(),
+                    full_len,
+                ),
+                Err(expected.to_owned())
             );
         }
         assert_eq!(
