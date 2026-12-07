@@ -61,15 +61,15 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 44] = [
+    const HOOK_RVAS: [usize; 47] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
-        0x1621ae0, 0x48c90, 0x5b6104d,
+        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0,
     ];
-    const HOOK_NAMES: [&str; 44] = [
+    const HOOK_NAMES: [&str; 47] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -114,8 +114,14 @@ mod windows_impl {
         "vfs-open",
         "vfs-lookup",
         "gameconfig",
+        "uiclone",
+        "uihost-insert",
+        "acct-factory",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 44] = [
+    static HOOK_ADDRESS: [AtomicUsize; 47] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -161,7 +167,10 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 44] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 47] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -359,6 +368,31 @@ mod windows_impl {
         set_byte(site, 0x90);
         set_byte(site + 1, 0x90);
         eprintln!("WATCHDOG-PASS installed site={site:#x} 732e -> 9090");
+    }
+
+    /// `RIPTIDE_FASTFAIL_PROBE`: replace every `int 29h` (Windows x64 `__fastfail`)
+    /// in the title's `.text` with an `int3`, so the vectored handler logs the
+    /// site instead of the fast fail taking the process down silently.
+    fn install_fastfail_probe(base: usize) {
+        if std::env::var_os("RIPTIDE_FASTFAIL_PROBE").is_none() {
+            return;
+        }
+        // SAFETY: the title image's .text is mapped; the reads are plain.
+        let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, 0x5f3f966) };
+        let mut found = Vec::new();
+        for index in 0..bytes.len().saturating_sub(1) {
+            if bytes[index] == 0xcd && bytes[index + 1] == 0x29 {
+                found.push(base + index);
+            }
+        }
+        for address in &found {
+            set_byte(*address, 0xcc);
+        }
+        eprintln!(
+            "FASTFAIL-PROBE converted={} first={:x?}",
+            found.len(),
+            found.iter().take(4).map(|a| a - base).collect::<Vec<_>>()
+        );
     }
 
     /// Patches `int3` into the title's filter registration/filter body and,
@@ -3863,6 +3897,25 @@ mod windows_impl {
                         );
                     }
                 }
+                if index >= 44 {
+                    // 0x2224350 is the gameconfig -> host clone, 0x1994630 the
+                    // host insert it calls at 0x2224401, and 0x5b1f6a0 the
+                    // account row factory. If the insert never fires the
+                    // container produced no survivors; if the factory never
+                    // fires the router never selected the account page.
+                    static UIW: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+                    let n = UIW[index - 44].fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "UI-WIRE n={n} site={} rcx={:#x} rdx={:#x} r8={:#x} r9={:#x}",
+                            HOOK_NAMES[index],
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                            unsafe { (*context).R8 as usize },
+                            unsafe { (*context).R9 as usize },
+                        );
+                    }
+                }
                 if index == 43 {
                     // 0x5b6104d is the `mov rax,[rsi]` right after the gameconfig
                     // open, and rsi still holds the out struct.
@@ -3899,7 +3952,7 @@ mod windows_impl {
                     // so the requested path is r8 there and rdx at the lookup.
                     static VO: AtomicUsize = AtomicUsize::new(0);
                     let n = VO.fetch_add(1, Ordering::Relaxed);
-                    if n < 64 {
+                    if n < 400 {
                         let first = unsafe { (*context).Rcx as usize };
                         let path = if index == 41 {
                             unsafe { (*context).R8 as usize }
@@ -4844,6 +4897,7 @@ mod windows_impl {
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
         install_watchdog_pass(main.base());
+        install_fastfail_probe(main.base());
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
