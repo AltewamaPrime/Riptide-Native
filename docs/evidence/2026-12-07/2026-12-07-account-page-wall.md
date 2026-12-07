@@ -122,7 +122,6 @@ id, `+0x80` gate, `+0x81/+0x82` pending pair, `+0x83` checked; globals
 `0x78ace58` name.
 
 ## The manager's slot 6 is a shipped false, and patching it would not open the picker
-
 The user manager's slot 6 entry (`[0x6187bb0+0x30]` = `0x6187be0`) holds the
 shared "return false" filler RVA `0x4810` (`33 C0 C3`), which appears 100,069
 times in the image. Its contract is `bool(this, key, *out, *name)`; on success
@@ -135,6 +134,27 @@ It is the **shipped** implementation: one store to `0x9ab3020` exists
 replace the single `.rdata` qword (not the shared filler), and its only effect
 is completing the row's action - it does not push a page, so it cannot open the
 picker. Not pursued.
+
+## A loader thunk in slot 6: called, but only by the tracker
+
+`RIPTIDE_ACCOUNT_COMMIT=1` rewrites the single vtable qword for this manager
+(`[base+0x9ab3020]` is the embedded object's vptr; the entry must equal
+`base+0x4810` or the patch refuses) to a loader thunk that returns success and
+echoes the key. It is safe: 1,363 frames, no fault.
+
+```
+ACCOUNT-COMMIT frame=120 vptr=0x7ffe986a7bb0 slot6=0x7ffe92524810 thunk=...
+ACCOUNT-COMMIT thunk key=0x0 calls=1   (then calls=2,3,4)
+```
+
+Every call passes `key=0`, which is the per-frame account **tracker**
+(`0x27ee2a0`), not the row's commit (which would pass the tracked account id
+from `row+0x78`). So the query path runs and the commit branch is never
+reached: the row's action id never arrives. The screen does not change
+(`B506 C82 B60 C156 B60 C156 B60 C59`).
+
+That pins the remaining gap exactly at the pad-bit to action-id translator,
+which is title/content side and outside what a loader return value can supply.
 
 ## Boot cost, before and after the two caches
 

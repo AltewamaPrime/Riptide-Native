@@ -25089,6 +25089,80 @@ fn page_ready_once(frame: u64) {
     }
 }
 
+/// `RIPTIDE_ACCOUNT_COMMIT=1`: install a thunk in this user manager's slot 6
+/// so the row's commit branch completes.
+///
+/// The shipped slot entry is the shared "return false" filler (`0x4810`,
+/// 100,069 references), so only this manager's own vtable qword is rewritten.
+/// The contract is `bool(this, key, *out, *name)`: success echoes the key as
+/// the account id and sets a name pointer; the caller's sibling reads `+8` as
+/// a bounded NUL-terminated string.
+fn account_commit_once(frame: u64) {
+    static NAME: &[u8] = b"Player\0";
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("RIPTIDE_ACCOUNT_COMMIT").is_none()
+        || DONE.load(Ordering::Relaxed)
+        || frame < 120
+    {
+        return;
+    }
+    extern "system" fn thunk(_this: usize, key: u64, out: *mut u64, name: *mut u8) -> u8 {
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+        if calls <= 4 {
+            eprintln!("ACCOUNT-COMMIT thunk key={key:#x} calls={calls}");
+        }
+        // SAFETY: the caller passes writable `out` and a name value whose
+        // payload pointer sits at +8 (bounded copy, NUL-terminated).
+        unsafe {
+            if !out.is_null() {
+                *out = if key != 0 { key } else { 1 };
+            }
+            if !name.is_null() {
+                std::ptr::write_unaligned(name.add(8) as *mut usize, NAME.as_ptr() as usize);
+            }
+        }
+        1
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the manager is embedded at base+0x9ab3020 (its vptr is the first
+    // word there); the patch is one qword in that vtable, made writable for the
+    // write and restored after.
+    unsafe {
+        let vptr = std::ptr::read_volatile((base + 0x9ab3020) as *const usize);
+        if vptr == 0 || !desc_readable(vptr + 0x30, 8) {
+            return;
+        }
+        let slot = (vptr + 0x30) as *mut usize;
+        let before = std::ptr::read_volatile(slot);
+        // The shared "return false" filler is the only acceptable original.
+        if before != base + 0x4810 {
+            eprintln!("ACCOUNT-COMMIT refused: slot6={before:#x} is not the false filler");
+            return;
+        }
+        let mut old = 0u32;
+        let writable = windows_sys::Win32::System::Memory::VirtualProtect(
+            slot as *const c_void,
+            8,
+            windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE,
+            &mut old,
+        );
+        if writable == 0 {
+            eprintln!("ACCOUNT-COMMIT refused: VirtualProtect");
+            return;
+        }
+        std::ptr::write_volatile(slot, thunk as *const () as usize);
+        windows_sys::Win32::System::Memory::VirtualProtect(slot as *const c_void, 8, old, &mut old);
+        eprintln!(
+            "ACCOUNT-COMMIT frame={frame} vptr={vptr:#x} slot6={before:#x} thunk={:#x}",
+            thunk as *const () as usize
+        );
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
 /// `RIPTIDE_ACCOUNT_PROBE=1`: read the account facade and page state once every
 /// 120 frames. `impl` is the platform provider the facade attaches; a zero
 /// there means the account content path never started, which would explain a
@@ -25541,6 +25615,7 @@ extern "system" fn wait_frame_event(
         picker_rebuild_once(frame);
         account_attach_once(frame);
         page_ready_once(frame);
+        account_commit_once(frame);
         account_page_build_once(frame);
         account_probe(frame);
         crate::hle::xuser::deliver_user_change();
