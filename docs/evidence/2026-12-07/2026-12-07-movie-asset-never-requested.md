@@ -77,6 +77,27 @@ movie object itself is ready (`mstate=3`), so the gate test
 `[[page+8]+0x1c5]==3` passes; only `+0x515`/`+0x5e8` are missing. The movie
 exists and waits for a path that is never registered.
 
+## The registration gate (static, confirmed by capture)
+
+The page update has two independent movie steps, and neither is the
+registration:
+
+- `0x3a18620` calls the open helper `0x18aa500` at `0x3a19382`, gated by
+  `page+0x5f2==1 && page+0x515==1 && movie[+0x1c5]==3`.
+- `0x20b9a0` (the register) needs `0x20b840(id,1,1)==2`, which needs
+  `movie[+0x1c4]==9`, or `==6` with `page+0x5f2==1 && page+0x8ae!=0`.
+
+Our movie has `+0x1c4=3` and `+0x1c5=3`; the page has `+0x8ae=0`. The
+registration precondition is therefore false, `0x20b840` returns 1, no request
+entry exists, `0x20b590` never runs (0 hits), there is no completion, `0x20b9a0`
+never runs, and `+0x515` stays 0 - which keeps the open skipped in turn. The loop
+is closed at the movie's own state, not at the page.
+
+`+0x4c8` is a 32-bit page key, not an index: `0x39ccc50` compares
+`[slot+0x4c8]==id` across the 58 slots and returns the slot index separately,
+and `0x39cc4c0` matches eight fixed keys at `0xab42e40..0xab42e5c`. `0xF3` (243)
+is a low key of the same field; `0x540714F3` is a full-width one.
+
 ## Counters
 
 | metric | value |
