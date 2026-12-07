@@ -156,3 +156,32 @@ fn merge_output_aliasing_existing_or_container_is_refused() {
     assert_eq!(fs::read(&container).unwrap(), b"container");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn merge_manifest_output_aliasing_a_row_container_is_refused() {
+    let dir = temp_dir("merge-manifest-alias");
+    let existing = dir.join("existing.hsh");
+    let container = dir.join("input.xsc");
+    let manifest = dir.join("manifest.tsv");
+    fs::write(&existing, b"existing-pack").unwrap();
+    fs::write(&container, b"container").unwrap();
+    let rows = format!("{}\t0\t0\n", container.display());
+    fs::write(&manifest, &rows).unwrap();
+
+    let output = run(&[
+        "--merge-manifest".as_ref(),
+        container.as_os_str(),
+        existing.as_os_str(),
+        manifest.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("resolves to input"),
+        "{:?}",
+        output.stderr
+    );
+    assert_eq!(fs::read(&container).unwrap(), b"container");
+    assert_eq!(fs::read(&manifest).unwrap(), rows.as_bytes());
+    assert_eq!(fs::read(&existing).unwrap(), b"existing-pack");
+    let _ = fs::remove_dir_all(dir);
+}

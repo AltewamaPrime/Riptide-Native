@@ -552,6 +552,25 @@ fn reject_aliases(command: &Command) -> Result<(), String> {
                     output_path.display()
                 ));
             }
+            // A row that cannot be resolved is reported by the merge itself;
+            // only an existing container can be overwritten by the output.
+            if let Ok(text) = std::fs::read_to_string(manifest) {
+                for line in text.lines() {
+                    let Some((row, _, _, _)) = manifest_row(line) else {
+                        continue;
+                    };
+                    let Ok(row_path) = canonical(&row) else {
+                        continue;
+                    };
+                    if output_path == row_path {
+                        return Err(format!(
+                            "NATIVE-PACK output {} resolves to input {}",
+                            output_path.display(),
+                            row.display()
+                        ));
+                    }
+                }
+            }
         }
         Command::Fingerprint { .. } | Command::Help => {}
     }
@@ -1631,6 +1650,29 @@ mod tests {
                 super::hex(&riptide_shader::emit::translation_fingerprint())
             )
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_manifest_output_aliasing_a_row_container_is_rejected() {
+        let dir = merge_dir("manifest-alias");
+        let output = dir.join("input.xsc");
+        let existing = dir.join("existing.hsh");
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(&output, b"container").unwrap();
+        std::fs::write(&existing, b"existing-pack").unwrap();
+        std::fs::write(&manifest, format!("{}\t0\t0\n", output.display())).unwrap();
+        let command = Command::MergeManifest {
+            output: output.clone(),
+            existing,
+            manifest,
+            allow_partial: false,
+        };
+
+        let error = super::reject_aliases(&command).unwrap_err();
+
+        assert!(error.contains("resolves to input"), "{error}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"container");
         let _ = std::fs::remove_dir_all(dir);
     }
 
