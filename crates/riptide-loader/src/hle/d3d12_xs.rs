@@ -25284,11 +25284,31 @@ fn ui_manager_probe(frame: u64) {
         }
     };
     let vfs = word(base + 0x6846268);
-    let mounts = if vfs != 0 {
+    let bound = if vfs != 0 {
         dword(vfs + 0xc04)
     } else {
         u32::MAX
     };
+    let default_slot = if vfs != 0 {
+        dword(vfs + 0xc00)
+    } else {
+        u32::MAX
+    };
+    let slot = vfs.wrapping_add(0x300);
+    let mut slot0 = String::new();
+    for index in 0..32 {
+        let address = slot + index;
+        if !desc_readable(address, 1) {
+            break;
+        }
+        // SAFETY: desc_readable checked the byte.
+        let value = unsafe { std::ptr::read_volatile(address as *const u8) };
+        if value == 0 {
+            break;
+        }
+        slot0.push(value as char);
+    }
+    let registered = dword(base + 0x764e680);
     let manager = word(base + 0xabbeef0);
     let host = if manager != 0 {
         word(manager + 0x20)
@@ -25301,7 +25321,8 @@ fn ui_manager_probe(frame: u64) {
         (0, 0)
     };
     eprintln!(
-        "UI-MGR frame={frame} vfs={vfs:#x} mounts={mounts} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        slot0,
         dword(base + 0x7445f18),
         dword(base + 0x7445f1c),
         dword(base + 0x7445f20),
