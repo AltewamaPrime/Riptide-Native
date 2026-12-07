@@ -673,6 +673,11 @@ mod tests {
 
     #[test]
     fn stage_names_round_trip_case_insensitively_and_reject_unknown_or_empty() {
+        assert_eq!(
+            Stage::ALL.map(Stage::name),
+            ["VS", "PS", "CS", "GS", "HS", "DS", "MS", "AS"],
+            "Stage::ALL must name every stage in wire order"
+        );
         for stage in Stage::ALL {
             let name = stage.name();
             let lower = name.to_ascii_lowercase();

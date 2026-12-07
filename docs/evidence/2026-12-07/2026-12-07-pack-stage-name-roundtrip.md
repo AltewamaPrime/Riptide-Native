@@ -143,3 +143,13 @@ python tools/payload-guard.py --diff-from upstream/master
 payload-guard: checked 3 path(s); 0 problem(s)
 checked 1 evidence files in strict mode (changed since upstream/master); 0 missing; allowlist 143 entries, 0 stale
 ```
+
+## Correction
+
+The rationale above repeats issue #1239's merge-manifest claim. `Stage::from_name`
+is called by `crates/riptide-pack/examples/lookup.rs:27`, not by
+`--merge-manifest`; those rows carry no stage name
+(`crates/riptide-render/src/bin/native_pack.rs:63`), and the census parser uses
+its own `stage_name` (`crates/riptide-pack/src/census.rs:226-232`, `:319-330`).
+The review's name/order assertion and the rerun gates are in
+[the review follow-up](2026-12-07-pack-stage-name-roundtrip-review.md).
