@@ -25186,6 +25186,12 @@ fn row_seed_once(frame: u64) {
         // through it.
         std::ptr::write_volatile((base + 0x98489c8) as *mut u64, 0x0009_0000_0000_0001);
         std::ptr::write_volatile((base + 0x98489c8 + 0x90) as *mut u64, 0x0009_0000_0000_0001);
+        // The gamertag is an inline C string at `user+0xba`; the tracker compares
+        // it with `_stricmp` against its cached name, so it must be non-empty.
+        let tag = base + 0x98489c8 + 0xba;
+        for (offset, byte) in b"Player\0".iter().enumerate() {
+            std::ptr::write_volatile((tag + offset) as *mut u8, *byte);
+        }
         eprintln!(
             "ROW-SEED frame={frame} idx={idx} flags={flags:#x}->{:#x}",
             flags | 0x02
