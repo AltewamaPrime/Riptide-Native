@@ -5,9 +5,9 @@
 //! and reads/writes containers of named blobs. Slot order follows the reference
 //! `runtime/shims/xgameruntime_gamesave.cpp` (`kSaveVtable`, 33 slots). This
 //! serves the safe spine (init, close, quota, container info/enumerate/create/
-//! close, blob enumerate, create-update/write/delete/submit, blob read); the
-//! async read/submit slots write caller buffers or schedule work and are left
-//! to `missing` so a capture names the first one the title actually needs.
+//! close, blob enumerate, create-update/write/delete/submit, async submit,
+//! blob read); the async read slots write caller buffers and are left to
+//! `missing` so a capture names the first one the title actually needs.
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -18,7 +18,7 @@ use std::time::UNIX_EPOCH;
 
 use super::xasync::{
     AsyncBlock, E_INVALIDARG, OP_BEGIN, OP_CLEANUP, OP_DO_WORK, OP_GET_RESULT, ProviderData,
-    XAsyncBegin, XAsyncComplete, XAsyncGetResult, XAsyncSchedule,
+    XAsyncBegin, XAsyncComplete, XAsyncGetResult, XAsyncSchedule, finished,
 };
 use super::xgameruntime::{Guid, Methods, Object, add_ref, missing};
 
@@ -597,6 +597,42 @@ extern "system" fn save_submit(_: *const Object, update: usize) -> HResult {
     S_OK
 }
 
+/// Identity of the submit's result. The commit carries no result data, so the
+/// result has a size of zero.
+static SUBMIT_ID: u8 = 0;
+fn submit_identity() -> *const c_void {
+    &SUBMIT_ID as *const u8 as *const c_void
+}
+
+extern "system" fn save_submit_async(
+    _: *const Object,
+    update: usize,
+    block: *mut AsyncBlock,
+) -> HResult {
+    if block.is_null() {
+        return E_POINTER;
+    }
+    // The same commit as slot 27: the update handle is consumed once and its
+    // writes land on disk before the call completes with no result data.
+    let hr = save_submit(std::ptr::null(), update);
+    if hr < 0 {
+        return hr;
+    }
+    finished(block, submit_identity(), S_OK)
+}
+
+extern "system" fn save_submit_result(_: *const Object, block: *mut AsyncBlock) -> HResult {
+    // The submit has no result data; `XAsyncGetResult` returns the call's
+    // status before it checks the identity, so this names the begin's identity.
+    XAsyncGetResult(
+        block,
+        submit_identity(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
+}
+
 extern "system" fn query_interface(
     this: *const Object,
     iid: *const Guid,
@@ -624,8 +660,8 @@ pub static OBJECT: Object = Object::new("XGameSave", &VTABLE);
 /// Served by `query_api_impl` only when `RIPTIDE_XGAMESAVE` is set.
 pub const INTERFACES: &[(Guid, Guid, &Object)] = &[(XGAMESAVE_CLASS, XGAMESAVE_IID, &OBJECT)];
 
-// The async read/submit slots write caller buffers or schedule work; they are
-// left to `missing` so a capture names the first one the title needs.
+// The async read slots write caller buffers; they are left to `missing` so a
+// capture names the first one the title needs.
 static VTABLE: Methods<33> = Methods([
     query_interface as *const (),       // 0  QueryInterface
     add_ref as *const (),               // 1  AddRef
@@ -655,8 +691,8 @@ static VTABLE: Methods<33> = Methods([
     save_write as *const (),            // 25 XGameSaveSubmitBlobWrite
     save_delete_blob as *const (),      // 26 XGameSaveSubmitBlobDelete
     save_submit as *const (),           // 27 XGameSaveSubmitUpdate
-    missing::<28> as *const (),         // 28 ...Async
-    missing::<29> as *const (),         // 29 ...Result
+    save_submit_async as *const (),     // 28 ...Async
+    save_submit_result as *const (),    // 29 ...Result
     missing::<30> as *const (),         // 30 XGameSaveFilesGetFolderWithUiAsync (2)
     missing::<31> as *const (),         // 31 ...Result (2)
     missing::<32> as *const (),         // 32 XGameSaveFilesGetRemainingQuota (2)
@@ -894,6 +930,90 @@ mod tests {
                 .join("slot1");
             let written = std::fs::read(dir.join("save.bin")).expect("blob written");
             assert_eq!(written, b"hello");
+
+            save_close_container(std::ptr::null(), container);
+            save_close_provider(std::ptr::null(), provider);
+        });
+    }
+
+    type SubmitAsync = extern "system" fn(*const Object, usize, *mut AsyncBlock) -> HResult;
+    type SubmitResult = extern "system" fn(*const Object, *mut AsyncBlock) -> HResult;
+
+    fn slot_28() -> SubmitAsync {
+        crate::hle::xgameruntime::method(&OBJECT, 28 * 8)
+    }
+
+    fn slot_29() -> SubmitResult {
+        crate::hle::xgameruntime::method(&OBJECT, 29 * 8)
+    }
+
+    #[test]
+    fn submit_update_async_commits_once_and_its_result_takes_it() {
+        with_store("submit-async", |root| {
+            let mut provider = 0usize;
+            assert_eq!(
+                save_init(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    0,
+                    &mut provider
+                ),
+                S_OK
+            );
+            let container = open_container(provider, b"slot-async");
+            let mut update = 0usize;
+            assert_eq!(
+                save_create_update(std::ptr::null(), container, std::ptr::null(), &mut update),
+                S_OK
+            );
+            let name = cstr(b"save.bin");
+            assert_eq!(
+                save_write(
+                    std::ptr::null(),
+                    update,
+                    name.as_ptr(),
+                    b"async".as_ptr(),
+                    b"async".len()
+                ),
+                S_OK
+            );
+
+            // SAFETY: an all-zero block is what the title passes for a new call.
+            let mut block: AsyncBlock = unsafe { std::mem::zeroed() };
+            assert_eq!(slot_28()(&OBJECT, update, &mut block), S_OK);
+            assert_eq!(
+                crate::hle::xasync::XAsyncGetStatus(&mut block, true),
+                S_OK,
+                "the submit is already over before the title waits"
+            );
+            let mut size = usize::MAX;
+            assert_eq!(
+                crate::hle::xasync::XAsyncGetResultSize(&mut block, &mut size),
+                S_OK
+            );
+            assert_eq!(size, 0, "the submit carries no result data");
+            assert_eq!(slot_29()(&OBJECT, &mut block), S_OK);
+
+            let dir = root
+                .join("riptide-xgamesave")
+                .join("local-user")
+                .join("slot-async");
+            let written = std::fs::read(dir.join("save.bin")).expect("blob written");
+            assert_eq!(written, b"async");
+
+            // The handle was consumed by the submit above.
+            let mut second: AsyncBlock = unsafe { std::mem::zeroed() };
+            assert_eq!(slot_28()(&OBJECT, update, &mut second), E_FAIL);
+            assert_eq!(
+                slot_28()(&OBJECT, update, std::ptr::null_mut()),
+                E_POINTER,
+                "a null block is refused before the update is touched"
+            );
+            assert_eq!(
+                slot_29()(&OBJECT, std::ptr::null_mut()),
+                crate::hle::xasync::E_INVALIDARG
+            );
 
             save_close_container(std::ptr::null(), container);
             save_close_provider(std::ptr::null(), provider);
