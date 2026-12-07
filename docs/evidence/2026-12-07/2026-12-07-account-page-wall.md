@@ -121,6 +121,37 @@ id, `+0x80` gate, `+0x81/+0x82` pending pair, `+0x83` checked; globals
 `0x78ace50` mode, `0x78ace98` pending id, `0x78acea0` pending flag,
 `0x78ace58` name.
 
+## The manager's slot 6 is a shipped false, and patching it would not open the picker
+
+The user manager's slot 6 entry (`[0x6187bb0+0x30]` = `0x6187be0`) holds the
+shared "return false" filler RVA `0x4810` (`33 C0 C3`), which appears 100,069
+times in the image. Its contract is `bool(this, key, *out, *name)`; on success
+`*out` must be a nonzero id matching the row's tracked id and `*name` a string,
+after which the commit branch runs slot 7 and the row emits self-event
+`0x3ccaf19b`.
+
+It is the **shipped** implementation: one store to `0x9ab3020` exists
+(`0x5978881`) and no site replaces the vtable. A surgical patch would have to
+replace the single `.rdata` qword (not the shared filler), and its only effect
+is completing the row's action - it does not push a page, so it cannot open the
+picker. Not pursued.
+
+## Boot cost, before and after the two caches
+
+Same binary, same pack, same title; the FPS line reports each split.
+
+| measure | no cache | root cache | root + stage cache |
+|---|---|---|---|
+| frame 60 | 39.3 s | 19.2 s | **16.8 s** |
+| root signature per creation | 2.20 ms | 0.20 ms | 0.22 ms |
+| pre-root work per creation | 0.50 ms | 0.50 ms | **0.06 ms** |
+| host create per creation | 0.03 ms | 0.02 ms | 0.02 ms |
+| root signatures reused | 0 | 51,384 | 51,188 |
+
+The title precompiles 56,204 pipelines; 51,384 share one root signature (same
+shader reflection) and a few hundred shaders back all of them, so both caches
+are pure and default-on (`RIPTIDE_ROOT_CACHE=0` disables the first).
+
 ## Corrections
 
 - `0xa6c31b50` is outside the image (`SizeOfImage = 0xb06d000`). The sign-in
