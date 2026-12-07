@@ -4313,12 +4313,13 @@ mod windows_impl {
     /// unattended must not do that to the machine, so this thread takes the process
     /// down while the desktop is still usable.
     fn spawn_watchdog() {
-        let Ok(seconds) = std::env::var("RIPTIDE_WATCHDOG")
-            .unwrap_or_default()
-            .parse::<u64>()
-        else {
-            return;
-        };
+        // Default on: a wedged title must not outlive the desktop. Boot reaches
+        // its first present inside ~20 s, so 60 s leaves room for a slow start
+        // while still catching a real wedge. `RIPTIDE_WATCHDOG=0` turns it off.
+        let seconds = std::env::var("RIPTIDE_WATCHDOG")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(60);
         if seconds == 0 {
             return;
         }
