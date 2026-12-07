@@ -62,7 +62,7 @@ failures:
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_handles_empty_and_malformed_requests' (29796) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1067:13:
+thread 'hle::xgamesave::tests::read_blob_data_handles_empty_and_malformed_requests' (42192) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1061:13:
 assertion `left == right` failed
   left: -2147467263
  right: 0
@@ -71,7 +71,7 @@ assertion `left == right` failed
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer' (36136) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1005:13:
+thread 'hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer' (42356) panicked at crates\riptide-loader\src\hle\xgamesave.rs:997:13:
 assertion `left == right` failed
   left: -2147467263
  right: -2138898425
@@ -80,7 +80,7 @@ assertion `left == right` failed
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob' (42748) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1163:13:
+thread 'hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob' (41264) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1177:13:
 assertion `left == right` failed
   left: -2147467263
  right: -2138898424
@@ -124,12 +124,14 @@ therefore proves that a named read keeps the caller's order while the null-name
 read returns the sorted `[alpha, beta]`. It asserts the name, size and bytes of
 each 24-byte record, and both buffers carry `0xa5` guards before and after the
 exact required size. The short-buffer test calls slot 20 with a 1-byte buffer,
-with `need - 1` bytes, and with a null buffer, expecting `0x80830007` each time
-and asserting the guards and the unchanged count. The edge-case test covers an
-empty blob with a valid zero-size data pointer, an empty container read with a
-null name array, a null count pointer, a null entry in the name array, and a
-provider handle passed as the container. The unknown-name test asks for
-`missing` and expects `0x80830008`.
+with `need - 1` bytes, and with a null buffer, expecting `0x80830007` each time,
+asserting the unchanged count, the untouched 1-byte buffer and `need - 1` region,
+and the guards around the `need - 1` buffer. The edge-case test covers an empty
+blob whose 24-byte record names a pointer inside the buffer and a zero-size data
+pointer exactly at the buffer end, an empty container read with a null name array,
+a null count pointer, a null entry in the name array, and a provider handle passed
+as the container, with the error paths leaving their buffer all guard bytes. The
+unknown-name test asks for `missing` and expects `0x80830008`.
 
 ## Gates
 
@@ -143,16 +145,16 @@ $ cargo fmt --all -- --check
 (exit 0)
 
 $ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.49s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.50s
 
 $ python tools/citation-check.py
 citation-check: checked 446 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 436 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 438 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ python tools/payload-guard.py --diff-from upstream/master
-payload-guard: checked 3 path(s); 0 problem(s)
+payload-guard: checked 2 path(s); 0 problem(s)
 
 $ powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-index.ps1 -Check -Strict
 docs/evidence/INDEX.md is up to date
@@ -169,7 +171,7 @@ $ git diff --check
 Changed:
 
 - `crates/riptide-loader/src/hle/xgamesave.rs` (slot 20, the `Blob` record and the
-  three tests; no other slot or the loader ABI changed)
+  four read tests; no other slot or the loader ABI changed)
 - `docs/evidence/2026-12-07/2026-12-07-xgamesave-read-blob-data.md` (this file)
 - `docs/evidence/INDEX.md` (regenerated)
 

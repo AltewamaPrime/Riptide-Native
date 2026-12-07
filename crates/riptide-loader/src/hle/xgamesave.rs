@@ -990,20 +990,14 @@ mod tests {
             let alpha = cstr(b"alpha");
             let names = [alpha.as_ptr()];
             let need = 24 + (alpha.as_bytes().len() + 1) + b"first-payload".len();
-            let mut one = [0u8; 1];
+            let (one_storage, one_base) = guarded_storage(1);
             let mut count = 1u32;
-            let hr = unsafe {
-                slot_20()(
-                    &OBJECT,
-                    container,
-                    names.as_ptr(),
-                    &mut count,
-                    one.len(),
-                    one.as_mut_ptr(),
-                )
-            };
+            let hr =
+                unsafe { slot_20()(&OBJECT, container, names.as_ptr(), &mut count, 1, one_base) };
             assert_eq!(hr, 0x8083_0007_u32 as i32);
             assert_eq!(count, 1);
+            assert_eq!(one_storage[8], GUARD);
+            assert_guards(&one_storage, 1);
 
             let (storage, base) = guarded_storage(need - 1);
             let mut count = 1u32;
@@ -1071,9 +1065,20 @@ mod tests {
                 vec![(b"empty".to_vec(), Vec::new())]
             );
             assert_guards(&storage, need);
+            // SAFETY: the entry and its pointers were written inside `base[..need]`.
+            unsafe {
+                let name_ptr = std::ptr::read_unaligned(base.cast::<*const c_char>());
+                let size = std::ptr::read_unaligned(base.add(8).cast::<u32>());
+                let data_ptr = std::ptr::read_unaligned(base.add(16).cast::<*const u8>());
+                assert_eq!(size, 0);
+                assert!(!name_ptr.is_null());
+                assert!(name_ptr as usize >= base as usize);
+                assert!((name_ptr as usize) < base as usize + need);
+                assert_eq!(data_ptr as usize, base as usize + need);
+            }
 
             let empty_container = open_container(provider, b"empty-container");
-            let mut byte = [0u8; 1];
+            let (empty_storage, empty_base) = guarded_storage(0);
             let mut count = 9u32;
             let hr = unsafe {
                 slot_20()(
@@ -1082,13 +1087,14 @@ mod tests {
                     std::ptr::null(),
                     &mut count,
                     0,
-                    byte.as_mut_ptr(),
+                    empty_base,
                 )
             };
             assert_eq!(hr, S_OK);
             assert_eq!(count, 0);
+            assert!(empty_storage.iter().all(|&byte| byte == GUARD));
 
-            let count = 1u32;
+            let (error_storage, error_base) = guarded_storage(need);
             let hr = unsafe {
                 slot_20()(
                     &OBJECT,
@@ -1096,11 +1102,10 @@ mod tests {
                     names.as_ptr(),
                     std::ptr::null_mut(),
                     need,
-                    base,
+                    error_base,
                 )
             };
             assert_eq!(hr, E_POINTER);
-            assert_eq!(count, 1);
 
             let null_names = [std::ptr::null()];
             let mut count = 1u32;
@@ -1111,17 +1116,26 @@ mod tests {
                     null_names.as_ptr(),
                     &mut count,
                     need,
-                    base,
+                    error_base,
                 )
             };
             assert_eq!(hr, E_POINTER);
             assert_eq!(count, 1);
 
             let mut count = 1u32;
-            let hr =
-                unsafe { slot_20()(&OBJECT, provider, names.as_ptr(), &mut count, need, base) };
+            let hr = unsafe {
+                slot_20()(
+                    &OBJECT,
+                    provider,
+                    names.as_ptr(),
+                    &mut count,
+                    need,
+                    error_base,
+                )
+            };
             assert_eq!(hr, E_FAIL);
             assert_eq!(count, 1);
+            assert!(error_storage.iter().all(|&byte| byte == GUARD));
 
             save_close_container(std::ptr::null(), empty_container);
             save_close_container(std::ptr::null(), container);
