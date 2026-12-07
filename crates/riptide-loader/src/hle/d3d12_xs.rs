@@ -25022,9 +25022,13 @@ fn account_page_build_once(frame: u64) {
 /// for the whole run and the page never becomes ready.
 fn account_attach_once(frame: u64) {
     static DONE: AtomicBool = AtomicBool::new(false);
+    let at = std::env::var("RIPTIDE_ACCOUNT_ATTACH_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(120);
     if std::env::var_os("RIPTIDE_ACCOUNT_ATTACH").is_none()
         || DONE.load(Ordering::Relaxed)
-        || frame < 120
+        || frame < at
     {
         return;
     }
@@ -25078,6 +25082,37 @@ fn account_attach_once(frame: u64) {
         );
         DONE.store(true, Ordering::Relaxed);
     }
+}
+
+/// `RIPTIDE_ACCOUNT_MODE=<n>`: write the account mode CVar (`0x99aa5d0`) once,
+/// at `RIPTIDE_ACCOUNT_MODE_AT` (default frame 40).
+///
+/// The attach is normally reached only from the refresh callback on event 5 and
+/// only when this CVar is 3; the shipped default is 1. Writing 3 lets the title
+/// attach its own provider instead of the loader calling the attach sites.
+fn account_mode_once(frame: u64) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Some(mode) = std::env::var("RIPTIDE_ACCOUNT_MODE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return;
+    };
+    let at = std::env::var("RIPTIDE_ACCOUNT_MODE_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(40);
+    if DONE.load(Ordering::Relaxed) || frame < at {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: the CVar is the title's own .data dword, named by the account
+    // research; the write is one dword at a fixed image site.
+    unsafe { std::ptr::write_volatile((base + 0x99aa5d0) as *mut u32, mode) };
+    eprintln!("ACCOUNT-MODE frame={frame} mode={mode}");
+    DONE.store(true, Ordering::Relaxed);
 }
 
 /// `RIPTIDE_PAGE_READY=1`: once, mark the account page ready
@@ -25904,6 +25939,7 @@ extern "system" fn wait_frame_event(
         player_trace(frame);
         picker_rebuild_once(frame);
         account_attach_once(frame);
+        account_mode_once(frame);
         page_ready_once(frame);
         account_commit_once(frame);
         account_page_build_once(frame);
