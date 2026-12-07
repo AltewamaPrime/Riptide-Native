@@ -1,7 +1,7 @@
 command: cargo test --locked -p riptide-loader hle::xgamesave
 date: 2026-12-07
 host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc); no GPU workload and no title launch
-result: slot 20 resolves a container handle, reads named blobs (all when the name array is null) and packs 24-byte XGameSaveBlob entries with name, size and data pointers, returning 0x80830007 for a short or null buffer and 0x80830008 for an unknown name; the four read tests fail against missing::<20> and pass after the wiring, with the 417-test loader suite, fmt, clippy, citation, anchor, payload-guard and evidence checks clean
+result: slot 20 resolves a container handle, reads named blobs (all when the name array is null) and packs 24-byte XGameSaveBlob entries with name, size and data pointers, returning 0x80830007 for a short or null buffer and 0x80830008 for an unknown name; the four read tests fail against missing::<20> and pass after the wiring, with the 419-test loader suite, fmt, clippy, citation, anchor, payload-guard and evidence checks clean
 title: Read stored XGameSave blobs through slot 20 (#1241, claim #1393)
 
 # Read stored XGameSave blobs through slot 20 (#1241, claim #1393)
@@ -64,7 +64,7 @@ failures:
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_handles_empty_and_malformed_requests' (43192) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1087:13:
+thread 'hle::xgamesave::tests::read_blob_data_handles_empty_and_malformed_requests' (37912) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1227:13:
 assertion `left == right` failed
   left: -2147467263
  right: 0
@@ -73,7 +73,7 @@ assertion `left == right` failed
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer' (42184) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1022:13:
+thread 'hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer' (41904) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1162:13:
 assertion `left == right` failed
   left: -2147467263
  right: -2138898425
@@ -82,7 +82,7 @@ assertion `left == right` failed
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=1 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob' (40060) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1203:13:
+thread 'hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob' (42540) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1343:13:
 assertion `left == right` failed
   left: -2147467263
  right: -2138898424
@@ -91,7 +91,7 @@ assertion `left == right` failed
 XGAMESAVE init (sync) ok
 XGAMESAVE submit writes=2 deletes=0
 
-thread 'hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs' (42296) panicked at crates\riptide-loader\src\hle\xgamesave.rs:935:13:
+thread 'hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs' (31788) panicked at crates\riptide-loader\src\hle\xgamesave.rs:1075:13:
 assertion `left == right` failed
   left: -2147467263
  right: 0
@@ -102,7 +102,7 @@ failures:
     hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob
     hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs
 
-test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 413 filtered out; finished in 0.01s
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 415 filtered out; finished in 0.01s
 error: test failed, to rerun pass `-p riptide-loader --lib`
 ```
 
@@ -110,15 +110,17 @@ error: test failed, to rerun pass `-p riptide-loader --lib`
 
 ```text
 $ cargo test --locked -p riptide-loader hle::xgamesave
-running 6 tests
+running 8 tests
 test hle::xgamesave::tests::encode_round_trips_and_protects_the_dot ... ok
+test hle::xgamesave::tests::container_info_reports_two_blobs_and_the_newest_mtime ... ok
+test hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer ... ok
 test hle::xgamesave::tests::init_write_submit_read_back_through_the_files ... ok
 test hle::xgamesave::tests::read_blob_data_handles_empty_and_malformed_requests ... ok
+test hle::xgamesave::tests::container_info_reports_zero_for_an_empty_container ... ok
 test hle::xgamesave::tests::read_blob_data_reports_an_unknown_blob ... ok
-test hle::xgamesave::tests::read_blob_data_rejects_a_short_or_null_buffer ... ok
 test hle::xgamesave::tests::read_blob_data_round_trips_named_and_all_blobs ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 411 filtered out; finished in 0.02s
 ```
 
 The round-trip test writes `Beta` then `alpha` and makes two named calls, with
@@ -143,7 +145,7 @@ so a missing name is reported before the buffer size.
 
 ```text
 $ cargo test --locked -p riptide-loader
-test result: ok. 417 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 419 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
@@ -151,13 +153,13 @@ $ cargo fmt --all -- --check
 (exit 0)
 
 $ cargo clippy --locked -p riptide-loader --all-targets -- -D warnings
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.52s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.96s
 
 $ python tools/citation-check.py
-citation-check: checked 446 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
+citation-check: checked 447 citation(s) in 24 file(s); 0 problem(s); allowlist 0 entries, 0 stale
 
 $ python tools/anchor-check.py
-anchor-check: checked 50 anchor link(s) in 441 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 444 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 
 $ python tools/payload-guard.py --diff-from upstream/master
 payload-guard: checked 3 path(s); 0 problem(s)

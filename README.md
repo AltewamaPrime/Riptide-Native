@@ -58,9 +58,12 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 474** · **Closed issues: 811**
+**Merged PRs: 477** · **Closed issues: 817**
 
 **Merged PRs**
+- [#1392 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/pull/1392)
+- [#1389 feat(shader): lower v_mul_lo_i32 as the unsigned low product](https://github.com/Nixitov/Riptide-Native/pull/1389)
+- [#1391 docs(hle): refresh the XGameSave, XUser and XNetworking rows (#1383, claim #1384)](https://github.com/Nixitov/Riptide-Native/pull/1391)
 - [#1387 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/pull/1387)
 - [#1385 test(xgamesave): close the blob-read review gaps](https://github.com/Nixitov/Riptide-Native/pull/1385)
 - [#1378 feat(xuser): serve the privilege UI async and result (#1247, claim #1374)](https://github.com/Nixitov/Riptide-Native/pull/1378)
@@ -68,23 +71,20 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1379 docs(hle): update XNetworking row for async slot 8](https://github.com/Nixitov/Riptide-Native/pull/1379)
 - [#1370 fix(xnetwork): serve slot 8 security query as an async call](https://github.com/Nixitov/Riptide-Native/pull/1370)
 - [#1369 fix(xuser): answer the modern-suffix gamertag component](https://github.com/Nixitov/Riptide-Native/pull/1369)
-- [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
-- [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
-- [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
-- _... and 464 more._
+- _... and 467 more._
 
 **Closed issues**
+- [#1248 fix(xgamesave): report last_modified_time in container info](https://github.com/Nixitov/Riptide-Native/issues/1248)
+- [#1386 \[claim\] implement v_mul_lo_i32 in the shader tracer (#1230)](https://github.com/Nixitov/Riptide-Native/issues/1386)
+- [#1230 feat(shader): implement v_mul_lo_i32](https://github.com/Nixitov/Riptide-Native/issues/1230)
+- [#1384 \[claim\] refresh the XGameSave and XUser HLE rows (#1383)](https://github.com/Nixitov/Riptide-Native/issues/1384)
+- [#1383 docs(hle): refresh the XGameSave and XUser rows after slots 20 and 21/22 landed](https://github.com/Nixitov/Riptide-Native/issues/1383)
+- [#1380 \[claim\] serve xnetwork connectivity-hint registration (#1246)](https://github.com/Nixitov/Riptide-Native/issues/1380)
 - [#1246 feat(xnetwork): serve connectivity-hint registration (slots 16/17)](https://github.com/Nixitov/Riptide-Native/issues/1246)
 - [#1382 \[claim\] land the xgamesave blob-read review fixes (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1382)
 - [#1374 \[claim\] serve xuser privilege async slots 21/22 (#1247)](https://github.com/Nixitov/Riptide-Native/issues/1374)
 - [#1247 feat(xuser): serve ResolvePrivilegeWithUiAsync/Result (slots 21/22)](https://github.com/Nixitov/Riptide-Native/issues/1247)
-- [#1373 \[claim\] read stored xgamesave blobs in slot 20 (#1241)](https://github.com/Nixitov/Riptide-Native/issues/1373)
-- [#1241 feat(xgamesave): read stored blobs (slot 20)](https://github.com/Nixitov/Riptide-Native/issues/1241)
-- [#1377 \[claim\] update the HLE registry after slot 8 became async (#1375)](https://github.com/Nixitov/Riptide-Native/issues/1377)
-- [#1375 docs(hle): update the XNetworking row after slot 8 became async (#1242)](https://github.com/Nixitov/Riptide-Native/issues/1375)
-- [#1368 \[claim\] serve xnetwork slot 8 as an async call (#1242)](https://github.com/Nixitov/Riptide-Native/issues/1368)
-- [#1242 fix(xnetwork): serve QuerySecurityInformationForUrlAsync as an async call](https://github.com/Nixitov/Riptide-Native/issues/1242)
-- _... and 801 more._
+- _... and 807 more._
 <!-- dashboard:end -->
 
 ## The pipeline
