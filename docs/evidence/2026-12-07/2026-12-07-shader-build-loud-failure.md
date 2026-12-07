@@ -152,7 +152,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; fi
 `upstream/master` moved from `6668785` to `94f74d9` before the push, so the
 branch merged it rather than rebasing. The merge brought #1236's CI files and
 evidence; this change does not touch them. `docs/evidence/INDEX.md` was
-regenerated after the merge (365 entries) and every gate below was rerun on the
+regenerated after the merge (366 entries) and every gate below was rerun on the
 merged tree.
 
 ## Tests and gates
@@ -219,7 +219,7 @@ EXIT=0
 ```text
 > python tools/anchor-check.py
 
-anchor-check: checked 50 anchor link(s) in 433 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
+anchor-check: checked 50 anchor link(s) in 434 file(s); 0 problem(s); skipped 30 out-of-scope link(s)
 EXIT=0
 ```
 
@@ -239,7 +239,7 @@ EXIT=0
 ```text
 > powershell -NoProfile -ExecutionPolicy Bypass -File tools/evidence-check.ps1 -Check -Strict
 
-checked 365 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
+checked 366 evidence files in strict mode; 0 missing; allowlist 143 entries, 0 stale
 EXIT=0
 ```
 
