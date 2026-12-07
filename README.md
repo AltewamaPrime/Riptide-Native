@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 437** · **Closed issues: 737**
+**Merged PRs: 438** · **Closed issues: 739**
 
 **Merged PRs**
+- [#1307 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/pull/1307)
 - [#1298 feat(shader): implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/pull/1298)
 - [#1301 fix(loader): name console slots 142 and 56](https://github.com/Nixitov/Riptide-Native/pull/1301)
 - [#1296 fix(native_pack): refuse merge-manifest output aliasing a row container](https://github.com/Nixitov/Riptide-Native/pull/1296)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1287 fix(render): reject repeated --node-mask and --flags in native_pack_coverage](https://github.com/Nixitov/Riptide-Native/pull/1287)
 - [#1285 fix(loader): log IA committed fallback once per address (#1280, claim #1284)](https://github.com/Nixitov/Riptide-Native/pull/1285)
 - [#1283 fix(tools): canonicalize runner guard paths against aliases](https://github.com/Nixitov/Riptide-Native/pull/1283)
-- [#1282 feat: present the drawn frame and accept a controller press (front end renders its account picker)](https://github.com/Nixitov/Riptide-Native/pull/1282)
-- _... and 427 more._
+- _... and 428 more._
 
 **Closed issues**
+- [#1226 feat(shader): implement s_cmovk_i32](https://github.com/Nixitov/Riptide-Native/issues/1226)
+- [#1297 \[claim\] implement v_add_nc_i32 (#1223)](https://github.com/Nixitov/Riptide-Native/issues/1297)
 - [#1223 feat(shader): implement v_add_nc_i32](https://github.com/Nixitov/Riptide-Native/issues/1223)
 - [#1299 \[claim\] name console slots 142 and 56 (#1275)](https://github.com/Nixitov/Riptide-Native/issues/1299)
 - [#1275 fix(loader): stop treating console slot 142 (0x470) as an ignored sample mask](https://github.com/Nixitov/Riptide-Native/issues/1275)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1293 \[claim\] implement s_cmov_b32 (#1222)](https://github.com/Nixitov/Riptide-Native/issues/1293)
 - [#1222 feat(shader): implement s_cmov_b32](https://github.com/Nixitov/Riptide-Native/issues/1222)
 - [#1289 \[claim\] parse all slot-86 pipeline stages (#1274)](https://github.com/Nixitov/Riptide-Native/issues/1289)
-- [#1274 fix(loader): parse all stages in the slot-86 pipeline stream (DS/HS/GS/AS/MS)](https://github.com/Nixitov/Riptide-Native/issues/1274)
-- [#1286 \[claim\] reject repeated --node-mask/--flags in native_pack_coverage (#1237)](https://github.com/Nixitov/Riptide-Native/issues/1286)
-- _... and 727 more._
+- _... and 729 more._
 <!-- dashboard:end -->
 
 ## The pipeline
