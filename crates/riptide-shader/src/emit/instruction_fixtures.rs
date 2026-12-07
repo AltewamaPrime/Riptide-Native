@@ -587,6 +587,11 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
                 Some(pknorm_u16(a) | pknorm_u16(b) << 16)
             }
+            "v_cvt_pk_u16_u32" => {
+                let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
+                let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
+                Some(sat_u16(a) | sat_u16(b) << 16)
+            }
             "v_mad_u32_u16" => {
                 let a = operand_constant(program, instruction, fields.src.first()?, depth)?;
                 let b = operand_constant(program, instruction, fields.src.get(1)?, depth)?;
@@ -717,6 +722,12 @@ fn pknorm_u16(bits: u32) -> u32 {
     }
     let c = f.clamp(0.0, 1.0);
     ((c * 65535.0 + 0.5) as u32) & 0xFFFF
+}
+
+/// `v_cvt_pk_u16_u32`: the GCN3 ISA's `uint32_to_uint16`, "Overflow clamped
+/// to 0xFFFF"; the RDNA 1.0 guide names the same conversion `u32_to_u16`.
+fn sat_u16(x: u32) -> u32 {
+    x.min(0xFFFF)
 }
 
 /// `s_bitreplicate_b64_b32`: each source bit twice, bit i at 2i and 2i + 1.
