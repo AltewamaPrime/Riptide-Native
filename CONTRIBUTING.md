@@ -80,6 +80,8 @@ They do not count as the gated run in [PROCESS.md](PROCESS.md).
    parent, the parent's state and `OK`, `STALE` or `UNKNOWN`, exits 1 on a
    `STALE` parent, and never closes anything. CI runs both `--check` commands as
    advisory steps.
+   `python tools/work-board.py --check` lists the board classes before you ask
+   for more work; `--write` refreshes #586 when maintaining it.
 3. Pick an unclaimed, open issue labelled `good first issue` (bounded, offline,
    testable without the game) or the current milestone's next unchecked task in
    `docs/PLAN.md`.
