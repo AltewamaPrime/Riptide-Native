@@ -7308,6 +7308,14 @@ impl<'a> Lower<'a> {
                 let d = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
                 (self.s.m.select(c, cond, a, d), None)
             }
+            "s_cmovk_i32" => {
+                // D = SCC ? signext(SIMM16) : D: the destination keeps its
+                // old value when SCC is clear. The ISA leaves SCC untouched.
+                let cond = self.scc_in(inst)?;
+                let a = sext16(self);
+                let d = self.operand(inst, dst.as_ref().ok_or("a missing operand")?)?;
+                (self.s.m.select(c, cond, a, d), None)
+            }
             "s_brev_b32" => {
                 let a = src32(self, 0)?;
                 let r = self
@@ -7524,6 +7532,7 @@ impl<'a> Lower<'a> {
                         | "s_movk_i32"
                         | "s_cselect_b32"
                         | "s_cmov_b32"
+                        | "s_cmovk_i32"
                         | "s_brev_b32"
                         | "s_mul_i32"
                         | "s_mulk_i32"
