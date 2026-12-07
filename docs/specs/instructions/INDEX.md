@@ -33,6 +33,7 @@ instruction has been taken.
 | `s_absdiff_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_absdiff_i32.txt) | yes, [`lower.rs:7441`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_cmov_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_cmov_b32.txt) | yes, [`lower.rs:7303`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_cmovk_i32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_cmovk_i32.txt) | yes, [`lower.rs:7311`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
+| `s_movrels_b32` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_movrels_b32.txt) | yes, [`lower.rs:7316`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `s_sext_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/s_sext_i32_i16.txt) | yes, [`lower.rs:7401`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_u32_u16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_u32_u16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
 | `v_mad_i32_i16` | no | [yes](../../../crates/riptide-shader/tests/fixtures/instructions/v_mad_i32_i16.txt) | yes, [`lower.rs:11545`](../../../crates/riptide-shader/src/emit/lower.rs) | no |
