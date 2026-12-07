@@ -150,10 +150,16 @@ missing_method!(set_focus_policy, "SetFocusPolicy", 0);
 // reading's `GetGamepadState`. Off by default; nothing is injected otherwise.
 
 const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
-#[allow(dead_code)] // kept for the front-end menu button, not scripted yet
 const GAMEPAD_MENU: u32 = 0x0000_0001; // Start
+const GAMEPAD_VIEW: u32 = 0x0000_0002;
 const GAMEPAD_A: u32 = 0x0000_0004;
+const GAMEPAD_B: u32 = 0x0000_0008;
+const GAMEPAD_X: u32 = 0x0000_0010;
 const GAMEPAD_Y: u32 = 0x0000_0020;
+const GAMEPAD_DPAD_UP: u32 = 0x0000_0100;
+const GAMEPAD_DPAD_DOWN: u32 = 0x0000_0200;
+const GAMEPAD_DPAD_LEFT: u32 = 0x0000_0400;
+const GAMEPAD_DPAD_RIGHT: u32 = 0x0000_0800;
 const DEVICE_CONNECTED: u32 = 0x0000_0001;
 
 fn vinput() -> bool {
@@ -219,7 +225,36 @@ fn elapsed_ms() -> u64 {
 /// then nothing - so a poller that only starts minutes in still sees fresh
 /// down edges on both buttons.
 fn scripted_buttons(elapsed: u64) -> u32 {
+    if std::env::var_os("RIPTIDE_VINPUT_SWEEP").is_some() {
+        return sweep_buttons(elapsed);
+    }
     scripted_buttons_with(elapsed, std::env::var_os("RIPTIDE_VINPUT_MENU").is_some())
+}
+
+/// `RIPTIDE_VINPUT_SWEEP=1`: press every pad button in turn, 2 s down and 2 s
+/// up each, so a screen dismissed by anything other than Y/A still sees it.
+fn sweep_buttons(elapsed: u64) -> u32 {
+    const SWEEP: [u32; 10] = [
+        GAMEPAD_MENU,
+        GAMEPAD_VIEW,
+        GAMEPAD_A,
+        GAMEPAD_B,
+        GAMEPAD_X,
+        GAMEPAD_Y,
+        GAMEPAD_DPAD_UP,
+        GAMEPAD_DPAD_DOWN,
+        GAMEPAD_DPAD_LEFT,
+        GAMEPAD_DPAD_RIGHT,
+    ];
+    if elapsed < 2000 {
+        return 0;
+    }
+    let step = (elapsed - 2000) % (SWEEP.len() as u64 * 4000);
+    if step % 4000 < 2000 {
+        SWEEP[(step / 4000) as usize]
+    } else {
+        0
+    }
 }
 
 /// The same cycle with the Start press made explicit, so the schedule can be
@@ -1433,6 +1468,20 @@ mod tests {
         assert_eq!(scripted_buttons_with(2000, true), GAMEPAD_Y);
         assert_eq!(scripted_buttons_with(6000, true), GAMEPAD_A);
         assert_eq!(scripted_buttons_with(8000, true), 0);
+    }
+
+    #[test]
+    fn the_sweep_presses_every_button_in_turn() {
+        assert_eq!(sweep_buttons(0), 0);
+        // 2 s: MENU down for 2 s, then up for 2 s.
+        assert_eq!(sweep_buttons(2000), GAMEPAD_MENU);
+        assert_eq!(sweep_buttons(3999), GAMEPAD_MENU);
+        assert_eq!(sweep_buttons(4000), 0);
+        // 6 s: VIEW, then B at 14 s, and so on through the table.
+        assert_eq!(sweep_buttons(6000), GAMEPAD_VIEW);
+        assert_eq!(sweep_buttons(14_000), GAMEPAD_B);
+        // The pattern repeats after 10 buttons * 4 s.
+        assert_eq!(sweep_buttons(2000 + 40_000), GAMEPAD_MENU);
     }
 
     #[test]
