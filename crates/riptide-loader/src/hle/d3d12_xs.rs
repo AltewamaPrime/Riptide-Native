@@ -10063,6 +10063,23 @@ fn readback_target_frame(value: Option<&str>) -> Option<u64> {
     value.and_then(|text| text.trim().parse::<u64>().ok())
 }
 
+/// Whether this present needs the frame copied back to the CPU.
+///
+/// The readback is pure diagnostics: two `Map`s of a 3840x2160 readback
+/// buffer, a 33 MB `to_vec`, several full-frame passes and two FNV hashes.
+/// Measured at ~60 ms of a ~137 ms frame, it never feeds the renderer, so it
+/// runs only when a probe or a dump asked for the pixels.
+fn present_stats_wanted() -> bool {
+    frame_probe_active()
+        || POST_DRAW_PENDING.load(Ordering::Relaxed)
+        || std::env::var_os("RIPTIDE_PRESENT_STATS").is_some()
+        || std::env::var_os("RIPTIDE_PRESENT_DUMP").is_some()
+        || std::env::var_os("RIPTIDE_PRESENT_EXTENT").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_TARGETS").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_OFFSCREEN").is_some()
+        || std::env::var_os("RIPTIDE_READBACK_VA").is_some()
+}
+
 fn present_copy_and_readback(
     device: *mut c_void,
     queue: *mut c_void,
@@ -10466,6 +10483,12 @@ fn present_copy_and_readback(
             completed = get(pipeline.fence);
         }
         log_plane_probe();
+        if !present_stats_wanted() {
+            // The back-buffer copy is on the GPU and the fence says it is
+            // done. Everything below copies the same frame back to the CPU
+            // for diagnostics, which is where most of the frame time went.
+            return Ok(());
+        }
         let read = |resource: *mut c_void| -> Result<Vec<u8>, String> {
             let map = host_method::<HostResourceMap>(resource, pc::resource::MAP);
             let range = ReadRange {
@@ -11159,6 +11182,18 @@ extern "system" fn queue_present_x(
         }
     });
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
+    if std::env::var_os("RIPTIDE_FPS").is_some() {
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        let start = *START.get_or_init(std::time::Instant::now);
+        let seconds = start.elapsed().as_secs_f64();
+        let frame = frame_count();
+        if seconds > 0.0 && frame.is_multiple_of(60) {
+            eprintln!(
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents}",
+                frame as f64 / seconds
+            );
+        }
+    }
     crate::hle::census::note("Present");
     if status >= 0 {
         eprintln!(
@@ -29853,5 +29888,96 @@ mod graphics_constants_tests {
     fn a_range_past_the_sixty_four_dwords_is_refused() {
         assert!(graphics_constants_range(0, 60, 8).is_err());
         assert!(graphics_constants_range(0, usize::MAX, 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod present_stats_tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Serializes every test that changes one of the readback variables.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_env() -> MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Variables that make the CPU readback wanted.
+    const CONSUMERS: [&str; 6] = [
+        "RIPTIDE_PRESENT_STATS",
+        "RIPTIDE_PRESENT_DUMP",
+        "RIPTIDE_PRESENT_EXTENT",
+        "RIPTIDE_READBACK_TARGETS",
+        "RIPTIDE_READBACK_OFFSCREEN",
+        "RIPTIDE_READBACK_VA",
+    ];
+
+    fn all_keys() -> Vec<&'static str> {
+        let mut keys = CONSUMERS.to_vec();
+        keys.push("RIPTIDE_FRAME_PROBE");
+        keys
+    }
+
+    /// Puts every readback variable back when the test ends, including on panic.
+    struct RestoreEnv(Vec<(&'static str, Option<OsString>)>);
+
+    impl RestoreEnv {
+        fn new() -> Self {
+            Self(
+                all_keys()
+                    .into_iter()
+                    .map(|key| (key, std::env::var_os(key)))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                // SAFETY: the env lock serializes the tests that touch these
+                // variables, and this guard drops before the lock is released.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear_all() {
+        // SAFETY: the caller holds ENV_LOCK.
+        unsafe {
+            for key in all_keys() {
+                std::env::remove_var(key);
+            }
+        }
+    }
+
+    #[test]
+    fn the_readback_is_off_by_default() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        clear_all();
+
+        // The per-present CPU readback costs about 60 ms a frame at 4K and
+        // never feeds the renderer, so an unconfigured run must skip it.
+        assert!(!present_stats_wanted());
+    }
+
+    #[test]
+    fn every_diagnostic_consumer_turns_the_readback_on() {
+        let _guard = lock_env();
+        let _restore = RestoreEnv::new();
+        for key in CONSUMERS {
+            clear_all();
+            // SAFETY: the caller holds ENV_LOCK.
+            unsafe { std::env::set_var(key, "1") };
+            assert!(present_stats_wanted(), "{key} must request the readback");
+        }
     }
 }
