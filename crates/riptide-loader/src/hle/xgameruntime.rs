@@ -251,6 +251,20 @@ extern "system" fn query_api_impl(
         unsafe { out.write(*object as *const Object as *mut c_void) };
         return S_OK;
     }
+    // The persistent-storage provider is served only on request
+    // (`RIPTIDE_STORAGE`).
+    if std::env::var_os("RIPTIDE_STORAGE").is_some()
+        && let Some((_, _, object)) = super::storage::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
     // The XPackage provider is served only on request (`RIPTIDE_XPACKAGE`).
     if std::env::var_os("RIPTIDE_XPACKAGE").is_some()
         && let Some((_, _, object)) = super::xpackage::INTERFACES
