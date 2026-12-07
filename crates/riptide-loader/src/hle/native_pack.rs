@@ -179,7 +179,11 @@ pub fn translated(container: &[u8], node_mask: u32, flags: u32) -> Result<HostSh
     // a console node, so the runtime must ask with the same default or a packed
     // entry is unreachable.
     let node_mask = if node_mask == 0 {
-        if stage == riptide_shader::native::HwStage::Cs { 1 } else { 0 }
+        if stage == riptide_shader::native::HwStage::Cs {
+            1
+        } else {
+            0
+        }
     } else {
         node_mask
     };
