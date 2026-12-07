@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 490** · **Closed issues: 842**
+**Merged PRs: 491** · **Closed issues: 847**
 
 **Merged PRs**
+- [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
 - [#1303 docs(live-runs): keep the gate table in one block](https://github.com/Nixitov/Riptide-Native/pull/1303)
 - [#1419 fix(shader): accept v_mul_lo_i32 in the wave-local idiom](https://github.com/Nixitov/Riptide-Native/pull/1419)
 - [#1422 feat(bind): add the XTaskQueue waiter signature claims](https://github.com/Nixitov/Riptide-Native/pull/1422)
@@ -70,21 +71,20 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
 - [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
 - [#1404 test(render): cover duplicate and dword-range user-data errors](https://github.com/Nixitov/Riptide-Native/pull/1404)
-- [#1401 feat(xasync): register and signal task-queue waiters](https://github.com/Nixitov/Riptide-Native/pull/1401)
-- _... and 480 more._
+- _... and 481 more._
 
 **Closed issues**
+- [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
+- [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
+- [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
+- [#1291 research(loader): the account page and picker are unreachable in this build](https://github.com/Nixitov/Riptide-Native/issues/1291)
+- [#1371 research(live): find what restarts the intro movie every 216 frames (loop flag disproved)](https://github.com/Nixitov/Riptide-Native/issues/1371)
 - [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
 - [#1418 \[claim\] accept v_mul_lo_i32 in the wave-local idiom (#1416)](https://github.com/Nixitov/Riptide-Native/issues/1418)
 - [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
 - [#1420 \[claim\] add the XTaskQueue waiter signature claims (#1417)](https://github.com/Nixitov/Riptide-Native/issues/1420)
 - [#1417 feat(bind): add the XTaskQueue waiter signature claims missed by #1401](https://github.com/Nixitov/Riptide-Native/issues/1417)
-- [#1412 \[claim\] allocator bucket-node predicates (#1381 part 1)](https://github.com/Nixitov/Riptide-Native/issues/1412)
-- [#1263 research(live): name the DStorage status index that never completes](https://github.com/Nixitov/Riptide-Native/issues/1263)
-- [#1409 \[claim\] update the XGameSave HLE row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/issues/1409)
-- [#1408 docs(hle): update the XGameSave row after the submit-async slots landed (#1398)](https://github.com/Nixitov/Riptide-Native/issues/1408)
-- [#1407 \[claim\] generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/issues/1407)
-- _... and 832 more._
+- _... and 837 more._
 <!-- dashboard:end -->
 
 ## The pipeline
