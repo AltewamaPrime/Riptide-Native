@@ -945,10 +945,14 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
                 (Wave::Plain, y) if sum(y) && matches!(ops[0], Operand::Const(128)) => y,
                 _ => return Err(why(w)),
             },
-            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24", [a, b]) => match (*a, *b) {
-                (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
-                _ => return Err(why(w)),
-            },
+            // v_mul_lo_i32 is the signed alias of the same low product; its
+            // operand modifiers are refused by the lowering arm.
+            ("s_mul_i32" | "v_mul_lo_u32" | "v_mul_u32_u24" | "v_mul_lo_i32", [a, b]) => {
+                match (*a, *b) {
+                    (x, Wave::Plain) | (Wave::Plain, x) if sum(x) || x == Wave::Prefix => x,
+                    _ => return Err(why(w)),
+                }
+            }
             ("s_lshl_b32", [x, Wave::Plain]) | ("v_lshlrev_b32", [Wave::Plain, x])
                 if sum(*x) || *x == Wave::Prefix =>
             {
@@ -7313,6 +7317,46 @@ impl<'a> Lower<'a> {
         let _ = m;
         let (r, carry): (V, Option<V>) = match name {
             "s_mov_b32" => (src32(self, 0)?, None),
+            "s_movrels_b32" => {
+                // M0 indexes the source from the encoded SGPR up to the last
+                // ordinary one; the IR names that whole range, as it does for
+                // the vector form.
+                let m0 = self.i32_of(inst.read(Reg::S(crate::ir::M0)).ok_or("M0")?)?;
+                let Operand::Scalar { code: sreg, .. } = *src.first().ok_or("a missing operand")?
+                else {
+                    return Err("an M0-relative scalar move");
+                };
+                // A constant M0 selects one register. Read only it: the other
+                // candidates may be unset (a graphics-stage SGPR input), and a
+                // read that cannot matter must not make the whole move Missing.
+                let constant = self
+                    .s
+                    .m
+                    .int_value(m0)
+                    .and_then(|index| u32::try_from(index).ok())
+                    .and_then(|index| u32::from(sreg).checked_add(index));
+                if let Some(selected) = constant {
+                    let r = if selected > u32::from(crate::ir::LAST_SGPR) {
+                        self.s.m.i32(0)
+                    } else {
+                        let x = inst.read(Reg::S(selected as u8)).ok_or("an indexed SGPR")?;
+                        self.i32_of(x)?
+                    };
+                    (r, None)
+                } else {
+                    let mut r = self.s.m.i32(0);
+                    for k in 0..=crate::ir::LAST_SGPR.saturating_sub(sreg) {
+                        let Some(x) = inst.read(Reg::S(sreg + k)) else {
+                            break;
+                        };
+                        let x = self.i32_of(x)?;
+                        let kk = self.s.m.i32(u32::from(k));
+                        let is = self.s.m.cmp(c, pred::EQ, m0, kk);
+                        r = self.s.m.select(c, is, x, r);
+                    }
+                    (r, None)
+                }
+            }
             "s_movk_i32" => (sext16(self), None),
             "s_quadmask_b32" => {
                 let pixels = src32(self, 0)?;
@@ -15015,6 +15059,59 @@ mod tests {
         .map(|_| ())
     }
 
+    /// Runs the wave-local classifier on a wave64 compute program.
+    fn wave_local_of(words: &[u32]) -> Result<(), (usize, &'static str)> {
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 256,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 0,
+                threads: [1, 1, 1],
+            }),
+            code,
+        };
+        let p = ir::build(&native.code, true, 256).unwrap();
+        let st = structure::structure(&p).unwrap();
+        super::wave_local(&p, &st)
+    }
+
+    /// The allocation idiom's wave total scaled by the signed low multiply:
+    /// the first lane reserves that many slots on a shared counter. The two
+    /// low-multiply mnemonics produce the same 32-bit product, so the
+    /// classifier must take either one and keep the exact local-waves form.
+    #[test]
+    fn a_wave_total_scaled_by_the_signed_low_multiply_is_the_allocation_idiom() {
+        let words = [
+            0xBE82_107E, // s_bcnt1_i32_b64 s2, exec
+            0xBE83_147E, // s_ff1_i32_b64 s3, exec
+            0xD56B_0001, // v_mul_lo_i32 v1, s2, 2
+            0x0001_0402,
+            0x7D24_0003, // v_cmpx_eq_i32 exec, s3, v0
+            0xE0C8_0000, // buffer_atomic_add v1, off, s[8:11], 0
+            0x8002_0100,
+            S_ENDPGM,
+        ];
+        let with_opcode = |op: u32| {
+            let mut copy = words;
+            copy[2] = op;
+            copy
+        };
+        assert_eq!(
+            wave_local_of(&with_opcode(0xD569_0001)),
+            Ok(()),
+            "the unsigned control keeps the allocation idiom"
+        );
+        assert_eq!(
+            wave_local_of(&words),
+            Ok(()),
+            "the signed low multiply keeps the wave total"
+        );
+    }
+
     #[test]
     fn the_24_bit_multiplies_lower_both_halves() {
         // VOP2 `op v0, v1, v2`: v_mul_i32_i24 and v_mul_u32_u24 (the low
@@ -15023,6 +15120,34 @@ mod tests {
             let word = op << 25 | 2 << 9 | 0x101;
             lowers_valu(&[word]).unwrap_or_else(|e| panic!("VOP2 {op:#x}: {e}"));
         }
+    }
+
+    #[test]
+    fn a_constant_m0_selects_one_sgpr_in_a_pixel_program() {
+        // s5..s7 hold 17, 34 and 51; M0 = 2 selects s7. The other SGPRs are
+        // not initialized in a Ps program, so reading the whole range would
+        // leave this move Missing even though M0 names a known register.
+        let words = [
+            0xBE85_0391, // s_mov_b32 s5, 17
+            0xBE86_03A2, // s_mov_b32 s6, 34
+            0xBE87_03B3, // s_mov_b32 s7, 51
+            0xBEFC_0382, // s_mov_b32 m0, 2
+            0xBE80_2E05, // s_movrels_b32 s0, s5
+            S_ENDPGM,
+        ];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let p = ir::build(&code, false, 256).unwrap();
+        let target = p.blocks[0]
+            .insts
+            .iter()
+            .find(|i| i.name() == "s_movrels_b32")
+            .unwrap();
+        let value = target.write(ir::Reg::S(0)).unwrap();
+        let lowered = lower_ps(&words, false).expect("constant M0 selects s7");
+        assert_eq!(
+            lowered.scalar_values.get(&value).copied().flatten(),
+            Some(51)
+        );
     }
 
     #[test]
