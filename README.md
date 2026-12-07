@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 458** · **Closed issues: 780**
+**Merged PRs: 459** · **Closed issues: 785**
 
 **Merged PRs**
+- [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
 - [#1347 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE 1231](https://github.com/Nixitov/Riptide-Native/pull/1347)
 - [#1345 docs(adr): record the volatile-hop workaround for #526 (#770)](https://github.com/Nixitov/Riptide-Native/pull/1345)
 - [#1343 fix(loader): fully remove a DOS device when its root changed](https://github.com/Nixitov/Riptide-Native/pull/1343)
@@ -70,21 +71,20 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1337 test(render): pin native_pack merge to the adapter wave profile](https://github.com/Nixitov/Riptide-Native/pull/1337)
 - [#1331 feat(shader): implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/pull/1331)
 - [#1329 fix(native_pack): reject malformed manifest rows by line](https://github.com/Nixitov/Riptide-Native/pull/1329)
-- [#1327 feat(shader): implement s_sext_i32_i16 (#1228)](https://github.com/Nixitov/Riptide-Native/pull/1327)
-- _... and 448 more._
+- _... and 449 more._
 
 **Closed issues**
+- [#1232 fix(native_pack): derive the --fingerprint key with the stage node mask](https://github.com/Nixitov/Riptide-Native/issues/1232)
+- [#1234 fix(tools): reject the pack fingerprint sidecar as a derived payload](https://github.com/Nixitov/Riptide-Native/issues/1234)
+- [#1251 docs(glossary): define the input-assembler view and its upload counters](https://github.com/Nixitov/Riptide-Native/issues/1251)
+- [#1346 \[claim\] use ERROR_NETWORK_UNREACHABLE 1231 in xnetwork (#1244)](https://github.com/Nixitov/Riptide-Native/issues/1346)
 - [#1244 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE (1231), not 1232](https://github.com/Nixitov/Riptide-Native/issues/1244)
 - [#1344 \[claim\] write the volatile-hop ADR (#770)](https://github.com/Nixitov/Riptide-Native/issues/1344)
 - [#1340 \[claim\] remove all DOS device definitions on a root change (#767)](https://github.com/Nixitov/Riptide-Native/issues/1340)
 - [#1341 \[claim\] atomicrmw round-trip and five-operand rejection (#762)](https://github.com/Nixitov/Riptide-Native/issues/1341)
 - [#1335 \[claim\] record the shader census after the hop (#760)](https://github.com/Nixitov/Riptide-Native/issues/1335)
 - [#1336 \[claim\] reject a dropped extract whose result survives (#761)](https://github.com/Nixitov/Riptide-Native/issues/1336)
-- [#1332 \[claim\] pin native_pack merge to adapter wave profiles (#736)](https://github.com/Nixitov/Riptide-Native/issues/1332)
-- [#1330 \[claim\] implement s_flbit_i32_b64 (#1231)](https://github.com/Nixitov/Riptide-Native/issues/1330)
-- [#1231 feat(shader): implement s_flbit_i32_b64](https://github.com/Nixitov/Riptide-Native/issues/1231)
-- [#1328 \[claim\] reject malformed native_pack manifest rows (#831)](https://github.com/Nixitov/Riptide-Native/issues/1328)
-- _... and 770 more._
+- _... and 775 more._
 <!-- dashboard:end -->
 
 ## The pipeline
