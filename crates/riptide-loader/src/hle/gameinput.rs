@@ -219,6 +219,13 @@ fn elapsed_ms() -> u64 {
 /// then nothing - so a poller that only starts minutes in still sees fresh
 /// down edges on both buttons.
 fn scripted_buttons(elapsed: u64) -> u32 {
+    scripted_buttons_with(elapsed, std::env::var_os("RIPTIDE_VINPUT_MENU").is_some())
+}
+
+/// The same cycle with the Start press made explicit, so the schedule can be
+/// tested without changing the process environment. `menu` adds `MENU` in the
+/// gap between `Y` and `A` (4-6 s), which is how a console skips the intro.
+fn scripted_buttons_with(elapsed: u64, menu: bool) -> u32 {
     if elapsed < 2000 {
         return 0;
     }
@@ -226,6 +233,8 @@ fn scripted_buttons(elapsed: u64) -> u32 {
     let phase = (elapsed - 2000) % 8000;
     if phase < 2000 {
         GAMEPAD_Y
+    } else if (2000..4000).contains(&phase) {
+        if menu { GAMEPAD_MENU } else { 0 }
     } else if (4000..6000).contains(&phase) {
         GAMEPAD_A
     } else {
@@ -1412,6 +1421,18 @@ mod tests {
         assert_eq!(scripted_buttons(8000), 0);
         assert_eq!(scripted_buttons(10_000), GAMEPAD_Y);
         assert_eq!(scripted_buttons(600_000), scripted_buttons(600_000));
+    }
+
+    #[test]
+    fn the_menu_press_fills_the_gap_only_when_asked() {
+        // The gap between Y and A is where a console skips the intro.
+        assert_eq!(scripted_buttons_with(4000, false), 0);
+        assert_eq!(scripted_buttons_with(4000, true), GAMEPAD_MENU);
+        assert_eq!(scripted_buttons_with(5999, true), GAMEPAD_MENU);
+        // Outside the gap the flag changes nothing.
+        assert_eq!(scripted_buttons_with(2000, true), GAMEPAD_Y);
+        assert_eq!(scripted_buttons_with(6000, true), GAMEPAD_A);
+        assert_eq!(scripted_buttons_with(8000, true), 0);
     }
 
     #[test]
