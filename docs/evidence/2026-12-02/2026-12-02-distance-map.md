@@ -1,3 +1,8 @@
+command: objdump -d -M intel --no-show-raw-insn --adjust-vma=-0x140000000 --start-address=0x2478440 --stop-address=0x2479682 "$exe"
+date: 2026-12-02
+host: Linux (bash); GNU objdump 2.47; Python 3 with pefile 2024.8.26; no GPU
+result: the static walk maps the +0x247af2d initialiser and its first call sites; no live title or translator run was made.
+
 # Distance map from `+0x247af2d`
 
 Static analysis of the user-supplied Scarlett executable (`sha256` prefix

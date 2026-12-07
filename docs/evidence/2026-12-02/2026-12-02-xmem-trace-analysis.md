@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, Python 3.13.15
 result: the trace has 37,142 call records over frames 0..5790. The 185 MB reservation is a separate boot heap at 0x1e7a0000; the 2,366,864,256-byte run at 0xe1fe00000 is mapped by 36,146 single-page maps, all at frame 89, onto 6,345 unique physical pages (396.6 MiB) with 29,801 aliases. The set is contiguous, the call order is not ascending, and there are no physical frees.
 
+```text
 == tool output ==
 == run ==
 date: 2026-12-02T03:08:59Z
@@ -103,6 +104,7 @@ count: 909 frame0: 1 nonzero entries: 75822 zero/unmap entries: 40793
 - The 2.26 GiB is virtual. The physical pool is 6,345 pages (1,048,576..1,150,080, 396.6 MiB), reused 29,801 times. That is the mechanism a pure streaming arena would not show.
 - All 36,146 single-page maps are at frame 89; there are no further single-page maps and no XMemFreePhysicalPages calls. The trace shows a one-time setup, not a per-frame rotation.
 - The 909 scatter calls (1 boot, 908 world; 75,822 non-zero entries and 40,793 zero/unmap entries) are a separate mapping path. They are not part of the 36,146-page count.
+```
 
 == still unknown ==
 - Whether the 6,345-page pool is rewritten/read in a temporal cycle (a true ring) or is a static aliased pool. The XMem trace shows placement, not GPU reads/writes. A read/write or content trace is needed to distinguish.

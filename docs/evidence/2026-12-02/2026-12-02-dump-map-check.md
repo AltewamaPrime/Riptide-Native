@@ -3,6 +3,7 @@ date: 2026-12-02
 host: DESKTOP-BIA77HV, Windows Microsoft Windows NT 10.0.26200.0, PowerShell 5.1.26100.9818
 result: pages.txt line classes and three known address mappings reproduce rt-m0-gate.md; headers match the documented marks/version/element counts.
 
+```text
 pages.txt lines: 46514
   page: 36025
   built: 8712
@@ -26,6 +27,7 @@ Headers (little-endian dwords 0..15 of the 64-byte header):
   0x7766df900 -> arena-0.bin + 0x142f900
     dwords: 81020006 0000001a 1f8c6d85 00000010 bf000001 bf000001 00000000 3f000001 3f000001 3e198001 00000500 00000000 000000cc 00000100 00000040 80918f8f
     version=6 marks=0x8102 dword1=26 (total nodes=27) elements=16 box_offset=0x500 root=0xcc element_offset=0x100
+```
 
 Note on dword1: it counts nodes after the 64-byte header. Total bytes = (dword1 + 1) * 64. For 0xcc7b80100, (350 + 1) * 64 = 22,464 B, which is the gate report's 351 nodes. For 0xdb4fa0000, (13,591 + 1) * 64 = 869,888 B, the gate report's 13,592 nodes.
 Interpretation: the page directory is the authority; a 64 KiB title page maps to one arena file and byte offset. The three headers match the gate report, including the still-packed mark 0x8102 on 0x7766df900.

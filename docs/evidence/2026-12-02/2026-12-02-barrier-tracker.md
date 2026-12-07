@@ -1,3 +1,8 @@
+command: cargo test -p riptide-render
+date: 2026-12-02
+host: Linux; Rust 1.98.1; no GPU
+result: RED failed with E0432 before the module existed; GREEN passed 21 tests, including 10 new barrier cases; clippy, fmt and build are clean.
+
 # Offline resource barrier tracker
 
 Refs #71 and #76. These checks used synthetic resources and commands. They did not
@@ -32,6 +37,10 @@ and [D3D12 read/write state rules](https://learn.microsoft.com/en-us/windows/win
 
 Rust 1.98.1 on Linux. `CARGO_TARGET_DIR=/arboretum/riptide-barrier-target`
 for all Cargo checks.
+
+```sh
+cargo test -p riptide-render
+```
 
 - RED: `cargo test -p riptide-render --test barrier` exited 101 with E0432
   (`could not find barrier in riptide_render`) before the module existed.

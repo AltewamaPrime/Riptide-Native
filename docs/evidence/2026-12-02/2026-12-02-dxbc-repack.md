@@ -1,3 +1,8 @@
+command: cargo test -p riptide-dxbc
+date: 2026-12-02
+host: Wine with Windows x64 DXC v1.10.2611; no GPU
+result: checksum verification and part replacement pass 17 integration tests and one repack test; the repacked control validates and the local checks are clean.
+
 # DXBC checksum and part replacement (#183, claim #187)
 
 ```sh

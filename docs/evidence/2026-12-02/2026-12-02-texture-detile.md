@@ -1,3 +1,4 @@
+command: cargo test -p riptide-texture
 date: 2026-12-02
 host: Linux x86-64, Rust 1.98.1, no GPU
 result: All 25 texture tests pass. The synthetic decode covers eight modes, RGBA8, BC1, and BC7. The 64 KiB R_X profile also matches five sets of Mesa addrlib results. The profile is UNVERIFIED against console hardware.
@@ -54,6 +55,10 @@ or Mesa sources. These are software reference results, not measured console
 addresses. No title data was used.
 
 ## Checks
+
+```sh
+cargo test -p riptide-texture
+```
 
 - RED: `cargo test -p riptide-texture --test reference_decode` failed with
   `E0432` before the API existed. With a stub R_X equation, the unit suite

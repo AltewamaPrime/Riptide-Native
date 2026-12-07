@@ -1,3 +1,8 @@
+command: cargo test -p riptide-render
+date: 2026-12-02
+host: Linux; repository-pinned Rust toolchain; no GPU
+result: the ExecuteIndirect decoder passes 32 tests; clippy, fmt, build and the Linux CI commands are clean.
+
 # ExecuteIndirect argument decoding
 
 2026-12-02. Scope: [#82](https://github.com/Nixitov/Riptide-Native/issues/82),
@@ -22,6 +27,10 @@ Reference: the reference translator, `list.rs:2143-2180` and
 ## Verification
 
 With the repository's pinned Rust toolchain on Linux:
+
+```sh
+cargo test -p riptide-render
+```
 
 - RED: `cargo test -p riptide-render indirect::tests` exited 101 with `E0432`
   because the new tests imported the decoder API before it existed.
