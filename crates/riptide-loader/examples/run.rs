@@ -61,15 +61,15 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 42] = [
+    const HOOK_RVAS: [usize; 44] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
-        0x1621ae0,
+        0x1621ae0, 0x48c90, 0x5b6104d,
     ];
-    const HOOK_NAMES: [&str; 42] = [
+    const HOOK_NAMES: [&str; 44] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -112,8 +112,12 @@ mod windows_impl {
         "vfs-init",
         "vfs-register",
         "vfs-open",
+        "vfs-lookup",
+        "gameconfig",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 42] = [
+    static HOOK_ADDRESS: [AtomicUsize; 44] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -157,7 +161,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 42] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 44] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -307,7 +313,16 @@ mod windows_impl {
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
-        // SAFETY: our own title image; the one byte is made writable for the write.
+        // The hook byte is written from several threads: `restore_hook` before a
+        // single-step and `reinsert_hook` after it, plus the installer. Toggling
+        // the protection per write lets one thread's restore-to-read-only land
+        // between another thread's make-writable and its store, which faults on
+        // the hook byte itself (a write violation inside `.text`, at frame 13-121
+        // in most runs). The page is therefore made writable once and left so:
+        // `VirtualProtect` on an already-writable page is a no-op that re-reports
+        // the current protection.
+        //
+        // SAFETY: our own title image; the byte is in a committed page.
         unsafe {
             VirtualProtect(
                 address as *const _,
@@ -316,7 +331,6 @@ mod windows_impl {
                 &mut old,
             );
             (address as *mut u8).write_volatile(byte);
-            VirtualProtect(address as *const _, 1, old, &mut old);
         }
     }
 
@@ -440,6 +454,12 @@ mod windows_impl {
                 continue;
             }
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
+                continue;
+            }
+            if index == 42 && std::env::var_os("RIPTIDE_VFS_LOOKUP").is_none() {
+                // The lookup runs for every asset; single-stepping it on every
+                // request is both slow and the raciest place to hook. Off unless
+                // asked for.
                 continue;
             }
             if (index >= 37) && !ui_hook {
@@ -3843,15 +3863,49 @@ mod windows_impl {
                         );
                     }
                 }
-                if index == 41 {
-                    // 0x1621ae0(vfs, path, &out) is the engine's file open.
-                    // Logging the requested paths shows what the title wants
-                    // and which scheme it expects to be mounted.
+                if index == 43 {
+                    // 0x5b6104d is the `mov rax,[rsi]` right after the gameconfig
+                    // open, and rsi still holds the out struct.
+                    static GC: AtomicUsize = AtomicUsize::new(0);
+                    let n = GC.fetch_add(1, Ordering::Relaxed);
+                    if n < 4 {
+                        let out = unsafe { (*context).Rsi as usize };
+                        let handle = if readable_len(out, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(out as *const usize) }
+                        } else {
+                            0
+                        };
+                        let count = if readable_len(out + 8, 4) == 4 {
+                            // SAFETY: checked readable.
+                            unsafe { *((out + 8) as *const u32) }
+                        } else {
+                            u32::MAX
+                        };
+                        let status = if readable_len(out + 0x78, 1) == 1 {
+                            // SAFETY: checked readable.
+                            unsafe { *((out + 0x78) as *const u8) }
+                        } else {
+                            0xff
+                        };
+                        eprintln!(
+                            "GAMECONFIG n={n} out={out:#x} handle={handle:#x} count={count} status={status}"
+                        );
+                    }
+                }
+                if index == 41 || index == 42 {
+                    // 0x1621ae0(a, b, path, ?) forwards its third argument to the
+                    // lookup 0x48c90 as the second (`mov r15,r8` ... `mov rdx,r15`),
+                    // so the requested path is r8 there and rdx at the lookup.
                     static VO: AtomicUsize = AtomicUsize::new(0);
                     let n = VO.fetch_add(1, Ordering::Relaxed);
-                    if n < 48 {
-                        let vfs = unsafe { (*context).Rcx as usize };
-                        let path = unsafe { (*context).Rdx as usize };
+                    if n < 64 {
+                        let first = unsafe { (*context).Rcx as usize };
+                        let path = if index == 41 {
+                            unsafe { (*context).R8 as usize }
+                        } else {
+                            unsafe { (*context).Rdx as usize }
+                        };
                         let mut text = String::new();
                         for offset in 0..120 {
                             if readable_len(path + offset, 1) != 1 {
@@ -3862,19 +3916,24 @@ mod windows_impl {
                             if byte == 0 {
                                 break;
                             }
-                            text.push(
-                                if byte.is_ascii_graphic()
-                                    || byte == b' '
-                                    || byte == b'/'
-                                    || byte == b':'
-                                {
-                                    byte as char
-                                } else {
-                                    '?'
-                                },
-                            );
+                            let printable = byte.is_ascii_graphic()
+                                || byte == b' '
+                                || byte == b'/'
+                                || byte == b':';
+                            text.push(if printable { byte as char } else { '?' });
                         }
-                        eprintln!("VFS-OPEN n={n} vfs={vfs:#x} path={text:?}");
+                        let mut hex = String::new();
+                        for offset in 0..16 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            hex.push_str(&format!("{byte:02x}"));
+                        }
+                        eprintln!(
+                            "VFS-OPEN n={n} site={index} first={first:#x} hex={hex} path={text:?}"
+                        );
                     }
                 }
                 if index == 40 {
