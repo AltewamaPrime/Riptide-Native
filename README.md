@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 466** · **Closed issues: 797**
+**Merged PRs: 467** · **Closed issues: 798**
 
 **Merged PRs**
+- [#1365 test(pack): pin every stage name in the round-trip test](https://github.com/Nixitov/Riptide-Native/pull/1365)
 - [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
 - [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
 - [#1362 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/pull/1362)
@@ -70,10 +71,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1352 docs(hle): add the env-gated provider registry (#930)](https://github.com/Nixitov/Riptide-Native/pull/1352)
 - [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
 - [#1347 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE 1231](https://github.com/Nixitov/Riptide-Native/pull/1347)
-- [#1345 docs(adr): record the volatile-hop workaround for #526 (#770)](https://github.com/Nixitov/Riptide-Native/pull/1345)
-- _... and 456 more._
+- _... and 457 more._
 
 **Closed issues**
+- [#1366 \[claim\] make the shader switch sentinel prove a source read (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1366)
 - [#1360 \[claim\] round-trip every pack stage name through from_name (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1360)
 - [#1359 \[claim\] fail the shader build loudly on unreadable sources (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1359)
 - [#1358 fix(shader): fail the build loudly when the build script cannot read a shader source](https://github.com/Nixitov/Riptide-Native/issues/1358)
@@ -83,8 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1354 \[claim\] prove an unknown vendor resets the wave cap (#1240)](https://github.com/Nixitov/Riptide-Native/issues/1354)
 - [#1240 test(render): prove an unknown vendor resets the translator wave cap](https://github.com/Nixitov/Riptide-Native/issues/1240)
 - [#1357 \[claim\] finish the volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/issues/1357)
-- [#1349 \[claim\] add the HLE provider registry docs/hle/README.md (#930)](https://github.com/Nixitov/Riptide-Native/issues/1349)
-- _... and 787 more._
+- _... and 788 more._
 <!-- dashboard:end -->
 
 ## The pipeline
