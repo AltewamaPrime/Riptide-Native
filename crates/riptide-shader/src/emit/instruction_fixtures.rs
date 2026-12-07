@@ -435,6 +435,16 @@ fn trace(program: &Program, value: Value, depth: u32) -> Option<u32> {
         Fields::Sop { src, imm, .. } => match instruction.name() {
             "s_mov_b32" => operand_constant(program, instruction, src.first()?, depth),
             "s_movk_i32" => Some(((*imm)? as i16) as u32),
+            "s_cmov_b32" => {
+                if scc_constant(program, instruction, depth)? {
+                    operand_constant(program, instruction, src.first()?, depth)
+                } else {
+                    let Fields::Sop { dst: Some(dst), .. } = &instruction.fields else {
+                        return None;
+                    };
+                    operand_constant(program, instruction, dst, depth)
+                }
+            }
             "s_bfe_u32" | "s_bfe_i32" => {
                 let field = operand_constant(program, instruction, src.first()?, depth)?;
                 let control = operand_constant(program, instruction, src.get(1)?, depth)?;
@@ -572,6 +582,28 @@ fn operand_constant(
         Operand::Scalar { code, .. } if code != gfx10::NULL => {
             let value = instruction.read(Reg::S(code))?;
             trace(program, value, depth + 1)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the SCC an instruction reads is set, for the compare the
+/// `s_cmov_b32` fixture uses to produce both outcomes.
+fn scc_constant(program: &Program, instruction: &Inst, depth: u32) -> Option<bool> {
+    let scc = instruction.read(Reg::Scc)?;
+    let compare = program
+        .blocks
+        .iter()
+        .flat_map(|block| &block.insts)
+        .find(|candidate| candidate.write(Reg::Scc) == Some(scc))?;
+    let Fields::Sop { src, .. } = &compare.fields else {
+        return None;
+    };
+    match compare.name() {
+        "s_cmp_eq_u32" => {
+            let a = operand_constant(program, compare, src.first()?, depth)?;
+            let b = operand_constant(program, compare, src.get(1)?, depth)?;
+            Some(a == b)
         }
         _ => None,
     }
