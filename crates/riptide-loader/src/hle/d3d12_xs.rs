@@ -24088,7 +24088,11 @@ fn picker_rebuild_once(frame: u64) {
         static PROBED: AtomicBool = AtomicBool::new(false);
         let probe = !PROBED.swap(true, Ordering::Relaxed);
         let page = std::ptr::read_volatile((base + 0x98f84d8) as *const usize);
-        let page_vt = if page != 0 { std::ptr::read_volatile(page as *const usize) } else { 0 };
+        let page_vt = if page != 0 {
+            std::ptr::read_volatile(page as *const usize)
+        } else {
+            0
+        };
         let picker = if page_vt == base + 0x654ceb0 {
             std::ptr::read_volatile((page + 0x78) as *const usize)
         } else {
