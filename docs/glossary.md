@@ -170,7 +170,7 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 
 **Source.** `crates/riptide-loader/src/hle/d3d12_xs.rs:519-525` (the `pc` module is the host vtable slots and excludes console slots), `:614` (`DISPATCH = 14`), `:615-617` (the copy constants), `:621-622` (the clear constants, including `CLEAR_RENDER_TARGET_VIEW = 48`), `:624` (`BEGIN_QUERY = 52` is the host slot whose number collides with console 52), `:626` (`RESOLVE_QUERY_DATA = 54` is the host slot, while console list slot 30 maps `list_resolve_query` at `:17647`), `:17619` (console list slot 19 maps `list_resolve`), `:17639` (console list slot 47 is a probe), `:17657` (console list slot 52 maps `list_clear_rtv`), `:23434-23435` (console device slot 62 maps `create_compute_pipeline_state_x`), `:14176-14177` (the host clear pins 47/48). See [Vtable](#vtable) for the array layout and [Slot-67 console pipeline](#slot-67-console-pipeline) for a console slot with no host equivalent.
 
-**Example.** `ClearRenderTargetView` is console list slot 52 (`crates/riptide-loader/src/hle/d3d12_xs.rs:17657`) but host list slot 48 (`:9084`, pinned at `:14176-14177`); `ResolveSubresource` is console list slot 19 (`:17619`) and returns `E_NOTIMPL` through the named refusal `List.ResolveSubresource` (`:16662`); `CreateComputePipelineStateX` is console device slot 62 (`:23434-23435`, test `:12651-12656`), while the host pipeline is created at host device slot 11 (`:541`, `:2293`).
+**Example.** `ClearRenderTargetView` is console list slot 52 (`crates/riptide-loader/src/hle/d3d12_xs.rs:17771`) but host list slot 48 (`:9084`, pinned at `:14176-14177`); `ResolveSubresource` is console list slot 19 (`:17619`) and returns `E_NOTIMPL` through the named refusal `List.ResolveSubresource` (`:16662`); `CreateComputePipelineStateX` is console device slot 62 (`:23434-23435`, test `:12651-12656`), while the host pipeline is created at host device slot 11 (`:541`, `:2293`).
 
 ### PSO
 
@@ -259,6 +259,12 @@ If the tree does not establish a meaning, the entry says **UNVERIFIED** instead 
 **Source.** Microsoft, [ID3D12Device::CreateDepthStencilView](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createdepthstencilview), updated 2024-02-22, accessed 2026-12-06; `crates/riptide-loader/src/hle/d3d12_xs.rs:3807`.
 
 **Example.** `docs/evidence/2026-12-03/2026-12-03-native-depth-format-53-and-skipped-views.md:15` selects the host format for a DSV.
+
+### G-buffer
+
+**Definition.** The G-buffer is the deferred world scene target set, distinct from the UI pass: the Run 559 PSO census classifies the world-material and two sky/atmosphere PSOs as declaring six render targets plus depth, while the other scene passes declare one render target (the terrain/vegetation PSO adds six auxiliary slices). The six PSOs were created in one batch at the frame-507/508 boundary and none was bound through frame 940, so the census records the target set their translated DXIL declares, not a world pass observed drawing.
+
+**Source.** `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:15570-15572` (0 binds and 0 draws for the six), `:15647-15652` (the signatures, target layouts and classifications), `:15666-15672` (world/G-buffer/sky, created in one batch and never bound through frame 940).
 
 ### Clear (ClearRenderTargetView / ClearDepthStencilView)
 
@@ -727,6 +733,12 @@ The DXBC part table, its parts (including the native `ACCC` part and its `FSPX` 
 **Source.** `crates/riptide-shader/src/emit/container.rs:28-51,102`; the assertions at `:591,601`.
 
 **Example.** `field_offsets_are_stable` at `crates/riptide-shader/src/emit/container.rs:557-607` asserts 1 for `SV_Position` and 64 for `SV_Target`.
+
+### SV_CullDistance
+
+**Definition.** `SV_CullDistance` is the per-vertex system-value semantic a vertex shader exports for distance culling: the signature parser maps system-value code 3 to kind 7, `pos1`/`pos2` carry the clip then cull distances in semantic order, and the container maps kind 7 back to system-value code 3 when it writes the signature row.
+
+**Source.** `crates/riptide-shader/src/emit/mod.rs:1863-1867` (system-value 3 maps to kind 7); `crates/riptide-shader/src/emit/lower.rs:13959-13978` (`pos1`/`pos2` carry the clip then cull distances in semantic order); `crates/riptide-shader/src/emit/container.rs:35-36,102` (kind 7 maps to system-value code 3, which the row writer emits); `docs/evidence/2026-12-03/2026-12-03-present-target-instruments.md:15648` (the `6413/6372` PSO lists `SV_CullDistance` in both its VS and PS signatures).
 
 ### component type
 
