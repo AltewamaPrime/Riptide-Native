@@ -58,9 +58,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-11-30..2026-12-07)
 
-**Merged PRs: 465** · **Closed issues: 795**
+**Merged PRs: 466** · **Closed issues: 797**
 
 **Merged PRs**
+- [#1364 fix(shader): make the switch sentinel prove a source read](https://github.com/Nixitov/Riptide-Native/pull/1364)
 - [#1361 fix(shader): fail the build on unreadable shader sources](https://github.com/Nixitov/Riptide-Native/pull/1361)
 - [#1362 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/pull/1362)
 - [#1353 ci(msrv): pin the Rust 1.88 check and fix the verify guard (#1236)](https://github.com/Nixitov/Riptide-Native/pull/1353)
@@ -70,10 +71,11 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1350 fix(shader): harden the volatile hop for #759](https://github.com/Nixitov/Riptide-Native/pull/1350)
 - [#1347 fix(xnetwork): use ERROR_NETWORK_UNREACHABLE 1231](https://github.com/Nixitov/Riptide-Native/pull/1347)
 - [#1345 docs(adr): record the volatile-hop workaround for #526 (#770)](https://github.com/Nixitov/Riptide-Native/pull/1345)
-- [#1343 fix(loader): fully remove a DOS device when its root changed](https://github.com/Nixitov/Riptide-Native/pull/1343)
-- _... and 455 more._
+- _... and 456 more._
 
 **Closed issues**
+- [#1360 \[claim\] round-trip every pack stage name through from_name (#1239)](https://github.com/Nixitov/Riptide-Native/issues/1360)
+- [#1359 \[claim\] fail the shader build loudly on unreadable sources (#1358)](https://github.com/Nixitov/Riptide-Native/issues/1359)
 - [#1358 fix(shader): fail the build loudly when the build script cannot read a shader source](https://github.com/Nixitov/Riptide-Native/issues/1358)
 - [#1239 test(pack): round-trip every stage name through from_name](https://github.com/Nixitov/Riptide-Native/issues/1239)
 - [#1351 \[claim\] pin a Rust 1.88 MSRV check in CI (#1236)](https://github.com/Nixitov/Riptide-Native/issues/1351)
@@ -82,9 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1240 test(render): prove an unknown vendor resets the translator wave cap](https://github.com/Nixitov/Riptide-Native/issues/1240)
 - [#1357 \[claim\] finish the volatile-hop review fixes (#759)](https://github.com/Nixitov/Riptide-Native/issues/1357)
 - [#1349 \[claim\] add the HLE provider registry docs/hle/README.md (#930)](https://github.com/Nixitov/Riptide-Native/issues/1349)
-- [#1348 \[claim\] harden the volatile-hop pass (#759)](https://github.com/Nixitov/Riptide-Native/issues/1348)
-- [#1232 fix(native_pack): derive the --fingerprint key with the stage node mask](https://github.com/Nixitov/Riptide-Native/issues/1232)
-- _... and 785 more._
+- _... and 787 more._
 <!-- dashboard:end -->
 
 ## The pipeline
