@@ -10295,6 +10295,26 @@ fn present_stats_wanted() -> bool {
         || std::env::var_os("RIPTIDE_READBACK_VA").is_some()
 }
 
+/// The frame a one-shot dump waits for, if `RIPTIDE_PRESENT_DUMP_AT` names one.
+fn present_dump_at() -> Option<u64> {
+    std::env::var("RIPTIDE_PRESENT_DUMP_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+/// Whether a one-shot dump needs the CPU readback on this frame.
+///
+/// The dump takes the first present at or after its target, so the readback is
+/// needed only in a three-frame window around it. Outside that window the
+/// ~60 ms diagnostic copy is skipped, which keeps a one-shot dump from paying
+/// the readback cost on every earlier present.
+fn dump_readback_needed(target: Option<u64>, frame: u64) -> bool {
+    match target {
+        Some(target) => frame.saturating_add(1) >= target && frame <= target.saturating_add(1),
+        None => true,
+    }
+}
+
 /// Keep the first present and the first few that carry any content at all.
 ///
 /// The old test looked only at RGB, so a frame whose content sits in another
@@ -10319,6 +10339,16 @@ fn present_copy_and_readback(
         // The plan can read the surface, but the CPU copy is diagnostic: it
         // costs about 60 ms a frame at 4K and never feeds the renderer.
         let mut cpu_readback = readback.enabled && present_stats_wanted();
+        // A one-shot dump asks for one frame's pixels. The readback is the
+        // expensive diagnostic, so it runs only around that frame unless full
+        // stats were requested.
+        if cpu_readback
+            && std::env::var_os("RIPTIDE_PRESENT_STATS").is_none()
+            && let Some(target) = present_dump_at()
+            && !dump_readback_needed(Some(target), frame_count())
+        {
+            cpu_readback = false;
+        }
         let (width, height, row_pitch, bytes) = (
             readback.width,
             readback.height,
@@ -10998,10 +11028,7 @@ fn present_copy_and_readback(
                 // `RIPTIDE_PRESENT_DUMP_AT=<frame>` dumps exactly the first frame
                 // at/after that number, including an all-black one, so a specific
                 // variant can be inspected.
-                let at_target = std::env::var("RIPTIDE_PRESENT_DUMP_AT")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .is_some_and(|target| frame_count() >= target);
+                let at_target = present_dump_at().is_some_and(|target| frame_count() >= target);
                 let any_nonzero = nonzero > 0;
                 let should_dump = if at_target {
                     !AT_DONE.swap(true, Ordering::Relaxed)
@@ -25476,8 +25503,10 @@ fn page_gate_probe(frame: u64) {
         let e50e = byte(slot + 0x50e);
         let f50f = byte(slot + 0x50f);
         let k4cc = word(slot + 0x4cc);
+        let i5f4 = word(slot + 0x5f4);
+        let n578 = pointer(slot + 0x578);
         eprintln!(
-            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} slot={index} id={id} key4cc={k4cc} t50e={e50e} made50f={f50f} b694={b694} b5f2={ready} b515={path} movie={movie:#x} m1c4={m1c4} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
+            "PAGE-POOL frame={frame} count={count} flag={flag} defs={defs} slot={index} id={id} key4cc={k4cc} i5f4={i5f4} n578={n578:#x} t50e={e50e} made50f={f50f} b694={b694} b5f2={ready} b515={path} movie={movie:#x} m1c4={m1c4} mstate={movie_state} asset={asset:#x} load={loaded} d100={desc100} gate={}",
             page_gate_verdict(ready, path, movie_state, asset, loaded)
         );
         live += 1;
@@ -26259,6 +26288,22 @@ mod page_gate_tests {
         assert_eq!(page_gate_verdict(1, 1, 3, 0, 1), "no-asset");
         assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 0), "no-load");
         assert_eq!(page_gate_verdict(1, 1, 3, 0x1000, 1), "open");
+    }
+}
+
+#[cfg(test)]
+mod dump_window_tests {
+    use super::*;
+
+    #[test]
+    fn a_one_shot_dump_reads_back_only_around_its_frame() {
+        assert!(dump_readback_needed(None, 5));
+        assert!(!dump_readback_needed(Some(900), 60));
+        assert!(!dump_readback_needed(Some(900), 898));
+        assert!(dump_readback_needed(Some(900), 899));
+        assert!(dump_readback_needed(Some(900), 900));
+        assert!(dump_readback_needed(Some(900), 901));
+        assert!(!dump_readback_needed(Some(900), 902));
     }
 }
 
