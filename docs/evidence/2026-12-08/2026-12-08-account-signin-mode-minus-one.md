@@ -88,6 +88,42 @@ clock arithmetic, so it is not obviously an XUID or a local id.
 - "Handle churn blocks the insert" -> `RIPTIDE_USER_STABLE=1` changed nothing;
   the insert succeeds with distinct handles.
 
+## The change callback's real calling convention
+
+The callback the title registers (`0x2211c80`) does not take
+`(user, event, context)`. Its own code settles the order:
+
+```text
+0x2211c8c  mov rdi, rcx         ; arg1 -> `this` for the dispatcher
+0x2211c8f  mov esi, r8d         ; arg3 = event, forwarded
+0x2211c95  call 0x2212160       ; build the user descriptor
+0x2211ca0  mov r8d, esi
+0x2211ca6  call 0x2212190       ; (this, descriptor, event, 1)
+```
+
+`0x2212190` locks `[this + 0x5d0]` and switches on `r8d`: 0, 2 and 5 have
+handlers, anything else is dropped. So the platform contract is
+`callback(context, user, event)` with the event in `r8d`; `edx` is ignored.
+
+This explains both earlier failures without any timing story:
+
+- `(user, 0, context)` put the context pointer into `r8d`, so no event case
+  matched and the delivery was a silent no-op;
+- the frame-tick variant additionally made `rcx` a small user allocation, and
+  the handler's `[rcx + 0x5d0]` lock read outside it - the frame ~20 fault.
+
+With the corrected order the callback runs and returns without a fault:
+
+```text
+XUSER change event delivered context=0x7ff8dd293020 user=0x282555775e0 event=0
+D3D12-PRESENT frame=1442 status=0x00000000      (no dump)
+```
+
+The publish path still does not run (`publish-user=0`, mode `-1`), so event 0
+alone is not sufficient; the branch inside `0x2212200` is being measured next
+(`cb-validate` at `0x2212218`, `cb-skip` at `0x2212277`, `cb-update` at
+`0x2212930`).
+
 ## Next
 
 Establish from static analysis what `[user+0x88]` is and who writes it, and

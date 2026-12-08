@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 69] = [
+    const HOOK_RVAS: [usize; 75] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -70,9 +70,10 @@ mod windows_impl {
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
         0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
         0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
-        0x3db1161, 0x3db1191, 0x3db854, 0x3db1040,
+        0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
+        0x2212277, 0x2212930,
     ];
-    const HOOK_NAMES: [&str; 69] = [
+    const HOOK_NAMES: [&str; 75] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -142,8 +143,20 @@ mod windows_impl {
         "insert-alloc",
         "record-cmp",
         "record-remove",
+        "accept-user",
+        "publish-user",
+        "user-event",
+        "cb-validate",
+        "cb-skip",
+        "cb-update",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 69] = [
+    static HOOK_ADDRESS: [AtomicUsize; 75] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -214,7 +227,13 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 69] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 75] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -579,7 +598,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=68).contains(&index))
+            if ((48..=49).contains(&index) || (55..=74).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -593,7 +612,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=68).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=74).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4117,13 +4136,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=68).contains(&index) {
+                if (62..=74).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+                    static RF: [AtomicUsize; 13] = [const { AtomicUsize::new(0) }; 13];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {
@@ -4157,12 +4176,70 @@ mod windows_impl {
                         } else {
                             (0, 0)
                         };
+                        // 0x582c8e0 receives the user the sign-in path tests;
+                        // probe its own fields rather than one we assume.
+                        let accept = if (index == 69 || index == 70 || index == 71) && rcx != 0 {
+                            let read_q = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let a0 = if readable_len(rcx + 0xa0, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { (*((rcx + 0xa0) as *const u32)) as usize }
+                            } else {
+                                usize::MAX
+                            };
+                            let b9 = if readable_len(rcx + 0xb9, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { (*((rcx + 0xb9) as *const u8)) as usize }
+                            } else {
+                                0xff
+                            };
+                            let (target, f100, f105, fb0) = if index == 71 {
+                                let r14 = read_q(rcx + 8);
+                                let f100 = if readable_len(r14 + 0x100, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0x100) as *const u32)) as usize }
+                                } else {
+                                    usize::MAX
+                                };
+                                let f105 = if readable_len(r14 + 0x105, 1) == 1 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0x105) as *const u8)) as usize }
+                                } else {
+                                    0xff
+                                };
+                                let fb0 = if readable_len(r14 + 0xb0, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0xb0) as *const u32)) as usize }
+                                } else {
+                                    usize::MAX
+                                };
+                                (r14, f100, f105, fb0)
+                            } else {
+                                (0, 0, 0, 0)
+                            };
+                            eprintln!(
+                                "USER-EVENT n={n} object={rcx:#x} r14={target:#x} f100={f100:#x} f105={f105:#x} fb0={fb0:#x}"
+                            );
+                            (rcx, read_q(rcx + 0x88), a0, b9)
+                        } else {
+                            (0, 0, 0, 0)
+                        };
                         eprintln!(
-                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x}",
+                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x} user={:#x} u88={:#x} ua0={:#x} ub9={:#x}",
                             HOOK_NAMES[index],
                             (rax & 0xff) as u8,
                             cmp_values.0,
-                            cmp_values.1
+                            cmp_values.1,
+                            accept.0,
+                            accept.1,
+                            accept.2,
+                            accept.3
                         );
                     }
                 }
@@ -4250,39 +4327,53 @@ mod windows_impl {
                         // bails when its low byte has bits above 0x03. The mode
                         // is -1 unless 0x582c8e0 accepts the user, which compares
                         // [user+0x88] with two cached ids.
-                        let (mode, id30, id68, rec88) = match riptide_loader::boot::main_base() {
-                            Some(base) => {
-                                let read_q = |address: usize| -> usize {
-                                    if readable_len(address, 8) == 8 {
+                        let (mode, id30, id68, rec88, user_a0, user_b9) =
+                            match riptide_loader::boot::main_base() {
+                                Some(base) => {
+                                    let read_q = |address: usize| -> usize {
+                                        if readable_len(address, 8) == 8 {
+                                            // SAFETY: checked readable.
+                                            unsafe { *(address as *const usize) }
+                                        } else {
+                                            0
+                                        }
+                                    };
+                                    let mode = if readable_len(base + 0x6c31b50, 4) == 4 {
                                         // SAFETY: checked readable.
-                                        unsafe { *(address as *const usize) }
+                                        unsafe { *((base + 0x6c31b50) as *const u32) }
                                     } else {
-                                        0
-                                    }
-                                };
-                                let mode = if readable_len(base + 0x6c31b50, 4) == 4 {
-                                    // SAFETY: checked readable.
-                                    unsafe { *((base + 0x6c31b50) as *const u32) }
-                                } else {
-                                    u32::MAX
-                                };
-                                let rec88 = if rax != 0 && readable_len(rax + 0x88, 8) == 8 {
-                                    // SAFETY: checked readable.
-                                    unsafe { *((rax + 0x88) as *const usize) }
-                                } else {
-                                    0
-                                };
-                                (
-                                    mode,
-                                    read_q(base + 0x6c31b30),
-                                    read_q(base + 0x6cb4868),
-                                    rec88,
-                                )
-                            }
-                            None => (u32::MAX, 0, 0, 0),
-                        };
+                                        u32::MAX
+                                    };
+                                    // 0x22076xx receives the manager's local-user
+                                    // element at [mgr+0x2a8] (0xa0 = index, 0xb9 =
+                                    // flags, 0x88 = id), not the service record.
+                                    let user = read_q(base + 0x9ab3020) + 0x2a8;
+                                    let rec88 = read_q(user + 0x88);
+                                    let user_a0 = if readable_len(user + 0xa0, 4) == 4 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((user + 0xa0) as *const u32) }
+                                    } else {
+                                        u32::MAX
+                                    };
+                                    let user_b9 = if readable_len(user + 0xb9, 1) == 1 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((user + 0xb9) as *const u8) }
+                                    } else {
+                                        0xff
+                                    };
+                                    (
+                                        mode,
+                                        read_q(base + 0x6c31b30),
+                                        read_q(base + 0x6cb4868),
+                                        rec88,
+                                        user_a0,
+                                        user_b9,
+                                    )
+                                }
+                                None => (u32::MAX, 0, 0, 0, u32::MAX, 0xff),
+                            };
                         eprintln!(
-                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x} pending={pending} mode={mode:#x} id30={id30:#x} id68={id68:#x} rec88={rec88:#x}",
+                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x} pending={pending} mode={mode:#x} id30={id30:#x} id68={id68:#x} rec88={rec88:#x} user_a0={user_a0} user_b9={user_b9:#x}",
                             state & 1
                         );
                     }

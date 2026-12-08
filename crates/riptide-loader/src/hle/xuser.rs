@@ -459,19 +459,25 @@ pub fn deliver_user_change(frame: u64) {
         if callback == 0 {
             return;
         }
-        // SAFETY: the title registered this callback and context with
-        // XUserRegisterForChangeEvent; the signature is
-        // XUserChangeEventCallback(user, event, context).
-        let notify: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut core::ffi::c_void) =
+        // The title's callback is `(context, user, event)`: it uses rcx as
+        // `this` (locking [this+0x5d0]) and switches on r8d, while edx is
+        // ignored. Calling it as (user, event, context) put a pointer into r8d,
+        // so no event case matched and the delivery was a silent no-op; the
+        // frame-tick variant locked user+0x5d0 and faulted.
+        let event = std::env::var("RIPTIDE_USER_EVENT_VALUE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        let notify: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, u32) =
             unsafe { std::mem::transmute(callback) };
         unsafe {
             notify(
-                user as *mut core::ffi::c_void,
-                0,
                 context as *mut core::ffi::c_void,
+                user as *mut core::ffi::c_void,
+                event,
             )
         };
-        eprintln!("XUSER change event delivered user={user:#x} event=0");
+        eprintln!("XUSER change event delivered context={context:#x} user={user:#x} event={event}");
     }
     let hr = crate::hle::xasync::submit_on_queue(
         queue as *const crate::hle::xasync::Queue,
