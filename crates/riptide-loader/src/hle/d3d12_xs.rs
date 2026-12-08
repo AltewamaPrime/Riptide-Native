@@ -25151,6 +25151,35 @@ fn account_row_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_WORD_WATCH=1`: print the per-mode sign-in word whenever it changes,
+/// so a run shows whether bit 1 is ever set and when it is cleared.
+fn signin_word_watch(frame: u64) {
+    if std::env::var_os("RIPTIDE_WORD_WATCH").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: fixed .data globals in the mapped title image.
+    let (mode, gate) = unsafe {
+        (
+            *((base + 0x6c31b50) as *const u32),
+            *((base + 0x98489c0) as *const u8),
+        )
+    };
+    let index = (mode & 3) as usize;
+    // SAFETY: the word array is four 0x150-byte blocks from 0x98482b8.
+    let word = unsafe { *((base + 0x98482b8 + index * 0x150 + 0x144) as *const u32) };
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let packed = ((mode as u64) << 32) | word as u64;
+    if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
+        eprintln!(
+            "WORD-WATCH frame={frame} mode={mode:#x} gate={gate:#x} word={word:#x} bit1={}",
+            (word & 2) != 0
+        );
+    }
+}
+
 /// `RIPTIDE_ROW_SEED=1`: set the signed-in bit the tracker reads and the id it
 /// needs, once at `RIPTIDE_ROW_SEED_AT` (default frame 120).
 ///
@@ -26297,6 +26326,7 @@ extern "system" fn wait_frame_event(
         account_commit_once(frame);
         account_page_build_once(frame);
         account_probe(frame);
+        signin_word_watch(frame);
         crate::hle::xuser::deliver_user_change(frame);
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);

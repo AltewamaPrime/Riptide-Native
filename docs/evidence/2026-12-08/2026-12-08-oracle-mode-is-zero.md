@@ -124,3 +124,22 @@ the reason they differ.
 
 This also explains why writing the mode alone did not move the row: mode was
 necessary but the word's bit 1 was never set, so the predicate still returned 0.
+
+## The oracle's word, measured
+
+The reader was extended to print all four per-mode words. With LARP at its front
+end:
+
+```text
+ours (mode 0):  words=[0x00000028, ...]   bit1 = 0
+LARP (mode 0):  words=[0x00000042, 0x00000040, 0x00000040, 0x00000040]
+```
+
+So bit 1 is set in the oracle and clear in ours, and mode alone was not the whole
+story: the word must also carry the bit the predicate reads. The oracle's mode-0
+word differs in four bits (1, 3, 5, 6), so the word is not a simple copy of the
+mode.
+
+That is now the single target for the account row: make the title's own tick
+produce `0x42` (at least bit 1) instead of `0x28`, then the name chain proceeds
+and the row can show the gamertag.
