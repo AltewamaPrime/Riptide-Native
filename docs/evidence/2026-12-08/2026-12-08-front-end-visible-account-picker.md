@@ -90,6 +90,33 @@ wrapper `0x55de048` is the generic QueryApi path that logs the miss. Neither
 GUID appears in either reference implementation, so they are specific to this
 2026 title.
 
+## The row is never populated, and the device interface is unused
+
+Hooking the row container's setters (`0x2391b70` name, `0x2391c60`
+visible/focus) over a 1309-frame run:
+
+```text
+ROW row-name     0 hits
+ROW row-visible  0 hits
+ACCT             12 hits
+```
+
+So the widget exists and is updated, but nothing ever sets its name or its
+visibility: the account page that owns it is never laid out. That is consistent
+with the visible screen being the picker, not the account page.
+
+The user/device association is not the gate either. The reference serves it
+(`DEVICE_IID` `0cc6a956-e7e1-4fdf-9341-9d5da649ebc8`, `find_for_device` at
+`0x18`, answering `USER_NOT_FOUND`); our loader served nothing at all. It now
+serves the interface with `find_for_device` answering the signed-in user behind
+`RIPTIDE_USER_DEVICE=1` (two tests), but a run with it enabled produced **no
+`find-for-device` call at all** - this title never queries the interface, so it
+is not the gate and stays off by default.
+
+`RIPTIDE_USER_STATE=1` (signed in to Xbox Live) produced no visible change, but
+the capture landed on a black frame: the picker legend blinks, so that
+experiment needs matched-time captures rather than a single shot.
+
 ## Next
 
 1. A/B the scripted pad against no keys with the stable harness.
