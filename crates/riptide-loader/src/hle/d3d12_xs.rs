@@ -25329,6 +25329,20 @@ fn ui_manager_probe(frame: u64) {
         dword(base + 0x7445f1c),
         dword(base + 0x7445f20),
     );
+    // The two list offsets below were guesses. Dump the objects once so the
+    // real list/count pairs can be read instead of inferred.
+    if frame == 60 {
+        for (label, object) in [("host", host), ("manager", manager)] {
+            if object == 0 {
+                continue;
+            }
+            let mut fields = String::new();
+            for slot in 0..16 {
+                fields.push_str(&format!("{:x},", word(object + slot * 8)));
+            }
+            eprintln!("UI-DUMP {label} object={object:#x} qwords=[{fields}]");
+        }
+    }
 }
 
 /// `RIPTIDE_TEXT_PROBE=1`: report the UI text object, the string pool and the

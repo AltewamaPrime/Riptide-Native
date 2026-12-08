@@ -61,15 +61,16 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 48] = [
+    const HOOK_RVAS: [usize; 50] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
-        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db,
+        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
+        0x2391c60,
     ];
-    const HOOK_NAMES: [&str; 48] = [
+    const HOOK_NAMES: [&str; 50] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -118,8 +119,12 @@ mod windows_impl {
         "uihost-insert",
         "acct-factory",
         "regclass-check",
+        "row-name",
+        "row-visible",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 48] = [
+    static HOOK_ADDRESS: [AtomicUsize; 50] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -169,7 +174,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 48] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 50] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -502,6 +509,9 @@ mod windows_impl {
                 continue;
             }
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
+                continue;
+            }
+            if index >= 48 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none() {
                 continue;
             }
             if index == 47 && std::env::var_os("RIPTIDE_REGCLASS_PROBE").is_none() {
@@ -3940,6 +3950,39 @@ mod windows_impl {
                         eprintln!(
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                        );
+                    }
+                }
+                if index >= 48 {
+                    // The account row's container setters: 0x2391b70 sets the
+                    // name, 0x2391c60 the visible/focus flag, with the page's
+                    // widget container in rcx and the value in edx. Comparing
+                    // rcx with the active page proves whether the row is owned
+                    // by the visible page or by another one.
+                    static ROW: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = ROW[index - 48].fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        let container = unsafe { (*context).Rcx as usize };
+                        let value = unsafe { (*context).Rdx as u32 };
+                        let read_q = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let page = riptide_loader::boot::main_base().map_or(0, |base| {
+                            let manager = read_q(base + 0xabbeef0);
+                            if manager != 0 {
+                                read_q(manager + 0x20)
+                            } else {
+                                0
+                            }
+                        });
+                        eprintln!(
+                            "ROW {} n={n} container={container:#x} edx={value:#x} active_page={page:#x}",
+                            HOOK_NAMES[index]
                         );
                     }
                 }
