@@ -82,11 +82,10 @@ def refresh(status: Path, evidence: Path, readme: Path, svg: Path, snapshot: str
     new_readme = progress.update_readme(readme_text, block)
     svg_path = svg
     if changed:
-        status.write_text(updated, encoding="utf-8")
+        progress.write_text(status, updated)
     if new_readme != readme_text:
-        readme_path.write_text(new_readme, encoding="utf-8")
-    svg_path.parent.mkdir(parents=True, exist_ok=True)
-    svg_path.write_text(svg_text, encoding="utf-8")
+        progress.write_text(readme_path, new_readme)
+    progress.write_text(svg_path, svg_text)
     return [f"{report}: " + (", ".join(changed) if changed else "no counter changes")]
 
 

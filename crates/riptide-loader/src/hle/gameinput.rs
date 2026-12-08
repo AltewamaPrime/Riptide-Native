@@ -988,6 +988,27 @@ extern "system" fn reading_gamepad(this: *const Object, out: *mut GamepadState) 
     if n == 1 || n.is_multiple_of(50) {
         eprintln!("VINPUT get-gamepad-state n={n} buttons={buttons:#x}");
     }
+    // `RIPTIDE_GAMEPAD_CALLER=1`: name the title function that reads the pad.
+    // The press reaches this call and then nothing acts on it, so the caller is
+    // the next thing to read.
+    if (n == 1 || n.is_multiple_of(200)) && std::env::var_os("RIPTIDE_GAMEPAD_CALLER").is_some() {
+        let mut frames = [std::ptr::null_mut(); 8];
+        // SAFETY: eight frames into our own stack; the array has room.
+        let depth = unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(
+                0,
+                frames.len() as u32,
+                frames.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        for (frame, address) in frames.iter().take(depth as usize).enumerate() {
+            eprintln!(
+                "VINPUT gamepad-caller frame {frame} {}",
+                crate::boot::describe(*address as usize)
+            );
+        }
+    }
     if !out.is_null() {
         // SAFETY: caller passes room for the state.
         unsafe {

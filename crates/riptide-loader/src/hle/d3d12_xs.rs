@@ -45,6 +45,7 @@ use riptide_render::pso::{
     ComputePipelineDesc, GraphicsPipelineDesc, PipelineDevice, RootSignatureDesc,
 };
 
+use super::fps::{FPS_WINDOW_FRAMES, FpsWindow, FrameReport};
 use super::{HleExport, HleModule};
 
 mod common;
@@ -506,6 +507,91 @@ const IID_ID3D12_INFO_QUEUE: Guid = Guid {
     data4: [0xb9, 0x46, 0x30, 0xa7, 0xe4, 0xe6, 0x14, 0x58],
 };
 
+/// `ID3D12DeviceRemovedExtendedDataSettings` and
+/// `ID3D12DeviceRemovedExtendedData` from `d3d12sdklayers.h`. DRED is opt-in
+/// (`RIPTIDE_DRED`) because the driver keeps a breadcrumb per command.
+const IID_ID3D12_DRED_SETTINGS: Guid = Guid {
+    data1: 0x82bc_481c,
+    data2: 0x6b9b,
+    data3: 0x4030,
+    data4: [0xae, 0xdb, 0x7e, 0xe3, 0xd1, 0xdf, 0x1e, 0x63],
+};
+const IID_ID3D12_DRED: Guid = Guid {
+    data1: 0x9893_1d33,
+    data2: 0x5ae8,
+    data3: 0x4791,
+    data4: [0xaa, 0x3c, 0x1a, 0x73, 0xc3, 0x6e, 0x88, 0x9f],
+};
+
+/// `RIPTIDE_DRED` level: 0 off, 1 auto-breadcrumbs plus page-fault recording,
+/// 2 also the Watson dump and the breadcrumb walk at a stall.
+fn dred_level() -> u32 {
+    static LEVEL: OnceLock<u32> = OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        std::env::var("RIPTIDE_DRED")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0)
+    })
+}
+
+fn dred_enabled() -> bool {
+    dred_level() != 0
+}
+
+/// Enables DRED before the device exists. `ID3D12DeviceRemovedExtendedDataSettings`
+/// comes from the `D3D12GetDebugInterface` export, not from a device, and the
+/// settings are read when `D3D12CreateDevice` runs. Slots 3/4/5 are
+/// `SetAutoBreadcrumbsEnablement`, `SetPageFaultEnablement` and
+/// `SetWatsonDumpOnPageFaultEnablement`; each takes one
+/// `D3D12_DRED_ENABLEMENT`, and `D3D12_DRED_ENABLEMENT_FORCED_ON` is 2.
+fn enable_dred() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let level = dred_level();
+        if level == 0 {
+            return;
+        }
+        let name: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated wide name.
+        let module = unsafe { LoadLibraryW(name.as_ptr()) };
+        if module.is_null() {
+            eprintln!("D3D12-DRED d3d12.dll did not load");
+            return;
+        }
+        // SAFETY: a NUL-terminated export name.
+        let Some(get_debug) =
+            (unsafe { GetProcAddress(module, c"D3D12GetDebugInterface".as_ptr().cast()) })
+        else {
+            eprintln!("D3D12-DRED D3D12GetDebugInterface missing");
+            return;
+        };
+        // SAFETY: the export has the documented D3D12GetDebugInterface signature.
+        let get_debug: unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32 =
+            unsafe { std::mem::transmute(get_debug) };
+        let mut settings: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe { get_debug(&IID_ID3D12_DRED_SETTINGS, &mut settings) };
+        if hr < 0 || settings.is_null() {
+            eprintln!("D3D12-DRED settings unavailable hr={:#x}", hr as u32);
+            return;
+        }
+        let enable = |slot: usize| {
+            let call = unsafe {
+                host_method::<unsafe extern "system" fn(*mut c_void, u32)>(settings, slot)
+            };
+            // SAFETY: a live settings object and one enablement value.
+            unsafe { call(settings, 2) };
+        };
+        enable(3);
+        enable(4);
+        if level >= 2 {
+            enable(5);
+        }
+        unsafe { host_release(settings) };
+        eprintln!("D3D12-DRED enabled level={level} auto-breadcrumbs=forced page-fault=forced");
+    });
+}
+
 /// `D3D12_MESSAGE` from `d3d12sdklayers.h`.
 #[repr(C)]
 struct D3D12Message {
@@ -636,6 +722,8 @@ type HostGetAdapterLuid = unsafe extern "system" fn(*mut c_void, *mut u64) -> u6
 type HostCreateDXGIFactory1 = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32;
 type HostEnumAdapters1 = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
 type HostGetDesc1 = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
+/// Host PC slot 7 (`IDXGIOutput::GetDesc`), a `DXGI_OUTPUT_DESC` out parameter.
+type HostGetOutputDesc = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
 type HostEnumOutputs = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
 type HostGetDisplayModeList =
     unsafe extern "system" fn(*mut c_void, u32, u32, *mut u32, *mut c_void) -> i32;
@@ -714,6 +802,13 @@ fn dxgi_output_table() -> &'static DxgiOutputVTable {
         table[2] = dxgi_output_release as *const () as usize;
         // Console output slot 21: GetDisplayModeList.
         table[21] = dxgi_output_get_display_mode_list as *const () as usize;
+        if display_4k_override() {
+            // Console output slot 20: GetDesc, shifted from PC slot 7 by the
+            // same +13 that moves GetDisplayModeList from PC slot 8 to 21.
+            // Only installed for the 4K override, so the default table is the
+            // same table as before.
+            table[20] = dxgi_output_get_desc_4k as *const () as usize;
+        }
         DxgiOutputVTable(table)
     })
 }
@@ -936,6 +1031,19 @@ extern "system" fn dxgi_output_release(this: *mut DxgiOutputObject) -> u32 {
     refs.saturating_sub(1)
 }
 
+/// `RIPTIDE_DISPLAY_4K` (off by default): report a Series X (Anaconda) display.
+/// The title's mode-list reader at `game_scarlett_master.exe+0x2481ca0` walks
+/// 32-byte records and turns on its 120 Hz path when one carries numerator
+/// `0x78`; a 1440p desktop list has no 3840x2160 mode at all.
+fn display_4k_override() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("RIPTIDE_DISPLAY_4K")
+            .and_then(|value| value.to_str().map(str::to_owned))
+            .is_some_and(|value| value == "1")
+    })
+}
+
 extern "system" fn dxgi_output_get_display_mode_list(
     this: *mut DxgiOutputObject,
     format: u32,
@@ -946,12 +1054,214 @@ extern "system" fn dxgi_output_get_display_mode_list(
     if this.is_null() || count.is_null() {
         return E_POINTER;
     }
-    log_dxgi_slot("IDXGIOutput.GetDisplayModeList (console slot 21 -> host PC slot 8)");
     // SAFETY: checked non-null; the wrapper lives for the call.
     let host = unsafe { (*this).host };
+    if !display_4k_override() {
+        log_dxgi_slot("IDXGIOutput.GetDisplayModeList (console slot 21 -> host PC slot 8)");
+        let call = unsafe { host_method::<HostGetDisplayModeList>(host, 8) };
+        // SAFETY: the host output, its method and the title's buffers.
+        return unsafe { call(host, format, flags, count, desc) };
+    }
+    log_dxgi_slot(
+        "IDXGIOutput.GetDisplayModeList (console slot 21 -> host PC slot 8; display-4k 3840x2160 60/120 Hz)",
+    );
+    let modes = merge_4k_modes(&host_display_modes(host, format, flags), format);
+    serve_display_modes(count, desc, &modes)
+}
+
+/// `DXGI_MODE_DESC` in the host's PC mode list: 28 bytes, refresh numerator at
+/// `+8`.
+const HOST_MODE_BYTES: usize = 28;
+/// The console walks the mode array with a 32-byte stride: `shl rax, 5` at
+/// `+0x2481da8` and `add rcx, 0x20` at `+0x2481e04`. The buffer this module
+/// fills therefore holds 32-byte records.
+const CONSOLE_MODE_BYTES: usize = 32;
+/// `DXGI_ERROR_MORE_DATA`: the caller's buffer is too small, and `*count` is
+/// set to the number of modes that are available.
+const DXGI_ERROR_MORE_DATA: i32 = 0x887A_0003_u32 as i32;
+
+/// One display mode as both the host and the title describe it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayMode {
+    width: u32,
+    height: u32,
+    refresh_numerator: u32,
+    refresh_denominator: u32,
+    format: u32,
+    scanline_ordering: u32,
+    scaling: u32,
+}
+
+impl DisplayMode {
+    /// The 32-byte record the title reads: width at 0, height at 4, refresh
+    /// numerator at 8, denominator at 12.
+    fn console_record(self) -> [u8; CONSOLE_MODE_BYTES] {
+        let mut bytes = [0u8; CONSOLE_MODE_BYTES];
+        bytes[0..4].copy_from_slice(&self.width.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.height.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.refresh_numerator.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.refresh_denominator.to_le_bytes());
+        bytes[16..20].copy_from_slice(&self.format.to_le_bytes());
+        bytes[20..24].copy_from_slice(&self.scanline_ordering.to_le_bytes());
+        bytes[24..28].copy_from_slice(&self.scaling.to_le_bytes());
+        bytes
+    }
+
+    /// One 28-byte host `DXGI_MODE_DESC`.
+    fn from_host_record(bytes: &[u8]) -> Self {
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        Self {
+            width: word(0),
+            height: word(4),
+            refresh_numerator: word(8),
+            refresh_denominator: word(12),
+            format: word(16),
+            scanline_ordering: word(20),
+            scaling: word(24),
+        }
+    }
+}
+
+fn refresh_order(left: &DisplayMode, right: &DisplayMode) -> std::cmp::Ordering {
+    let a = u64::from(left.refresh_numerator) * u64::from(right.refresh_denominator.max(1));
+    let b = u64::from(right.refresh_numerator) * u64::from(left.refresh_denominator.max(1));
+    a.cmp(&b)
+}
+
+/// The host's mode list for `format`, parsed at its 28-byte record size. Empty
+/// when the format is `DXGI_FORMAT_UNKNOWN` (the title passes 0, which PC DXGI
+/// rejects) or when the host refuses the call.
+fn host_display_modes(host: *mut c_void, format: u32, flags: u32) -> Vec<DisplayMode> {
+    if host.is_null() || format == 0 {
+        return Vec::new();
+    }
     let call = unsafe { host_method::<HostGetDisplayModeList>(host, 8) };
-    // SAFETY: the host output, its method and the title's buffers.
-    unsafe { call(host, format, flags, count, desc) }
+    let mut count = 0u32;
+    // SAFETY: the host output, its method and a local count.
+    let hr = unsafe { call(host, format, flags, &mut count, std::ptr::null_mut()) };
+    if hr < 0 || count == 0 {
+        return Vec::new();
+    }
+    let bytes = usize::try_from(count)
+        .unwrap_or(0)
+        .saturating_mul(HOST_MODE_BYTES);
+    let mut buffer = vec![0u8; bytes];
+    let capacity = count;
+    // SAFETY: the host output, its method and our buffer, sized from the count.
+    let hr = unsafe { call(host, format, flags, &mut count, buffer.as_mut_ptr().cast()) };
+    if hr < 0 {
+        return Vec::new();
+    }
+    let filled = usize::try_from(count.min(capacity)).unwrap_or(0);
+    (0..filled)
+        .map(|index| DisplayMode::from_host_record(&buffer[index * HOST_MODE_BYTES..]))
+        .collect()
+}
+
+/// The Series X mode list: the host's modes plus 3840x2160 at 60 Hz and 120 Hz
+/// for `format`, unless that mode is already listed. `DXGI` sorts a mode list
+/// by width, then height, then refresh rate.
+fn merge_4k_modes(host: &[DisplayMode], format: u32) -> Vec<DisplayMode> {
+    let mut modes = host.to_vec();
+    for numerator in [60u32, 120] {
+        let mode = DisplayMode {
+            width: 3840,
+            height: 2160,
+            refresh_numerator: numerator,
+            refresh_denominator: 1,
+            format,
+            scanline_ordering: 0,
+            scaling: 0,
+        };
+        let present = modes.iter().any(|other| {
+            other.width == mode.width
+                && other.height == mode.height
+                && other.refresh_numerator == mode.refresh_numerator
+                && other.refresh_denominator == mode.refresh_denominator
+        });
+        if !present {
+            modes.push(mode);
+        }
+    }
+    modes.sort_by(|a, b| {
+        a.width
+            .cmp(&b.width)
+            .then(a.height.cmp(&b.height))
+            .then_with(|| refresh_order(a, b))
+    });
+    modes
+}
+
+/// Answer the two-call protocol `GetDisplayModeList` uses: a null `desc` asks
+/// for the count; a buffer smaller than that count is `DXGI_ERROR_MORE_DATA`
+/// with `*count` set to the required size.
+fn serve_display_modes(count: *mut u32, desc: *mut c_void, modes: &[DisplayMode]) -> i32 {
+    if count.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: checked non-null above.
+    let available = unsafe { *count };
+    let required = u32::try_from(modes.len()).unwrap_or(u32::MAX);
+    // SAFETY: checked non-null above.
+    unsafe { *count = required };
+    if desc.is_null() {
+        return S_OK;
+    }
+    if available < required {
+        return DXGI_ERROR_MORE_DATA;
+    }
+    for (index, mode) in modes.iter().enumerate() {
+        let record = mode.console_record();
+        // SAFETY: the caller's buffer holds at least `required` 32-byte records.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                record.as_ptr(),
+                (desc as *mut u8).add(index * CONSOLE_MODE_BYTES),
+                CONSOLE_MODE_BYTES,
+            );
+        }
+    }
+    S_OK
+}
+
+/// `DXGI_OUTPUT_DESC`: `DeviceName[32]` at 0, `DesktopCoordinates` at `0x40`.
+const OUTPUT_DESC: usize = 0x60;
+const OUTPUT_DESC_DESKTOP: usize = 0x40;
+
+/// Write the Series X desktop rectangle (0, 0, 3840, 2160) into an
+/// `DXGI_OUTPUT_DESC`'s `DesktopCoordinates`, leaving the rest untouched.
+fn force_desktop_rectangle(bytes: &mut [u8]) {
+    for (index, value) in [0i32, 0, 3840, 2160].into_iter().enumerate() {
+        let at = OUTPUT_DESC_DESKTOP + index * 4;
+        if let Some(word) = bytes.get_mut(at..at + 4) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+/// Console output slot 20: `GetDesc`, forwarded to the host's PC slot 7 and
+/// then given the Series X desktop rectangle. Only installed when
+/// `RIPTIDE_DISPLAY_4K` is set.
+extern "system" fn dxgi_output_get_desc_4k(this: *mut DxgiOutputObject, desc: *mut c_void) -> i32 {
+    if this.is_null() || desc.is_null() {
+        return E_POINTER;
+    }
+    log_dxgi_slot("IDXGIOutput.GetDesc (console slot 20 -> host PC slot 7; display-4k)");
+    // SAFETY: checked non-null; the wrapper lives for the call.
+    let host = unsafe { (*this).host };
+    let call = unsafe { host_method::<HostGetOutputDesc>(host, 7) };
+    // SAFETY: the host output, its method and the title's DXGI_OUTPUT_DESC.
+    let hr = unsafe { call(host, desc) };
+    if hr >= 0 {
+        // SAFETY: a successful GetDesc wrote the full 0x60-byte structure.
+        unsafe {
+            force_desktop_rectangle(std::slice::from_raw_parts_mut(
+                desc.cast::<u8>(),
+                OUTPUT_DESC,
+            ));
+        }
+    }
+    hr
 }
 
 fn dxgi_adapter_new(host: *mut c_void) -> *mut c_void {
@@ -3281,14 +3591,34 @@ extern "system" fn create_console_pipeline(
                 if !host.is_null() {
                     match crate::hle::native_bind::create_root_signature(host, &host_shader) {
                         Some(translated_root) => {
-                            let mut device = HostPipelineDevice { host, iid };
-                            let pipeline = ComputePipelineDesc {
-                                root_signature: &translated_root,
-                                cs: &host_shader.dxil,
-                                node_mask: 1,
-                                flags: 0,
+                            let created = if lazy_pso_enabled() {
+                                // The console description and the pack shader do
+                                // not outlive the call: keep a copy for the bind.
+                                Ok::<*mut c_void, PipelineCreateError>(new_lazy_pso(
+                                    LazyPipeline::new(
+                                        host as usize,
+                                        LazyInput::Compute(Box::new(LazyCompute {
+                                            host: host as usize,
+                                            iid: create_iid(iid),
+                                            root: translated_root as usize,
+                                            cs: host_shader.dxil.clone(),
+                                            node_mask: 1,
+                                            flags: 0,
+                                        })),
+                                    ),
+                                )
+                                    as *mut c_void)
+                            } else {
+                                let mut device = HostPipelineDevice { host, iid };
+                                let pipeline = ComputePipelineDesc {
+                                    root_signature: &translated_root,
+                                    cs: &host_shader.dxil,
+                                    node_mask: 1,
+                                    flags: 0,
+                                };
+                                device.create_compute_pipeline(&pipeline)
                             };
-                            match device.create_compute_pipeline(&pipeline) {
+                            match created {
                                 Ok(object) => {
                                     // SAFETY: the caller's out pointer is writable.
                                     unsafe { *out = object };
@@ -4100,7 +4430,38 @@ fn stream_pipeline(
         );
         root
     };
+    // The root signature is built; end the stage borrows so a deferred create
+    // can take ownership of the translated stages below.
+    drop(hosts);
     let root_pointer = root;
+    if lazy_pso_enabled() {
+        // `RIPTIDE_LAZY_PSO`: the title gets a loader object now; the host
+        // creation waits for the first bind (or `GetCachedBlob`). This runs
+        // before the description is built, so the stages can be moved.
+        return stream_pipeline_deferred(
+            host,
+            iid,
+            root,
+            first,
+            ps,
+            is_mesh,
+            first_label,
+            first_container,
+            [
+                Some(*blake3::hash(first_container).as_bytes()),
+                ps_container.map(|bytes| *blake3::hash(bytes).as_bytes()),
+                ds_container.map(|bytes| *blake3::hash(bytes).as_bytes()),
+                hs_container.map(|bytes| *blake3::hash(bytes).as_bytes()),
+                gs_container.map(|bytes| *blake3::hash(bytes).as_bytes()),
+                as_container.map(|bytes| *blake3::hash(bytes).as_bytes()),
+            ],
+            inputs,
+            rtv_formats,
+            dsv_format,
+            &parsed,
+            out,
+        );
+    }
     let topology = pso_topology(parsed.topology);
     let pipeline = riptide_render::pso::GraphicsPipelineDesc {
         root_signature: &root_pointer,
@@ -4330,6 +4691,144 @@ fn stream_pipeline(
             error.0
         }
     }
+}
+
+/// The `RIPTIDE_LAZY_PSO` create path for the written-stream graphics pipeline:
+/// keep the owned inputs in a loader object, hand the object to the title, and
+/// let the first bind create the host PSO. The caller has already parsed the
+/// stream and translated every stage, so this costs a container hash per stage
+/// and no host call.
+#[allow(clippy::too_many_arguments)]
+fn stream_pipeline_deferred(
+    host: *mut c_void,
+    iid: *const Guid,
+    root: *mut c_void,
+    first: riptide_shader::emit::HostShader,
+    ps: Option<riptide_shader::emit::HostShader>,
+    is_mesh: bool,
+    first_label: &'static str,
+    first_container: &[u8],
+    stages: [Option<[u8; 32]>; 6],
+    inputs: Vec<riptide_render::pso::InputElementDesc<'_>>,
+    rtv_formats: [riptide_render::pso::Format; 8],
+    dsv_format: riptide_render::pso::Format,
+    parsed: &ParsedPipelineStream,
+    out: *mut *mut c_void,
+) -> i32 {
+    let topology = pso_topology(parsed.topology);
+    let first_len = first.dxil.len();
+    let ps_len = ps.as_ref().map_or(0, |ps| ps.dxil.len());
+    let input_layout: Vec<LazyInputElement> = inputs
+        .iter()
+        .map(|element| LazyInputElement {
+            name: std::ffi::CString::new(element.semantic_name.to_bytes()).unwrap_or_default(),
+            semantic_index: element.semantic_index,
+            format: element.format,
+            input_slot: element.input_slot,
+            aligned_byte_offset: element.aligned_byte_offset,
+            input_slot_class: element.input_slot_class,
+            instance_data_step_rate: element.instance_data_step_rate,
+        })
+        .collect();
+    let object = new_lazy_pso(LazyPipeline::new(
+        host as usize,
+        LazyInput::Graphics(Box::new(LazyGraphics {
+            host: host as usize,
+            iid: create_iid(iid),
+            root: root as usize,
+            stages,
+            first_is_mesh: is_mesh,
+            input_layout,
+            blend: parsed.blend,
+            sample_mask: parsed.sample_mask,
+            rasterizer: parsed.rasterizer,
+            depth: parsed.depth,
+            depth_bounds_test_enable: parsed.depth_bounds_test_enable,
+            topology,
+            num_render_targets: parsed.num_render_targets,
+            rtv_formats,
+            dsv_format,
+            sample_desc: parsed.sample_desc,
+        })),
+    ));
+    let (primary, vs_shader, ms_shader) = match ps {
+        Some(ps) => {
+            let (vs, ms) = if is_mesh {
+                (None, Some(first))
+            } else {
+                (Some(first), None)
+            };
+            (ps, vs, ms)
+        }
+        None => (first, None, None),
+    };
+    crate::hle::native_bind::register_pso(
+        object as *mut c_void,
+        primary,
+        vs_shader,
+        ms_shader,
+        root,
+        dsv_format.0,
+        rtv_formats[0].0,
+        parsed.blend.render_target[0].blend_enable,
+        parsed.blend.render_target[0].render_target_write_mask,
+        parsed.blend.render_target[0].src_blend,
+        parsed.blend.render_target[0].dest_blend,
+        parsed.blend.render_target[0].blend_op,
+        parsed.blend.render_target[0].src_blend_alpha,
+        parsed.blend.render_target[0].dest_blend_alpha,
+        parsed.blend.render_target[0].blend_op_alpha,
+        parsed.blend.alpha_to_coverage_enable,
+        parsed.depth.depth_enable,
+        parsed.depth.depth_write_mask,
+        parsed.depth.depth_func,
+        topology as u32,
+        parsed.rasterizer.fill_mode,
+        parsed.rasterizer.cull_mode,
+        parsed.rasterizer.front_counter_clockwise,
+        parsed.rasterizer.depth_clip_enable,
+        inputs
+            .iter()
+            .map(|element| {
+                (
+                    element.semantic_name.to_string_lossy().into_owned(),
+                    element.semantic_index,
+                    element.input_slot,
+                    element.aligned_byte_offset,
+                )
+            })
+            .collect(),
+        *blake3::hash(first_container).as_bytes(),
+    );
+    // Keyed by the object the title receives, which is also the bind's lookup
+    // key; an eager object is its own host PSO, so the key is unchanged there.
+    pso_input_formats()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            object,
+            inputs
+                .iter()
+                .map(|element| (element.aligned_byte_offset, element.format.0))
+                .collect(),
+        );
+    // SAFETY: the caller's out pointer is non-null and writable.
+    unsafe { *out = object as *mut c_void };
+    // The same throttled line the eager path prints, so a lazy run's counter
+    // still shows the create burst without one host call per pipeline.
+    static DEFERRED: AtomicU64 = AtomicU64::new(0);
+    let deferred = DEFERRED.fetch_add(1, Ordering::Relaxed) + 1;
+    if deferred <= 16 || deferred.is_multiple_of(10_000) {
+        eprintln!(
+            "D3D12-PSO graphics DEFERRED object={object:#x} stage={first_label} first={first_len} ps={ps_len} rtv={} dsv={} targets={} topology={:?} from={}",
+            rtv_formats[0].0,
+            dsv_format.0,
+            parsed.num_render_targets,
+            topology,
+            describe_caller()
+        );
+    }
+    S_OK
 }
 
 /// `RIPTIDE_SHADER_DUMP_HASH` narrows `RIPTIDE_SHADER_DUMP` to one container
@@ -4824,10 +5323,27 @@ fn create_compute_pipeline_state_x_inner(
         node_mask: head.node_mask,
         flags: head.flags,
     };
-    let result = device.create_compute_pipeline(&pipeline);
-    probe_device_removed(host, "Device.CreateComputePipelineState");
-    fence_oracle("PSOs");
-    oracle_after_call(host, "Device.CreateComputePipelineState");
+    let result = if lazy_pso_enabled() {
+        // The title's shader bytes are not kept alive past this call, so the
+        // deferred creation owns a copy and the title gets a loader object now.
+        Ok::<*mut c_void, PipelineCreateError>(new_lazy_pso(LazyPipeline::new(
+            host as usize,
+            LazyInput::Compute(Box::new(LazyCompute {
+                host: host as usize,
+                iid: create_iid(iid),
+                root: root_signature as usize,
+                cs: cs.to_vec(),
+                node_mask: head.node_mask,
+                flags: head.flags,
+            })),
+        )) as *mut c_void)
+    } else {
+        let result = device.create_compute_pipeline(&pipeline);
+        probe_device_removed(host, "Device.CreateComputePipelineState");
+        fence_oracle("PSOs");
+        oracle_after_call(host, "Device.CreateComputePipelineState");
+        result
+    };
     match result {
         Ok(object) => {
             // SAFETY: the caller's out pointer is non-null and writable.
@@ -8923,6 +9439,36 @@ fn create_placed_view_impl(
     );
     let mut host_view_words = view_words;
     host_view_words[0] = host_view_format(view_words[0], resource_host_format, true);
+    if !unordered {
+        let host_shape = host_resource_desc(&object.desc);
+        let resource_mips = u32::from(host_shape.mip_levels);
+        let resource_slices = if object.desc.dimension == 4 {
+            1
+        } else {
+            u32::from(host_shape.depth_or_array_size)
+        };
+        if let Err(reason) = clamp_srv_range(&mut host_view_words, resource_mips, resource_slices) {
+            eprintln!(
+                "D3D12-VIEW {label} refused: {reason} view_words={view_words:?} resource_mips={resource_mips} resource_slices={resource_slices} -> null view"
+            );
+            write_null_view(label, record, host_handle, handle);
+            return 0;
+        }
+        if host_view_words[5] != view_words[5] || host_view_words[7] != view_words[7] {
+            static CLAMPED: AtomicU64 = AtomicU64::new(0);
+            let count = CLAMPED.fetch_add(1, Ordering::Relaxed) + 1;
+            if count <= 8 || count.is_multiple_of(1024) {
+                eprintln!(
+                    "D3D12-VIEW {label} range clamped n={count} dimension={} levels={} -> {} word7={} -> {} resource_mips={resource_mips} resource_slices={resource_slices}",
+                    view_words[1],
+                    view_words[5],
+                    host_view_words[5],
+                    view_words[7],
+                    host_view_words[7]
+                );
+            }
+        }
+    }
     let host_desc = host_view_words.as_ptr() as *const c_void;
     if unordered {
         let create = unsafe {
@@ -9637,7 +10183,35 @@ static SUBMITS: AtomicU64 = AtomicU64::new(0);
 /// Signs the submit with a private host fence and waits for it. The reference
 /// runs the lists and waits (decision 0007); without the wait the title resets
 /// a list the GPU is still running, and the host `Reset` returns E_INVALIDARG.
-fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), String> {
+/// How long a command-list submit may take before it is called a stall.
+/// `RIPTIDE_SUBMIT_WAIT_SECS` overrides the default of five seconds: a frame
+/// that translates shaders can exceed it, and the title then removes the device
+/// over a slow frame rather than a hang.
+fn submit_wait_secs() -> u64 {
+    std::env::var("RIPTIDE_SUBMIT_WAIT_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(5)
+}
+
+fn wait_for_submit(
+    this: *mut QueueObject,
+    host: *mut c_void,
+    submitted: &[*mut ListObject],
+) -> Result<(), String> {
+    // Every thirtieth submit, retry a bounded slice of the pending title ranges:
+    // a placeholder the title commits with an ordinary VirtualAlloc never
+    // reaches on_mapped, and a descriptor pointing at it would be read as 0xff.
+    {
+        static RETRY_CALLS: AtomicU64 = AtomicU64::new(0);
+        let call = RETRY_CALLS.fetch_add(1, Ordering::Relaxed);
+        if call.is_multiple_of(30) {
+            let (tried, resolved) = crate::hle::resource_watch::retry_pending(64);
+            if tried != 0 {
+                eprintln!("RESOURCE-WATCH retry tried={tried} resolved={resolved}");
+            }
+        }
+    }
     let device = queue_device_host(this);
     if device.is_null() {
         eprintln!("D3D12-QUEUE submit wait skipped (no host device; instrument)");
@@ -9662,21 +10236,29 @@ fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), Stri
     if hr < 0 {
         return Err(format!("submit signal failed hr={hr:#x}"));
     }
+    // The marker is recorded here, after a successful signal: it carries the
+    // fence and the value this wait is about to block on, and the ring holds it
+    // before the wait can time out. Off unless `RIPTIDE_GPU_MARKER` is set.
+    record_submit_marker(this, submitted, fence, value);
     let get =
         unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let _wait_cost = WaitCost(Instant::now());
+    let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
     let mut completed = unsafe { get(fence) };
     // `0xffffffffffffffff` is the removed sentinel, not a value past `value`.
     // Check it before the loop: `MAX < value` is false, so the old loop skipped
     // the check and reported a removed device as a completed submit.
     if completed == u64::MAX {
+        dump_gpu_stall(device, completed, value, "removed");
         return Err("submit wait: device removed".to_owned());
     }
     while completed < value {
         if completed == u64::MAX {
+            dump_gpu_stall(device, completed, value, "removed");
             return Err("submit wait: device removed".to_owned());
         }
         if Instant::now() >= deadline {
+            dump_gpu_stall(device, completed, value, "timeout");
             return Err(format!("submit wait timed out at {completed} < {value}"));
         }
         std::thread::sleep(Duration::from_micros(200));
@@ -9688,6 +10270,393 @@ fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), Stri
         eprintln!("D3D12-QUEUE submit wait value={value} completed={completed}");
     }
     Ok(())
+}
+
+/// Time the CPU spends blocked on the GPU in `wait_for_submit`, for the
+/// `RIPTIDE_FPS` frame-cost line. Added on drop so every return path counts.
+static SUBMIT_WAIT_NS: AtomicU64 = AtomicU64::new(0);
+static SUBMIT_WAITS: AtomicU64 = AtomicU64::new(0);
+/// Time spent inside the host present call.
+static PRESENT_NS: AtomicU64 = AtomicU64::new(0);
+
+struct WaitCost(Instant);
+
+impl Drop for WaitCost {
+    fn drop(&mut self) {
+        SUBMIT_WAIT_NS.fetch_add(self.0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        SUBMIT_WAITS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+// ---- GPU stall marker (`RIPTIDE_GPU_MARKER`) ------------------------------
+//
+// The frame-840 stall retires no fence, so the only information that names it
+// is the submit that never completed: which lists it ran, how many draws and
+// dispatches they recorded, the last pipeline bound, and the largest
+// descriptor index any root table referenced. All of it is copied at submit
+// time into a ring, because the title may release these wrappers before the
+// timeout is reported.
+
+/// List pointers recorded per submit. `ExecuteCommandLists` takes an array; the
+/// title submits one or two, so four covers it without allocating in the
+/// recording path.
+const GPU_MARKER_LISTS: usize = 4;
+/// Ring size when `RIPTIDE_GPU_MARKER` is set without a number.
+const GPU_MARKER_DEFAULT_RING: usize = 32;
+
+/// `RIPTIDE_GPU_MARKER=<ring size>`, off by default. Off means the per-list
+/// counters are never touched: no atomic, no branch taken twice.
+fn gpu_marker_capacity() -> Option<usize> {
+    static CAPACITY: OnceLock<Option<usize>> = OnceLock::new();
+    *CAPACITY.get_or_init(|| {
+        std::env::var("RIPTIDE_GPU_MARKER").ok().map(|value| {
+            value
+                .parse::<usize>()
+                .ok()
+                .filter(|size| *size != 0)
+                .unwrap_or(GPU_MARKER_DEFAULT_RING)
+        })
+    })
+}
+
+fn gpu_marker_enabled() -> bool {
+    gpu_marker_capacity().is_some()
+}
+
+/// One submit, copied at submit time. No pointer here is dereferenced by the
+/// dump: the title may have released the list by the time a stall is reported.
+#[derive(Clone, Copy)]
+struct SubmitMarker {
+    seq: u64,
+    tid: u32,
+    queue: usize,
+    queue_kind: u32,
+    lists: [usize; GPU_MARKER_LISTS],
+    list_count: u32,
+    fence: usize,
+    value: u64,
+    calls: [u64; GPU_MARKER_LISTS],
+    draws: [u64; GPU_MARKER_LISTS],
+    dispatches: [u64; GPU_MARKER_LISTS],
+    pso: [usize; GPU_MARKER_LISTS],
+    desc_max: [u64; GPU_MARKER_LISTS],
+    heap_start: u64,
+    desc_stride: u32,
+}
+
+static GPU_MARKERS: OnceLock<Mutex<VecDeque<SubmitMarker>>> = OnceLock::new();
+static GPU_MARKER_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn gpu_markers() -> &'static Mutex<VecDeque<SubmitMarker>> {
+    GPU_MARKERS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Copy one submit into the ring. Called from `wait_for_submit`, so the entry
+/// is present while its own wait is still pending.
+fn record_submit_marker(
+    this: *mut QueueObject,
+    submitted: &[*mut ListObject],
+    fence: *mut c_void,
+    value: u64,
+) {
+    let Some(capacity) = gpu_marker_capacity() else {
+        return;
+    };
+    if this.is_null() {
+        return;
+    }
+    let mut marker = SubmitMarker {
+        seq: GPU_MARKER_SEQ.fetch_add(1, Ordering::Relaxed) + 1,
+        tid: unsafe { GetCurrentThreadId() },
+        queue: this as usize,
+        // SAFETY: checked non-null; the queue lives for the call.
+        queue_kind: unsafe { (*this).kind },
+        lists: [0; GPU_MARKER_LISTS],
+        list_count: 0,
+        fence: fence as usize,
+        value,
+        calls: [0; GPU_MARKER_LISTS],
+        draws: [0; GPU_MARKER_LISTS],
+        dispatches: [0; GPU_MARKER_LISTS],
+        pso: [0; GPU_MARKER_LISTS],
+        desc_max: [0; GPU_MARKER_LISTS],
+        heap_start: 0,
+        desc_stride: 0,
+    };
+    for (index, &list) in submitted.iter().take(GPU_MARKER_LISTS).enumerate() {
+        // SAFETY: the registry said `list` is a live ListObject and the caller
+        // holds it for the duration of the submit.
+        let live = unsafe { &*list };
+        marker.lists[index] = list as usize;
+        marker.calls[index] = live.calls.load(Ordering::Relaxed);
+        marker.draws[index] = live.marker_draws.load(Ordering::Relaxed);
+        marker.dispatches[index] = live.marker_dispatches.load(Ordering::Relaxed);
+        marker.pso[index] = live.marker_pso.load(Ordering::Relaxed) as usize;
+        marker.desc_max[index] = live.marker_desc_max.load(Ordering::Relaxed);
+        if index == 0 {
+            marker.heap_start = live.heap_start;
+            marker.desc_stride = live.heap_record.stride;
+        }
+    }
+    marker.list_count = submitted.len().min(GPU_MARKER_LISTS) as u32;
+    let mut ring = gpu_markers()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    while ring.len() >= capacity {
+        ring.pop_front();
+    }
+    ring.push_back(marker);
+}
+
+/// Count one draw or dispatch on the list; nothing when the marker is off.
+fn marker_bump(this: *mut ListObject, dispatches: bool) {
+    if !gpu_marker_enabled() || this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    let list = unsafe { &*this };
+    let counter = if dispatches {
+        &list.marker_dispatches
+    } else {
+        &list.marker_draws
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Keep the last title pipeline the list bound.
+fn marker_pso(this: *mut ListObject, pso: usize) {
+    if !gpu_marker_enabled() || this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    unsafe { (*this).marker_pso.store(pso as u64, Ordering::Relaxed) };
+}
+
+/// Keep the largest descriptor index a root table referenced. `handle` is a GPU
+/// descriptor handle, so the index is its offset from the bound heap's start
+/// over that heap's stride. A handle below the heap start (a stale or foreign
+/// heap) is not counted: the table call itself names that case.
+fn marker_desc(this: *mut ListObject, handle: u64) {
+    if !gpu_marker_enabled() || this.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the list lives for the call.
+    let (heap_start, stride) = unsafe { ((*this).heap_start, (*this).heap_record.stride) };
+    if heap_start == 0 || stride == 0 || handle < heap_start {
+        return;
+    }
+    let index = (handle - heap_start) / u64::from(stride);
+    // SAFETY: checked non-null; the list lives for the call.
+    unsafe { (*this).marker_desc_max.fetch_max(index, Ordering::Relaxed) };
+}
+
+/// Print the ring when a submit does not retire, plus the device reason and,
+/// under `RIPTIDE_DRED`, the DRED page-fault output. `completed` is the fence
+/// value at the moment the wait gave up.
+fn dump_gpu_stall(device: *mut c_void, completed: u64, value: u64, why: &str) {
+    if !gpu_marker_enabled() {
+        return;
+    }
+    let reason = device_reason(device);
+    eprintln!(
+        "D3D12-GPU-STALL why={why} presents={} submits={} frame={} fence_completed={completed:#x} fence_wanted={value:#x} reason={reason:#010x} ({})",
+        PRESENTS.load(Ordering::Relaxed),
+        SUBMITS.load(Ordering::Relaxed),
+        frame_count(),
+        device_removed_reason_name(reason)
+    );
+    {
+        let ring = gpu_markers()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        eprintln!(
+            "D3D12-GPU-STALL markers={} (oldest first; the last entry is the submit that did not retire)",
+            ring.len()
+        );
+        for (age, marker) in ring.iter().rev().enumerate() {
+            eprintln!(
+                "D3D12-GPU-MARKER age={age} seq={} tid={} queue={:#x} kind={} ({}) fence={:#x} value={} lists={} heap={:#x} stride={}",
+                marker.seq,
+                marker.tid,
+                marker.queue,
+                marker.queue_kind,
+                queue_kind_name(marker.queue_kind),
+                marker.fence,
+                marker.value,
+                marker.list_count,
+                marker.heap_start,
+                marker.desc_stride
+            );
+            for index in 0..marker.list_count as usize {
+                eprintln!(
+                    "D3D12-GPU-MARKER age={age} list={index} ptr={:#x} calls={} draws={} dispatches={} pso={:#x} desc_max={}",
+                    marker.lists[index],
+                    marker.calls[index],
+                    marker.draws[index],
+                    marker.dispatches[index],
+                    marker.pso[index],
+                    marker.desc_max[index]
+                );
+            }
+        }
+    }
+    dump_dred(device, reason);
+}
+
+/// `D3D12_DRED_PAGE_FAULT_OUTPUT` from `d3d12sdklayers.h`: three pointers.
+#[repr(C)]
+struct DredPageFaultOutput {
+    page_fault_va: u64,
+    existing: *const DredAllocationNode,
+    recent_freed: *const DredAllocationNode,
+}
+
+/// `D3D12_DRED_ALLOCATION_NODE`: two name pointers, the next node and the
+/// allocation type. Only the fields the dump prints are named.
+#[repr(C)]
+#[allow(dead_code)] // layout placeholders: the driver fills every field, the dump reads some
+struct DredAllocationNode {
+    name_a: *const u8,
+    name_w: *const u16,
+    next: *const DredAllocationNode,
+    allocation_type: u32,
+    _pad: u32,
+}
+
+/// `D3D12_DRED_AUTO_BREADCRUMB_OUTPUT`, and the node it heads.
+#[repr(C)]
+struct DredBreadcrumbsOutput {
+    head: *const DredBreadcrumbNode,
+}
+
+#[repr(C)]
+#[allow(dead_code)] // layout placeholders: the driver fills every field, the dump reads some
+struct DredBreadcrumbNode {
+    command_list: *mut c_void,
+    command_allocator: *mut c_void,
+    pipeline_state: *mut c_void,
+    breadcrumb_count: u32,
+    _pad: u32,
+    last_breadcrumb_value: *const u32,
+    command_history: *const u32,
+    next: *const DredBreadcrumbNode,
+}
+
+fn dump_dred_nodes(label: &str, mut node: *const DredAllocationNode) {
+    let mut walked = 0;
+    while !node.is_null() && walked < 32 {
+        let at = node as usize;
+        if !readable(at as u64, std::mem::size_of::<DredAllocationNode>()) {
+            eprintln!("D3D12-DRED {label} node={at:#x} is not a readable range");
+            return;
+        }
+        // SAFETY: `readable` checked the header range.
+        let entry = unsafe { &*node };
+        let name = if !entry.name_w.is_null() && readable(entry.name_w as u64, 2 * 64) {
+            let mut text = String::new();
+            for index in 0..64usize {
+                // SAFETY: checked 128 bytes at the name pointer.
+                let unit = unsafe { *entry.name_w.add(index) };
+                if unit == 0 {
+                    break;
+                }
+                text.push(char::from_u32(u32::from(unit)).unwrap_or('?'));
+            }
+            text
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "D3D12-DRED {label} node={at:#x} type={} name={name:?} next={:#x}",
+            entry.allocation_type, entry.next as usize
+        );
+        node = entry.next;
+        walked += 1;
+    }
+}
+
+/// Read the DRED output for a removed device. Auto-breadcrumbs and the page
+/// fault are only produced after removal, so an `S_OK` reason prints why there
+/// is nothing to read instead of reading uninitialised output.
+fn dump_dred(device: *mut c_void, reason: i32) {
+    if !dred_enabled() || device.is_null() {
+        return;
+    }
+    if reason == S_OK {
+        eprintln!("D3D12-DRED skipped: device not removed (reason S_OK)");
+        return;
+    }
+    // SAFETY: IUnknown::QueryInterface is slot 0.
+    let query = unsafe {
+        host_method::<unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32>(
+            device, 0,
+        )
+    };
+    let mut dred: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe { query(device, &IID_ID3D12_DRED, &mut dred) };
+    if hr < 0 || dred.is_null() {
+        eprintln!("D3D12-DRED unavailable hr={hr:#x} (RIPTIDE_DRED needs Windows 10 2004+)");
+        return;
+    }
+    let mut page = DredPageFaultOutput {
+        page_fault_va: 0,
+        existing: std::ptr::null(),
+        recent_freed: std::ptr::null(),
+    };
+    let get_page_fault = unsafe {
+        host_method::<unsafe extern "system" fn(*mut c_void, *mut DredPageFaultOutput)>(dred, 4)
+    };
+    // SAFETY: a live DRED interface and its own out structure.
+    unsafe { get_page_fault(dred, &mut page) };
+    eprintln!(
+        "D3D12-DRED page-fault va={:#x} existing={:#x} recent_freed={:#x}",
+        page.page_fault_va, page.existing as usize, page.recent_freed as usize
+    );
+    dump_dred_nodes("existing", page.existing);
+    dump_dred_nodes("recent-freed", page.recent_freed);
+    if dred_level() >= 2 {
+        let mut crumbs = DredBreadcrumbsOutput {
+            head: std::ptr::null(),
+        };
+        let get_crumbs = unsafe {
+            host_method::<unsafe extern "system" fn(*mut c_void, *mut DredBreadcrumbsOutput)>(
+                dred, 3,
+            )
+        };
+        // SAFETY: a live DRED interface and its own out structure.
+        unsafe { get_crumbs(dred, &mut crumbs) };
+        let mut node = crumbs.head;
+        let mut walked = 0;
+        while !node.is_null() && walked < 16 {
+            let at = node as usize;
+            if !readable(at as u64, std::mem::size_of::<DredBreadcrumbNode>()) {
+                break;
+            }
+            // SAFETY: `readable` checked the node header.
+            let entry = unsafe { &*node };
+            let count = entry.breadcrumb_count.min(64);
+            let done = if entry.last_breadcrumb_value.is_null()
+                || !readable(entry.last_breadcrumb_value as u64, 4 * count as usize)
+            {
+                0
+            } else {
+                // SAFETY: checked `count` u32 values at the pointer.
+                unsafe { *entry.last_breadcrumb_value }
+            };
+            eprintln!(
+                "D3D12-DRED breadcrumb list={:#x} pso={:#x} commands={} retired_to={done}",
+                entry.command_list as usize, entry.pipeline_state as usize, entry.breadcrumb_count
+            );
+            node = entry.next;
+            walked += 1;
+        }
+        if walked == 0 {
+            eprintln!(
+                "D3D12-DRED breadcrumbs none (auto-breadcrumbs may need level 2 and a removed device)"
+            );
+        }
+    }
+    unsafe { host_release(dred) };
 }
 
 /// Runs the host lists behind the console list pointers. A pointer that is not
@@ -9814,7 +10783,7 @@ fn execute_lists(
         unsafe { execute(host, count, host_lists.as_ptr()) }
     });
     reason_now("after_execute");
-    if let Err(reason) = wait_for_submit(this, host) {
+    if let Err(reason) = wait_for_submit(this, host, &submitted) {
         eprintln!("D3D12-QUEUE submit {label} {reason} -> E_FAIL");
         reason_now("after_wait");
         return E_FAIL;
@@ -9870,7 +10839,7 @@ fn wait_queue_idle(this: *mut QueueObject) {
     // SAFETY: the host fence and its completed-value slot.
     let get =
         unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
     loop {
         let completed = unsafe { get(fence) };
         if completed >= 1 {
@@ -10744,7 +11713,7 @@ fn present_copy_and_readback(
         }
         let get =
             host_method::<HostGetCompletedValue>(pipeline.fence, pc::fence::GET_COMPLETED_VALUE);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
         let mut completed = get(pipeline.fence);
         while completed < pipeline.fence_value {
             if completed == u64::MAX {
@@ -11089,6 +12058,15 @@ thread_local! {
 }
 
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
+
+/// Present-to-present window behind the `RIPTIDE_FPS` report. The state is
+/// created on the first present after the variable is read once.
+static FPS_WINDOW: OnceLock<Mutex<FpsWindow>> = OnceLock::new();
+
+fn fps_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RIPTIDE_FPS").is_some())
+}
 
 /// Number of presents accepted by the HLE. Used by off-by-default diagnostics
 /// that must target the present path rather than early loading.
@@ -11451,7 +12429,9 @@ extern "system" fn queue_present_x(
         ));
         let swapchain = state.swapchain.as_mut().expect("swapchain created above");
         let index = swapchain.current_back_buffer_index();
+        let present_start = Instant::now();
         let present_result = bracket_call(device, "Queue.PresentX", || swapchain.present(1, 0));
+        PRESENT_NS.fetch_add(present_start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         pump_present_window();
         match present_result {
             Ok(result) => {
@@ -11470,17 +12450,33 @@ extern "system" fn queue_present_x(
         }
     });
     let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
-    if std::env::var_os("RIPTIDE_FPS").is_some() {
+    if fps_enabled() {
         static START: OnceLock<std::time::Instant> = OnceLock::new();
         let start = *START.get_or_init(std::time::Instant::now);
         let seconds = start.elapsed().as_secs_f64();
         let frame = frame_count();
+        let mut window = FPS_WINDOW
+            .get_or_init(|| Mutex::new(FpsWindow::new(FPS_WINDOW_FRAMES)))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        window.record(Instant::now());
         if seconds > 0.0 && frame.is_multiple_of(60) {
+            if let Some(stats) = window.stats() {
+                let report = FrameReport {
+                    frame,
+                    avg_fps: frame as f64 / seconds,
+                    stats,
+                };
+                eprintln!("{report}");
+            }
             eprintln!(
-                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_host_ms={:.3} root_ms={:.3} root_reused={} pre_ms={:.3}",
+                "FPS frame={frame} t={seconds:.1}s avg={:.2} presents={presents} pso_created={} pso_reused={} pso_lazy_deferred={} pso_lazy_materialised={} pso_lazy_failed={} pso_host_ms={:.3} root_ms={:.3} root_reused={} pre_ms={:.3}",
                 frame as f64 / seconds,
                 PSO_CREATED.load(Ordering::Relaxed),
                 PSO_REUSED.load(Ordering::Relaxed),
+                PSO_LAZY_DEFERRED.load(Ordering::Relaxed),
+                PSO_LAZY_MATERIALISED.load(Ordering::Relaxed),
+                PSO_LAZY_FAILED.load(Ordering::Relaxed),
                 {
                     let calls = PSOCALL.load(Ordering::Relaxed).max(1);
                     PSO_HOST_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
@@ -11495,6 +12491,26 @@ extern "system" fn queue_present_x(
                     PRE_ROOT_NS.load(Ordering::Relaxed) as f64 / calls as f64 / 1_000_000.0
                 }
             );
+            // Per-frame cost over the last 60 frames: CPU blocked on the GPU,
+            // inside the host present, and the wall time per frame.
+            static LAST: std::sync::Mutex<Option<(f64, u64, u64, u64)>> =
+                std::sync::Mutex::new(None);
+            let wait = SUBMIT_WAIT_NS.load(Ordering::Relaxed);
+            let waits = SUBMIT_WAITS.load(Ordering::Relaxed);
+            let present = PRESENT_NS.load(Ordering::Relaxed);
+            if let Ok(mut last) = LAST.lock() {
+                if let Some((t0, w0, n0, p0)) = *last {
+                    let frames = 60.0;
+                    eprintln!(
+                        "FRAME-COST frame={frame} wall_ms={:.1} gpu_wait_ms={:.1} submits={:.2} present_ms={:.1}",
+                        (seconds - t0) * 1000.0 / frames,
+                        (wait - w0) as f64 / 1_000_000.0 / frames,
+                        (waits - n0) as f64 / frames,
+                        (present - p0) as f64 / 1_000_000.0 / frames
+                    );
+                }
+                *last = Some((seconds, wait, waits, present));
+            }
         }
     }
     crate::hle::census::note("Present");
@@ -12975,6 +13991,12 @@ struct ListObject {
     heap_record: HeapRecord,
     /// The last root-view address per root parameter.
     root_views: [u64; 8],
+    /// GPU stall marker counters (`RIPTIDE_GPU_MARKER`). Untouched when the
+    /// marker is off; reset with the list so a ring entry describes one use.
+    marker_draws: AtomicU64,
+    marker_dispatches: AtomicU64,
+    marker_pso: AtomicU64,
+    marker_desc_max: AtomicU64,
 }
 
 const _: () = assert!(std::mem::offset_of!(ListObject, kind) == 0x10);
@@ -13131,6 +14153,466 @@ static STAGE_CACHE: OnceLock<Mutex<StageCacheMap>> = OnceLock::new();
 fn stage_cache() -> &'static Mutex<StageCacheMap> {
     STAGE_CACHE.get_or_init(|| Mutex::new(StageCacheMap::new()))
 }
+
+// --- Lazy host PSO creation (`RIPTIDE_LAZY_PSO`) ---------------------------
+
+/// `RIPTIDE_LAZY_PSO=1`: `Create*PipelineState` returns a loader-owned pipeline
+/// object at once and the host PSO is created on the first bind. Default off:
+/// without it the object handed to the title is the host PSO itself.
+fn lazy_pso_enabled() -> bool {
+    std::env::var_os("RIPTIDE_LAZY_PSO").is_some_and(|value| value != "0")
+}
+
+/// Deferred creations, the host creates they later ran, and the ones that
+/// failed. Reported on the FPS line beside `pso_created`.
+static PSO_LAZY_DEFERRED: AtomicU64 = AtomicU64::new(0);
+static PSO_LAZY_MATERIALISED: AtomicU64 = AtomicU64::new(0);
+static PSO_LAZY_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// The creation IID, with the pipeline-state IID when the title passed none.
+fn create_iid(iid: *const Guid) -> Guid {
+    if iid.is_null() {
+        IID_ID3D12_PIPELINE_STATE
+    } else {
+        // SAFETY: the title passes its live IID for the create call.
+        unsafe { iid.read_unaligned() }
+    }
+}
+
+/// One input-layout element, owned: the stream's semantic name lives in the
+/// title's memory and is not valid at bind time.
+struct LazyInputElement {
+    name: std::ffi::CString,
+    semantic_index: u32,
+    format: riptide_render::pso::Format,
+    input_slot: u32,
+    aligned_byte_offset: u32,
+    input_slot_class: u32,
+    instance_data_step_rate: u32,
+}
+
+/// The owned inputs of a deferred graphics creation. The translated shaders
+/// stay in `stage_cache`; this keeps their container keys (a few tens of bytes)
+/// and every piece of fixed-function state, so the bind can rebuild the
+/// description after the title's stream and description are gone.
+struct LazyGraphics {
+    host: usize,
+    iid: Guid,
+    root: usize,
+    /// `[first, ps, ds, hs, gs, as]`, the stage-cache keys the create found.
+    stages: [Option<[u8; 32]>; 6],
+    first_is_mesh: bool,
+    input_layout: Vec<LazyInputElement>,
+    blend: riptide_render::pso::BlendDesc,
+    sample_mask: u32,
+    rasterizer: riptide_render::pso::RasterizerDesc,
+    depth: riptide_render::pso::DepthStencilDesc,
+    depth_bounds_test_enable: bool,
+    topology: riptide_render::pso::PrimitiveTopologyType,
+    num_render_targets: u32,
+    rtv_formats: [riptide_render::pso::Format; 8],
+    dsv_format: riptide_render::pso::Format,
+    sample_desc: riptide_render::pso::SampleDesc,
+}
+
+impl LazyGraphics {
+    /// The translated stages in `[first, ps, ds, hs, gs, as]` order. A stage
+    /// that is no longer in the cache fails the creation by name.
+    fn stage_shaders(&self) -> Option<[Option<riptide_shader::emit::HostShader>; 6]> {
+        let cache = stage_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut stages: [Option<riptide_shader::emit::HostShader>; 6] =
+            [None, None, None, None, None, None];
+        for (slot, key) in stages.iter_mut().zip(self.stages) {
+            if let Some(key) = key {
+                *slot = Some(cache.get(&key)?.clone());
+            }
+        }
+        Some(stages)
+    }
+
+    /// Rebuild the description from the owned inputs and call the host once.
+    fn create(&self) -> Result<usize, i32> {
+        let Some(stages) = self.stage_shaders() else {
+            eprintln!(
+                "D3D12-PSO LAZY-FAIL a stage container is no longer in the translation cache"
+            );
+            return Err(E_FAIL);
+        };
+        let Some(first) = stages[0].as_ref() else {
+            return Err(E_FAIL);
+        };
+        let bytecode = |index: usize| stages[index].as_ref().map(|stage| stage.dxil.as_slice());
+        let first_bytes = first.dxil.as_slice();
+        let root = self.root as *mut c_void;
+        let layout: Vec<riptide_render::pso::InputElementDesc<'_>> = self
+            .input_layout
+            .iter()
+            .map(|element| riptide_render::pso::InputElementDesc {
+                semantic_name: element.name.as_c_str(),
+                semantic_index: element.semantic_index,
+                format: element.format,
+                input_slot: element.input_slot,
+                aligned_byte_offset: element.aligned_byte_offset,
+                input_slot_class: element.input_slot_class,
+                instance_data_step_rate: element.instance_data_step_rate,
+            })
+            .collect();
+        let desc = GraphicsPipelineDesc {
+            root_signature: &root,
+            vs: if self.first_is_mesh {
+                None
+            } else {
+                Some(first_bytes)
+            },
+            ps: bytecode(1),
+            ds: bytecode(2),
+            hs: bytecode(3),
+            gs: bytecode(4),
+            ms: if self.first_is_mesh {
+                Some(first_bytes)
+            } else {
+                None
+            },
+            as_: bytecode(5),
+            input_layout: &layout,
+            blend_state: self.blend,
+            sample_mask: self.sample_mask,
+            rasterizer_state: self.rasterizer,
+            depth_stencil_state: self.depth,
+            depth_bounds_test_enable: self.depth_bounds_test_enable,
+            primitive_topology_type: self.topology,
+            num_render_targets: self.num_render_targets,
+            rtv_formats: self.rtv_formats,
+            dsv_format: self.dsv_format,
+            sample_desc: self.sample_desc,
+            node_mask: 0,
+            flags: 0,
+        };
+        let mut device = HostPipelineDevice {
+            host: self.host as *mut c_void,
+            iid: &self.iid,
+        };
+        device
+            .create_graphics_pipeline(&desc)
+            .map(|object| object as usize)
+            .map_err(|error| error.0)
+    }
+}
+
+/// The owned inputs of a deferred compute creation. The shader bytes are the
+/// title's, so they are copied before the create call returns.
+struct LazyCompute {
+    host: usize,
+    iid: Guid,
+    root: usize,
+    cs: Vec<u8>,
+    node_mask: u32,
+    flags: u32,
+}
+
+impl LazyCompute {
+    fn create(&self) -> Result<usize, i32> {
+        let root = self.root as *mut c_void;
+        let desc = ComputePipelineDesc {
+            root_signature: &root,
+            cs: &self.cs,
+            node_mask: self.node_mask,
+            flags: self.flags,
+        };
+        let mut device = HostPipelineDevice {
+            host: self.host as *mut c_void,
+            iid: &self.iid,
+        };
+        device
+            .create_compute_pipeline(&desc)
+            .map(|object| object as usize)
+            .map_err(|error| error.0)
+    }
+}
+
+/// What a deferred pipeline runs on its first bind.
+enum LazyInput {
+    Graphics(Box<LazyGraphics>),
+    Compute(Box<LazyCompute>),
+}
+
+/// One title-visible pipeline whose host creation waits for the first bind.
+struct LazyPipeline {
+    /// The host device, so `GetDevice` answers before the host PSO exists.
+    host_device: usize,
+    created: crate::hle::native_bind::OnceHostPso,
+    /// Taken by the one thread that runs the creation.
+    input: Mutex<Option<LazyInput>>,
+}
+
+impl LazyPipeline {
+    fn new(host_device: usize, input: LazyInput) -> Self {
+        Self {
+            host_device,
+            created: crate::hle::native_bind::OnceHostPso::new(),
+            input: Mutex::new(Some(input)),
+        }
+    }
+
+    /// Create the host PSO once and return it. The result, including a failure,
+    /// is cached: a bind that cannot create the pipeline reports it and binds
+    /// nothing, instead of binding a fabricated one.
+    fn materialise(&self) -> Result<usize, i32> {
+        let mut ran = false;
+        let result = self.created.get_or_create(|| {
+            ran = true;
+            let input = self
+                .input
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+            match input {
+                Some(LazyInput::Graphics(spec)) => spec.create(),
+                Some(LazyInput::Compute(spec)) => spec.create(),
+                None => Err(E_FAIL),
+            }
+        });
+        if ran {
+            if result.is_ok() {
+                PSO_LAZY_MATERIALISED.fetch_add(1, Ordering::Relaxed);
+            } else if let Err(hr) = result {
+                PSO_LAZY_FAILED.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "D3D12-PSO LAZY-FAIL host creation at first bind hr={hr:#x} (the pipeline stays unbound)"
+                );
+            }
+        }
+        result
+    }
+}
+
+/// The object the title receives under `RIPTIDE_LAZY_PSO`. Its first word is a
+/// COM-style table, so the title's `AddRef`/`Release`/`GetDevice`/
+/// `GetCachedBlob` calls land here instead of on a host object that does not
+/// exist yet.
+#[repr(C)]
+struct LazyPsoObject {
+    /// The COM table the title reads; only the title dereferences it.
+    #[allow(dead_code)]
+    vtable: *const usize,
+    refs: AtomicUsize,
+    lazy: std::sync::Arc<LazyPipeline>,
+}
+
+// SAFETY: every mutable field is atomic or behind a mutex; the table is static.
+unsafe impl Send for LazyPsoObject {}
+// SAFETY: as above.
+unsafe impl Sync for LazyPsoObject {}
+
+/// `IUnknown` .. `ID3D12PipelineState::GetCachedBlob`, then inert slots.
+const LAZY_PSO_SLOTS: usize = 16;
+
+struct LazyPsoVTable([usize; LAZY_PSO_SLOTS]);
+
+// SAFETY: function addresses only.
+unsafe impl Sync for LazyPsoVTable {}
+
+static LAZY_PSO_VTABLE: OnceLock<LazyPsoVTable> = OnceLock::new();
+
+fn lazy_pso_vtable() -> &'static LazyPsoVTable {
+    LAZY_PSO_VTABLE.get_or_init(|| {
+        let mut table = [lazy_pso_not_implemented as *const () as usize; LAZY_PSO_SLOTS];
+        table[0] = lazy_pso_query_interface as *const () as usize;
+        table[1] = lazy_pso_add_ref as *const () as usize;
+        table[2] = lazy_pso_release as *const () as usize;
+        table[3] = lazy_pso_get_private_data as *const () as usize;
+        table[4] = lazy_pso_set_private_data as *const () as usize;
+        table[5] = lazy_pso_set_private_data_interface as *const () as usize;
+        table[6] = lazy_pso_set_name as *const () as usize;
+        table[7] = lazy_pso_get_device as *const () as usize;
+        table[8] = lazy_pso_get_cached_blob as *const () as usize;
+        LazyPsoVTable(table)
+    })
+}
+
+/// A deferred pipeline, read from one of the table's entry points.
+///
+/// SAFETY (every caller): `this` is a live [`LazyPsoObject`] made by
+/// [`new_lazy_pso`] and never freed.
+unsafe fn lazy_pso_record<'a>(this: *mut c_void) -> Option<&'a LazyPsoObject> {
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the caller guarantees a live deferred object.
+    Some(unsafe { &*(this as *const LazyPsoObject) })
+}
+
+unsafe extern "system" fn lazy_pso_query_interface(
+    this: *mut c_void,
+    _iid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // The title owns the pointer it was handed: answer every identity with the
+    // same object and one more reference instead of breaking its ownership path.
+    // SAFETY: the caller's out pointer is non-null and writable.
+    unsafe { out.write(this) };
+    // SAFETY: `this` is a live deferred object.
+    unsafe { lazy_pso_add_ref(this) };
+    S_OK
+}
+
+unsafe extern "system" fn lazy_pso_add_ref(this: *mut c_void) -> u32 {
+    // SAFETY: every entry point receives a live deferred object.
+    let Some(object) = (unsafe { lazy_pso_record(this) }) else {
+        return 0;
+    };
+    (object.refs.fetch_add(1, Ordering::Relaxed) + 1) as u32
+}
+
+unsafe extern "system" fn lazy_pso_release(this: *mut c_void) -> u32 {
+    // SAFETY: every entry point receives a live deferred object.
+    let Some(object) = (unsafe { lazy_pso_record(this) }) else {
+        return 0;
+    };
+    // The run never frees a created PSO either: the record and its host object
+    // stay alive, so a Release that races a bind cannot free one under it.
+    let previous = object
+        .refs
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            Some(count.saturating_sub(1))
+        })
+        .unwrap_or(1);
+    previous.saturating_sub(1) as u32
+}
+
+unsafe extern "system" fn lazy_pso_get_private_data(
+    _this: *mut c_void,
+    _iid: *const Guid,
+    _data: *mut c_void,
+    _size: *mut u32,
+) -> i32 {
+    E_NOTIMPL
+}
+
+unsafe extern "system" fn lazy_pso_set_private_data(
+    _this: *mut c_void,
+    _iid: *const Guid,
+    _size: u32,
+    _data: *const c_void,
+) -> i32 {
+    S_OK
+}
+
+unsafe extern "system" fn lazy_pso_set_private_data_interface(
+    _this: *mut c_void,
+    _iid: *const Guid,
+    _data: *const c_void,
+) -> i32 {
+    S_OK
+}
+
+unsafe extern "system" fn lazy_pso_set_name(_this: *mut c_void, _name: *const u16) -> i32 {
+    S_OK
+}
+
+unsafe extern "system" fn lazy_pso_get_device(this: *mut c_void, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: every entry point receives a live deferred object.
+    let Some(object) = (unsafe { lazy_pso_record(this) }) else {
+        return E_POINTER;
+    };
+    // SAFETY: the caller's out pointer is non-null and writable.
+    unsafe { out.write(object.lazy.host_device as *mut c_void) };
+    S_OK
+}
+
+type HostGetCachedBlob = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+
+unsafe extern "system" fn lazy_pso_get_cached_blob(
+    this: *mut c_void,
+    blob: *mut *mut c_void,
+) -> i32 {
+    if blob.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: every entry point receives a live deferred object.
+    let Some(object) = (unsafe { lazy_pso_record(this) }) else {
+        return E_POINTER;
+    };
+    // The blob is a property of the host PSO, so this materialises like a bind.
+    match object.lazy.materialise() {
+        Ok(host) => {
+            // SAFETY: a live host pipeline state; `GetCachedBlob` is slot 8.
+            let call = unsafe { host_method::<HostGetCachedBlob>(host as *mut c_void, 8) };
+            // SAFETY: a live host PSO and the caller's out pointer.
+            unsafe { call(host as *mut c_void, blob) }
+        }
+        Err(hr) => hr,
+    }
+}
+
+unsafe extern "system" fn lazy_pso_not_implemented(
+    _a: usize,
+    _b: usize,
+    _c: usize,
+    _d: usize,
+    _e: usize,
+    _f: usize,
+) -> i32 {
+    E_NOTIMPL
+}
+
+/// Deferred pipelines by the address the title receives.
+static LAZY_PSOS: OnceLock<Mutex<HashMap<usize, std::sync::Arc<LazyPipeline>>>> = OnceLock::new();
+
+/// Set by the first deferred pipeline. A run without `RIPTIDE_LAZY_PSO` never
+/// sets it, so the bind path stays a plain address with no map lookup.
+static PSO_LAZY_USED: AtomicBool = AtomicBool::new(false);
+
+fn lazy_psos() -> &'static Mutex<HashMap<usize, std::sync::Arc<LazyPipeline>>> {
+    LAZY_PSOS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Publish a deferred pipeline and return the address the title receives. Like
+/// every PSO this run creates, the object is never freed: the title's Release
+/// only drops the reference count.
+fn new_lazy_pso(lazy: LazyPipeline) -> usize {
+    let lazy = std::sync::Arc::new(lazy);
+    let object = Box::new(LazyPsoObject {
+        vtable: lazy_pso_vtable().0.as_ptr(),
+        refs: AtomicUsize::new(1),
+        lazy: std::sync::Arc::clone(&lazy),
+    });
+    let pointer = Box::into_raw(object) as usize;
+    lazy_psos()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pointer, lazy);
+    PSO_LAZY_USED.store(true, Ordering::Relaxed);
+    PSO_LAZY_DEFERRED.fetch_add(1, Ordering::Relaxed);
+    pointer
+}
+
+/// The one place that turns a title pipeline handle into a host PSO. An eager
+/// handle is already the host object; a deferred one is created here, once.
+/// `None` means the host creation failed and the caller must not bind.
+fn host_pso_for(title_pso: usize) -> Option<usize> {
+    if !PSO_LAZY_USED.load(Ordering::Relaxed) {
+        return Some(title_pso);
+    }
+    let lazy = lazy_psos()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&title_pso)
+        .cloned();
+    match lazy {
+        Some(lazy) => lazy.materialise().ok(),
+        None => Some(title_pso),
+    }
+}
+
 static POST_DRAW_READBACK: AtomicU64 = AtomicU64::new(0);
 static POST_DRAW_PENDING: AtomicBool = AtomicBool::new(false);
 static POST_DRAW_SOURCE: AtomicU64 = AtomicU64::new(0);
@@ -13561,6 +15043,12 @@ extern "system" fn list_reset(
             (*this).closed = 0;
             (*this).writes.clear();
             (*this).waits.clear();
+            // A ring entry describes one use of the list, so the marker
+            // counters start again with it. Four relaxed stores per reset.
+            (*this).marker_draws.store(0, Ordering::Relaxed);
+            (*this).marker_dispatches.store(0, Ordering::Relaxed);
+            (*this).marker_pso.store(0, Ordering::Relaxed);
+            (*this).marker_desc_max.store(0, Ordering::Relaxed);
             // A reset list has no render targets until it sets them again. Keep
             // the bookkeeping honest: the per-draw RTV probe and `PLANE-PAIR`
             // both read this, and stale handles made `same=true` a false
@@ -16216,6 +17704,7 @@ extern "system" fn list_draw(
 ) -> u64 {
     list_call(this, "DrawInstanced");
     DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    marker_bump(this, false);
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -16582,6 +18071,7 @@ extern "system" fn list_draw_indexed(
 ) -> u64 {
     list_call(this, "DrawIndexedInstanced");
     DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    marker_bump(this, false);
     if this.is_null() {
         return E_INVALIDARG as u32 as u64;
     }
@@ -16947,6 +18437,7 @@ extern "system" fn list_dispatch(
 ) -> u64 {
     list_call(this, "Dispatch");
     DISPATCH_CALLS.fetch_add(1, Ordering::Relaxed);
+    marker_bump(this, true);
     if list_trace_enabled() {
         eprintln!(
             "D3D12-LIST dispatch this={this:p} x={x:#x} y={y:#x} z={z:#x} from={}",
@@ -17350,6 +18841,7 @@ extern "system" fn list_pipeline(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetPipelineState");
+    marker_pso(this, pso);
     if list_trace_enabled() {
         eprintln!(
             "D3D12-LIST pipeline this={this:p} pso={pso:#x} b={b:#x} c={c:#x} from={}",
@@ -17369,7 +18861,7 @@ extern "system" fn list_pipeline(
     // title's argument must be one of those keys. If it is a title wrapper
     // instead, only a single registered host PSO in its first 16 words is
     // accepted as the mapping; anything else fails by name.
-    let (host_pso, pipeline) = if let Some(pipeline) =
+    let (title_pso, pipeline) = if let Some(pipeline) =
         crate::hle::native_bind::pipeline(pso as *mut c_void)
     {
         (pso, pipeline)
@@ -17418,10 +18910,22 @@ extern "system" fn list_pipeline(
             return E_NOTIMPL as u32 as u64;
         }
     };
+    // One place turns the title's handle into a host PSO: an eager handle is
+    // already the host object; a deferred one (`RIPTIDE_LAZY_PSO`) is created
+    // here, once. A failed creation is named by the accessor and nothing is
+    // bound.
+    let Some(host_pso) = host_pso_for(title_pso) else {
+        clear_native(this);
+        eprintln!(
+            "D3D12-LIST SetPipelineState pso={title_pso:#x} has no host pipeline (first-bind creation failed) -> E_FAIL from={}",
+            describe_caller()
+        );
+        return E_FAIL as u32 as u64;
+    };
     if let Some(formats) = pso_input_formats()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .get(&host_pso)
+        .get(&title_pso)
         .cloned()
     {
         rect_formats()
@@ -17699,6 +19203,7 @@ extern "system" fn list_compute_table(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetComputeRootDescriptorTable");
+    marker_desc(this, handle as u64);
     if list_trace_enabled() {
         eprintln!(
             "D3D12-LIST compute-table this={this:p} slot={slot} handle={handle:#x} from={}",
@@ -17979,6 +19484,7 @@ extern "system" fn list_graphics_table(
     _f: usize,
 ) -> u64 {
     list_call(this, "SetGraphicsRootDescriptorTable");
+    marker_desc(this, handle as u64);
     if this.is_null() {
         return E_NOTIMPL as u32 as u64;
     }
@@ -19433,6 +20939,10 @@ extern "system" fn create_command_list_x(
         target_count: 0,
         heap_record: HeapRecord::default(),
         root_views: [0; 8],
+        marker_draws: AtomicU64::new(0),
+        marker_dispatches: AtomicU64::new(0),
+        marker_pso: AtomicU64::new(0),
+        marker_desc_max: AtomicU64::new(0),
     });
     let pointer = Box::into_raw(list);
     note_current_list(pointer);
@@ -20340,6 +21850,87 @@ fn host_view_width(label: &str, dimension: u32) -> usize {
 /// other view description matches the PC width directly.
 fn console_view_width(label: &str, dimension: u32) -> usize {
     host_view_width(label, dimension)
+}
+
+/// Fit a texture SRV's mip range to the host resource. D3D12 requires
+/// `MostDetailedMip + MipLevels <= resource mips` unless `MipLevels` is `-1`
+/// (all remaining); `CreateShaderResourceView` returns nothing, so an
+/// over-long range removes the device with `DXGI_ERROR_INVALID_CALL`. The
+/// console accepts a larger count (a 32x16 one-mip sprite is viewed with
+/// `MipLevels = 15`, run placed-1), so the count is clamped to what exists.
+/// Words 4 and 5 hold `MostDetailedMip` and `MipLevels` for every texture
+/// dimension (the union starts after the padding word); buffers,
+/// multisampled and acceleration-structure views carry no mip range.
+fn clamp_srv_mips(words: &mut [u32], resource_mips: u32) -> Result<(), &'static str> {
+    let dimension = words.get(1).copied().unwrap_or(0);
+    if !matches!(dimension, 2 | 3 | 4 | 5 | 8 | 9 | 10) || words.len() < 6 {
+        return Ok(());
+    }
+    let resource_mips = resource_mips.max(1);
+    let most_detailed = words[4];
+    if most_detailed >= resource_mips {
+        return Err("SRV MostDetailedMip past the resource's last mip");
+    }
+    let available = resource_mips - most_detailed;
+    if words[5] != u32::MAX && words[5] > available {
+        words[5] = available;
+    }
+    Ok(())
+}
+
+/// What to do with a placement outside every registered page pool once the
+/// title has registered one. A read-only texture whose pages are not mapped
+/// yet is legal on the console (a placement binds a GPU address; the pages can
+/// come later), so it is created from its resource record with the pages
+/// pending, as the reference does. A mapped page outside every pool keeps the
+/// "broken pool" refusal, and write-heavy placements keep their own path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutsidePool {
+    Refuse,
+    Pending,
+}
+
+fn outside_pool_placement(class: ResourceClass, page_mapped: bool) -> OutsidePool {
+    if class == ResourceClass::ReadOccasionally && !page_mapped {
+        OutsidePool::Pending
+    } else {
+        OutsidePool::Refuse
+    }
+}
+
+/// [`clamp_srv_mips`], then the array range: D3D12 requires
+/// `FirstArraySlice + ArraySize <= array size` (words 6 and 7 for 1D/2D
+/// arrays; for a cube array words 6 and 7 are `First2DArrayFace` and
+/// `NumCubes`). The console writes `4095` for "every slice" (run placed-2: a
+/// 32-slice BC7 array viewed with `ArraySize = 4095` removed the device).
+fn clamp_srv_range(
+    words: &mut [u32],
+    resource_mips: u32,
+    resource_slices: u32,
+) -> Result<(), &'static str> {
+    clamp_srv_mips(words, resource_mips)?;
+    let dimension = words.get(1).copied().unwrap_or(0);
+    if !matches!(dimension, 3 | 5 | 10) || words.len() < 8 {
+        return Ok(());
+    }
+    let slices = resource_slices.max(1);
+    let first = words[6];
+    if first >= slices {
+        return Err("SRV FirstArraySlice past the resource's last slice");
+    }
+    let available = slices - first;
+    if dimension == 10 {
+        let cubes = available / 6;
+        if cubes == 0 {
+            return Err("SRV cube array without a whole cube after its first face");
+        }
+        if words[7] > cubes {
+            words[7] = cubes;
+        }
+    } else if words[7] > available {
+        words[7] = available;
+    }
+    Ok(())
 }
 
 /// Build the host-width description by field name. The console record uses the
@@ -23296,6 +24887,7 @@ fn create_placed_resource_impl(
     let committed_page = !title_pool && xmem_committed(address);
     let pool_probe = address >= (1u64 << 32) && pool_probe_enabled();
     let mut pool_end_allowed = false;
+    let mut unmapped_placement = false;
     if pool_probe {
         log_placement_probe(address);
     }
@@ -23311,6 +24903,20 @@ fn create_placed_resource_impl(
                     eprintln!(
                         "D3D12-POOL-END-DEVIATION va={address:#x} pool={handle} end={:#x} xmem=committed (the title places one page past its own last index; allowed only at the exact committed end; remove when the allocator places inside)",
                         pool.end()
+                    );
+                } else if outside_pool_placement(
+                    class,
+                    matches!(
+                        crate::hle::xmem::query_page(address),
+                        riptide_mem::PageState::Committed { .. }
+                            | riptide_mem::PageState::Mapped { .. }
+                    ),
+                ) == OutsidePool::Pending
+                {
+                    unmapped_placement = true;
+                    eprintln!(
+                        "D3D12-PAGE-POOL unmapped va={address:#x} outside every registered pool and not mapped yet; the console binds a placement before its pages, so creating from the resource record with its pages pending (named deviation) from={}",
+                        describe_caller()
                     );
                 } else {
                     eprintln!(
@@ -23345,7 +24951,11 @@ fn create_placed_resource_impl(
     }
     if class == ResourceClass::WriteHeavy
         || (class == ResourceClass::ReadOccasionally
-            && (!require_pool || title_pool || pool_end_allowed || committed_page))
+            && (!require_pool
+                || title_pool
+                || pool_end_allowed
+                || committed_page
+                || unmapped_placement))
     {
         // A resource the title placed in its own memory and never registered:
         // the reference's `create_at_address` hands out a committed resource
@@ -23362,6 +24972,8 @@ fn create_placed_resource_impl(
                 "title-pool/committed"
             } else if committed_page {
                 "committed/outside-pool"
+            } else if unmapped_placement {
+                "unmapped/outside-pool"
             } else if require_pool {
                 "WriteHeavy"
             } else {
@@ -25151,6 +26763,63 @@ fn account_row_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_NAME_WATCH=1`: print the platform user state's inline name when it
+/// changes, so a run shows whether the name is ever written and when it is
+/// cleared. The name lives at 0x98489c8 + 0xa4 (the getter is `lea rax,[rcx+0xa4]`).
+fn platform_name_watch(frame: u64) {
+    if std::env::var_os("RIPTIDE_NAME_WATCH").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let mut bytes = [0u8; 24];
+    if !desc_readable(base + 0x9848a6c, 24) {
+        return;
+    }
+    // SAFETY: the region was checked readable.
+    unsafe {
+        std::ptr::copy_nonoverlapping((base + 0x9848a6c) as *const u8, bytes.as_mut_ptr(), 24)
+    };
+    static LAST: std::sync::Mutex<[u8; 24]> = std::sync::Mutex::new([0xff; 24]);
+    let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+    if *last != bytes {
+        *last = bytes;
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        let text = String::from_utf8_lossy(&bytes[..end]).into_owned();
+        eprintln!("NAME-WATCH frame={frame} name={text:?}");
+    }
+}
+
+/// `RIPTIDE_WORD_WATCH=1`: print the per-mode sign-in word whenever it changes,
+/// so a run shows whether bit 1 is ever set and when it is cleared.
+fn signin_word_watch(frame: u64) {
+    if std::env::var_os("RIPTIDE_WORD_WATCH").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    // SAFETY: fixed .data globals in the mapped title image.
+    let (mode, gate) = unsafe {
+        (
+            *((base + 0x6c31b50) as *const u32),
+            *((base + 0x98489c0) as *const u8),
+        )
+    };
+    let index = (mode & 3) as usize;
+    // SAFETY: the word array is four 0x150-byte blocks from 0x98482b8.
+    let word = unsafe { *((base + 0x98482b8 + index * 0x150 + 0x144) as *const u32) };
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let packed = ((mode as u64) << 32) | word as u64;
+    if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
+        eprintln!(
+            "WORD-WATCH frame={frame} mode={mode:#x} gate={gate:#x} word={word:#x} bit1={}",
+            (word & 2) != 0
+        );
+    }
+}
+
 /// `RIPTIDE_ROW_SEED=1`: set the signed-in bit the tracker reads and the id it
 /// needs, once at `RIPTIDE_ROW_SEED_AT` (default frame 120).
 ///
@@ -25311,6 +26980,13 @@ fn ui_manager_probe(frame: u64) {
     let registered = dword(base + 0x764e680);
     let callback = word(base + 0x77be560);
     let callback1 = word(base + 0x77be568);
+    // The local-player slot the picker builds a row from: a handle at +8 and a
+    // device count at +0x24. Read only - this shows whether the title's own
+    // arrival path stored the user, without writing anything.
+    let slot = base + 0x9ab3020 + 0x2a8;
+    let player_handle = word(slot + 8);
+    let player_count = word(slot + 0x10);
+    let player_devices = dword(slot + 0x24);
     let manager = word(base + 0xabbeef0);
     let host = if manager != 0 {
         word(manager + 0x20)
@@ -25323,12 +26999,26 @@ fn ui_manager_probe(frame: u64) {
         (0, 0)
     };
     eprintln!(
-        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} player={player_handle:#x}/{player_count:#x}/{player_devices:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
         slot0,
         dword(base + 0x7445f18),
         dword(base + 0x7445f1c),
         dword(base + 0x7445f20),
     );
+    // The two list offsets below were guesses. Dump the objects once so the
+    // real list/count pairs can be read instead of inferred.
+    if frame == 60 {
+        for (label, object) in [("host", host), ("manager", manager)] {
+            if object == 0 {
+                continue;
+            }
+            let mut fields = String::new();
+            for slot in 0..16 {
+                fields.push_str(&format!("{:x},", word(object + slot * 8)));
+            }
+            eprintln!("UI-DUMP {label} object={object:#x} qwords=[{fields}]");
+        }
+    }
 }
 
 /// `RIPTIDE_TEXT_PROBE=1`: report the UI text object, the string pool and the
@@ -26276,7 +27966,9 @@ extern "system" fn wait_frame_event(
         account_commit_once(frame);
         account_page_build_once(frame);
         account_probe(frame);
-        crate::hle::xuser::deliver_user_change();
+        signin_word_watch(frame);
+        platform_name_watch(frame);
+        crate::hle::xuser::deliver_user_change(frame);
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
         movie_noloop(frame);
@@ -26455,6 +28147,9 @@ fn create_device_with(
     if debug_layer_enabled() {
         enable_debug_layer();
     }
+    // DRED settings must exist before the device is created: the runtime reads
+    // them there. Off unless `RIPTIDE_DRED` is set.
+    enable_dred();
     let mut host: *mut c_void = std::ptr::null_mut();
     // SAFETY: the host picks the adapter; the out pointer is ours.
     let hr = unsafe {
@@ -27636,6 +29331,10 @@ mod tests {
             target_count: 0,
             heap_record: HeapRecord::default(),
             root_views: [0; 8],
+            marker_draws: AtomicU64::new(0),
+            marker_dispatches: AtomicU64::new(0),
+            marker_pso: AtomicU64::new(0),
+            marker_desc_max: AtomicU64::new(0),
         }
     }
 
@@ -32258,5 +33957,234 @@ mod rect_tests {
     fn the_rectangle_topology_is_the_console_value() {
         assert_eq!(RECTANGLES_TOPOLOGY, 17);
         assert_eq!(host_topology(RECTANGLES_TOPOLOGY), Some(4));
+    }
+}
+
+#[cfg(test)]
+mod display_4k_tests {
+    use super::*;
+
+    fn mode(width: u32, height: u32, numerator: u32, denominator: u32) -> DisplayMode {
+        DisplayMode {
+            width,
+            height,
+            refresh_numerator: numerator,
+            refresh_denominator: denominator,
+            format: 28,
+            scanline_ordering: 0,
+            scaling: 0,
+        }
+    }
+
+    fn read(bytes: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn the_count_query_reports_both_4k_modes() {
+        let modes = merge_4k_modes(&[], 28);
+        let mut count = 0u32;
+        let hr = serve_display_modes(&mut count, std::ptr::null_mut(), &modes);
+        assert_eq!(hr, S_OK);
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn a_small_buffer_reports_more_data_and_the_required_count() {
+        let modes = merge_4k_modes(&[], 28);
+        let mut buffer = [0xAAu8; CONSOLE_MODE_BYTES * 2];
+        let mut count = 1u32;
+        let hr = serve_display_modes(&mut count, buffer.as_mut_ptr().cast(), &modes);
+        assert_eq!(hr, DXGI_ERROR_MORE_DATA);
+        assert_eq!(count, 2);
+        assert!(
+            buffer.iter().all(|byte| *byte == 0xAA),
+            "a refused buffer is not written"
+        );
+    }
+
+    #[test]
+    fn a_4k_mode_that_is_already_listed_is_not_added_twice() {
+        let host = vec![mode(3840, 2160, 60, 1), mode(3840, 2160, 120, 1)];
+        let modes = merge_4k_modes(&host, 28);
+        assert_eq!(modes, host);
+    }
+
+    #[test]
+    fn the_list_is_sorted_by_width_then_height_then_refresh() {
+        let host = vec![mode(3840, 2160, 60, 1), mode(1280, 720, 60, 1)];
+        let modes = merge_4k_modes(&host, 28);
+        let order = modes
+            .iter()
+            .map(|mode| (mode.width, mode.height, mode.refresh_numerator))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            vec![(1280, 720, 60), (3840, 2160, 60), (3840, 2160, 120)]
+        );
+    }
+
+    #[test]
+    fn a_console_record_is_32_bytes_with_the_refresh_numerator_at_8() {
+        let modes = merge_4k_modes(&[], 28);
+        let mut buffer = [0u8; CONSOLE_MODE_BYTES * 2];
+        let mut count = 2u32;
+        let hr = serve_display_modes(&mut count, buffer.as_mut_ptr().cast(), &modes);
+        assert_eq!(hr, S_OK);
+        assert_eq!((read(&buffer, 0), read(&buffer, 4)), (3840, 2160));
+        assert_eq!((read(&buffer, 8), read(&buffer, 12)), (60, 1));
+        assert_eq!((read(&buffer, 32), read(&buffer, 36)), (3840, 2160));
+        assert_eq!(read(&buffer, 40), 120, "the title tests entry + 8 for 0x78");
+    }
+
+    #[test]
+    fn a_host_record_is_28_bytes() {
+        let mut bytes = [0u8; HOST_MODE_BYTES * 2];
+        for (index, width) in [1920u32, 2560].into_iter().enumerate() {
+            let at = index * HOST_MODE_BYTES;
+            bytes[at..at + 4].copy_from_slice(&width.to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&1080u32.to_le_bytes());
+            bytes[at + 8..at + 12].copy_from_slice(&60u32.to_le_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&1u32.to_le_bytes());
+            bytes[at + 16..at + 20].copy_from_slice(&28u32.to_le_bytes());
+        }
+        let second = DisplayMode::from_host_record(&bytes[HOST_MODE_BYTES..]);
+        assert_eq!(HOST_MODE_BYTES, 28);
+        assert_eq!(second, mode(2560, 1080, 60, 1));
+    }
+
+    #[test]
+    fn the_output_desktop_rectangle_is_the_series_x_one() {
+        let mut desc = [0x5Au8; OUTPUT_DESC];
+        force_desktop_rectangle(&mut desc);
+        assert_eq!(
+            (
+                read(&desc, 0x40),
+                read(&desc, 0x44),
+                read(&desc, 0x48),
+                read(&desc, 0x4c)
+            ),
+            (0, 0, 3840, 2160)
+        );
+        assert!(
+            desc[..OUTPUT_DESC_DESKTOP].iter().all(|byte| *byte == 0x5A),
+            "DeviceName is untouched"
+        );
+        assert!(
+            desc[OUTPUT_DESC_DESKTOP + 16..]
+                .iter()
+                .all(|byte| *byte == 0x5A),
+            "the tail is untouched"
+        );
+    }
+}
+
+#[cfg(test)]
+mod srv_mip_clamp_tests {
+    use super::*;
+
+    fn srv(dimension: u32, most_detailed: u32, levels: u32) -> [u32; 16] {
+        let mut words = [0u32; 16];
+        words[0] = 28;
+        words[1] = dimension;
+        words[2] = 0x1688;
+        words[4] = most_detailed;
+        words[5] = levels;
+        words
+    }
+
+    #[test]
+    fn a_texture_view_asking_for_more_mips_than_the_resource_has_is_clamped() {
+        // The front-end sprite that removed the device: a one-mip 32x16
+        // texture viewed with MipLevels = 15 (run placed-1).
+        let mut words = srv(4, 0, 15);
+        assert_eq!(clamp_srv_mips(&mut words, 1), Ok(()));
+        assert_eq!((words[4], words[5]), (0, 1));
+    }
+
+    #[test]
+    fn all_remaining_mips_and_fitting_counts_are_left_alone() {
+        let mut all = srv(4, 2, u32::MAX);
+        assert_eq!(clamp_srv_mips(&mut all, 5), Ok(()));
+        assert_eq!(all[5], u32::MAX);
+        let mut fits = srv(5, 1, 3);
+        assert_eq!(clamp_srv_mips(&mut fits, 4), Ok(()));
+        assert_eq!(fits[5], 3);
+    }
+
+    #[test]
+    fn a_most_detailed_mip_past_the_resource_is_refused() {
+        let mut words = srv(4, 3, 1);
+        assert!(clamp_srv_mips(&mut words, 2).is_err());
+    }
+
+    #[test]
+    fn an_array_view_asking_for_every_console_slice_is_clamped_to_the_resource() {
+        // The BC7 front-end array that removed the device: 32 slices and 10
+        // mips, viewed with MipLevels = 15 and ArraySize = 4095 (run placed-2).
+        let mut words = srv(5, 0, 15);
+        words[6] = 0;
+        words[7] = 4095;
+        assert_eq!(clamp_srv_range(&mut words, 10, 32), Ok(()));
+        assert_eq!((words[5], words[6], words[7]), (10, 0, 32));
+    }
+
+    #[test]
+    fn an_array_range_starting_past_the_last_slice_is_refused() {
+        let mut words = srv(5, 0, 1);
+        words[6] = 32;
+        words[7] = 1;
+        assert!(clamp_srv_range(&mut words, 1, 32).is_err());
+    }
+
+    #[test]
+    fn a_cube_array_counts_whole_cubes() {
+        let mut words = srv(10, 0, 1);
+        words[6] = 6;
+        words[7] = 4095;
+        assert_eq!(clamp_srv_range(&mut words, 1, 18), Ok(()));
+        assert_eq!(words[7], 2);
+    }
+
+    #[test]
+    fn buffers_and_multisampled_views_have_no_mips_to_clamp() {
+        for dimension in [1, 6, 7, 11] {
+            let mut words = srv(dimension, 7, 9);
+            let before = words;
+            assert_eq!(clamp_srv_mips(&mut words, 1), Ok(()));
+            assert_eq!(words, before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod unmapped_placement_tests {
+    use super::*;
+
+    #[test]
+    fn a_read_only_texture_bound_before_its_pages_are_mapped_is_created_pending() {
+        // Run keep-1: a 512x512x32 BC7 array placed at 0xb5c000000, outside the
+        // one registered pool and not yet mapped; refusing it hit the title's
+        // assert at +0x193e00f.
+        assert_eq!(
+            outside_pool_placement(ResourceClass::ReadOccasionally, false),
+            OutsidePool::Pending
+        );
+    }
+
+    #[test]
+    fn a_mapped_page_outside_every_pool_is_still_refused() {
+        assert_eq!(
+            outside_pool_placement(ResourceClass::ReadOccasionally, true),
+            OutsidePool::Refuse
+        );
+    }
+
+    #[test]
+    fn write_heavy_placements_keep_their_own_path() {
+        assert_eq!(
+            outside_pool_placement(ResourceClass::WriteHeavy, false),
+            OutsidePool::Refuse
+        );
     }
 }

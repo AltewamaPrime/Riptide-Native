@@ -22,7 +22,21 @@ const HKEY_LOCAL_MACHINE: usize = 0xFFFF_FFFF_8000_0002;
 const KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\OEM";
 const VALUE: &str = "ConsoleMode";
 /// The value the title maps to the console device type (and to the `0x0B` mask).
+/// `0x60` is Series S (Lockhart); `0x64` is Series X (Anaconda), the model the
+/// reference runs by default. `RIPTIDE_CONSOLE=series-x` selects the latter.
 const CONSOLE_MODE: u32 = 0x60;
+const CONSOLE_MODE_SERIES_X: u32 = 0x64;
+
+fn console_mode_for(choice: Option<&str>) -> u32 {
+    match choice {
+        Some(text) if text.eq_ignore_ascii_case("series-x") => CONSOLE_MODE_SERIES_X,
+        _ => CONSOLE_MODE,
+    }
+}
+
+fn console_mode() -> u32 {
+    console_mode_for(std::env::var("RIPTIDE_CONSOLE").ok().as_deref())
+}
 
 const SUCCESS: Status = 0;
 const FILE_NOT_FOUND: Status = 2;
@@ -191,7 +205,7 @@ pub unsafe extern "system" fn RegQueryValueExW(
         return MORE_DATA;
     }
     // SAFETY: the caller passes a writable DWORD.
-    unsafe { (data as *mut u32).write_unaligned(CONSOLE_MODE) };
+    unsafe { (data as *mut u32).write_unaligned(console_mode()) };
     SUCCESS
 }
 
@@ -230,5 +244,14 @@ mod tests {
         ));
         assert!(!is(key.as_ptr(), ""));
         assert!(!is(std::ptr::null(), KEY));
+    }
+
+    #[test]
+    fn the_console_choice_maps_to_its_mode() {
+        assert_eq!(console_mode_for(None), 0x60);
+        assert_eq!(console_mode_for(Some("series-s")), 0x60);
+        assert_eq!(console_mode_for(Some("series-x")), 0x64);
+        assert_eq!(console_mode_for(Some("Series-X")), 0x64);
+        assert_eq!(console_mode_for(Some("unknown")), 0x60);
     }
 }

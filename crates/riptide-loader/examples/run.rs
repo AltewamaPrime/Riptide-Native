@@ -61,14 +61,23 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 39] = [
+    const HOOK_RVAS: [usize; 113] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
-        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40,
+        0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
+        0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
+        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
+        0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
+        0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
+        0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
+        0x27ee268, 0x2206480, 0x2208bf0, 0x1c99540, 0x2692c0, 0xe78ecb, 0xe78c00, 0xe78e7c,
+        0xe78eba, 0xe78d37, 0xe78f11, 0xe78f0c, 0xe78ee7, 0xe7971e, 0xe79900, 0xe799a5, 0x1df3de0,
+        0x512a4b2, 0x1df3e50, 0x1df3e3d, 0x1b13422, 0xe795c9, 0xe79750, 0xe79764, 0xe79988,
+        0x583e719, 0x583e72d, 0x1b134cd, 0x5bdd5b5, 0x5bdd5b9, 0x5bdd666, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 39] = [
+    const HOOK_NAMES: [&str; 113] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -108,8 +117,156 @@ mod windows_impl {
         "acct-init",
         "ui-update",
         "vfs-mount",
+        "vfs-init",
+        "vfs-register",
+        "vfs-open",
+        "vfs-lookup",
+        "gameconfig",
+        "uiclone",
+        "uihost-insert",
+        "acct-factory",
+        "regclass-check",
+        "row-name",
+        "row-visible",
+        "vfs-result",
+        "ui-activate",
+        "page-activate",
+        "movie-decode",
+        "movie-writeback",
+        "name-signin",
+        "name-user",
+        "name-valid",
+        "name-service",
+        "usersvc",
+        "usersvc-result",
+        "user-record",
+        "refresh-count",
+        "refresh-pending",
+        "insert",
+        "insert-user",
+        "insert-alloc",
+        "record-cmp",
+        "record-remove",
+        "accept-user",
+        "publish-user",
+        "user-event",
+        "cb-validate",
+        "cb-skip",
+        "cb-update",
+        "user-compare",
+        "compare-result",
+        "word-copyback",
+        "compare-gate",
+        "state-pred",
+        "row-name-ptr",
+        "acct-store",
+        "std-invoker",
+        "node-register",
+        "node-link",
+        "list-dispatch",
+        "dispatch-call",
+        "frontend-tick",
+        "gate-1",
+        "gate-2",
+        "exit-1",
+        "exit-2",
+        "exit-3",
+        "exit-4",
+        "branch-1",
+        "copyback-path",
+        "copyback-base",
+        "user-update",
+        "user-ready-test",
+        "update-body",
+        "update-earlyout",
+        "signed-query-jmp",
+        "signed-query-ret",
+        "sync-divert",
+        "sync-r12",
+        "record-fill",
+        "fill-id",
+        "fill-name",
+        "name-getter",
+        "tag-call",
+        "tag-ret",
+        "tag-table",
+        "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 39] = [
+    static HOOK_ADDRESS: [AtomicUsize; 113] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -150,7 +307,81 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 39] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 113] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -191,7 +422,22 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_REINSERT: AtomicUsize = AtomicUsize::new(0);
+    // The site whose original byte is running under the trap flag. This must be
+    // per thread: two threads that take a hook at the same time would otherwise
+    // overwrite one another's site, and the loser's single-step trap would be
+    // left unhandled (a second-chance 0x80000004 inside the title, which is the
+    // frame-105..1560 dump).
+    thread_local! {
+        static PENDING_HOOK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn set_pending_hook(address: usize) {
+        PENDING_HOOK.with(|slot| slot.set(address));
+    }
+
+    fn take_pending_hook() -> usize {
+        PENDING_HOOK.with(|slot| slot.replace(0))
+    }
     static HOOK_REDIRECT: AtomicUsize = AtomicUsize::new(0);
     static INSERT_SKIPS: AtomicUsize = AtomicUsize::new(0);
     static INSERT_CHECKS: AtomicUsize = AtomicUsize::new(0);
@@ -297,7 +543,16 @@ mod windows_impl {
 
     fn set_byte(address: usize, byte: u8) {
         let mut old = 0u32;
-        // SAFETY: our own title image; the one byte is made writable for the write.
+        // The hook byte is written from several threads: `restore_hook` before a
+        // single-step and `reinsert_hook` after it, plus the installer. Toggling
+        // the protection per write lets one thread's restore-to-read-only land
+        // between another thread's make-writable and its store, which faults on
+        // the hook byte itself (a write violation inside `.text`, at frame 13-121
+        // in most runs). The page is therefore made writable once and left so:
+        // `VirtualProtect` on an already-writable page is a no-op that re-reports
+        // the current protection.
+        //
+        // SAFETY: our own title image; the byte is in a committed page.
         unsafe {
             VirtualProtect(
                 address as *const _,
@@ -306,7 +561,6 @@ mod windows_impl {
                 &mut old,
             );
             (address as *mut u8).write_volatile(byte);
-            VirtualProtect(address as *const _, 1, old, &mut old);
         }
     }
 
@@ -335,6 +589,27 @@ mod windows_impl {
         set_byte(site, 0x90);
         set_byte(site + 1, 0x90);
         eprintln!("WATCHDOG-PASS installed site={site:#x} 732e -> 9090");
+    }
+
+    /// `RIPTIDE_FASTFAIL_PROBE`: replace every `int 29h` (Windows x64 `__fastfail`)
+    /// in the title's `.text` with an `int3`, so the vectored handler logs the
+    /// site instead of the fast fail taking the process down silently.
+    fn install_fastfail_probe(base: usize) {
+        if std::env::var_os("RIPTIDE_FASTFAIL_PROBE").is_none() {
+            return;
+        }
+        // A linear sweep of .text with capstone finds exactly one real
+        // `int 29h` at 0x55e9bf4; the 102 other `cd 29` byte pairs are inside
+        // other instructions, and rewriting them broke boot.
+        let site = base + 0x55e9bf4;
+        // SAFETY: the site is in the mapped title .text.
+        let current = unsafe { *(site as *const u16) };
+        if current != 0x29cd {
+            eprintln!("FASTFAIL-PROBE refused site={site:#x} found={current:#06x}");
+            return;
+        }
+        set_byte(site, 0xcc);
+        eprintln!("FASTFAIL-PROBE installed site={site:#x} cd29 -> cc");
     }
 
     /// Patches `int3` into the title's filter registration/filter body and,
@@ -426,13 +701,36 @@ mod windows_impl {
             if (index == 29 || index == 31 || index == 32) && !stall_probe {
                 continue;
             }
-            if index == 33 && !movie_hook {
+            if (index == 33 || index == 53 || index == 54) && !movie_hook {
                 continue;
             }
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
                 continue;
             }
-            if (index == 37 || index == 38) && !ui_hook {
+            if (index == 50 || index == 51) && std::env::var_os("RIPTIDE_UI_HOOK").is_none() {
+                continue;
+            }
+            if index == 50 && std::env::var_os("RIPTIDE_UI_HOOK").is_none() {
+                continue;
+            }
+            if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
+                continue;
+            }
+            if ((48..=49).contains(&index) || (55..=112).contains(&index))
+                && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
+            {
+                continue;
+            }
+            if index == 47 && std::env::var_os("RIPTIDE_REGCLASS_PROBE").is_none() {
+                continue;
+            }
+            if index == 42 && std::env::var_os("RIPTIDE_VFS_LOOKUP").is_none() {
+                // The lookup runs for every asset; single-stepping it on every
+                // request is both slow and the raciest place to hook. Off unless
+                // asked for.
+                continue;
+            }
+            if (index >= 37 && !(47..=112).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -2099,6 +2397,12 @@ mod windows_impl {
     }
 
     fn hook_at(rip: usize) -> Option<usize> {
+        // A slot that was never installed holds zero; without this guard any
+        // address of zero would resolve to it, and an arm that indexes a
+        // per-site array could then be reached with a foreign index.
+        if rip == 0 {
+            return None;
+        }
         (0..HOOK_RVAS.len()).find(|&index| HOOK_ADDRESS[index].load(Ordering::Acquire) == rip)
     }
 
@@ -2106,13 +2410,13 @@ mod windows_impl {
         let address = HOOK_ADDRESS[index].load(Ordering::Acquire);
         let original = HOOK_ORIGINAL[index].load(Ordering::Acquire) as u8;
         set_byte(address, original);
-        HOOK_REINSERT.store(address, Ordering::Release);
+        set_pending_hook(address);
         address
     }
 
     fn reinsert_hook(address: usize) {
         set_byte(address, 0xCC);
-        HOOK_REINSERT.store(0, Ordering::Release);
+        set_pending_hook(0);
     }
 
     fn module_at(address: usize) -> Option<(usize, String)> {
@@ -2783,7 +3087,7 @@ mod windows_impl {
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
             }
-            let target = HOOK_REINSERT.swap(0, Ordering::AcqRel);
+            let target = take_pending_hook();
             if target != 0 {
                 if !context.is_null() {
                     // SAFETY: the context the system passes, to continue from.
@@ -2801,6 +3105,35 @@ mod windows_impl {
         if code == STATUS_BREAKPOINT && !context.is_null() {
             // SAFETY: the context the system passes.
             let rip = unsafe { (*context).Rip as usize };
+            if hook_at(rip).is_none() {
+                // `RIPTIDE_FASTFAIL_PROBE` turns the title's `int 29h` into an
+                // int3: a fast fail never reaches a vectored handler, so this is
+                // the only way to learn which site ended the run.
+                static UNKNOWN: AtomicUsize = AtomicUsize::new(0);
+                let n = UNKNOWN.fetch_add(1, Ordering::Relaxed);
+                if n < 12 {
+                    eprintln!(
+                        "INT3-UNKNOWN n={n} rip={rip:#x} {}",
+                        riptide_loader::boot::describe(rip)
+                    );
+                    let mut frames = [std::ptr::null_mut(); 6];
+                    // SAFETY: six frames into our own stack; the array has room.
+                    let captured = unsafe {
+                        RtlCaptureStackBackTrace(
+                            0,
+                            frames.len() as u32,
+                            frames.as_mut_ptr(),
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    for (frame, address) in frames.iter().take(captured as usize).enumerate() {
+                        eprintln!(
+                            "INT3-UNKNOWN frame {frame} {}",
+                            riptide_loader::boot::describe(*address as usize)
+                        );
+                    }
+                }
+            }
             if let Some(index) = hook_at(rip) {
                 let hits = HOOK_HITS.fetch_add(1, Ordering::Relaxed);
                 if index == 3 {
@@ -3833,6 +4166,932 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 53 || index == 54 {
+                    // 0x2ef1f4 is the per-decoded-frame Bink call (rcx handle,
+                    // rdx = &player+8, r8d pitch); 0x442f760 is the writeback
+                    // the movie step runs when [player+0x1b8] == 1. If only the
+                    // first fires, the registration gate is what keeps the
+                    // movie plane black.
+                    static MV: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = MV[index - 53].fetch_add(1, Ordering::Relaxed);
+                    if n < 6 {
+                        let rcx = unsafe { (*context).Rcx as usize };
+                        let rdx = unsafe { (*context).Rdx as usize };
+                        let r8 = unsafe { (*context).R8 as usize };
+                        let player = if index == 53 {
+                            rdx.wrapping_sub(8)
+                        } else {
+                            rcx
+                        };
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        eprintln!(
+                            "MOVIE {} n={n} player={player:#x} planes={:#x} registered={:#x} first_desc={:#x} pitch={r8:#x}",
+                            HOOK_NAMES[index],
+                            read(player.wrapping_add(0x58)),
+                            read(player.wrapping_add(0x1b8)),
+                            read(player.wrapping_add(0x78)),
+                        );
+                    }
+                }
+                if index == 52 {
+                    // 0x30a60a9 calls a page's activation right after the page
+                    // object is chosen: rcx is the page. Whatever fires here is
+                    // the page that actually becomes active.
+                    static PA: AtomicUsize = AtomicUsize::new(0);
+                    let n = PA.fetch_add(1, Ordering::Relaxed);
+                    if n < 16 {
+                        eprintln!("PAGE-ACTIVATE n={n} page={:#x}", unsafe {
+                            (*context).Rcx as usize
+                        },);
+                    }
+                }
+                if index == 51 {
+                    // 0x11af4f0 is the UI activation path that sets the
+                    // translator's gate byte; zero hits means no screen is ever
+                    // activated, which is why pad presses cannot reach one.
+                    static UA: AtomicUsize = AtomicUsize::new(0);
+                    let n = UA.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        eprintln!(
+                            "UI-ACTIVATE n={n} rcx={:#x} rdx={:#x}",
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                        );
+                    }
+                }
+                if index == 50 {
+                    // 0x1621b1c is the `test rax,rax` right after the VFS
+                    // lookup inside 0x1621ae0: rax is the opened handle and r15
+                    // the requested path. A null result names a content file
+                    // the title asked for and did not get.
+                    static VR: AtomicUsize = AtomicUsize::new(0);
+                    let n = VR.fetch_add(1, Ordering::Relaxed);
+                    let path = unsafe { (*context).R15 as usize };
+                    let result = unsafe { (*context).Rax as usize };
+                    // Failures are the interesting ones and there are few; log
+                    // every one of them, and only a handful of successes.
+                    if result == 0 || n < 8 {
+                        let mut text = String::new();
+                        for offset in 0..120 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            if byte == 0 {
+                                break;
+                            }
+                            let printable = byte.is_ascii_graphic() || byte == b' ' || byte == b'/';
+                            text.push(if printable { byte as char } else { '?' });
+                        }
+                        eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
+                    }
+                }
+                if (62..=112).contains(&index) {
+                    // 0x3db887 is right after the manager's user-count call, so
+                    // eax is how many users the manager holds. 0x3db7f0 is the
+                    // `test eax,eax` after the service's pending counter is
+                    // xchg'd away, so eax is that counter. 0x3db1140 is the
+                    // record insert (rcx service, edx index, r8 user).
+                    static RF: [AtomicUsize; 51] = [const { AtomicUsize::new(0) }; 51];
+                    let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
+                    if n < 400 {
+                        let (rax, rcx, rdx, r8) = unsafe {
+                            (
+                                (*context).Rax as usize,
+                                (*context).Rcx as usize,
+                                (*context).Rdx as usize,
+                                (*context).R8 as usize,
+                            )
+                        };
+                        // At 0x3db115e the record's vtable is in rax; at
+                        // 0x3db1161 rax holds the check's result (al).
+                        let slot18 = if index == 65 && rax != 0 && readable_len(rax + 0x18, 8) == 8
+                        {
+                            // SAFETY: checked readable.
+                            unsafe { *((rax + 0x18) as *const usize) }
+                        } else {
+                            0
+                        };
+                        // 0x3db854 compares the record's stored handle (r15 at
+                        // that point) with the manager user's vtable+0x10
+                        // result (rax): a mismatch removes the record.
+                        let cmp_values = if index == 67 {
+                            let left = if readable_len(rcx, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(rcx as *const usize) }
+                            } else {
+                                0
+                            };
+                            (left, rax)
+                        } else {
+                            (0, 0)
+                        };
+                        // 0x582c8e0 receives the user the sign-in path tests;
+                        // probe its own fields rather than one we assume.
+                        let accept = if (index == 69 || index == 70 || index == 71) && rcx != 0 {
+                            let read_q = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let a0 = if readable_len(rcx + 0xa0, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { (*((rcx + 0xa0) as *const u32)) as usize }
+                            } else {
+                                usize::MAX
+                            };
+                            let b9 = if readable_len(rcx + 0xb9, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { (*((rcx + 0xb9) as *const u8)) as usize }
+                            } else {
+                                0xff
+                            };
+                            let (target, f100, f105, fb0) = if index == 71 {
+                                let r14 = read_q(rcx + 8);
+                                let f100 = if readable_len(r14 + 0x100, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0x100) as *const u32)) as usize }
+                                } else {
+                                    usize::MAX
+                                };
+                                let f105 = if readable_len(r14 + 0x105, 1) == 1 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0x105) as *const u8)) as usize }
+                                } else {
+                                    0xff
+                                };
+                                let fb0 = if readable_len(r14 + 0xb0, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { (*((r14 + 0xb0) as *const u32)) as usize }
+                                } else {
+                                    usize::MAX
+                                };
+                                (r14, f100, f105, fb0)
+                            } else {
+                                (0, 0, 0, 0)
+                            };
+                            eprintln!(
+                                "USER-EVENT n={n} object={rcx:#x} r14={target:#x} f100={f100:#x} f105={f105:#x} fb0={fb0:#x}"
+                            );
+                            (rcx, read_q(rcx + 0x88), a0, b9)
+                        } else {
+                            (0, 0, 0, 0)
+                        };
+                        // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
+                        // flags are in dl. 0xe7956d is the compare gate, with
+                        // the per-user block in rcx.
+                        let extra_probe = if index == 111 {
+                            // 0x5bdd666 `test rax,rax`: rax = [this+0x2e0+idx*8]
+                            // (name pointer), rbx = provider this, edi = idx.
+                            let (rax, rbx, rdi) = unsafe {
+                                (
+                                    (*context).Rax as usize,
+                                    (*context).Rbx as usize,
+                                    (*context).Rdi as usize,
+                                )
+                            };
+                            let count = if readable_len(rbx + 0x300, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rbx + 0x300) as *const i32) }
+                            } else {
+                                -999
+                            };
+                            let slots: Vec<String> = (0..4)
+                                .map(|i| {
+                                    let at = rbx + 0x2e0 + i * 8;
+                                    if readable_len(at, 8) == 8 {
+                                        // SAFETY: checked readable.
+                                        format!("{:#x}", unsafe { *(at as *const usize) })
+                                    } else {
+                                        "?".into()
+                                    }
+                                })
+                                .collect();
+                            let text = if rax != 0 && readable_len(rax, 24) == 24 {
+                                // SAFETY: checked readable.
+                                let raw =
+                                    unsafe { std::slice::from_raw_parts(rax as *const u8, 24) };
+                                raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            } else {
+                                "-".into()
+                            };
+                            format!(
+                                " this={rbx:#x} idx={} count={count} slots=[{}] name={text}",
+                                rdi & 0xffff_ffff,
+                                slots.join(",")
+                            )
+                        } else if index == 109 || index == 110 {
+                            // 0x5bdd5b5 `call [r9+0x40]` (provider gamertag
+                            // method, rdx = {u16 len; chars}); 0x5bdd5b9 is its
+                            // return with rbx = that buffer.
+                            let (r9, rbx) =
+                                unsafe { ((*context).R9 as usize, (*context).Rbx as usize) };
+                            let base = riptide_loader::boot::main_base().unwrap_or(0);
+                            let method = if readable_len(r9 + 0x40, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *((r9 + 0x40) as *const usize) }
+                            } else {
+                                0
+                            };
+                            let method = if base != 0 && method >= base && method < base + 0xB06D000
+                            {
+                                format!("title+{:#x}", method - base)
+                            } else {
+                                format!("{method:#x}")
+                            };
+                            let bytes = if readable_len(rbx, 24) == 24 {
+                                // SAFETY: checked readable.
+                                let raw =
+                                    unsafe { std::slice::from_raw_parts(rbx as *const u8, 24) };
+                                raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            } else {
+                                "?".to_string()
+                            };
+                            format!(" method={method} buf={bytes}")
+                        } else if (103..=108).contains(&index) {
+                            // 0xe79750 `test al,al` after 0x50903f0 (divert to
+                            // 0xe79a79); 0xe79764 `test r12b,1` (copy-back path);
+                            // 0xe79988 `test al,al` after 0x583e6e0 (record fill).
+                            let (rax, r12, rbx, r13, rsi) = unsafe {
+                                (
+                                    (*context).Rax as usize,
+                                    (*context).R12 as usize,
+                                    (*context).Rbx as usize,
+                                    (*context).R13 as usize,
+                                    (*context).Rsi as usize,
+                                )
+                            };
+                            format!(
+                                " al={:#x} r12b={:#x} bl={:#x} r13b={:#x} sil={:#x}",
+                                rax & 0xff,
+                                r12 & 0xff,
+                                rbx & 0xff,
+                                r13 & 0xff,
+                                rsi & 0xff
+                            )
+                        } else if index == 101 || index == 102 {
+                            // 0x1b13422 is `jmp r8` into the provider's
+                            // signed-in method (edx = idx); 0xe795c9 is its return
+                            // in the sync, eax = the answer that feeds word bit 1.
+                            let (r8, rdx, rax, r13) = unsafe {
+                                (
+                                    (*context).R8 as usize,
+                                    (*context).Rdx as usize,
+                                    (*context).Rax as usize,
+                                    (*context).R13 as usize,
+                                )
+                            };
+                            let base = riptide_loader::boot::main_base().unwrap_or(0);
+                            let target = if base != 0 && r8 >= base && r8 < base + 0xB06D000 {
+                                format!("title+{:#x}", r8 - base)
+                            } else {
+                                format!("{r8:#x}")
+                            };
+                            format!(
+                                " target={target} idx={} answer={:#x} r13b={:#x}",
+                                rdx & 0xffff_ffff,
+                                rax & 0xff,
+                                r13 & 0xff
+                            )
+                        } else if index == 100 {
+                            // 0x1df3e3d is `jne return` after 0x5efd990 compared
+                            // table[idx] before (rsi) and after (rdi) the refresh
+                            // 0x1e33d00; ebp is idx. The refresh is gated by
+                            // [0x6C31B9A]==1 and [0x98489C0], then word bit 2.
+                            let (rsi, rdi, rbp) = unsafe {
+                                (
+                                    (*context).Rsi as usize,
+                                    (*context).Rdi as usize,
+                                    (*context).Rbp as usize,
+                                )
+                            };
+                            let byte = |rva: usize| match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + rva, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + rva) as *const u8) as usize }
+                                }
+                                _ => 0xfff,
+                            };
+                            let idx = rbp & 3;
+                            let slot = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848BE0 + idx * 8, 8) == 8 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848BE0 + idx * 8) as *const usize) }
+                                }
+                                _ => usize::MAX,
+                            };
+                            format!(
+                                " idx={} old={rsi:#x} new={rdi:#x} slot={slot:#x} g9a={:#x} g9c0={:#x} word={:#x}",
+                                rbp & 0xffff_ffff,
+                                byte(0x6C31B9A),
+                                byte(0x98489C0),
+                                byte(0x98482b8 + idx * 0x150 + 0x144)
+                            )
+                        } else if index == 99 {
+                            // 0x512a4b2 is `test dword [rcx+0x12d8], eax`: rcx is
+                            // the TLS block and eax the mask from the table.
+                            let rcx = unsafe { (*context).Rcx as usize };
+                            let rax = unsafe { (*context).Rax as usize };
+                            let flags = if readable_len(rcx + 0x12d8, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rcx + 0x12d8) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            format!(" tls={rcx:#x} mask={rax:#x} flags={flags:#x}")
+                        } else if index == 98 {
+                            // 0x1df3de0 is the user-update body; it branches on
+                            // [0x9848830] == 2 to 0x1df401e.
+                            let state = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848830, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848830) as *const u8) }
+                                }
+                                _ => 0xff,
+                            };
+                            // The same arm covers the TLS gate hook: rcx is then
+                            // the TLS block and rax the mask from the table.
+                            let (rcx, rax) =
+                                unsafe { ((*context).Rcx as usize, (*context).Rax as usize) };
+                            let flags = if readable_len(rcx + 0x12d8, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rcx + 0x12d8) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            // DIAGNOSTIC: RIPTIDE_TLS_READY=1 sets the bits the
+                            // two dispatch gates test (0x400 and 0x2001) in this
+                            // thread's TLS flags, to prove that those bits are
+                            // what blocks the account dispatch. Not a fix.
+                            if std::env::var_os("RIPTIDE_TLS_READY").is_some()
+                                && flags != u32::MAX
+                                && rcx != 0
+                            {
+                                // SAFETY: the TLS block is readable; we own the
+                                // diagnostic.
+                                unsafe {
+                                    *((rcx + 0x12d8) as *mut u32) = flags | 0x400 | 0x2001;
+                                }
+                            }
+                            format!(
+                                " user_state={state:#x} index_arg={rcx:#x} tls_flags={flags:#x} mask={rax:#x}"
+                            )
+                        } else if index == 95 {
+                            // 0xe7971e is `test r13b,1; jne 0xe79900`; r13b is
+                            // the flag that selects the copy-back path.
+                            let r13 = unsafe { (*context).R13 as usize };
+                            format!(" r13b={:#x}", (r13 & 0xff) as u8)
+                        } else if index == 89 {
+                            // 0xe78e7c is `jne` after `and cl, dil`; cl is the
+                            // AND result. 0xe78eba is the same after `and al, bl`.
+                            let (rcx, rdi) =
+                                unsafe { ((*context).Rcx as usize, (*context).Rdi as usize) };
+                            format!(
+                                " cl={:#x} dil={:#x}",
+                                (rcx & 0xff) as u8,
+                                (rdi & 0xff) as u8
+                            )
+                        } else if index == 90 {
+                            let (rax, rbx) =
+                                unsafe { ((*context).Rax as usize, (*context).Rbx as usize) };
+                            format!(" al={:#x} bl={:#x}", (rax & 0xff) as u8, (rbx & 0xff) as u8)
+                        } else if index == 87 || index == 88 {
+                            // 0xe78e61 and 0xe78ea9 both read [0x9848868]; the two
+                            // dispatches run only when that is non-zero and the
+                            // paired boolean is 1. 0x9848858 is the list head.
+                            let read = |offset: usize| -> usize {
+                                match riptide_loader::boot::main_base() {
+                                    Some(base) if readable_len(base + offset, 8) == 8 => {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((base + offset) as *const usize) }
+                                    }
+                                    _ => 0,
+                                }
+                            };
+                            let state8830 = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848830, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848830) as *const u8) }
+                                }
+                                _ => 0xff,
+                            };
+                            format!(
+                                " list_head={:#x} gate8868={:#x} state8830={state8830:#x}",
+                                read(0x9848858),
+                                read(0x9848868)
+                            )
+                        } else if index == 82 {
+                            // The tracker's store path: rsp+0x30 is the polled
+                            // name buffer; the name slot is at rsp+0x28.
+                            let mut text = [0u8; 16];
+                            let at = unsafe { (*context).Rsp as usize } + 0x30;
+                            if readable_len(at, 16) == 16 {
+                                // SAFETY: checked readable.
+                                unsafe {
+                                    std::ptr::copy_nonoverlapping(
+                                        at as *const u8,
+                                        text.as_mut_ptr(),
+                                        16,
+                                    )
+                                };
+                            }
+                            let end = text.iter().position(|&b| b == 0).unwrap_or(16);
+                            format!(
+                                " name={:?} slot={:#x}",
+                                String::from_utf8_lossy(&text[..end]).into_owned(),
+                                if readable_len(unsafe { (*context).Rsp as usize } + 0x28, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(((*context).Rsp as usize + 0x28) as *const usize) }
+                                } else {
+                                    0
+                                }
+                            )
+                        } else if index == 81 {
+                            // The row updater's static path: 0x78ACE50 selects
+                            // it, 0x78ACEA0 gates it, 0x78ACE58 is the name the
+                            // setter receives (0x78ACE98 the name pointer).
+                            let read_q = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let g50 = if readable_len(0x78ace50, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((0x78ace50) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            let ga0 = if readable_len(0x78acea0, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *((0x78acea0) as *const u8) }
+                            } else {
+                                0xff
+                            };
+                            format!(
+                                " g50={g50} ga0={ga0:#x} name_ptr={:#x} name_q={:#x}",
+                                read_q(0x78ace98),
+                                read_q(0x78ace58)
+                            )
+                        } else if index == 80 {
+                            // 0x27ee3dc reads the poll's out pointer (rdi) and
+                            // compares it with the row's cached name ([rsi+0x78]).
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            // 0x27ee3dc is `mov rax,[rdi]` with the row in rsi.
+                            let out_ptr = read(unsafe { (*context).Rdi as usize });
+                            let cached = read(unsafe { (*context).Rsi as usize } + 0x78);
+                            format!(
+                                " polled={out_ptr:#x} cached={cached:#x} same={}",
+                                out_ptr == cached
+                            )
+                        } else if index == 77 {
+                            let block = unsafe { (*context).Rdi as usize };
+                            let word = if readable_len(block + 0x144, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((block + 0x144) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            format!(
+                                " block={block:#x} word_before={word:#x} dl={:#x}",
+                                rdx & 0xff
+                            )
+                        } else if index == 78 {
+                            // 0xe7956d is `mov rcx, rdi` before the compare gate,
+                            // so the per-user block is in rdi, not rcx.
+                            let block = unsafe { (*context).Rdi as usize };
+                            let f = |off: usize| -> usize {
+                                if readable_len(block + off, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((block + off) as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            format!(
+                                " block={block:#x} u90={:#x} u88={:#x} u98={:#x} a0={:#x}",
+                                f(0x90),
+                                f(0x88),
+                                f(0x98),
+                                f(0xa0)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        eprintln!(
+                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x} user={:#x} u88={:#x} ua0={:#x} ub9={:#x}{extra_probe}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8,
+                            cmp_values.0,
+                            cmp_values.1,
+                            accept.0,
+                            accept.1,
+                            accept.2,
+                            accept.3
+                        );
+                    }
+                }
+                if index == 61 {
+                    // 0x1b13481 is the `test rax,rax` after the player-record
+                    // lookup: 0 means no record for that index, otherwise the
+                    // answer is bit 0 of [record+0x80].
+                    static UR: AtomicUsize = AtomicUsize::new(0);
+                    let n = UR.fetch_add(1, Ordering::Relaxed);
+                    if n < 300 {
+                        let rax = unsafe { (*context).Rax as usize };
+                        let svc = unsafe { (*context).Rdi as usize };
+                        let index = unsafe { (*context).Rsi as usize } & 0xffff_ffff;
+                        let state = if rax != 0 && readable_len(rax + 0x80, 1) == 1 {
+                            // SAFETY: checked readable.
+                            unsafe { *((rax + 0x80) as *const u8) }
+                        } else {
+                            0xff
+                        };
+                        // The service keeps its record list at +0x2e0 with the
+                        // count at +0x300: a null record means either an empty
+                        // list or a null entry, and those need different fixes.
+                        let count = if svc != 0 && readable_len(svc + 0x300, 4) == 4 {
+                            // SAFETY: checked readable.
+                            unsafe { *((svc + 0x300) as *const u32) }
+                        } else {
+                            u32::MAX
+                        };
+                        let array = if svc != 0 && readable_len(svc + 0x2e0, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *((svc + 0x2e0) as *const usize) }
+                        } else {
+                            0
+                        };
+                        // The insert refresh reads its own user manager, not the
+                        // platform player manager: count at +0x40, users by
+                        // GetUser at +0x20. If that count is 0 the refresh never
+                        // inserts, which is a different fault from handle churn.
+                        let (manager, users, platform) = match riptide_loader::boot::main_base() {
+                            Some(base) => {
+                                let read_ptr = |address: usize| -> usize {
+                                    if readable_len(address, 8) == 8 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *(address as *const usize) }
+                                    } else {
+                                        0
+                                    }
+                                };
+                                // 0xA48B020 has no references; the refresh
+                                // uses the platform player manager at 0x9ab3020.
+                                let manager = read_ptr(base + 0x9ab3020);
+                                let users = if manager != 0 && readable_len(manager + 0x40, 4) == 4
+                                {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((manager + 0x40) as *const u32) }
+                                } else {
+                                    u32::MAX
+                                };
+                                (manager, users, read_ptr(base + 0x9ab3020))
+                            }
+                            None => (0, u32::MAX, 0),
+                        };
+                        // The refresh exits unless this byte is set, and unless
+                        // the service's "users changed" counter at +0x28 is
+                        // non-zero (it is cleared by an xchg when consumed).
+                        let (refresh_flag, pending) = match riptide_loader::boot::main_base() {
+                            Some(base) => {
+                                let flag = if readable_len(base + 0x98c0e98, 1) == 1 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x98c0e98) as *const u8) }
+                                } else {
+                                    0xff
+                                };
+                                let pending = if svc != 0 && readable_len(svc + 0x28, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((svc + 0x28) as *const u32) }
+                                } else {
+                                    u32::MAX
+                                };
+                                (flag, pending)
+                            }
+                            None => (0xff, u32::MAX),
+                        };
+                        // The sign-in predicate reads mode = [0x6C31B50] & 3 and
+                        // bails when its low byte has bits above 0x03. The mode
+                        // is -1 unless 0x582c8e0 accepts the user, which compares
+                        // [user+0x88] with two cached ids.
+                        let (mode, id30, id68, rec88, user_a0, user_b9) =
+                            match riptide_loader::boot::main_base() {
+                                Some(base) => {
+                                    let read_q = |address: usize| -> usize {
+                                        if readable_len(address, 8) == 8 {
+                                            // SAFETY: checked readable.
+                                            unsafe { *(address as *const usize) }
+                                        } else {
+                                            0
+                                        }
+                                    };
+                                    let mode = if readable_len(base + 0x6c31b50, 4) == 4 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((base + 0x6c31b50) as *const u32) }
+                                    } else {
+                                        u32::MAX
+                                    };
+                                    // 0x22076xx receives the manager's local-user
+                                    // element at [mgr+0x2a8] (0xa0 = index, 0xb9 =
+                                    // flags, 0x88 = id), not the service record.
+                                    let user = read_q(base + 0x9ab3020) + 0x2a8;
+                                    let rec88 = read_q(user + 0x88);
+                                    let user_a0 = if readable_len(user + 0xa0, 4) == 4 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((user + 0xa0) as *const u32) }
+                                    } else {
+                                        u32::MAX
+                                    };
+                                    let user_b9 = if readable_len(user + 0xb9, 1) == 1 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((user + 0xb9) as *const u8) }
+                                    } else {
+                                        0xff
+                                    };
+                                    (
+                                        mode,
+                                        read_q(base + 0x6c31b30),
+                                        read_q(base + 0x6cb4868),
+                                        rec88,
+                                        user_a0,
+                                        user_b9,
+                                    )
+                                }
+                                None => (u32::MAX, 0, 0, 0, u32::MAX, 0xff),
+                            };
+                        eprintln!(
+                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x} pending={pending} mode={mode:#x} id30={id30:#x} id68={id68:#x} rec88={rec88:#x} user_a0={user_a0} user_b9={user_b9:#x}",
+                            state & 1
+                        );
+                    }
+                }
+                if (59..=60).contains(&index) {
+                    // 0x1b13411 follows the user-service getter, so rax is the
+                    // service and [[rax]+0x28] is the virtual slot that decides
+                    // "signed in"; 0x1b1339f is the `test al,al` on its result.
+                    static US: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = US[index - 59].fetch_add(1, Ordering::Relaxed);
+                    if n < 6 {
+                        let rax = unsafe { (*context).Rax as usize };
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let vtable = if rax != 0 { read(rax) } else { 0 };
+                        let slot = if vtable != 0 { read(vtable + 0x28) } else { 0 };
+                        eprintln!(
+                            "USERSVC {} n={n} rax={rax:#x} al={} vtable={vtable:#x} slot28={slot:#x}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8
+                        );
+                    }
+                }
+                if (55..=58).contains(&index) {
+                    // The four branch points inside the account-name poll
+                    // 0x27ee2a0: sign-in predicate, user object, name validity
+                    // and the string service. Each hook sits on the `test`
+                    // right after its call, so the register it tests is live.
+                    static NP: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+                    let n = NP[index - 55].fetch_add(1, Ordering::Relaxed);
+                    if n < 64 {
+                        let rax = unsafe { (*context).Rax as usize };
+                        let mut extra = String::new();
+                        if index == 55
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            // The predicate the title answers with: the gate at
+                            // 0x98489c0 and the per-mode word at
+                            // 0x98482b8 + (mode&3)*0x150 + 0x144.
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let gate = read(base + 0x98489c0) & 0xff;
+                            let mode = read(base + 0x98482b8) & 0xff;
+                            let word = read(base + 0x98482b8 + (mode & 3) * 0x150 + 0x144);
+                            extra = format!(
+                                " gate={gate:#x} mode={mode} signin_word={word:#x} bit2={}",
+                                (word as u8) & 0x02
+                            );
+                        }
+                        if index == 58
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            // `[rip+0x72c4d34]` at 0x27ee2e5 resolves to
+                            // 0x9ab3020: the player manager, so read that
+                            // address rather than the raw displacement.
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let manager = read(base + 0x9ab3020);
+                            let vtable = if manager != 0 { read(manager) } else { 0 };
+                            extra = format!(" manager={manager:#x} vtable={vtable:#x}");
+                        }
+                        eprintln!(
+                            "NAME {} n={n} rax={rax:#x} al={}{extra}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8
+                        );
+                    }
+                }
+                if (48..=49).contains(&index) {
+                    // The account row's container setters: 0x2391b70 sets the
+                    // name, 0x2391c60 the visible/focus flag, with the page's
+                    // widget container in rcx and the value in edx. Comparing
+                    // rcx with the active page proves whether the row is owned
+                    // by the visible page or by another one.
+                    static ROW: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = ROW[index - 48].fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        let container = unsafe { (*context).Rcx as usize };
+                        let value = unsafe { (*context).Rdx as u32 };
+                        let read_q = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let page = riptide_loader::boot::main_base().map_or(0, |base| {
+                            let manager = read_q(base + 0xabbeef0);
+                            if manager != 0 {
+                                read_q(manager + 0x20)
+                            } else {
+                                0
+                            }
+                        });
+                        eprintln!(
+                            "ROW {} n={n} container={container:#x} edx={value:#x} active_page={page:#x}",
+                            HOOK_NAMES[index]
+                        );
+                    }
+                }
+                if index == 47 {
+                    // 0x24784db is the `test ax,ax` right after the title's
+                    // RegisterClassExA; ax is the returned atom (0 = failure).
+                    let result = unsafe { (*context).Rax as u16 };
+                    // SAFETY: plain error read, before the log changes it.
+                    let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+                    static RC: AtomicUsize = AtomicUsize::new(0);
+                    let n = RC.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!("REGCLASS-CHECK n={n} atom={result} last_error={error}");
+                    }
+                }
+                if (44..=46).contains(&index) {
+                    // 0x2224350 is the gameconfig -> host clone, 0x1994630 the
+                    // host insert it calls at 0x2224401, and 0x5b1f6a0 the
+                    // account row factory. If the insert never fires the
+                    // container produced no survivors; if the factory never
+                    // fires the router never selected the account page.
+                    static UIW: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+                    let n = UIW[index - 44].fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "UI-WIRE n={n} site={} rcx={:#x} rdx={:#x} r8={:#x} r9={:#x}",
+                            HOOK_NAMES[index],
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                            unsafe { (*context).R8 as usize },
+                            unsafe { (*context).R9 as usize },
+                        );
+                    }
+                }
+                if index == 43 {
+                    // 0x5b6104d is the `mov rax,[rsi]` right after the gameconfig
+                    // open, and rsi still holds the out struct.
+                    static GC: AtomicUsize = AtomicUsize::new(0);
+                    let n = GC.fetch_add(1, Ordering::Relaxed);
+                    if n < 4 {
+                        let out = unsafe { (*context).Rsi as usize };
+                        let handle = if readable_len(out, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *(out as *const usize) }
+                        } else {
+                            0
+                        };
+                        let count = if readable_len(out + 8, 4) == 4 {
+                            // SAFETY: checked readable.
+                            unsafe { *((out + 8) as *const u32) }
+                        } else {
+                            u32::MAX
+                        };
+                        let status = if readable_len(out + 0x78, 1) == 1 {
+                            // SAFETY: checked readable.
+                            unsafe { *((out + 0x78) as *const u8) }
+                        } else {
+                            0xff
+                        };
+                        eprintln!(
+                            "GAMECONFIG n={n} out={out:#x} handle={handle:#x} count={count} status={status}"
+                        );
+                    }
+                }
+                if index == 41 || index == 42 {
+                    // 0x1621ae0(a, b, path, ?) forwards its third argument to the
+                    // lookup 0x48c90 as the second (`mov r15,r8` ... `mov rdx,r15`),
+                    // so the requested path is r8 there and rdx at the lookup.
+                    static VO: AtomicUsize = AtomicUsize::new(0);
+                    let n = VO.fetch_add(1, Ordering::Relaxed);
+                    if n < 400 {
+                        let first = unsafe { (*context).Rcx as usize };
+                        let path = if index == 41 {
+                            unsafe { (*context).R8 as usize }
+                        } else {
+                            unsafe { (*context).Rdx as usize }
+                        };
+                        let mut text = String::new();
+                        for offset in 0..120 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            if byte == 0 {
+                                break;
+                            }
+                            let printable = byte.is_ascii_graphic()
+                                || byte == b' '
+                                || byte == b'/'
+                                || byte == b':';
+                            text.push(if printable { byte as char } else { '?' });
+                        }
+                        let mut hex = String::new();
+                        for offset in 0..16 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            hex.push_str(&format!("{byte:02x}"));
+                        }
+                        eprintln!(
+                            "VFS-OPEN n={n} site={index} first={first:#x} hex={hex} path={text:?}"
+                        );
+                    }
+                }
+                if index == 40 {
+                    // 0x2746960 appends a provider descriptor to the registry;
+                    // zero hits means nothing ever registers.
+                    static VR: AtomicUsize = AtomicUsize::new(0);
+                    let n = VR.fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        eprintln!(
+                            "VFS-REGISTER n={n} rcx={:#x} rdx={:#x} r8={:#x}",
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                            unsafe { (*context).R8 as usize },
+                        );
+                    }
+                }
+                if index == 39 {
+                    // The mount init is pointer-dispatched; zero hits means it
+                    // is never dispatched, not that its gate is closed.
+                    static VI: AtomicUsize = AtomicUsize::new(0);
+                    let n = VI.fetch_add(1, Ordering::Relaxed);
+                    if n < 4 {
+                        eprintln!(
+                            "VFS-INIT n={n} rcx={:#x} rdx={:#x}",
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                        );
+                    }
+                }
                 if index == 38 {
                     // 0x2574a40 is the mount/open API the boot platform init
                     // calls with "platform:"; zero hits means no mount exists.
@@ -3881,9 +5140,47 @@ mod windows_impl {
                     // updates the row when the token differs.
                     static ACCT: AtomicUsize = AtomicUsize::new(0);
                     let n = ACCT.fetch_add(1, Ordering::Relaxed);
-                    if n < 12 {
+                    // A growth curve, not a capped prefix: the first few calls in
+                    // full, then every fiftieth, so the total is visible without
+                    // reading a cap as a count.
+                    if n < 4 || n.is_multiple_of(50) {
+                        // The row updater's static account state: 0x78ACE50
+                        // selects that path, 0x78ACEA0 gates it, 0x78ACE58 is
+                        // the name buffer the setter receives and 0x78ACE98 its
+                        // pointer.
+                        let mut state = String::new();
+                        if HOOK_NAMES[index] == "acct-row"
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            let q = |offset: usize| -> usize {
+                                let address = base + offset;
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let g50 = if readable_len(base + 0x78ace50, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((base + 0x78ace50) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            let ga0 = if readable_len(base + 0x78acea0, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *((base + 0x78acea0) as *const u8) }
+                            } else {
+                                0xff
+                            };
+                            state = format!(
+                                " g50={g50} ga0={ga0:#x} name_ptr={:#x} name_q={:#x}",
+                                q(0x78ace98),
+                                q(0x78ace58)
+                            );
+                        }
                         eprintln!(
-                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}",
+                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}{state}",
                             HOOK_NAMES[index],
                             unsafe { (*context).Rcx as usize },
                             unsafe { (*context).Rdx as usize },
@@ -4633,6 +5930,30 @@ mod windows_impl {
         run(&exe, &cache, no_entry, runner_hash)
     }
 
+    /// `RIPTIDE_STACK_SAMPLE_MS=<ms>`: dump every thread's stack at that period
+    /// (diagnostic; the `[BEAT]` thread is the frame loop). Used to find where
+    /// a frame's CPU time goes when the GPU wait is small.
+    fn spawn_stack_sampler() {
+        let Some(period) = std::env::var("RIPTIDE_STACK_SAMPLE_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|ms| *ms != 0)
+        else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("riptide-stack-sampler".into())
+            .spawn(move || {
+                // Let the boot reach the front end before sampling.
+                std::thread::sleep(std::time::Duration::from_secs(100));
+                loop {
+                    eprintln!("STACK-SAMPLE begin");
+                    log_thread_stacks();
+                    std::thread::sleep(std::time::Duration::from_millis(period));
+                }
+            });
+    }
+
     /// `RIPTIDE_WATCHDOG=<seconds>`: exit the process when the present count stops
     /// advancing for that long.
     ///
@@ -4681,7 +6002,10 @@ mod windows_impl {
     }
 
     fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) -> Result<()> {
+        riptide_loader::boot::offload_stderr();
         spawn_watchdog();
+        riptide_loader::boot::raise_timer_resolution();
+        spawn_stack_sampler();
         std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
         let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
         let prepared = prepare(&bytes)?;
@@ -4714,6 +6038,7 @@ mod windows_impl {
         riptide_loader::boot::set_modules(modules);
         install_title_hooks(main.base());
         install_watchdog_pass(main.base());
+        install_fastfail_probe(main.base());
         install_resource_erase_trampoline(main.base());
         install_erase_metadata_guard(main.base());
         install_erase_delta_fix(main.base());
@@ -5053,6 +6378,37 @@ mod windows_impl {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn the_hook_tables_agree() {
+            use super::{HOOK_ADDRESS, HOOK_NAMES, HOOK_ORIGINAL, HOOK_RVAS, hook_at};
+            assert_eq!(HOOK_RVAS.len(), HOOK_NAMES.len());
+            assert_eq!(HOOK_RVAS.len(), HOOK_ADDRESS.len());
+            assert_eq!(HOOK_RVAS.len(), HOOK_ORIGINAL.len());
+            // An index beyond the tables must not resolve to a hook: an arm
+            // that indexes a per-site array with it would panic inside the
+            // handler, which cannot unwind.
+            assert!(hook_at(0).is_none());
+        }
+
+        #[test]
+        fn the_pending_hook_site_is_per_thread() {
+            use super::{set_pending_hook, take_pending_hook};
+            set_pending_hook(0x1234);
+            let other = std::thread::Builder::new()
+                .stack_size(4 << 20)
+                .spawn(|| {
+                    let initial = take_pending_hook();
+                    set_pending_hook(0x5678);
+                    (initial, take_pending_hook())
+                })
+                .expect("spawn")
+                .join()
+                .unwrap();
+            assert_eq!(other.0, 0, "a new thread must not inherit the site");
+            assert_eq!(other.1, 0x5678, "the other thread keeps its own site");
+            assert_eq!(take_pending_hook(), 0x1234, "this thread keeps its site");
+        }
+
         use super::readable_len;
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
