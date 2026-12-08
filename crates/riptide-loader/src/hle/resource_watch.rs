@@ -254,6 +254,31 @@ pub fn watch_or_pend(address: u64, len: u64) -> bool {
     false
 }
 
+/// Retry up to `limit` pending ranges, newest order preserved, and report how
+/// many became watchable. A title that commits a placeholder with an ordinary
+/// `VirtualAlloc` never reaches `on_mapped`, so without this the range stays
+/// pending for the life of the process. Bounded so a submit does not pay for
+/// thousands of `VirtualQuery` calls at once.
+pub fn retry_pending(limit: usize) -> (usize, usize) {
+    let batch: Vec<(u64, u64)> = {
+        let mut pending = PENDING.lock().unwrap_or_else(|error| error.into_inner());
+        let take = pending.len().min(limit);
+        pending.drain(..take).collect()
+    };
+    let mut resolved = 0usize;
+    for (address, len) in batch.iter().copied() {
+        if watch(address, len) {
+            resolved += 1;
+        } else {
+            PENDING
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push((address, len));
+        }
+    }
+    (batch.len(), resolved)
+}
+
 /// Called after `MapViewOfFile3` replaced a placeholder. Retries only pending
 /// watches that overlap the range now backed; retrying an unrelated range
 /// would guard another allocation (the 174 MiB resource once sat inside the

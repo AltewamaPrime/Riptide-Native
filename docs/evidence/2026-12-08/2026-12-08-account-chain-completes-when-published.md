@@ -135,3 +135,29 @@ The three values the row needs are known and reproducible (mode 0, word bit 1,
 has-name flag), the predicate and gamertag call follow, and the last unexplained
 step is this static gate. None of it is forced in the shipped path: all three
 writes are behind `RIPTIDE_SIGNIN_*` diagnostics.
+
+## The pending ranges are never committed (disproved as the hang)
+
+`retry_pending(64)` now re-watches pending ranges every thirtieth submit. Over a
+1098-frame run, 74 batches tried 64 ranges each and **resolved zero**:
+
+```text
+RESOURCE-WATCH retry tried=35 resolved=0
+RESOURCE-WATCH retry tried=64 resolved=0      (73 more, all zero)
+```
+
+So the 7376 pending ranges are `MEM_RESERVE` placeholders the title never maps
+during the run. They cannot be the descriptor the GPU reads, so the
+"uncommitted descriptor heap page" theory is disproved as the stall's cause.
+
+The `DESC-SAMPLE index=327679 bytes=ffffffff...` line remains unexplained, but
+it is a probe read of an index far outside any heap we upload, not evidence that
+the title sampled it.
+
+## Where the GPU stall stands
+
+A true stall (60 s allowance fails), intermittent, correlated with the
+signed-in UI path, with no fence value ever missed before it. The remaining
+shape to test is the *last list before the stall*: its call trace, the pipeline
+bound at its draws, and whether a draw runs with no RVA/IA. That needs the
+per-list marker the static lane suggested, and is the next GPU step.

@@ -9649,6 +9649,19 @@ fn submit_wait_secs() -> u64 {
 }
 
 fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), String> {
+    // Every thirtieth submit, retry a bounded slice of the pending title ranges:
+    // a placeholder the title commits with an ordinary VirtualAlloc never
+    // reaches on_mapped, and a descriptor pointing at it would be read as 0xff.
+    {
+        static RETRY_CALLS: AtomicU64 = AtomicU64::new(0);
+        let call = RETRY_CALLS.fetch_add(1, Ordering::Relaxed);
+        if call.is_multiple_of(30) {
+            let (tried, resolved) = crate::hle::resource_watch::retry_pending(64);
+            if tried != 0 {
+                eprintln!("RESOURCE-WATCH retry tried={tried} resolved={resolved}");
+            }
+        }
+    }
     let device = queue_device_host(this);
     if device.is_null() {
         eprintln!("D3D12-QUEUE submit wait skipped (no host device; instrument)");
