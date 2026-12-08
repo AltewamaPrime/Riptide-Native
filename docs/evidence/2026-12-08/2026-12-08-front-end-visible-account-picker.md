@@ -117,6 +117,18 @@ is not the gate and stays off by default.
 the capture landed on a black frame: the picker legend blinks, so that
 experiment needs matched-time captures rather than a single shot.
 
+## Focus is not the gate
+
+The title's own window (`A`, 1940x1100) never becomes foreground on its own:
+`SetForegroundWindow` returns false. Forcing it with `AttachThreadInput`
+succeeds (`foreground = 6882558`, held for 20 s), and the result is that the
+*title's* window is white while the loader's `Riptide present` window is the one
+that shows the front end. Account hits stay at 12 and the picker does not
+advance.
+
+So neither the title's window nor its focus state drives the picker, and
+foreground focus is not what the front end is waiting for.
+
 ## Next
 
 1. A/B the scripted pad against no keys with the stable harness.
