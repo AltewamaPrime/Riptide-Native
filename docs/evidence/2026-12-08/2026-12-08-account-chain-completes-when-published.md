@@ -378,3 +378,30 @@ and consistent.
 The next step is the writer of `[block+0x90]` / `[block+0x98]`: which title path
 stores the user into the per-mode block, and what platform result it waits for.
 That is the single input the oracle has at ~3 s and we do not.
+
+## The writer is the copy-back, and its base is block+0x90
+
+A capstone scan for the last write to `r14` before the copy-back resolves it:
+
+```text
+0xe799a5  lea r14, [rdi + 0x90]
+0xe79a4e  vmovups [r14 + 0x3e], ymm2
+0xe79a54  vmovups [r14 + 0x20], ymm1
+0xe79a5a  vmovups [r14], ymm0
+0xe79a47  mov [rdi + 0x88], rax
+0xe79a6e  mov [rdi + 0x144], dl      ; raises word bit 1
+```
+
+So one block writes the whole user picture into the per-mode block: `+0x88`
+(handle), `+0x90..+0x100` (the user object copied from the source), and word
+bit 1. That block is the writer of the two fields that are zero in our run.
+
+It never runs in our run (`word-copyback 0xe79a6e` = 0), which is the closed
+loop: the block that would populate `+0x90`/`+0x98` and raise bit 1 is gated
+behind the state it produces.
+
+## Handoff (exact)
+
+Find what reaches `0xe799a5` (the `lea r14, [rdi+0x90]`): the branch(es) between
+`0xe79577` and `0xe799a5`, and the source object it copies. In the oracle that
+path runs ~3 s after start with the user from the manager; ours does not take it.
