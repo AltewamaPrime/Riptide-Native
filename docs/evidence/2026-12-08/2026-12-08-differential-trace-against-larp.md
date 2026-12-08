@@ -141,6 +141,28 @@ The next probe logs the token slots (`XUserGetTokenAndSignatureAsync`,
 with a silent `E_FAIL`. A title that retries a failed token fetch would look
 exactly like this loop.
 
+## Correction: the row-setter measurement was void
+
+The earlier line "the row's name/visibility setters never run" came from a run
+that reached only frame 113 and had **zero** account hits - the old crash
+ended it before any account code ran. It proves nothing and is withdrawn.
+
+The guard is now known from the disassembly of `0x27ee380`:
+
+```text
+0x27ee3d7  call 0x27ee2a0          ; poll the current name
+0x27ee3dc  mov  rax,[rdi]
+0x27ee3df  cmp  rax,[rsi+0x78]     ; same as the cached name?
+0x27ee3e3  je   0x27ee475          ; yes: skip the setters
+0x27ee3e9  mov  [rsi+0x78],rax
+0x27ee3f6  call 0x2391b70          ; set name
+0x27ee3fc..0x27ee418               ; value/state setters, unconditional
+```
+
+So the setters are skipped only when the polled name has not changed; the first
+update must call them. A run with both the account hooks and the row hooks is
+measuring the counts, which is the observation the earlier claim lacked.
+
 ## Next
 
 1. Read the local-player record with the new UI-MGR `player=` fields (read only).
