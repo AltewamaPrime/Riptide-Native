@@ -287,3 +287,28 @@ gate, and one boolean that is false. The next step is to find what sets `dil`/`b
 in the tick and why it is false in our boot, then supply the same platform truth
 the oracle has at ~3 s. No forcing of UI state is involved: the missing input is
 a single predicate the title already evaluates.
+
+## The tick exits before the dispatch gates
+
+Hooks on the two gate instructions themselves record zero hits as well:
+
+```text
+frontend-tick 0xe78c00 = 55 hits
+gate-1        0xe78e7c = 0     (after `and cl, dil`)
+gate-2        0xe78eba = 0     (after `and al, bl`)
+dispatch-call 0xe78ecb = 0
+list-dispatch 0x2692c0 = 0
+```
+
+So the failure is not the boolean at the gate: an **earlier early-exit inside
+the tick** is taken. The early exits visible in the first 0x2cb bytes are at
+`0xe78d37`, `0xe78f11`, `0xe78f0c`, `0xe78ee7` (and the `jmp 0xe78f0c` at
+`0xe78e42`). One of them is taken on every call.
+
+## Handoff (next run's first step)
+
+Hook `0xe78d37`, `0xe78f11`, `0xe78f0c`, `0xe78ee7` and count which exit is taken;
+then read the condition that leads there. That is the last unmeasured step
+between the registered callback and the account row. Everything downstream
+(publish, mode, word bit 1, has-name flag, gamertag call, row setter pulse) is
+already proven to work when those values exist.
