@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 82] = [
+    const HOOK_RVAS: [usize; 83] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -72,9 +72,9 @@ mod windows_impl {
         0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
         0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
         0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
-        0x27ee380,
+        0x27ee268, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 82] = [
+    const HOOK_NAMES: [&str; 83] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -156,9 +156,11 @@ mod windows_impl {
         "compare-gate",
         "state-pred",
         "row-name-ptr",
+        "acct-store",
         "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 82] = [
+    static HOOK_ADDRESS: [AtomicUsize; 83] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -242,7 +244,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 82] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 83] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -620,7 +623,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=81).contains(&index))
+            if ((48..=49).contains(&index) || (55..=82).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -634,7 +637,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=81).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=82).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4158,13 +4161,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=81).contains(&index) {
+                if (62..=82).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 20] = [const { AtomicUsize::new(0) }; 20];
+                    static RF: [AtomicUsize; 21] = [const { AtomicUsize::new(0) }; 21];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {
@@ -4255,7 +4258,33 @@ mod windows_impl {
                         // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
                         // flags are in dl. 0xe7956d is the compare gate, with
                         // the per-user block in rcx.
-                        let extra_probe = if index == 81 {
+                        let extra_probe = if index == 82 {
+                            // The tracker's store path: rsp+0x30 is the polled
+                            // name buffer; the name slot is at rsp+0x28.
+                            let mut text = [0u8; 16];
+                            let at = unsafe { (*context).Rsp as usize } + 0x30;
+                            if readable_len(at, 16) == 16 {
+                                // SAFETY: checked readable.
+                                unsafe {
+                                    std::ptr::copy_nonoverlapping(
+                                        at as *const u8,
+                                        text.as_mut_ptr(),
+                                        16,
+                                    )
+                                };
+                            }
+                            let end = text.iter().position(|&b| b == 0).unwrap_or(16);
+                            format!(
+                                " name={:?} slot={:#x}",
+                                String::from_utf8_lossy(&text[..end]).into_owned(),
+                                if readable_len(unsafe { (*context).Rsp as usize } + 0x28, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(((*context).Rsp as usize + 0x28) as *const usize) }
+                                } else {
+                                    0
+                                }
+                            )
+                        } else if index == 81 {
                             // The row updater's static path: 0x78ACE50 selects
                             // it, 0x78ACEA0 gates it, 0x78ACE58 is the name the
                             // setter receives (0x78ACE98 the name pointer).
@@ -4779,8 +4808,43 @@ mod windows_impl {
                     // full, then every fiftieth, so the total is visible without
                     // reading a cap as a count.
                     if n < 4 || n.is_multiple_of(50) {
+                        // The row updater's static account state: 0x78ACE50
+                        // selects that path, 0x78ACEA0 gates it, 0x78ACE58 is
+                        // the name buffer the setter receives and 0x78ACE98 its
+                        // pointer.
+                        let mut state = String::new();
+                        if HOOK_NAMES[index] == "acct-row"
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            let q = |offset: usize| -> usize {
+                                let address = base + offset;
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let g50 = if readable_len(base + 0x78ace50, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((base + 0x78ace50) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            let ga0 = if readable_len(base + 0x78acea0, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *((base + 0x78acea0) as *const u8) }
+                            } else {
+                                0xff
+                            };
+                            state = format!(
+                                " g50={g50} ga0={ga0:#x} name_ptr={:#x} name_q={:#x}",
+                                q(0x78ace98),
+                                q(0x78ace58)
+                            );
+                        }
                         eprintln!(
-                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}",
+                            "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}{state}",
                             HOOK_NAMES[index],
                             unsafe { (*context).Rcx as usize },
                             unsafe { (*context).Rdx as usize },

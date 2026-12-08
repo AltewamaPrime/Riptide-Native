@@ -105,3 +105,33 @@ arrives.
   A run without the sign-in diagnostics reached frame 1123, so the frame-840
   stall is tied to the signed-in path rather than to the pending descriptors
   alone.
+
+## The row updater's static gate, measured
+
+The updater `0x27ee380` takes a static path when `0x78ACE50 == 1` and returns at
+`0x27ee475` unless `0x78ACEA0 != 0`; the name buffer the setter would receive is
+`0x78ACE58` with its pointer at `0x78ACE98`. Measured with the sign-in
+diagnostics on:
+
+```text
+ACCT-HIT site=acct-row ... g50=1 ga0=0x0 name_ptr=0x0 name_q=0x7ff8db080001
+```
+
+So the path is selected, the gate is clear, and the setter cannot run. The
+tracker `0x27ee220` is what sets that gate: its store path (`0x27ee268`) writes
+`[0x78ACE98] = name`, `[0x78ACEA0] = 1` and copies the buffer, and it is entered
+only when the polled name pointer differs from the cached one or the buffer
+differs. That store path ran once, very early, and the gate is 0 for the whole
+front end afterwards.
+
+The next question is therefore narrow: who clears `0x78ACEA0`, or why the poll's
+name pointer stays 0 while the copied buffer is the name. The poll copies the
+name at `0x27ee336` from `0x3dca2f0`'s pointer into the caller's buffer but
+leaves the caller's name slot at 0, which is consistent with both observations.
+
+## Where the account work stands
+
+The three values the row needs are known and reproducible (mode 0, word bit 1,
+has-name flag), the predicate and gamertag call follow, and the last unexplained
+step is this static gate. None of it is forced in the shipped path: all three
+writes are behind `RIPTIDE_SIGNIN_*` diagnostics.
