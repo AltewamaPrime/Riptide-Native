@@ -61,16 +61,17 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 55] = [
+    const HOOK_RVAS: [usize; 59] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
-        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760,
+        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
+        0x27ee2d2, 0x27ee303,
     ];
-    const HOOK_NAMES: [&str; 55] = [
+    const HOOK_NAMES: [&str; 59] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -126,8 +127,16 @@ mod windows_impl {
         "page-activate",
         "movie-decode",
         "movie-writeback",
+        "name-signin",
+        "name-user",
+        "name-valid",
+        "name-service",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 55] = [
+    static HOOK_ADDRESS: [AtomicUsize; 59] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -184,7 +193,11 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 55] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 59] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -535,7 +548,9 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if (48..=49).contains(&index) && std::env::var_os("RIPTIDE_ROW_PROBE").is_none() {
+            if ((48..=49).contains(&index) || (55..=58).contains(&index))
+                && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
+            {
                 continue;
             }
             if index == 47 && std::env::var_os("RIPTIDE_REGCLASS_PROBE").is_none() {
@@ -547,7 +562,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=54).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=58).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4069,6 +4084,63 @@ mod windows_impl {
                             text.push(if printable { byte as char } else { '?' });
                         }
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
+                    }
+                }
+                if (55..=58).contains(&index) {
+                    // The four branch points inside the account-name poll
+                    // 0x27ee2a0: sign-in predicate, user object, name validity
+                    // and the string service. Each hook sits on the `test`
+                    // right after its call, so the register it tests is live.
+                    static NP: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+                    let n = NP[index - 55].fetch_add(1, Ordering::Relaxed);
+                    if n < 8 {
+                        let rax = unsafe { (*context).Rax as usize };
+                        let mut extra = String::new();
+                        if index == 55
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            // The predicate the title answers with: the gate at
+                            // 0x98489c0 and the per-mode word at
+                            // 0x98482b8 + (mode&3)*0x150 + 0x144.
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let gate = read(base + 0x98489c0) & 0xff;
+                            let mode = read(base + 0x98482b8) & 0xff;
+                            let word = read(base + 0x98482b8 + (mode & 3) * 0x150 + 0x144);
+                            extra = format!(
+                                " gate={gate:#x} mode={mode} signin_word={word:#x} bit2={}",
+                                (word as u8) & 0x02
+                            );
+                        }
+                        if index == 58
+                            && let Some(base) = riptide_loader::boot::main_base()
+                        {
+                            // `[rip+0x72c4d34]` at 0x27ee2e5 resolves to
+                            // 0x9ab3020: the player manager, so read that
+                            // address rather than the raw displacement.
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let manager = read(base + 0x9ab3020);
+                            let vtable = if manager != 0 { read(manager) } else { 0 };
+                            extra = format!(" manager={manager:#x} vtable={vtable:#x}");
+                        }
+                        eprintln!(
+                            "NAME {} n={n} rax={rax:#x} al={}{extra}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8
+                        );
                     }
                 }
                 if (48..=49).contains(&index) {
