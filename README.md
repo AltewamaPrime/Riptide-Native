@@ -75,9 +75,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 <!-- dashboard:start -->
 ### Last 7 days (2026-12-01..2026-12-08)
 
-**Merged PRs: 494** · **Closed issues: 856**
+**Merged PRs: 495** · **Closed issues: 856**
 
 **Merged PRs**
+- [#1430 Sign-in works, front end at 30 fps, the game starts after a press](https://github.com/Nixitov/Riptide-Native/pull/1430)
 - [#1300 fix(loader): user-handle lifetime, diagnostic-only readback, console rectangles, movie loop](https://github.com/Nixitov/Riptide-Native/pull/1300)
 - [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
 - [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
@@ -87,8 +88,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1415 feat(loader): add allocator bucket-node predicates](https://github.com/Nixitov/Riptide-Native/pull/1415)
 - [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
 - [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
-- [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
-- _... and 484 more._
+- _... and 485 more._
 
 **Closed issues**
 - [#1262 research(live): deliver one XUser SignedIn change event](https://github.com/Nixitov/Riptide-Native/issues/1262)
