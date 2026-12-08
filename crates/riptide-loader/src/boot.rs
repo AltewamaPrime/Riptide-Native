@@ -273,10 +273,171 @@ impl ImportResolver for BootResolver {
     }
 }
 
+/// `RIPTIDE_TIMER_RES=0` keeps the host's default timer; anything else (or
+/// unset) asks for a 1 ms timer.
+fn timer_resolution_wanted(setting: Option<&str>) -> bool {
+    setting.is_none_or(|value| value.trim() != "0")
+}
+
+/// Ask the host for a 1 ms timer for this process.
+///
+/// The title paces its front end and its pools with `Sleep(n)` polls written
+/// for a console timer. At the host default (15.6 ms, and Windows 11 may
+/// coarsen a process's timer further unless it opts out of timer-resolution
+/// throttling), each `Sleep(1)` costs a whole tick and `Sleep(33)` up to 47 ms,
+/// so a 30 fps loop presents at a fraction of that. Call once, before the
+/// title's entry point.
+pub fn raise_timer_resolution() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+        ProcessPowerThrottling, SetProcessInformation,
+    };
+    if !timer_resolution_wanted(std::env::var("RIPTIDE_TIMER_RES").ok().as_deref()) {
+        eprintln!("TIMER resolution left at the host default (RIPTIDE_TIMER_RES=0)");
+        return;
+    }
+    // Keep the requested resolution even when the window is hidden or occluded:
+    // control the flag and leave it clear.
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    // SAFETY: our own process handle and a correctly sized state struct.
+    let throttling = unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    let wide: Vec<u16> = "winmm.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: NUL-terminated module name; the module stays loaded.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    let result = if module.is_null() {
+        None
+    } else {
+        // SAFETY: valid module and NUL-terminated export name.
+        unsafe { GetProcAddress(module, c"timeBeginPeriod".as_ptr().cast()) }.map(|proc| {
+            // SAFETY: `timeBeginPeriod(UINT) -> MMRESULT`.
+            let begin: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(proc) };
+            begin(1)
+        })
+    };
+    eprintln!(
+        "TIMER resolution 1 ms: timeBeginPeriod={} ignore-throttling={}",
+        result.map_or_else(|| "unavailable".to_string(), |code| format!("{code}")),
+        throttling != 0
+    );
+}
+
+/// Copy everything from `reader` to `writer` until the reader ends, writing
+/// each read in full. The stderr pump's body, kept apart to be testable.
+fn pump_bytes(mut reader: impl std::io::Read, mut writer: impl std::io::Write) {
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                if writer.write_all(&buffer[..count]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = writer.flush();
+}
+
+/// Take stderr off the title's threads.
+///
+/// Every diagnostic line is an `eprintln!`, a synchronous `WriteFile` on the
+/// caller's thread. The title's render thread spent half its samples in that
+/// write (run samp-2: 49 of 99 in `NtWriteFile` under `eprintln!`), so the
+/// logging itself paced the frame. This points the process's stderr at a
+/// large pipe and copies it to the original handle on one background thread:
+/// every line is still written, in order, but a title thread only copies
+/// into the pipe. `RIPTIDE_SYNC_STDERR=1` keeps the direct writes (for a run
+/// whose last lines before a hard kill matter more than its frame rate).
+pub fn offload_stderr() {
+    use std::os::windows::io::FromRawHandle;
+    if std::env::var_os("RIPTIDE_SYNC_STDERR").is_some_and(|value| value == "1") {
+        return;
+    }
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    let wide: Vec<u16> = "kernel32.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: NUL-terminated module name; kernel32 is always loaded.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        return;
+    }
+    // SAFETY: valid module and NUL-terminated export names.
+    let (Some(get), Some(set), Some(create)) = (unsafe {
+        (
+            GetProcAddress(module, c"GetStdHandle".as_ptr().cast()),
+            GetProcAddress(module, c"SetStdHandle".as_ptr().cast()),
+            GetProcAddress(module, c"CreatePipe".as_ptr().cast()),
+        )
+    }) else {
+        return;
+    };
+    // SAFETY: the documented kernel32 signatures.
+    let get: extern "system" fn(u32) -> *mut c_void = unsafe { std::mem::transmute(get) };
+    let set: extern "system" fn(u32, *mut c_void) -> i32 = unsafe { std::mem::transmute(set) };
+    let create: extern "system" fn(*mut *mut c_void, *mut *mut c_void, *const c_void, u32) -> i32 =
+        unsafe { std::mem::transmute(create) };
+    let original = get(STD_ERROR_HANDLE);
+    if original.is_null() || original as isize == -1 {
+        return;
+    }
+    let mut read: *mut c_void = std::ptr::null_mut();
+    let mut write: *mut c_void = std::ptr::null_mut();
+    // 16 MiB: a burst of draw logging never blocks a title thread on the pump.
+    if create(&mut read, &mut write, std::ptr::null(), 16 << 20) == 0 {
+        return;
+    }
+    // SAFETY: both handles are ours: the pipe's read end and the original
+    // stderr, which nothing else writes once stderr points at the pipe.
+    let (reader, writer) = unsafe {
+        (
+            std::fs::File::from_raw_handle(read),
+            std::fs::File::from_raw_handle(original),
+        )
+    };
+    if std::thread::Builder::new()
+        .name("riptide-stderr".into())
+        .spawn(move || pump_bytes(reader, writer))
+        .is_err()
+    {
+        return;
+    }
+    if set(STD_ERROR_HANDLE, write) == 0 {
+        return;
+    }
+    eprintln!("STDERR offloaded to a 16 MiB pipe (RIPTIDE_SYNC_STDERR=1 to write directly)");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::resolve::ImportResolver;
+
+    #[test]
+    fn the_stderr_pump_copies_every_byte_in_order() {
+        let input: Vec<u8> = (0..200_000u32).map(|value| (value % 251) as u8).collect();
+        let mut output = Vec::new();
+        pump_bytes(input.as_slice(), &mut output);
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn the_timer_resolution_is_raised_unless_turned_off() {
+        assert!(timer_resolution_wanted(None));
+        assert!(timer_resolution_wanted(Some("1")));
+        assert!(!timer_resolution_wanted(Some("0")));
+        assert!(!timer_resolution_wanted(Some(" 0 ")));
+    }
 
     fn name(name: &str) -> ImportSymbol {
         ImportSymbol::Name {
