@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 91] = [
+    const HOOK_RVAS: [usize; 95] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -73,9 +73,9 @@ mod windows_impl {
         0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
         0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
         0x27ee268, 0x2206480, 0x2208bf0, 0x1c99540, 0x2692c0, 0xe78ecb, 0xe78c00, 0xe78e7c,
-        0xe78eba, 0x27ee380,
+        0xe78eba, 0xe78d37, 0xe78f11, 0xe78f0c, 0xe78ee7, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 91] = [
+    const HOOK_NAMES: [&str; 95] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -166,9 +166,17 @@ mod windows_impl {
         "frontend-tick",
         "gate-1",
         "gate-2",
+        "exit-1",
+        "exit-2",
+        "exit-3",
+        "exit-4",
         "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 91] = [
+    static HOOK_ADDRESS: [AtomicUsize; 95] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -261,7 +269,11 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 91] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 95] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -648,7 +660,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=90).contains(&index))
+            if ((48..=49).contains(&index) || (55..=94).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -662,7 +674,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=90).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=94).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4186,13 +4198,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=90).contains(&index) {
+                if (62..=94).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 29] = [const { AtomicUsize::new(0) }; 29];
+                    static RF: [AtomicUsize; 33] = [const { AtomicUsize::new(0) }; 33];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {

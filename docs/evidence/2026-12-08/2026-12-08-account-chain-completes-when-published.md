@@ -312,3 +312,42 @@ then read the condition that leads there. That is the last unmeasured step
 between the registered callback and the account row. Everything downstream
 (publish, mode, word bit 1, has-name flag, gamertag call, row setter pulse) is
 already proven to work when those values exist.
+
+## The exit is the word bit itself: the loop closes
+
+Hooking the four exit targets over a run:
+
+```text
+frontend-tick 0xe78c00 = 53
+exit-1        0xe78d37 = 53   (taken every call)
+exit-2/3/4            = 0
+gate-1 0xe78e7c       = 0
+dispatch-call         = 0
+```
+
+`0xe78d37` is reached from `0xe78d15: test bl, 2; je 0xe78d37`, where `bl` is
+`[block + 0x144]` - the per-mode word. So the tick exits because **word bit 1 is
+clear**, which is the same bit the publish would set.
+
+That closes the loop exactly:
+
+```text
+word bit 1 clear  ->  tick exits before dispatch
+                  ->  publish never runs
+                  ->  word bit 1 and mode are never written
+                  ->  word bit 1 stays clear
+```
+
+## What breaks the loop in the oracle
+
+Only one input can break it, and it is not the publish: the other tick
+(`0xe795xx`) copies the user into the block when its compare gate
+`0x1becea0` passes, and that gate requires `0x54b210(block+0x90, block+0x98)`,
+i.e. the block's own state byte in {1, 3} plus a non-null user pointer. When that
+gate passes, the copy-back sets word bit 1, and the next `0xe78c00` tick then
+dispatches and publishes.
+
+So the missing platform truth is the **block's state byte at `block + 0x98`**:
+ours is not 1 or 3. The next measurement is that byte (read it via `rdi` at
+`0xe7956d` - the earlier probe read `rcx`, which is a stack address) and its
+writer.
