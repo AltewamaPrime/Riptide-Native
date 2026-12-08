@@ -61,16 +61,16 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 52] = [
+    const HOOK_RVAS: [usize; 53] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
-        0x2391c60, 0x1621b1c, 0x11af4f0,
+        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9,
     ];
-    const HOOK_NAMES: [&str; 52] = [
+    const HOOK_NAMES: [&str; 53] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -123,8 +123,10 @@ mod windows_impl {
         "row-visible",
         "vfs-result",
         "ui-activate",
+        "page-activate",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 52] = [
+    static HOOK_ADDRESS: [AtomicUsize; 53] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -178,7 +180,8 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 52] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 53] = [
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -523,6 +526,9 @@ mod windows_impl {
             if index == 50 && std::env::var_os("RIPTIDE_UI_HOOK").is_none() {
                 continue;
             }
+            if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
+                continue;
+            }
             if (48..=49).contains(&index) && std::env::var_os("RIPTIDE_ROW_PROBE").is_none() {
                 continue;
             }
@@ -535,7 +541,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && index != 47 && index != 50 && index != 51) && !ui_hook {
+            if (index >= 37 && !(47..=52).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -3969,6 +3975,18 @@ mod windows_impl {
                             "PHASE-GUARD hits={phase} mode={mode} sil={sil} rcx={rcx:#x} rdx={rdx:#x} tid={}",
                             unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
                         );
+                    }
+                }
+                if index == 52 {
+                    // 0x30a60a9 calls a page's activation right after the page
+                    // object is chosen: rcx is the page. Whatever fires here is
+                    // the page that actually becomes active.
+                    static PA: AtomicUsize = AtomicUsize::new(0);
+                    let n = PA.fetch_add(1, Ordering::Relaxed);
+                    if n < 16 {
+                        eprintln!("PAGE-ACTIVATE n={n} page={:#x}", unsafe {
+                            (*context).Rcx as usize
+                        },);
                     }
                 }
                 if index == 51 {

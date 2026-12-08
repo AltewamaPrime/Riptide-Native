@@ -173,21 +173,35 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
     let sync = std::env::var_os("RIPTIDE_USER_SYNC").is_some();
     match op {
         OP_BEGIN if sync => {
+            // `RIPTIDE_USER_NONE=1`: complete the add as "no user", which is
+            // what the reference provider effectively does (it never hands one
+            // out and never calls back). A title with no user takes its offline
+            // player path instead of the account picker.
+            let status = if std::env::var_os("RIPTIDE_USER_NONE").is_some() {
+                USER_NOT_FOUND
+            } else {
+                S_OK
+            };
             XAsyncComplete(
                 data.block,
-                S_OK,
+                status,
                 std::mem::size_of::<*mut core::ffi::c_void>(),
             );
-            S_OK
+            status
         }
         OP_BEGIN => XAsyncSchedule(data.block, 0),
         OP_DO_WORK => {
+            let status = if std::env::var_os("RIPTIDE_USER_NONE").is_some() {
+                USER_NOT_FOUND
+            } else {
+                S_OK
+            };
             XAsyncComplete(
                 data.block,
-                S_OK,
+                status,
                 std::mem::size_of::<*mut core::ffi::c_void>(),
             );
-            S_OK
+            status
         }
         OP_GET_RESULT => {
             if data.buffer.is_null()
