@@ -61,16 +61,16 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 50] = [
+    const HOOK_RVAS: [usize; 52] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
-        0x2391c60,
+        0x2391c60, 0x1621b1c, 0x11af4f0,
     ];
-    const HOOK_NAMES: [&str; 50] = [
+    const HOOK_NAMES: [&str; 52] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -121,8 +121,12 @@ mod windows_impl {
         "regclass-check",
         "row-name",
         "row-visible",
+        "vfs-result",
+        "ui-activate",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 50] = [
+    static HOOK_ADDRESS: [AtomicUsize; 52] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -174,7 +178,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 50] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 52] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -511,7 +517,13 @@ mod windows_impl {
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
                 continue;
             }
-            if index >= 48 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none() {
+            if (index == 50 || index == 51) && std::env::var_os("RIPTIDE_UI_HOOK").is_none() {
+                continue;
+            }
+            if index == 50 && std::env::var_os("RIPTIDE_UI_HOOK").is_none() {
+                continue;
+            }
+            if (48..=49).contains(&index) && std::env::var_os("RIPTIDE_ROW_PROBE").is_none() {
                 continue;
             }
             if index == 47 && std::env::var_os("RIPTIDE_REGCLASS_PROBE").is_none() {
@@ -523,7 +535,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && index != 47) && !ui_hook {
+            if (index >= 37 && index != 47 && index != 50 && index != 51) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -2190,6 +2202,12 @@ mod windows_impl {
     }
 
     fn hook_at(rip: usize) -> Option<usize> {
+        // A slot that was never installed holds zero; without this guard any
+        // address of zero would resolve to it, and an arm that indexes a
+        // per-site array could then be reached with a foreign index.
+        if rip == 0 {
+            return None;
+        }
         (0..HOOK_RVAS.len()).find(|&index| HOOK_ADDRESS[index].load(Ordering::Acquire) == rip)
     }
 
@@ -3953,7 +3971,47 @@ mod windows_impl {
                         );
                     }
                 }
-                if index >= 48 {
+                if index == 51 {
+                    // 0x11af4f0 is the UI activation path that sets the
+                    // translator's gate byte; zero hits means no screen is ever
+                    // activated, which is why pad presses cannot reach one.
+                    static UA: AtomicUsize = AtomicUsize::new(0);
+                    let n = UA.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        eprintln!(
+                            "UI-ACTIVATE n={n} rcx={:#x} rdx={:#x}",
+                            unsafe { (*context).Rcx as usize },
+                            unsafe { (*context).Rdx as usize },
+                        );
+                    }
+                }
+                if index == 50 {
+                    // 0x1621b1c is the `test rax,rax` right after the VFS
+                    // lookup inside 0x1621ae0: rax is the opened handle and r15
+                    // the requested path. A null result names a content file
+                    // the title asked for and did not get.
+                    static VR: AtomicUsize = AtomicUsize::new(0);
+                    let n = VR.fetch_add(1, Ordering::Relaxed);
+                    let path = unsafe { (*context).R15 as usize };
+                    let result = unsafe { (*context).Rax as usize };
+                    if (result == 0 || n < 40) && n < 200 {
+                        let mut text = String::new();
+                        for offset in 0..120 {
+                            if readable_len(path + offset, 1) != 1 {
+                                break;
+                            }
+                            // SAFETY: readable_len checked the byte.
+                            let byte = unsafe { *((path + offset) as *const u8) };
+                            if byte == 0 {
+                                break;
+                            }
+                            let printable = byte.is_ascii_graphic() || byte == b' ' || byte == b'/';
+                            text.push(if printable { byte as char } else { '?' });
+                        }
+                        eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
+                    }
+                }
+                if (48..=49).contains(&index) {
                     // The account row's container setters: 0x2391b70 sets the
                     // name, 0x2391c60 the visible/focus flag, with the page's
                     // widget container in rcx and the value in edx. Comparing
@@ -5338,6 +5396,18 @@ mod windows_impl {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn the_hook_tables_agree() {
+            use super::{HOOK_ADDRESS, HOOK_NAMES, HOOK_ORIGINAL, HOOK_RVAS, hook_at};
+            assert_eq!(HOOK_RVAS.len(), HOOK_NAMES.len());
+            assert_eq!(HOOK_RVAS.len(), HOOK_ADDRESS.len());
+            assert_eq!(HOOK_RVAS.len(), HOOK_ORIGINAL.len());
+            // An index beyond the tables must not resolve to a hook: an arm
+            // that indexes a per-site array with it would panic inside the
+            // handler, which cannot unwind.
+            assert!(hook_at(0).is_none());
+        }
+
         #[test]
         fn the_pending_hook_site_is_per_thread() {
             use super::{set_pending_hook, take_pending_hook};
