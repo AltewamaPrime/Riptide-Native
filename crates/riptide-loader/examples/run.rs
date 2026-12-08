@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 59] = [
+    const HOOK_RVAS: [usize; 61] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -69,9 +69,9 @@ mod windows_impl {
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
         0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
-        0x27ee2d2, 0x27ee303,
+        0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f,
     ];
-    const HOOK_NAMES: [&str; 59] = [
+    const HOOK_NAMES: [&str; 61] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -131,8 +131,12 @@ mod windows_impl {
         "name-user",
         "name-valid",
         "name-service",
+        "usersvc",
+        "usersvc-result",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 59] = [
+    static HOOK_ADDRESS: [AtomicUsize; 61] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -193,7 +197,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 59] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 61] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -548,7 +554,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=58).contains(&index))
+            if ((48..=49).contains(&index) || (55..=60).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -562,7 +568,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=58).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=60).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4084,6 +4090,31 @@ mod windows_impl {
                             text.push(if printable { byte as char } else { '?' });
                         }
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
+                    }
+                }
+                if (59..=60).contains(&index) {
+                    // 0x1b13411 follows the user-service getter, so rax is the
+                    // service and [[rax]+0x28] is the virtual slot that decides
+                    // "signed in"; 0x1b1339f is the `test al,al` on its result.
+                    static US: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = US[index - 59].fetch_add(1, Ordering::Relaxed);
+                    if n < 6 {
+                        let rax = unsafe { (*context).Rax as usize };
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        let vtable = if rax != 0 { read(rax) } else { 0 };
+                        let slot = if vtable != 0 { read(vtable + 0x28) } else { 0 };
+                        eprintln!(
+                            "USERSVC {} n={n} rax={rax:#x} al={} vtable={vtable:#x} slot28={slot:#x}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8
+                        );
                     }
                 }
                 if (55..=58).contains(&index) {
