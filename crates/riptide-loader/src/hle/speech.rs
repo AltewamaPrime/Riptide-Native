@@ -86,15 +86,85 @@ slot_stub!(slot_4, 4);
 slot_stub!(slot_5, 5);
 slot_stub!(slot_6, 6);
 slot_stub!(slot_7, 7);
-slot_stub!(slot_8, 8);
-slot_stub!(slot_9, 9);
-slot_stub!(slot_10, 10);
-slot_stub!(slot_11, 11);
-slot_stub!(slot_12, 12);
-slot_stub!(slot_13, 13);
-slot_stub!(slot_14, 14);
-slot_stub!(slot_15, 15);
-slot_stub!(slot_16, 16);
+// ---- The slots the title uses, as far as one run shows (slot 9, create) ----
+//
+// Interim and deliberately silent: this provider answers the calls the front
+// end makes so its screen-narration row can exist, but it produces no audio.
+// A real implementation speaks through SAPI; that is a separate piece of work,
+// and until then this stays behind `RIPTIDE_SPEECH`.
+
+static SYNTHESIZER: u8 = 0;
+static STREAM: u8 = 0;
+
+/// No voice is installed, so the callback never runs.
+extern "system" fn enumerate_voices(
+    _: *const Object,
+    _context: *mut c_void,
+    _callback: *const c_void,
+) -> HRESULT {
+    eprintln!("SPEECH slot 8 called (enumerate voices)");
+    S_OK
+}
+
+extern "system" fn create(_: *const Object, out: *mut *const u8) -> HRESULT {
+    eprintln!("SPEECH slot 9 called (create)");
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = &raw const SYNTHESIZER };
+    S_OK
+}
+
+extern "system" fn close(_: *const Object, _: *const u8) -> HRESULT {
+    S_OK
+}
+
+extern "system" fn set_default_voice(_: *const Object, _: *const u8) -> HRESULT {
+    S_OK
+}
+
+extern "system" fn set_custom_voice(_: *const Object, _: *const u8, _: *const u8) -> HRESULT {
+    S_OK
+}
+
+extern "system" fn create_stream(
+    _: *const Object,
+    _: *const u8,
+    _words: *const u8,
+    out: *mut *const u8,
+) -> HRESULT {
+    eprintln!("SPEECH slot 13 called (create stream)");
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = &raw const STREAM };
+    S_OK
+}
+
+extern "system" fn stream_size(_: *const Object, _: *const u8, out: *mut u32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for the size; silence is zero bytes.
+    unsafe { *out = 0 };
+    S_OK
+}
+
+extern "system" fn stream_data(
+    _: *const Object,
+    _: *const u8,
+    _size: u32,
+    _buffer: *mut u8,
+    used: *mut u32,
+) -> HRESULT {
+    if !used.is_null() {
+        // SAFETY: caller passes room for the byte count.
+        unsafe { *used = 0 };
+    }
+    S_OK
+}
 slot_stub!(slot_17, 17);
 slot_stub!(slot_18, 18);
 slot_stub!(slot_19, 19);
@@ -102,28 +172,28 @@ slot_stub!(slot_20, 20);
 slot_stub!(slot_21, 21);
 
 static VTABLE: Methods<22> = Methods([
-    query_interface as *const (), // 0x00 QueryInterface
-    add_ref as *const (),         // 0x08 AddRef
-    add_ref as *const (),         // 0x10 Release: the object is static
-    slot_3 as *const (),          // 0x18 closed captions
-    slot_4 as *const (),          // 0x20
-    slot_5 as *const (),          // 0x28 high contrast
-    slot_6 as *const (),          // 0x30 speech to text
-    slot_7 as *const (),          // 0x38
-    slot_8 as *const (),          // 0x40 enumerate voices
-    slot_9 as *const (),          // 0x48 create
-    slot_10 as *const (),         // 0x50 close
-    slot_11 as *const (),         // 0x58 set default voice
-    slot_12 as *const (),         // 0x60 set custom voice
-    slot_13 as *const (),         // 0x68 create stream (text)
-    slot_14 as *const (),         // 0x70 close stream
-    slot_15 as *const (),         // 0x78 stream size
-    slot_16 as *const (),         // 0x80 stream data
-    slot_17 as *const (),         // 0x88 speech to text
-    slot_18 as *const (),         // 0x90
-    slot_19 as *const (),         // 0x98
-    slot_20 as *const (),         // 0xa0
-    slot_21 as *const (),         // 0xa8 create stream (SSML)
+    query_interface as *const (),   // 0x00 QueryInterface
+    add_ref as *const (),           // 0x08 AddRef
+    add_ref as *const (),           // 0x10 Release: the object is static
+    slot_3 as *const (),            // 0x18 closed captions
+    slot_4 as *const (),            // 0x20
+    slot_5 as *const (),            // 0x28 high contrast
+    slot_6 as *const (),            // 0x30 speech to text
+    slot_7 as *const (),            // 0x38
+    enumerate_voices as *const (),  // 0x40 enumerate voices
+    create as *const (),            // 0x48 create
+    close as *const (),             // 0x50 close
+    set_default_voice as *const (), // 0x58 set default voice
+    set_custom_voice as *const (),  // 0x60 set custom voice
+    create_stream as *const (),     // 0x68 create stream (text)
+    close as *const (),             // 0x70 close stream
+    stream_size as *const (),       // 0x78 stream size
+    stream_data as *const (),       // 0x80 stream data
+    slot_17 as *const (),           // 0x88 speech to text
+    slot_18 as *const (),           // 0x90
+    slot_19 as *const (),           // 0x98
+    slot_20 as *const (),           // 0xa0
+    slot_21 as *const (),           // 0xa8 create stream (SSML)
 ]);
 
 #[cfg(test)]
@@ -150,7 +220,30 @@ mod tests {
 
     #[test]
     fn an_unimplemented_slot_reports_not_implemented() {
-        let value = slot_8(&OBJECT, 0, 0, 0);
+        let value = slot_18(&OBJECT, 0, 0, 0);
         assert_eq!(value, E_NOTIMPL);
+    }
+
+    #[test]
+    fn create_hands_out_a_synthesizer() {
+        let mut out: *const u8 = std::ptr::null();
+        assert_eq!(create(&OBJECT, &mut out), S_OK);
+        assert!(!out.is_null(), "a synthesizer handle is written");
+    }
+
+    #[test]
+    fn silence_is_zero_bytes() {
+        let mut used = 7u32;
+        assert_eq!(
+            stream_data(
+                &OBJECT,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                &mut used
+            ),
+            S_OK
+        );
+        assert_eq!(used, 0);
     }
 }
