@@ -154,6 +154,8 @@ fn provider_label(provider: &Guid) -> &'static str {
         ("QAPI.XGameSave", super::xgamesave::INTERFACES),
         ("QAPI.XNetworking", super::xnetwork::INTERFACES),
         ("QAPI.XSpeech", super::speech::INTERFACES),
+        ("QAPI.XGameUi", super::xgameui::INTERFACES),
+        ("QAPI.XFeatures", super::xfeatures::INTERFACES),
     ];
     for (name, interfaces) in tables {
         if interfaces.iter().any(|(p, _, _)| p == provider) {
@@ -284,6 +286,33 @@ extern "system" fn query_api_impl(
     // narration row at all.
     if std::env::var_os("RIPTIDE_SPEECH").is_some()
         && let Some((_, _, object)) = super::speech::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // The game UI provider behind the profile card and text entry is served
+    // only on request (`RIPTIDE_XGAMEUI`).
+    if std::env::var_os("RIPTIDE_XGAMEUI").is_some()
+        && let Some((_, _, object)) = super::xgameui::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // Feature availability is served only on request (`RIPTIDE_XFEATURES`).
+    if std::env::var_os("RIPTIDE_XFEATURES").is_some()
+        && let Some((_, _, object)) = super::xfeatures::INTERFACES
             .iter()
             .find(|(p, i, _)| *p == provider && *i == iid)
     {
