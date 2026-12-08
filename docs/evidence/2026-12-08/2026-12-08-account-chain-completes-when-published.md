@@ -405,3 +405,35 @@ behind the state it produces.
 Find what reaches `0xe799a5` (the `lea r14, [rdi+0x90]`): the branch(es) between
 `0xe79577` and `0xe799a5`, and the source object it copies. In the oracle that
 path runs ~3 s after start with the user from the manager; ours does not take it.
+
+## The copy-back branch is gated by the same bit
+
+```text
+frontend-tick 0xe78c00 = 54
+branch-1      0xe7971e = 54   (`test r13b,1; jne 0xe79900`)
+copyback-path 0xe79900 = 0
+copyback-base 0xe799a5 = 0
+```
+
+The branch sits on every tick and the copy-back is never entered, so `r13b` bit 0
+is 0. And `r13b` is derived from the very bit in question:
+
+```text
+0xe795b3  test byte [rdi+0x144], 2
+0xe795c0  sete r13b                 ; r13b = !bit1
+0xe795fb  xor  r13b, 1              ; r13b = bit1
+```
+
+So the copy-back path requires word bit 1, and the copy-back is the only writer
+of word bit 1 (and of block+0x90). This is the same closed loop one level up.
+
+A pre-existing bit 1 is therefore mandatory before the loop can start. The only
+remaining question is whether the title ever has it from a *different* writer at
+boot - the oracle does at ~3 s - because nothing in this tick can bootstrap it.
+
+## Handoff
+
+Look for any writer of word bit 1 outside the copy-back: a platform-layer or
+manager path that sets `[block+0x144] |= 2` at boot, or a value the block is
+initialised with. `refs` and the store scan should be repeated for the
+`0x98482b8 + idx*0x150 + 0x144` word specifically, including vector stores.
