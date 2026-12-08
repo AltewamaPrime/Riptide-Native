@@ -482,6 +482,13 @@ extern "system" fn user_find_by_local_id(
     }
     // SAFETY: caller passes room for a pointer.
     unsafe { *out = std::ptr::null_mut() };
+    // The user service keys its player records by the id it asks for; logging
+    // the request shows whether it enumerates from 0 (we serve LOCAL_ID = 1).
+    static FBL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seen = FBL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if seen < 12 {
+        eprintln!("XUSER find-by-local-id id={id} match={}", id == LOCAL_ID);
+    }
     if id != LOCAL_ID {
         return E_FAIL;
     }

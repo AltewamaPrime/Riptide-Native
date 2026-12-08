@@ -64,6 +64,31 @@ manager   [0x9ab3020] -> 0x7ff8ce527bb0, vtable 0x7ff8ca5b0fe0, holds handle + X
   with `last_ui=0x0` the visible symptom. The movie hooks did not fire in this
   configuration, so the plane path is unproven.
 
+## Where the chain actually stops: an empty user-service list
+
+The deciding function is `0x1b13460` - the user service's slot `0x28`. It looks
+up a player record by index with `0x1761e0` and answers **bit 0 of
+`[record+0x80]`**. The lookup was probed at the `test rax,rax` right after it:
+
+```text
+USER-RECORD n=0..7  record=0x0   (every call)
+```
+
+So the service holds **no player record at all**, which is why the record fill
+`0x583e800` never runs and the sign-in bit stays clear. The service object
+itself is live (`[0x502b2e0]` -> `0xd0d6cc980`, vtable `...d2d200`).
+
+The title never enumerates users by local id: `XUserFindUserByLocalId` is called
+**zero** times in a 1131-frame run. So the service list is not filled from that
+API, and the platform player manager at `[0x9ab3020]` (which does hold the
+handle, the XUID and one device) is not the service's list.
+
+The open question is therefore narrow and named: **what inserts a record into
+the user service's list**, and what calls the applicator `0x1b13380`. That is
+with the static lane; no UI-list work is useful until a record exists, because
+with no record the name is null and the row cannot be attached regardless of
+which list is examined.
+
 ## What this changes in the plan
 
 The primary objective stays the row, but the target is now precise: make the
