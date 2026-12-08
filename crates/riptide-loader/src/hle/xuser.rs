@@ -271,6 +271,39 @@ extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
     S_OK
 }
 
+/// A slot that answers `E_FAIL`, but says so the first time: the token slots
+/// are stubs, and a title that retries them would look like a state loop with
+/// nothing in the log to explain it.
+fn token_slot(what: &'static str) -> HResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SEEN: [AtomicBool; 3] = [
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    ];
+    let index = match what {
+        "GetTokenAndSignature" => 0,
+        "GetTokenAndSignatureUtf16" => 1,
+        _ => 2,
+    };
+    if !SEEN[index].swap(true, Ordering::Relaxed) {
+        eprintln!("XUSER {what} called -> E_FAIL (unimplemented)");
+    }
+    E_FAIL
+}
+
+extern "system" fn token_and_signature(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetTokenAndSignature")
+}
+
+extern "system" fn token_and_signature_utf16(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetTokenAndSignatureUtf16")
+}
+
+extern "system" fn msa_token(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetMsaTokenSilently")
+}
+
 extern "system" fn user_add_async(
     _: *const Object,
     options: u32,
@@ -356,12 +389,18 @@ static DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Deliver the signed-in change event once, from a frame tick rather than from
 /// inside an xgameruntime call. Event 0 (SignedInAgain) inserts the handle into
 /// a local-player slot; event 2 (SignedOut) destroys it.
-pub fn deliver_user_change() {
+pub fn deliver_user_change(frame: u64) {
     // Off unless asked for: invoking the title's change callback crashes inside
-    // its user manager (the fault stack carries title +0x22121b5 / +0x2211cab,
-    // the callback, and a host DLL at the leaf). The title dispatches its own
-    // event 0 from the add-result completion; ours is only for experiments.
+    // its user manager when it is called early. `RIPTIDE_USER_EVENT_AT` sets the
+    // first frame that may deliver it (default 300), so the manager is up.
     if std::env::var_os("RIPTIDE_USER_EVENT").is_none() {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_USER_EVENT_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(300);
+    if frame < at {
         return;
     }
     let user = PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
@@ -837,10 +876,10 @@ static VTABLE: Methods<50> = Methods([
     user_check_privilege as *const (), // 20 XUserCheckPrivilege
     user_resolve_privilege_async as *const (), // 21 XUserResolvePrivilegeWithUiAsync
     user_resolve_privilege_result as *const (), // 22 ...Result
-    fail as *const (),              // 23 XUserGetTokenAndSignatureAsync
+    token_and_signature as *const (), // 23 XUserGetTokenAndSignatureAsync
     fail as *const (),              // 24 ...ResultSize
     fail as *const (),              // 25 ...Result
-    fail as *const (),              // 26 ...Utf16Async
+    token_and_signature_utf16 as *const (), // 26 ...Utf16Async
     fail as *const (),              // 27 ...Utf16ResultSize
     fail as *const (),              // 28 ...Utf16Result
     fail as *const (),              // 29 XUserResolveIssueWithUiAsync
@@ -853,7 +892,7 @@ static VTABLE: Methods<50> = Methods([
     missing::<36> as *const (),     // 36 XUserCloseSignOutDeferralHandle
     missing::<37> as *const (),     // 37 XUserAddByIdWithUiAsync (2)
     missing::<38> as *const (),     // 38 ...Result (2)
-    fail as *const (),              // 39 XUserGetMsaTokenSilentlyAsync (3)
+    msa_token as *const (),         // 39 XUserGetMsaTokenSilentlyAsync (3)
     fail as *const (),              // 40 ...Result (3)
     fail as *const (),              // 41 ...ResultSize (3)
     user_is_store_user as *const (), // 42 XUserIsStoreUser (4)
@@ -1108,10 +1147,13 @@ mod tests {
     }
 
     #[test]
-    fn the_privilege_async_leaves_the_token_and_sign_out_slots_alone() {
-        for slot in 23..=32 {
+    fn the_token_slots_are_the_logging_stubs_and_the_rest_stay_fail() {
+        assert_eq!(VTABLE.0[23], token_and_signature as *const ());
+        assert_eq!(VTABLE.0[26], token_and_signature_utf16 as *const ());
+        for slot in [24usize, 25, 27, 28, 29, 30, 31, 32] {
             assert_eq!(VTABLE.0[slot], fail as *const (), "slot {slot}");
         }
+        assert_eq!(VTABLE.0[39], msa_token as *const ());
         assert_eq!(VTABLE.0[47], signout_present as *const ());
         assert_eq!(VTABLE.0[48], missing::<48> as *const ());
         assert_eq!(VTABLE.0[49], missing::<49> as *const ());

@@ -26297,7 +26297,7 @@ extern "system" fn wait_frame_event(
         account_commit_once(frame);
         account_page_build_once(frame);
         account_probe(frame);
-        crate::hle::xuser::deliver_user_change();
+        crate::hle::xuser::deliver_user_change(frame);
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);
         movie_noloop(frame);
