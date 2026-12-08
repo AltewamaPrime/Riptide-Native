@@ -54,6 +54,42 @@ remain, both already flagged in the loader:
   default because invoking the callback used to fault - a fault that may have
   been the hook race fixed in this same run).
 
+## The pad does not drive the row, and both account levers kill the title
+
+A/B against the scripted pad, same configuration, 260 s each:
+
+```text
+with the scripted Y/A cycle   12 ACCT-HIT, 0 ui-update
+RIPTIDE_VINPUT_NOKEYS=1       12 ACCT-HIT, 0 ui-update
+```
+
+So the row is built and updated whether or not anything is pressed, and pressing
+changes nothing observable on the account-picker screen.
+
+Both loader switches aimed at the row are harmful on this title:
+
+```text
+RIPTIDE_PLAYER_SHIM=1   AV at frame 111, rip +0x2215c35, write to 0
+RIPTIDE_USER_EVENT=1    dies at frame 19, before the row is built
+```
+
+The slot the shim writes (`0x9ab3020 + 0x2a8`, offsets +8/+0x10/+0x24/+0x9c) is
+therefore not the picker's slot layout, and the change callback cannot be
+invoked from a frame tick. Both are withdrawn as approaches.
+
+## Two providers stay unserved
+
+```text
+MISSING-QAPI provider=03f0fe74-fdd9-4e5c-b630-f9339c47acc5 iid=35f07670-... 
+MISSING-QAPI provider=3e241977-6237-41e9-8559-102c2d9983f1 iid=d722b373-...
+```
+
+The first is queried at `0x55dce37`: provider GUID at `0x5f41020`, interface id
+at `0x5f41030`, and the interface's slot `+0x20` is called at `0x55dce51`. The
+wrapper `0x55de048` is the generic QueryApi path that logs the miss. Neither
+GUID appears in either reference implementation, so they are specific to this
+2026 title.
+
 ## Next
 
 1. A/B the scripted pad against no keys with the stable harness.
