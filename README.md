@@ -56,9 +56,9 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-30..2026-12-07)
+### Last 7 days (2026-12-01..2026-12-08)
 
-**Merged PRs: 494** · **Closed issues: 851**
+**Merged PRs: 494** · **Closed issues: 856**
 
 **Merged PRs**
 - [#1300 fix(loader): user-handle lifetime, diagnostic-only readback, console rectangles, movie loop](https://github.com/Nixitov/Riptide-Native/pull/1300)
@@ -74,6 +74,9 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - _... and 484 more._
 
 **Closed issues**
+- [#1262 research(live): deliver one XUser SignedIn change event](https://github.com/Nixitov/Riptide-Native/issues/1262)
+- [#1421 fix(loader): guard the allocator unlink at 0x538d433 with the arena-span rule](https://github.com/Nixitov/Riptide-Native/issues/1421)
+- [#1290 bug(loader): intermittent early fault - callback cause fixed; the allocator-erase shape remains](https://github.com/Nixitov/Riptide-Native/issues/1290)
 - [#1372 research(loader): advance the account screen - feed the row's action id, or emulate the platform account UI](https://github.com/Nixitov/Riptide-Native/issues/1372)
 - [#1425 \[claim\] re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/issues/1425)
 - [#1413 docs(specs): re-anchor the instruction INDEX lowering links (27 of 29 rows are stale)](https://github.com/Nixitov/Riptide-Native/issues/1413)
@@ -81,10 +84,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
 - [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
 - [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
-- [#1291 research(loader): the account page and picker are unreachable in this build](https://github.com/Nixitov/Riptide-Native/issues/1291)
-- [#1371 research(live): find what restarts the intro movie every 216 frames (loop flag disproved)](https://github.com/Nixitov/Riptide-Native/issues/1371)
-- [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
-- _... and 841 more._
+- _... and 846 more._
 <!-- dashboard:end -->
 
 ## The pipeline
