@@ -37,6 +37,18 @@ const GAMERTAG_IID: Guid = Guid::new(
     0x4a94,
     [0xa1, 0x19, 0x4c, 0x43, 0xf9, 0xeb, 0x5b, 0x74],
 );
+/// The user's devices and audio endpoints. A title asks the user object for
+/// this interface and then asks which user owns a controller. Serving nothing
+/// here leaves the pad owned by nobody, and the front end asks the player to
+/// pick an account.
+const DEVICE_IID: Guid = Guid::new(
+    0x0cc6_a956,
+    0xe7e1,
+    0x4fdf,
+    [0x93, 0x41, 0x9d, 0x5d, 0xa6, 0x49, 0xeb, 0xc8],
+);
+/// The documented "no such user" error.
+const USER_NOT_FOUND: HResult = 0x8924_5104_u32 as i32;
 const IID_IUNKNOWN: Guid = Guid::new(
     0x0000_0000,
     0x0000,
@@ -681,6 +693,47 @@ extern "system" fn user_get_gamertag(
     S_OK
 }
 
+// ---- Device association ----
+
+/// `RIPTIDE_USER_DEVICE=1` binds the pad to the signed-in user. Off by default:
+/// the reference refuses (`USER_NOT_FOUND`) and this title never asks for the
+/// interface, so the association stays an opt-in experiment.
+fn device_association_enabled() -> bool {
+    std::env::var_os("RIPTIDE_USER_DEVICE").is_some()
+}
+
+fn find_for_device_for(enabled: bool, _device: usize, out: *mut *mut core::ffi::c_void) -> HResult {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = std::ptr::null_mut() };
+    if !enabled {
+        return USER_NOT_FOUND;
+    }
+    // One controller, one signed-in user: the console binds the pad to the
+    // profile that is signed in, which is the only user this provider serves.
+    let handle = user_handle();
+    if !valid(handle) {
+        return USER_NOT_FOUND;
+    }
+    // SAFETY: checked non-null.
+    unsafe { *out = handle };
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER find-for-device first call -> signed-in user");
+    }
+    S_OK
+}
+
+extern "system" fn find_for_device(
+    _: *const Object,
+    device: *mut core::ffi::c_void,
+    out: *mut *mut core::ffi::c_void,
+) -> HResult {
+    find_for_device_for(device_association_enabled(), device as usize, out)
+}
+
 // ---- Objects and interfaces ----
 
 extern "system" fn query_interface(
@@ -697,6 +750,11 @@ extern "system" fn query_interface(
     let Some(iid) = (unsafe { iid.as_ref() }) else {
         return E_INVALIDARG;
     };
+    if *iid == DEVICE_IID {
+        // SAFETY: checked non-null.
+        unsafe { *out = &DEVICE_OBJECT as *const Object as *mut core::ffi::c_void };
+        return S_OK;
+    }
     if *iid == GAMERTAG_IID {
         // SAFETY: checked non-null.
         unsafe { *out = &GAMERTAG_OBJECT as *const Object as *mut core::ffi::c_void };
@@ -712,12 +770,21 @@ extern "system" fn query_interface(
 
 pub static OBJECT: Object = Object::new("XUser", &VTABLE);
 pub static GAMERTAG_OBJECT: Object = Object::new("XUser gamertag", &GAMERTAG_VTABLE);
+pub static DEVICE_OBJECT: Object = Object::new("XUser device", &DEVICE_VTABLE);
+
+static DEVICE_VTABLE: Methods<4> = Methods([
+    query_interface as *const (),
+    add_ref as *const (),
+    add_ref as *const (),
+    find_for_device as *const (), // 0x18 XUserFindForDevice
+]);
 
 /// `(provider, interface, object)`; served by `query_api_impl` only when
 /// `RIPTIDE_XUSER` is set.
 pub const INTERFACES: &[(Guid, Guid, &Object)] = &[
     (XUSER_CLASS, XUSER_CLASS, &OBJECT),
     (XUSER_CLASS, GAMERTAG_IID, &GAMERTAG_OBJECT),
+    (XUSER_CLASS, DEVICE_IID, &DEVICE_OBJECT),
 ];
 
 static GAMERTAG_VTABLE: Methods<4> = Methods([
@@ -930,6 +997,27 @@ mod tests {
         );
         assert_eq!(used, 1);
         user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn the_user_object_answers_the_device_association_interface() {
+        let mut out: *mut core::ffi::c_void = std::ptr::null_mut();
+        let iid = DEVICE_IID;
+        assert_eq!(query_interface(&OBJECT, &iid, &mut out), S_OK);
+        assert_eq!(out as *const Object, &DEVICE_OBJECT as *const Object);
+    }
+
+    #[test]
+    fn find_for_device_hands_out_the_signed_in_user() {
+        let mut out: *mut core::ffi::c_void = std::ptr::null_mut();
+        assert_eq!(find_for_device_for(true, 0x1234, &mut out), S_OK);
+        assert!(valid(out), "the associated handle must be a live user");
+        let mut none: *mut core::ffi::c_void = std::ptr::null_mut();
+        assert_eq!(
+            find_for_device_for(false, 0x1234, &mut none),
+            USER_NOT_FOUND
+        );
+        assert!(none.is_null(), "the refusing path writes no handle");
     }
 
     #[test]
