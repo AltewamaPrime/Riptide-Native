@@ -65,9 +65,15 @@ captured by focusing the window handle and recording the desktop with ffmpeg
 
 ## Hypotheses, not conclusions
 
-- The `PLAYER` row is absent because the title's local-player record is empty
-  (the record the picker builds a row from). The loader's own shim for that
-  record faults, so the record layout in our notes is wrong.
+- **Withdrawn:** the `PLAYER` row is *not* absent because the record is empty.
+  Read-only probing (UI-MGR `player=`) shows the title itself fills it by frame
+  120: handle `0x12bed6f5000`, XUID `0x9000000000001`, one device. The loader's
+  earlier note that "the arrival path never stores it for us" does not hold in
+  this configuration, and the shim that wrote those fields is unnecessary.
+- The remaining candidate is the *input mode*: LARP's default is keyboard and
+  mouse (its prompts are `[F] [B] [Enter]`), ours is a pad. Comparing the two
+  front ends across different control modes is not like for like, so the next
+  measurement runs LARP with `LARP_CONTROLS=pad`.
 - The black phase is the title showing its movie with no rendered video planes:
   our loader has no video-plane write-back, while LARP's counters name
   `tex_bink_writeback_frame_planes`. This is consistent with draws continuing
