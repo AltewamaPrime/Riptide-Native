@@ -3,7 +3,9 @@
 import datetime as dt
 import importlib.util
 import os
+import tempfile
 import unittest
+from pathlib import Path
 
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("progress", os.path.join(_TOOLS, "progress.py"))
@@ -164,6 +166,22 @@ class RenderTest(unittest.TestCase):
         self.assertIn('class="chip done"', svg)
         self.assertNotIn('width="430"', svg)
 
+    def test_svg_carries_its_own_opaque_light_card(self):
+        svg = _mod.render_svg(sample(), TODAY)
+        self.assertIn('rx="16"', svg)
+        self.assertIn('fill="#ffffff"', svg)
+        self.assertNotIn("@media", svg)
+
+    def test_every_text_style_has_an_explicit_fill(self):
+        svg = _mod.render_svg(detail_sample(), TODAY)
+        for selector in (
+            ".title", ".percent", ".big", ".muted-text",
+            ".label", ".state", ".detail", ".stats",
+        ):
+            line = next((line for line in svg.splitlines() if selector + " {" in line), None)
+            self.assertIsNotNone(line, selector)
+            self.assertIn("fill:", line, selector)
+
     def test_empty_state_renders_zero_without_hiding_caveat(self):
         text = SAMPLE
         for name in _mod.MILESTONES:
@@ -190,6 +208,25 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(_mod.parse_snapshot_date("2026-11-30"), dt.date(2026, 11, 30))
         with self.assertRaises(ValueError):
             _mod.parse_snapshot_date("not-a-date")
+
+
+class EncodingTest(unittest.TestCase):
+    def test_panel_uses_real_separators_not_their_mojibake(self):
+        readme = _mod.render_readme(detail_sample(), TODAY)
+        self.assertIn("\u2014", readme)
+        self.assertIn("\u00b7", readme)
+        for broken in ("\ufffd", "\u00e2\u20ac", "\u00c2\u00b7"):
+            self.assertNotIn(broken, readme)
+
+    def test_generated_files_are_utf8_with_lf(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "nested" / "panel.md"
+            _mod.write_text(path, _mod.render_readme(detail_sample(), TODAY))
+            raw = path.read_bytes()
+        self.assertIn("\u2014".encode("utf-8"), raw)
+        self.assertIn("\u00b7".encode("utf-8"), raw)
+        self.assertNotIn(b"\r\n", raw)
+        self.assertNotIn("\ufffd".encode("utf-8"), raw)
 
 
 if __name__ == "__main__":

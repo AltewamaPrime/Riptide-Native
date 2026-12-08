@@ -11,22 +11,39 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 [![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
 [![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
 
-> **Status: N3 in progress; native pack live.** The title creates its own host
-> `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
-> and resources, and its submitted work reaches real draws and presents. The generated
-> [STATUS scoreboard](docs/STATUS.md) records
-> **60735 PSO objects, 19499 draws, 1837 presents**; the progress panel below is rendered from it.
+> **Status: the account signs in and the front end runs at 30 fps.** The title
+> publishes its own account and presents the front end at 30 fps, the same median
+> 33.3 ms the oracle presents at, and its submitted work still reaches real draws and
+> presents. The generated [STATUS scoreboard](docs/STATUS.md) records
+> **60735 PSO objects, 19499 draws and 1837 presents in the steady-state capture**;
+> the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-05.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-08.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
 This is **not** a fork of the Riptide translator. It is the successor project the
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
+
+## Milestone: the account signs in and the front end runs at 30 fps (2026-12-08)
+
+The title signs in on its own and the front end holds 30 fps, the same 33.3 ms
+median the oracle presents at.
+
+| What | Measured |
+|---|---|
+| Sign-in | `mode` -1 -> 0 and word bit 1 at frame 96; `XUserGetGamertag` no longer rejects a null `gamertagUsed` |
+| Front-end frame | median frame ~114 ms -> **33.3 ms** (30 fps); the oracle's own median is 33.3 ms |
+| Boot to frame 300 | ~46 s -> **18.2 s** |
+| Cost of the fix | stderr off the title's render thread (49 of 99 stack samples sat inside `NtWriteFile`) |
+| Next blocker | after a press starts the game, two crashes are fixed (placed SRVs asking for more mips/slices than the texture has; a texture bound before its pages are mapped); the load now reaches frame ~400 and stops on a GPU hang (submit timeout, then device removal) |
+
+The full measurements are in
+[the 2026-12-08 evidence](docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md).
 
 ## Milestone: the front end renders and accepts a controller press (2026-12-07)
 
@@ -112,8 +129,12 @@ translated pipeline by key, decodes and verifies it, and does not translate at r
 ([evidence](docs/evidence/2026-12-03/2026-12-03-native-pack-live.md)). Queue submit and
 present are real
 ([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)).
-The [STATUS scoreboard](docs/STATUS.md) records the same snapshot:
-**60735 PSO objects, 19499 draws, 1837 presents**, with evidence for each line linked there.
+The account signs in and the front end holds 30 fps
+([evidence](docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md)); the next
+blocker is the device removal after a press starts the game. The
+[STATUS scoreboard](docs/STATUS.md) records the same snapshot:
+**60735 PSO objects, 19499 draws and 1837 presents in the steady-state capture**, with
+evidence for each line linked there.
 
 ## Progress
 

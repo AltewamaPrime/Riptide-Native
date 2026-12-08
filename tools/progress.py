@@ -13,6 +13,10 @@ from pathlib import Path
 
 START = "<!-- progress:start -->"
 END = "<!-- progress:end -->"
+# The generated panel carries non-ASCII separators; name them so a mojibake
+# round-trip through a legacy console code page is visible in one place.
+EM_DASH = "\u2014"
+MIDDLE_DOT = "\u00b7"
 STATES = ("done", "partial", "not-started")
 MILESTONES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6")
 BLOCK_RE = re.compile(re.escape(START) + r".*?" + re.escape(END), re.S)
@@ -128,31 +132,22 @@ def render_svg(progress: dict, today: dt.date | None = None) -> str:
   <title id="progress-title">Riptide Native progress</title>
   <desc id="progress-desc">{html.escape(description)}</desc>
   <style>
-    :root {{ color-scheme: light dark; }}
-    .bg {{ fill: #ffffff; }}
+    .card {{ fill: #ffffff; }}
     .text {{ fill: #1f2328; }}
     .muted {{ fill: #57606a; }}
     .done {{ fill: #1f883d; }}
     .partial {{ fill: #bf8700; }}
     .not-started {{ fill: #8c959f; }}
-    .title {{ font-size: 24px; font-weight: 700; }}
-    .percent {{ font-size: 52px; font-weight: 700; }}
-    .big {{ font-size: 22px; font-weight: 600; }}
-    .muted-text {{ font-size: 20px; }}
-    .label {{ font-size: 22px; font-weight: 600; }}
-    .state {{ font-size: 20px; }}
-    .detail {{ font-size: 18px; }}
-    .stats {{ font-size: 20px; font-weight: 600; }}
-    @media (prefers-color-scheme: dark) {{
-      .bg {{ fill: #0d1117; }}
-      .text {{ fill: #e6edf3; }}
-      .muted {{ fill: #8b949e; }}
-      .done {{ fill: #3fb950; }}
-      .partial {{ fill: #d29922; }}
-      .not-started {{ fill: #6e7681; }}
-    }}
+    .title {{ font-size: 24px; font-weight: 700; fill: #1f2328; }}
+    .percent {{ font-size: 52px; font-weight: 700; fill: #1f2328; }}
+    .big {{ font-size: 22px; font-weight: 600; fill: #1f2328; }}
+    .muted-text {{ font-size: 20px; fill: #57606a; }}
+    .label {{ font-size: 22px; font-weight: 600; fill: #1f2328; }}
+    .state {{ font-size: 20px; fill: #1f2328; }}
+    .detail {{ font-size: 18px; fill: #57606a; }}
+    .stats {{ font-size: 20px; font-weight: 600; fill: #1f2328; }}
   </style>
-  <rect class="bg" width="640" height="480"/>
+  <rect class="card" x="0" y="0" width="640" height="480" rx="16" fill="#ffffff"/>
   <text x="24" y="34" class="text title">Riptide Native progress</text>
   <text x="24" y="92" class="text percent">{percent}%</text>
   <text x="190" y="88" class="text big">{done}/7 milestones done</text>
@@ -170,7 +165,7 @@ def render_readme(progress: dict, today: dt.date | None = None) -> str:
     return (
         f"{START}\n"
         "![Riptide Native progress](docs/status.svg)\n\n"
-        f"**{done}/7 milestones done** — {partial} partial, {not_started} not started. "
+        f"**{done}/7 milestones done** {EM_DASH} {partial} partial, {not_started} not started. "
         f"PSOs: {progress['psos']}; draws: {progress['draws']}; "
         f"presents: {progress['presents']}; tests: {progress['tests']}. "
         f"Snapshot: {today.isoformat()}."
@@ -189,6 +184,19 @@ def update_readme(text: str, block: str) -> str:
     if not BLOCK_RE.search(text):
         raise ValueError("README.md has no progress block")
     return BLOCK_RE.sub(lambda _match: block, text, count=1)
+
+
+def write_text(path: Path, text: str) -> None:
+    """Write generated text as UTF-8 with LF, whatever the host locale is.
+
+    ``Path.write_text`` without these two arguments takes the newline
+    translation from the platform (and the encoding when a caller omits it), so
+    a Windows regeneration wrote CRLF and, through a cp1252 console, turned the
+    panel's em dash and middle dot into their double-encoded forms.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
 
 
 def load_status(path: Path) -> dict:
@@ -239,9 +247,9 @@ def main() -> int:
         return 0
 
     svg_path.parent.mkdir(parents=True, exist_ok=True)
-    svg_path.write_text(svg, encoding="utf-8")
+    write_text(svg_path, svg)
     text = readme_path.read_text(encoding="utf-8")
-    readme_path.write_text(update_readme(text, block), encoding="utf-8")
+    write_text(readme_path, update_readme(text, block))
     print(f"progress: wrote {svg_path} and {readme_path}")
     return 0
 
