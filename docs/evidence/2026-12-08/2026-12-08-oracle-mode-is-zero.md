@@ -65,3 +65,24 @@ state handler's own gate (`[this]->vtbl[1]() == 2`, `[r14+0x105] == 1`,
 The lane's item 5 (the record's `+0x88` must hold the 64-bit token) is
 contradicted by the oracle, where `+0x88` is a pointer and mode is still 0. The
 field that matters is the mode global, not the record's `+0x88`.
+
+## Two inputs that do not move the mode
+
+- **Handle identity.** `RIPTIDE_USER_STABLE=1` gives one handle per user and a
+  close that retires nothing, as the oracle does. Mode stayed `0xFFFFFFFF`, and
+  the captured front end still showed only `ACCOUNT PICKER`.
+- **The speech provider.** `RIPTIDE_SPEECH=1` makes the speech interface succeed
+  (slots 8 and 9 called; the speech `MISSING-QAPI` refusal disappears). Mode
+  stayed `0xFFFFFFFF`, the capture at frame ~700 was fully black, and the row did
+  not appear. So neither handle identity nor the speech interface is the input
+  the front-end state machine waits for in this path.
+
+Neither test is wasted: both close off plausible causes, and the remaining
+difference is still exactly one value.
+
+## Next
+
+A labelled diagnostic (`RIPTIDE_SIGNIN_MODE=0`, one write at frame 60) tests
+whether the mode alone unlocks the row. It is not a fix: if the row appears, the
+work is finding the input that makes the title publish 0 itself; if it does not,
+the mode is a symptom and the state handler's gate is the target.
