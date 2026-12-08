@@ -256,3 +256,34 @@ next step is that branch: `0xe78c00` runs 62 times, and the path from it to
 
 This is a boot-state condition inside the title, evaluated early. The oracle's
 equivalent tick reaches the walk ~3 s after start.
+
+## The skip is a boolean, not the list
+
+Decoding the branch with capstone (the linear disassembler lost sync there):
+
+```text
+0xe78e61  rax = [0x9848868]      ; the list head is at 0x9848858
+0xe78e6c  setne cl               ; cl = (gate != 0)
+0xe78e76  and  cl, dil           ; first dispatch needs the caller boolean
+0xe78e7c  jne  skip
+0xe78e9c  call 0x2692c0          ; first dispatch (list A)
+0xe78ea9  rax = [0x9848868]
+0xe78eb3  setne al
+0xe78eb6  and  al, bl
+0xe78eba  jne  skip
+0xe78ecb  call ...               ; second dispatch (list B)
+```
+
+Measured over a run: `list_head = 0x7ff8d9f84978` (non-null),
+`gate [0x9848868] = 0x1`, the tick runs 55 times, and both dispatches are still
+skipped. So the list and the gate are fine; the failing input is the tick's own
+boolean (`dil` for the first, `bl` for the second), computed earlier in the tick
+from its caller's arguments.
+
+## Handoff
+
+The account chain is now: registered node, populated list, live tick, non-zero
+gate, and one boolean that is false. The next step is to find what sets `dil`/`bl`
+in the tick and why it is false in our boot, then supply the same platform truth
+the oracle has at ~3 s. No forcing of UI state is involved: the missing input is
+a single predicate the title already evaluates.

@@ -4276,17 +4276,24 @@ mod windows_impl {
                         // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
                         // flags are in dl. 0xe7956d is the compare gate, with
                         // the per-user block in rcx.
-                        let extra_probe = if index == 87 {
-                            // 0xe78ecb is the front-end tick's call of the list
-                            // dispatcher with the list head at 0x9848858.
-                            let head = match riptide_loader::boot::main_base() {
-                                Some(base) if readable_len(base + 0x9848858, 8) == 8 => {
-                                    // SAFETY: checked readable.
-                                    unsafe { *((base + 0x9848858) as *const usize) }
+                        let extra_probe = if index == 87 || index == 88 {
+                            // 0xe78e61 and 0xe78ea9 both read [0x9848868]; the two
+                            // dispatches run only when that is non-zero and the
+                            // paired boolean is 1. 0x9848858 is the list head.
+                            let read = |offset: usize| -> usize {
+                                match riptide_loader::boot::main_base() {
+                                    Some(base) if readable_len(base + offset, 8) == 8 => {
+                                        // SAFETY: checked readable.
+                                        unsafe { *((base + offset) as *const usize) }
+                                    }
+                                    _ => 0,
                                 }
-                                _ => 0,
                             };
-                            format!(" list_head={head:#x}")
+                            format!(
+                                " list_head={:#x} gate8868={:#x}",
+                                read(0x9848858),
+                                read(0x9848868)
+                            )
                         } else if index == 82 {
                             // The tracker's store path: rsp+0x30 is the polled
                             // name buffer; the name slot is at rsp+0x28.
