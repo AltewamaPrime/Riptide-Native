@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 62] = [
+    const HOOK_RVAS: [usize; 69] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -69,9 +69,10 @@ mod windows_impl {
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
         0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
-        0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481,
+        0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
+        0x3db1161, 0x3db1191, 0x3db854, 0x3db1040,
     ];
-    const HOOK_NAMES: [&str; 62] = [
+    const HOOK_NAMES: [&str; 69] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -134,8 +135,22 @@ mod windows_impl {
         "usersvc",
         "usersvc-result",
         "user-record",
+        "refresh-count",
+        "refresh-pending",
+        "insert",
+        "insert-user",
+        "insert-alloc",
+        "record-cmp",
+        "record-remove",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 62] = [
+    static HOOK_ADDRESS: [AtomicUsize; 69] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -199,7 +214,14 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 62] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 69] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -557,7 +579,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=61).contains(&index))
+            if ((48..=49).contains(&index) || (55..=68).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -571,7 +593,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=61).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=68).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4095,13 +4117,62 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
+                if (62..=68).contains(&index) {
+                    // 0x3db887 is right after the manager's user-count call, so
+                    // eax is how many users the manager holds. 0x3db7f0 is the
+                    // `test eax,eax` after the service's pending counter is
+                    // xchg'd away, so eax is that counter. 0x3db1140 is the
+                    // record insert (rcx service, edx index, r8 user).
+                    static RF: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+                    let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
+                    if n < 400 {
+                        let (rax, rcx, rdx, r8) = unsafe {
+                            (
+                                (*context).Rax as usize,
+                                (*context).Rcx as usize,
+                                (*context).Rdx as usize,
+                                (*context).R8 as usize,
+                            )
+                        };
+                        // At 0x3db115e the record's vtable is in rax; at
+                        // 0x3db1161 rax holds the check's result (al).
+                        let slot18 = if index == 65 && rax != 0 && readable_len(rax + 0x18, 8) == 8
+                        {
+                            // SAFETY: checked readable.
+                            unsafe { *((rax + 0x18) as *const usize) }
+                        } else {
+                            0
+                        };
+                        // 0x3db854 compares the record's stored handle (r15 at
+                        // that point) with the manager user's vtable+0x10
+                        // result (rax): a mismatch removes the record.
+                        let cmp_values = if index == 67 {
+                            let left = if readable_len(rcx, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(rcx as *const usize) }
+                            } else {
+                                0
+                            };
+                            (left, rax)
+                        } else {
+                            (0, 0)
+                        };
+                        eprintln!(
+                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x}",
+                            HOOK_NAMES[index],
+                            (rax & 0xff) as u8,
+                            cmp_values.0,
+                            cmp_values.1
+                        );
+                    }
+                }
                 if index == 61 {
                     // 0x1b13481 is the `test rax,rax` after the player-record
                     // lookup: 0 means no record for that index, otherwise the
                     // answer is bit 0 of [record+0x80].
                     static UR: AtomicUsize = AtomicUsize::new(0);
                     let n = UR.fetch_add(1, Ordering::Relaxed);
-                    if n < 8 {
+                    if n < 300 {
                         let rax = unsafe { (*context).Rax as usize };
                         let svc = unsafe { (*context).Rdi as usize };
                         let index = unsafe { (*context).Rsi as usize } & 0xffff_ffff;
@@ -4140,7 +4211,9 @@ mod windows_impl {
                                         0
                                     }
                                 };
-                                let manager = read_ptr(base + 0xa48b020);
+                                // 0xA48B020 has no references; the refresh
+                                // uses the platform player manager at 0x9ab3020.
+                                let manager = read_ptr(base + 0x9ab3020);
                                 let users = if manager != 0 && readable_len(manager + 0x40, 4) == 4
                                 {
                                     // SAFETY: checked readable.
@@ -4152,19 +4225,64 @@ mod windows_impl {
                             }
                             None => (0, u32::MAX, 0),
                         };
-                        let refresh_flag = match riptide_loader::boot::main_base() {
+                        // The refresh exits unless this byte is set, and unless
+                        // the service's "users changed" counter at +0x28 is
+                        // non-zero (it is cleared by an xchg when consumed).
+                        let (refresh_flag, pending) = match riptide_loader::boot::main_base() {
                             Some(base) => {
-                                let mut value = 0u64;
-                                if readable_len(base + 0x98c0e98, 8) == 8 {
+                                let flag = if readable_len(base + 0x98c0e98, 1) == 1 {
                                     // SAFETY: checked readable.
-                                    value = unsafe { *((base + 0x98c0e98) as *const u64) };
-                                }
-                                value
+                                    unsafe { *((base + 0x98c0e98) as *const u8) }
+                                } else {
+                                    0xff
+                                };
+                                let pending = if svc != 0 && readable_len(svc + 0x28, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((svc + 0x28) as *const u32) }
+                                } else {
+                                    u32::MAX
+                                };
+                                (flag, pending)
                             }
-                            None => 0,
+                            None => (0xff, u32::MAX),
+                        };
+                        // The sign-in predicate reads mode = [0x6C31B50] & 3 and
+                        // bails when its low byte has bits above 0x03. The mode
+                        // is -1 unless 0x582c8e0 accepts the user, which compares
+                        // [user+0x88] with two cached ids.
+                        let (mode, id30, id68, rec88) = match riptide_loader::boot::main_base() {
+                            Some(base) => {
+                                let read_q = |address: usize| -> usize {
+                                    if readable_len(address, 8) == 8 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *(address as *const usize) }
+                                    } else {
+                                        0
+                                    }
+                                };
+                                let mode = if readable_len(base + 0x6c31b50, 4) == 4 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x6c31b50) as *const u32) }
+                                } else {
+                                    u32::MAX
+                                };
+                                let rec88 = if rax != 0 && readable_len(rax + 0x88, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((rax + 0x88) as *const usize) }
+                                } else {
+                                    0
+                                };
+                                (
+                                    mode,
+                                    read_q(base + 0x6c31b30),
+                                    read_q(base + 0x6cb4868),
+                                    rec88,
+                                )
+                            }
+                            None => (u32::MAX, 0, 0, 0),
                         };
                         eprintln!(
-                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x}",
+                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x} pending={pending} mode={mode:#x} id30={id30:#x} id68={id68:#x} rec88={rec88:#x}",
                             state & 1
                         );
                     }
@@ -4201,7 +4319,7 @@ mod windows_impl {
                     // right after its call, so the register it tests is live.
                     static NP: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
                     let n = NP[index - 55].fetch_add(1, Ordering::Relaxed);
-                    if n < 8 {
+                    if n < 64 {
                         let rax = unsafe { (*context).Rax as usize };
                         let mut extra = String::new();
                         if index == 55

@@ -124,6 +124,19 @@ our handle. The key stored in the record is the handle pointer (`[record+0x70]`)
 so distinct pointers for one logical user would churn the record rather than
 leave it empty — consistent with the stable-handle run showing no change.
 
+## Corrections (2026-12-08, later runs)
+
+Two statements in this document are superseded; see
+`2026-12-08-account-signin-mode-minus-one.md`.
+
+- "The user service holds no player record": the probe was capped at eight
+  samples taken before the first refresh. With the cap raised the record is
+  inserted at call 28 and stays present.
+- "The sign-in bit is bit 1 of `[0x98483fc]`": the predicate's mode comes from
+  `[0x6C31B50] & 3`, and the measured mode is `-1`, which makes the predicate
+  return 0 before it reads any word. The `0x98482b8` word array is indexed by
+  that mode and is not itself the gate.
+
 ## What this changes in the plan
 
 The primary objective stays the row, but the target is now precise: make the
