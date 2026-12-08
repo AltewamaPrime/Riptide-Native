@@ -126,10 +126,12 @@ continue (~4.7 per frame), and `PLANE-PAIR` reports `last_ui=0x0`.
 
 ## One cause now explains both symptoms
 
-The account row initialisation fires **12 times per run** - a retry loop, not a
-one-off - and the front end alternates between a black frame and the account
-screen. The missing `PLAYER` row and the cycling are therefore treated as one
-defect: an account/profile initialisation that never completes and is retried.
+**Correction:** the account hook printed 12 lines because that was its cap, not
+because the count is 12. The probe now prints a growth curve (first four, then
+every fiftieth), so the total can be read without mistaking a cap for a count.
+The retry-loop reading is therefore *not yet established*; it is the hypothesis
+the growth curve will settle. What stands: the front end alternates between a
+black frame and the account screen, and the `PLAYER` row never appears.
 
 The complete content-failure list is a single optional file
 (`platform:/data/effects/animimgfilters.zmt`), so content is not the cause.
