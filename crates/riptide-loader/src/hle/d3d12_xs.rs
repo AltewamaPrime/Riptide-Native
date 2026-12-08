@@ -25151,6 +25151,34 @@ fn account_row_probe(frame: u64) {
     );
 }
 
+/// `RIPTIDE_NAME_WATCH=1`: print the platform user state's inline name when it
+/// changes, so a run shows whether the name is ever written and when it is
+/// cleared. The name lives at 0x98489c8 + 0xa4 (the getter is `lea rax,[rcx+0xa4]`).
+fn platform_name_watch(frame: u64) {
+    if std::env::var_os("RIPTIDE_NAME_WATCH").is_none() {
+        return;
+    }
+    let Some(base) = crate::boot::main_base() else {
+        return;
+    };
+    let mut bytes = [0u8; 24];
+    if !desc_readable(base + 0x9848a6c, 24) {
+        return;
+    }
+    // SAFETY: the region was checked readable.
+    unsafe {
+        std::ptr::copy_nonoverlapping((base + 0x9848a6c) as *const u8, bytes.as_mut_ptr(), 24)
+    };
+    static LAST: std::sync::Mutex<[u8; 24]> = std::sync::Mutex::new([0xff; 24]);
+    let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+    if *last != bytes {
+        *last = bytes;
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        let text = String::from_utf8_lossy(&bytes[..end]).into_owned();
+        eprintln!("NAME-WATCH frame={frame} name={text:?}");
+    }
+}
+
 /// `RIPTIDE_WORD_WATCH=1`: print the per-mode sign-in word whenever it changes,
 /// so a run shows whether bit 1 is ever set and when it is cleared.
 fn signin_word_watch(frame: u64) {
@@ -26327,6 +26355,7 @@ extern "system" fn wait_frame_event(
         account_page_build_once(frame);
         account_probe(frame);
         signin_word_watch(frame);
+        platform_name_watch(frame);
         crate::hle::xuser::deliver_user_change(frame);
         crate::hle::xuser::shim_player_slot();
         movie_loop_probe(frame);

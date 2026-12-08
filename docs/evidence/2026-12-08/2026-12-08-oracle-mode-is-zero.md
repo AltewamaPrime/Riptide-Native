@@ -143,3 +143,35 @@ mode.
 That is now the single target for the account row: make the title's own tick
 produce `0x42` (at least bit 1) instead of `0x28`, then the name chain proceeds
 and the row can show the gamertag.
+
+## What the word bit actually unlocks (confirmed on screen and in the log)
+
+With the labelled diagnostics writing `mode=0` at frame 60 and the oracle's word
+`0x42` at frame 61, three things happen that never happened before:
+
+1. The word survives and grows to `0x4b` at frame 103. Its bit 1 stays set.
+2. The sign-in predicate returns `al = 1` on every poll
+   (`NAME name-signin ... al=1 ... signin_word=...4b bit2=2`).
+3. The title calls `XUserGetGamertag`: eight calls, component 0, size 16,
+   valid handles, all served by our provider.
+
+That last point corrects an earlier statement in these notes: "the title never
+calls GetGamertag" was true only while the sign-in predicate was false. It asks
+as soon as it believes the user is signed in.
+
+## The next blocker is precise
+
+The signed-in branch is `0x27ee2a0`: predicate, then `0x388470` (the platform
+user state, a fixed object at `0x98489c8`), then `0x3dca160` (has a name?),
+then `0x3dca2f0` (the name pointer), else the fallback `0x388430`.
+`0x388460` shows the name is an inline buffer at `user + 0xa4`, i.e.
+`0x9848a6c`.
+
+Measured at the poll: `name-valid al=0`, so the name buffer is empty. The only
+reference that writes the platform state object is the publish `0x2207680`
+(`0x2207687`), which also writes the mode. So the missing publish explains both
+the mode and the empty name: it is one writer, not two bugs.
+
+That is why the row still reads `ACCOUNT PICKER` even with sign-in true, and it
+names the remaining work exactly: the publish has to run, or the state object has
+to be populated by the title's own path, not by a diagnostic.

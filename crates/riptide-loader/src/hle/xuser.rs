@@ -435,6 +435,30 @@ pub fn deliver_user_change(frame: u64) {
             eprintln!("SIGNIN-MODE diagnostic: wrote {value} to the mode at frame {frame}");
         }
     }
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_WORD=0x42` writes the per-mode sign-in
+    // word once, after the mode diagnostic, to prove whether its bit 1 is the
+    // last gate before the account row. Not a shipped behaviour.
+    if let Ok(text) = std::env::var("RIPTIDE_SIGNIN_WORD") {
+        let text = text.trim_start_matches("0x");
+        if let Ok(value) = u32::from_str_radix(text, 16) {
+            static WORD_DONE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if frame >= 61
+                && let Some(base) = crate::boot::main_base()
+                && !WORD_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                // SAFETY: fixed .data globals in the mapped title image.
+                let mode = unsafe { *((base + 0x6c31b50) as *const u32) };
+                let index = (mode & 3) as usize;
+                let slot = base + 0x98482b8 + index * 0x150 + 0x144;
+                // SAFETY: the word array is four 0x150-byte blocks.
+                unsafe { *(slot as *mut u32) = value };
+                eprintln!(
+                    "SIGNIN-WORD diagnostic: wrote {value:#x} at mode {mode:#x} at frame {frame}"
+                );
+            }
+        }
+    }
     // Off unless asked for: invoking the title's change callback crashes inside
     // its user manager when it is called early. `RIPTIDE_USER_EVENT_AT` sets the
     // first frame that may deliver it (default 300), so the manager is up.
@@ -824,6 +848,15 @@ extern "system" fn user_get_gamertag(
     out: *mut c_char,
     used: *mut usize,
 ) -> HResult {
+    // Log at the entry: a call refused for an invalid handle must still show.
+    static GAMERTAG_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = GAMERTAG_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if call < 8 {
+        eprintln!(
+            "XUSER get-gamertag call n={call} handle={handle:p} component={component} size={size} valid={}",
+            valid(handle)
+        );
+    }
     if used.is_null() {
         return E_POINTER;
     }
