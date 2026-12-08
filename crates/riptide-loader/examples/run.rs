@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 98] = [
+    const HOOK_RVAS: [usize; 113] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -73,9 +73,11 @@ mod windows_impl {
         0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
         0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
         0x27ee268, 0x2206480, 0x2208bf0, 0x1c99540, 0x2692c0, 0xe78ecb, 0xe78c00, 0xe78e7c,
-        0xe78eba, 0xe78d37, 0xe78f11, 0xe78f0c, 0xe78ee7, 0xe7971e, 0xe79900, 0xe799a5, 0x27ee380,
+        0xe78eba, 0xe78d37, 0xe78f11, 0xe78f0c, 0xe78ee7, 0xe7971e, 0xe79900, 0xe799a5, 0x1df3de0,
+        0x512a4b2, 0x1df3e50, 0x1df3e3d, 0x1b13422, 0xe795c9, 0xe79750, 0xe79764, 0xe79988,
+        0x583e719, 0x583e72d, 0x1b134cd, 0x5bdd5b5, 0x5bdd5b9, 0x5bdd666, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 98] = [
+    const HOOK_NAMES: [&str; 113] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -173,9 +175,39 @@ mod windows_impl {
         "branch-1",
         "copyback-path",
         "copyback-base",
+        "user-update",
+        "user-ready-test",
+        "update-body",
+        "update-earlyout",
+        "signed-query-jmp",
+        "signed-query-ret",
+        "sync-divert",
+        "sync-r12",
+        "record-fill",
+        "fill-id",
+        "fill-name",
+        "name-getter",
+        "tag-call",
+        "tag-ret",
+        "tag-table",
         "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 98] = [
+    static HOOK_ADDRESS: [AtomicUsize; 113] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -275,7 +307,22 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 98] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 113] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -669,7 +716,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=97).contains(&index))
+            if ((48..=49).contains(&index) || (55..=112).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -683,7 +730,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=97).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=112).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4207,13 +4254,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=97).contains(&index) {
+                if (62..=112).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 36] = [const { AtomicUsize::new(0) }; 36];
+                    static RF: [AtomicUsize; 51] = [const { AtomicUsize::new(0) }; 51];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {
@@ -4304,7 +4351,203 @@ mod windows_impl {
                         // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
                         // flags are in dl. 0xe7956d is the compare gate, with
                         // the per-user block in rcx.
-                        let extra_probe = if index == 95 {
+                        let extra_probe = if index == 111 {
+                            // 0x5bdd666 `test rax,rax`: rax = [this+0x2e0+idx*8]
+                            // (name pointer), rbx = provider this, edi = idx.
+                            let (rax, rbx, rdi) = unsafe {
+                                (
+                                    (*context).Rax as usize,
+                                    (*context).Rbx as usize,
+                                    (*context).Rdi as usize,
+                                )
+                            };
+                            let count = if readable_len(rbx + 0x300, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rbx + 0x300) as *const i32) }
+                            } else {
+                                -999
+                            };
+                            let slots: Vec<String> = (0..4)
+                                .map(|i| {
+                                    let at = rbx + 0x2e0 + i * 8;
+                                    if readable_len(at, 8) == 8 {
+                                        // SAFETY: checked readable.
+                                        format!("{:#x}", unsafe { *(at as *const usize) })
+                                    } else {
+                                        "?".into()
+                                    }
+                                })
+                                .collect();
+                            let text = if rax != 0 && readable_len(rax, 24) == 24 {
+                                // SAFETY: checked readable.
+                                let raw =
+                                    unsafe { std::slice::from_raw_parts(rax as *const u8, 24) };
+                                raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            } else {
+                                "-".into()
+                            };
+                            format!(
+                                " this={rbx:#x} idx={} count={count} slots=[{}] name={text}",
+                                rdi & 0xffff_ffff,
+                                slots.join(",")
+                            )
+                        } else if index == 109 || index == 110 {
+                            // 0x5bdd5b5 `call [r9+0x40]` (provider gamertag
+                            // method, rdx = {u16 len; chars}); 0x5bdd5b9 is its
+                            // return with rbx = that buffer.
+                            let (r9, rbx) =
+                                unsafe { ((*context).R9 as usize, (*context).Rbx as usize) };
+                            let base = riptide_loader::boot::main_base().unwrap_or(0);
+                            let method = if readable_len(r9 + 0x40, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *((r9 + 0x40) as *const usize) }
+                            } else {
+                                0
+                            };
+                            let method = if base != 0 && method >= base && method < base + 0xB06D000
+                            {
+                                format!("title+{:#x}", method - base)
+                            } else {
+                                format!("{method:#x}")
+                            };
+                            let bytes = if readable_len(rbx, 24) == 24 {
+                                // SAFETY: checked readable.
+                                let raw =
+                                    unsafe { std::slice::from_raw_parts(rbx as *const u8, 24) };
+                                raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            } else {
+                                "?".to_string()
+                            };
+                            format!(" method={method} buf={bytes}")
+                        } else if (103..=108).contains(&index) {
+                            // 0xe79750 `test al,al` after 0x50903f0 (divert to
+                            // 0xe79a79); 0xe79764 `test r12b,1` (copy-back path);
+                            // 0xe79988 `test al,al` after 0x583e6e0 (record fill).
+                            let (rax, r12, rbx, r13, rsi) = unsafe {
+                                (
+                                    (*context).Rax as usize,
+                                    (*context).R12 as usize,
+                                    (*context).Rbx as usize,
+                                    (*context).R13 as usize,
+                                    (*context).Rsi as usize,
+                                )
+                            };
+                            format!(
+                                " al={:#x} r12b={:#x} bl={:#x} r13b={:#x} sil={:#x}",
+                                rax & 0xff,
+                                r12 & 0xff,
+                                rbx & 0xff,
+                                r13 & 0xff,
+                                rsi & 0xff
+                            )
+                        } else if index == 101 || index == 102 {
+                            // 0x1b13422 is `jmp r8` into the provider's
+                            // signed-in method (edx = idx); 0xe795c9 is its return
+                            // in the sync, eax = the answer that feeds word bit 1.
+                            let (r8, rdx, rax, r13) = unsafe {
+                                (
+                                    (*context).R8 as usize,
+                                    (*context).Rdx as usize,
+                                    (*context).Rax as usize,
+                                    (*context).R13 as usize,
+                                )
+                            };
+                            let base = riptide_loader::boot::main_base().unwrap_or(0);
+                            let target = if base != 0 && r8 >= base && r8 < base + 0xB06D000 {
+                                format!("title+{:#x}", r8 - base)
+                            } else {
+                                format!("{r8:#x}")
+                            };
+                            format!(
+                                " target={target} idx={} answer={:#x} r13b={:#x}",
+                                rdx & 0xffff_ffff,
+                                rax & 0xff,
+                                r13 & 0xff
+                            )
+                        } else if index == 100 {
+                            // 0x1df3e3d is `jne return` after 0x5efd990 compared
+                            // table[idx] before (rsi) and after (rdi) the refresh
+                            // 0x1e33d00; ebp is idx. The refresh is gated by
+                            // [0x6C31B9A]==1 and [0x98489C0], then word bit 2.
+                            let (rsi, rdi, rbp) = unsafe {
+                                (
+                                    (*context).Rsi as usize,
+                                    (*context).Rdi as usize,
+                                    (*context).Rbp as usize,
+                                )
+                            };
+                            let byte = |rva: usize| match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + rva, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + rva) as *const u8) as usize }
+                                }
+                                _ => 0xfff,
+                            };
+                            let idx = rbp & 3;
+                            let slot = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848BE0 + idx * 8, 8) == 8 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848BE0 + idx * 8) as *const usize) }
+                                }
+                                _ => usize::MAX,
+                            };
+                            format!(
+                                " idx={} old={rsi:#x} new={rdi:#x} slot={slot:#x} g9a={:#x} g9c0={:#x} word={:#x}",
+                                rbp & 0xffff_ffff,
+                                byte(0x6C31B9A),
+                                byte(0x98489C0),
+                                byte(0x98482b8 + idx * 0x150 + 0x144)
+                            )
+                        } else if index == 99 {
+                            // 0x512a4b2 is `test dword [rcx+0x12d8], eax`: rcx is
+                            // the TLS block and eax the mask from the table.
+                            let rcx = unsafe { (*context).Rcx as usize };
+                            let rax = unsafe { (*context).Rax as usize };
+                            let flags = if readable_len(rcx + 0x12d8, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rcx + 0x12d8) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            format!(" tls={rcx:#x} mask={rax:#x} flags={flags:#x}")
+                        } else if index == 98 {
+                            // 0x1df3de0 is the user-update body; it branches on
+                            // [0x9848830] == 2 to 0x1df401e.
+                            let state = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848830, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848830) as *const u8) }
+                                }
+                                _ => 0xff,
+                            };
+                            // The same arm covers the TLS gate hook: rcx is then
+                            // the TLS block and rax the mask from the table.
+                            let (rcx, rax) =
+                                unsafe { ((*context).Rcx as usize, (*context).Rax as usize) };
+                            let flags = if readable_len(rcx + 0x12d8, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((rcx + 0x12d8) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            // DIAGNOSTIC: RIPTIDE_TLS_READY=1 sets the bits the
+                            // two dispatch gates test (0x400 and 0x2001) in this
+                            // thread's TLS flags, to prove that those bits are
+                            // what blocks the account dispatch. Not a fix.
+                            if std::env::var_os("RIPTIDE_TLS_READY").is_some()
+                                && flags != u32::MAX
+                                && rcx != 0
+                            {
+                                // SAFETY: the TLS block is readable; we own the
+                                // diagnostic.
+                                unsafe {
+                                    *((rcx + 0x12d8) as *mut u32) = flags | 0x400 | 0x2001;
+                                }
+                            }
+                            format!(
+                                " user_state={state:#x} index_arg={rcx:#x} tls_flags={flags:#x} mask={rax:#x}"
+                            )
+                        } else if index == 95 {
                             // 0xe7971e is `test r13b,1; jne 0xe79900`; r13b is
                             // the flag that selects the copy-back path.
                             let r13 = unsafe { (*context).R13 as usize };
@@ -4336,8 +4579,15 @@ mod windows_impl {
                                     _ => 0,
                                 }
                             };
+                            let state8830 = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848830, 1) == 1 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848830) as *const u8) }
+                                }
+                                _ => 0xff,
+                            };
                             format!(
-                                " list_head={:#x} gate8868={:#x}",
+                                " list_head={:#x} gate8868={:#x} state8830={state8830:#x}",
                                 read(0x9848858),
                                 read(0x9848868)
                             )
@@ -5680,6 +5930,30 @@ mod windows_impl {
         run(&exe, &cache, no_entry, runner_hash)
     }
 
+    /// `RIPTIDE_STACK_SAMPLE_MS=<ms>`: dump every thread's stack at that period
+    /// (diagnostic; the `[BEAT]` thread is the frame loop). Used to find where
+    /// a frame's CPU time goes when the GPU wait is small.
+    fn spawn_stack_sampler() {
+        let Some(period) = std::env::var("RIPTIDE_STACK_SAMPLE_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|ms| *ms != 0)
+        else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("riptide-stack-sampler".into())
+            .spawn(move || {
+                // Let the boot reach the front end before sampling.
+                std::thread::sleep(std::time::Duration::from_secs(100));
+                loop {
+                    eprintln!("STACK-SAMPLE begin");
+                    log_thread_stacks();
+                    std::thread::sleep(std::time::Duration::from_millis(period));
+                }
+            });
+    }
+
     /// `RIPTIDE_WATCHDOG=<seconds>`: exit the process when the present count stops
     /// advancing for that long.
     ///
@@ -5728,7 +6002,10 @@ mod windows_impl {
     }
 
     fn run(exe: &Path, cache: &Path, no_entry: bool, runner_hash: Option<String>) -> Result<()> {
+        riptide_loader::boot::offload_stderr();
         spawn_watchdog();
+        riptide_loader::boot::raise_timer_resolution();
+        spawn_stack_sampler();
         std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
         let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
         let prepared = prepare(&bytes)?;
