@@ -178,3 +178,32 @@ thing to check: which queue the callable is submitted to, and whether our
 
 This is the last structural hypothesis for the account row: the callable is
 never called because of how the work is queued, not because of what it checks.
+
+## The row gate is a one-shot, and its three writers are known
+
+A precise RIP-relative store scan (the displacement is relative to the byte
+after the instruction, immediate included, which is why `gtadis refs` missed two
+of them) finds exactly three writers of `0x78ACEA0`:
+
+```text
+0x27ee20c  mov byte [0x78ACEA0], 0   account init
+0x27ee27b  mov byte [0x78ACEA0], 1   tracker, when the polled name changed
+0x27ee3a6  mov byte [0x78ACEA0], 0   row updater, as it consumes it
+```
+
+So the flag is a one-shot "name changed" pulse: the tracker `0x27ee220` raises it
+when its polled name differs from the cached one, and the updater `0x27ee380`
+clears it while applying the name. Our tracker raised it once, very early, and
+never again.
+
+That closes the account chain's static side: every part of it is now named,
+including the pulse. What remains is why the tracker does not raise the pulse
+again when the name becomes "Player": its compare is between the copied buffer
+(a C++ string object copied from `0x3dca2f0`'s pointer) and the cached buffer at
+`0x78ACE58`, and the poll leaves the caller's name-pointer slot at 0, so only the
+buffer compare can differ.
+
+This is an ABI-level detail of a stripped title, and it is the right place to
+stop drilling tonight: the next step needs a fresh look at `0x4dac8f0` /
+`0x54f9210` (whether they copy a `std::string` object or a pointer-plus-length
+pair), not another runtime probe.
