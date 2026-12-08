@@ -1,0 +1,67 @@
+command: live runs of the same title build under both loaders, plus an external memory reader (read-mode.ps1) sampling the title's globals inside the LARP process
+date: 2026-12-08
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc)
+result: the working loader has mode = 0; ours has mode = 0xFFFFFFFF. Everything else in the manager record has the same shape on both sides.
+title: The oracle sets mode to 0; ours never does
+
+```text
+                  ours                     LARP (same title build)
+mode [0x6C31B50]  0xFFFFFFFF               0x00000000
+id   [0x6CB4868]  0xba3a7341a33244c4       0x4b9b4fceccae38f4     (both non -1)
+mgr  [0x9AB3020]  0x7ff8d96a7bb0           0x7ff8da717bb0
+slot0 [mgr+0x2a8] 0x7ff8d9968990 (vtable)   0x7ff8d67a9820 (vtable)
+u88  [mgr+0x330]  0x7ff8d59fa2f0           0x7ff8d67aa2f0         (pointer, same shape)
+ua0  [mgr+0x348]  0xd59f9710               0xd67a9710             (pointer fragment)
+ub9  [mgr+0x361]  0xf9                     0xf9
+```
+
+# The oracle sets mode to 0; ours never does
+
+## How it was measured
+
+`read-mode.ps1` finds the title image inside the running process (a loader-mapped
+image has no module entry, so it scans committed regions for a PE image whose
+`SizeOfImage` is the title's `0xB06D000`) and reads the globals directly. In LARP
+the image was found at `0x7ff8d4590000`; in ours the values were read by the
+in-process probe, and the two agree on every field except `mode`.
+
+## Confirmed
+
+1. **The oracle's mode is 0 and ours is -1.** The mode is the only value that
+   differs, and it is exactly the gate the sign-in predicate reads
+   (`0x5229610` returns 0 whenever the low byte of the mode has bits above
+   `0x03`).
+2. **The manager record is not the discriminator.** `[mgr+0x2a8]`, `+0x88`,
+   `+0xa0` and `+0xb9` have the same shape in both runs (a vtable, a pointer into
+   the image, a pointer fragment, `0xf9`). The earlier idea that `+0x88` must
+   hold the cached id is disproven by the oracle's own values.
+3. **The cached id is not the discriminator either.** Both sides compute a
+   non-`-1` QPC-derived value on first use.
+
+## What this rules out
+
+- "Our user record is malformed": the oracle's record has the same fields.
+- "The id comparison at `0x1acf3d0` fails": it cannot be evaluated at all in
+  ours, because the mode publish that would call it never runs.
+
+## What it points to
+
+In the oracle the publish `0x2207680` ran at least once and wrote mode 0 (the
+user's index). In ours that publish never runs, so the whole sign-in chain stays
+at its initialised `-1`. The publish sits inside the front-end state handler
+`0x2206150`, which is a registered table entry, and our hook on its entry never
+fires.
+
+The next measurement is the one running now: `RIPTIDE_USER_STABLE=1` gives one
+handle per user, as the oracle does (its duplicate returns the same pointer and
+its close is a no-op), and the screen is captured at frame ~700 to see whether
+the platform UI lists the user. If it does, the handle identity is the input the
+state machine needs; if it does not, the missing input is elsewhere and the
+state handler's own gate (`[this]->vtbl[1]() == 2`, `[r14+0x105] == 1`,
+`[r14+0x100] <= 3`) is the next thing to measure.
+
+## Correction to the static lane's report
+
+The lane's item 5 (the record's `+0x88` must hold the 64-bit token) is
+contradicted by the oracle, where `+0x88` is a pointer and mode is still 0. The
+field that matters is the mode global, not the record's `+0x88`.
