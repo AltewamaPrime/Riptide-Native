@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 84] = [
+    const HOOK_RVAS: [usize; 88] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -72,9 +72,9 @@ mod windows_impl {
         0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
         0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
         0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
-        0x27ee268, 0x2206480, 0x27ee380,
+        0x27ee268, 0x2206480, 0x2208bf0, 0x1c99540, 0x2692c0, 0xe78ecb, 0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 84] = [
+    const HOOK_NAMES: [&str; 88] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -158,9 +158,17 @@ mod windows_impl {
         "row-name-ptr",
         "acct-store",
         "std-invoker",
+        "node-register",
+        "node-link",
+        "list-dispatch",
+        "dispatch-call",
         "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 84] = [
+    static HOOK_ADDRESS: [AtomicUsize; 88] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -246,7 +254,11 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 84] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 88] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -626,7 +638,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=83).contains(&index))
+            if ((48..=49).contains(&index) || (55..=87).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -640,7 +652,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=83).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=87).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4164,13 +4176,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=83).contains(&index) {
+                if (62..=87).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 22] = [const { AtomicUsize::new(0) }; 22];
+                    static RF: [AtomicUsize; 26] = [const { AtomicUsize::new(0) }; 26];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {
@@ -4261,7 +4273,18 @@ mod windows_impl {
                         // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
                         // flags are in dl. 0xe7956d is the compare gate, with
                         // the per-user block in rcx.
-                        let extra_probe = if index == 82 {
+                        let extra_probe = if index == 87 {
+                            // 0xe78ecb is the front-end tick's call of the list
+                            // dispatcher with the list head at 0x9848858.
+                            let head = match riptide_loader::boot::main_base() {
+                                Some(base) if readable_len(base + 0x9848858, 8) == 8 => {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((base + 0x9848858) as *const usize) }
+                                }
+                                _ => 0,
+                            };
+                            format!(" list_head={head:#x}")
+                        } else if index == 82 {
                             // The tracker's store path: rsp+0x30 is the polled
                             // name buffer; the name slot is at rsp+0x28.
                             let mut text = [0u8; 16];

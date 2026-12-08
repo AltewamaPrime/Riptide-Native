@@ -207,3 +207,33 @@ This is an ABI-level detail of a stripped title, and it is the right place to
 stop drilling tonight: the next step needs a fresh look at `0x4dac8f0` /
 `0x54f9210` (whether they copy a `std::string` object or a pointer-plus-length
 pair), not another runtime probe.
+
+## The break is the list dispatch, not the registration
+
+The static lane traced the callable to a callback list: node at `0x7134978`
+(`+0` this, `+8` callback `0x2206150`, `+0x10` next), list head `0x9848858`,
+walked by `0x2692c0` and called from the front-end tick at `0xe78ecb`. Hooks on
+each step, 760 frames:
+
+```text
+node-register 0x2208bf0 = 1    the node is registered
+node-link     0x1c99540 = 16   it is linked
+dispatch-call 0xe78ecb  = 0    the tick never reaches the walk
+list-dispatch 0x2692c0  = 0
+```
+
+So the registration and linking are fine, and the node is in the list; **the
+front-end tick that would walk the list never executes**. That is consistent
+with `mode` remaining -1 for the whole run: the very tick that should publish the
+user is the one that is not running.
+
+This also explains why the callable was never invoked: it is not a gating
+problem inside the handler, it is an absent caller.
+
+## Next
+
+The next question is why the front-end tick does not run in our boot while the
+oracle's equivalent state is reached ~3 s after start. Compare the tick's entry
+condition (`0xe78c00`/`0xe78ecb` region) with the oracle: what starts it, and
+what does the black boot leave unset. That is a boot-state question, not an
+account question.
