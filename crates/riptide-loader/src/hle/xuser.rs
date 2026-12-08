@@ -459,6 +459,34 @@ pub fn deliver_user_change(frame: u64) {
             }
         }
     }
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_NAME=Player` writes the platform user
+    // state's inline name (0x98489c8 + 0xa4), which only the publish writes.
+    // It completes the end-to-end proof that mode + word bit 1 + name are the
+    // three values the row needs; it is not a shipped behaviour.
+    if let Ok(name) = std::env::var("RIPTIDE_SIGNIN_NAME") {
+        static NAME_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if frame >= 62
+            && let Some(base) = crate::boot::main_base()
+            && !NAME_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            let bytes = name.as_bytes();
+            let room = 0x40usize;
+            if bytes.len() < room {
+                // SAFETY: the name buffer is inside the fixed state object; its
+                // has-name flag is the byte at +0xba (0x98489c8 + 0xba), which
+                // 0x3dca160 returns directly.
+                unsafe {
+                    let at = (base + 0x9848a6c) as *mut u8;
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
+                    *at.add(bytes.len()) = 0;
+                    *((base + 0x9848a82) as *mut u8) = 1;
+                }
+                eprintln!(
+                    "SIGNIN-NAME diagnostic: wrote {name:?} and the has-name flag at frame {frame}"
+                );
+            }
+        }
+    }
     // Off unless asked for: invoking the title's change callback crashes inside
     // its user manager when it is called early. `RIPTIDE_USER_EVENT_AT` sets the
     // first frame that may deliver it (default 300), so the manager is up.

@@ -1,0 +1,77 @@
+command: live runs with labelled in-memory diagnostics (RIPTIDE_SIGNIN_MODE/WORD/NAME), the sign-in word watcher, a 60 s submit allowance, and captures at the front end
+date: 2026-12-08
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc)
+result: mode + word bit 1 + the has-name flag carry the account chain to a valid name, but the title only writes those through a publish that never runs; long runs die at frame 840 in a true GPU stall
+title: The account chain completes when published; the publish is the missing writer
+
+```text
+diagnostic (frame)                         observed
+mode=0        (60)                          word 0x42 -> 0x4b, bit 1 held
+word write    (61)                          sign-in predicate al=1 at every poll
+name+flag     (62)                          name-valid al=1; XUserGetGamertag called 8x
+no diagnostics                              mode -1, word 0x28, name-valid 0
+```
+
+# The account chain completes when published; the publish is the missing writer
+
+## Confirmed
+
+1. **The predicate and the name chain work once the three values exist.**
+   With `RIPTIDE_SIGNIN_MODE=0`, `RIPTIDE_SIGNIN_WORD=0x42` and
+   `RIPTIDE_SIGNIN_NAME=Player`, the word keeps bit 1 (`0x4b`), the sign-in
+   predicate returns `al=1` on every poll, `name-valid` returns `al=1`, and the
+   title calls `XUserGetGamertag` eight times (component 0, size 16).
+2. **The name validity is a flag, not the buffer.** `0x3dca160` returns
+   `[user+0xba]`; writing the inline name at `user+0xa4` alone left it 0.
+   Setting `+0xba` made it 1. The oracle has the same shape.
+3. **The publish is the only writer of all three.** `0x2207687` (inside the
+   publish `0x2207680`) references the platform user state `0x98489c8`; the
+   mode `0x6C31B50` and the per-mode word are written by the same path. The
+   publish sits inside the front-end state handler `0x2206150`, which is never
+   entered in our run.
+4. **The 60 s submit allowance does not save the run.** The stall at frame 840
+   is a true GPU stall, not a slow frame: with `RIPTIDE_SUBMIT_WAIT_SECS=60` the
+   title still removes the device at 840 (`0x887a0006`).
+
+## The GPU stall (issue #1388)
+
+The log around the stall:
+
+```text
+RESOURCE-WATCH pending va=0x1bf1fe70 bytes=104 (pages are not committed yet; armed on XMemMapPhysicalPages)
+DESC-SAMPLE index=327679 bytes=ffffffff...
+DESC-PLACED-RESOURCE created address=0x1bf37480 ... gpu=0x48f853000
+DESC-SRV-UPLOAD graphics table offset=0x1e82800 title_va=0x1bf37480 ...
+D3D12-QUEUE submit Queue.ExecuteCommandListsX submit wait timed out at 1679 < 1680
+DEBUG-STRING "D3D12: Removing Device."
+```
+
+7659 resources are waiting for pages to be committed, and at least one sampled
+descriptor reads as all `0xff`. A descriptor that references pages which were
+never uploaded, or an uninitialised descriptor, is the leading explanation for a
+GPU that never retires the list. The static lane independently named an
+uncommitted descriptor-heap page as the most likely cause.
+
+The stall is reproducible when the signed-in front end runs and did not occur in
+runs that stayed on the picker, so the additional UI work is what first touches
+the bad descriptor.
+
+## Disproven, with what replaced it
+
+- "The row setter is skipped because the name is empty" -> the name becomes
+  valid with the flag set; the setter is still skipped, so the next gate is the
+  updater's static account-state path.
+- "The stall is a slow frame from runtime translation" -> 60 s did not help.
+- "Hook 0x27ee380 to observe the row updater" -> the `acct-row` probe already
+  hooks that address, so the second hook never fired (a duplicate-address
+  mistake, not a finding).
+
+## Next
+
+1. GPU: name the first descriptor whose pages are still pending when it is
+   sampled, with its VA, size and the resource it belongs to. Then decide
+   whether the title maps those pages later (XMemMapPhysicalPages) or whether
+   our watcher missed the upload.
+2. Account: read the updater's static account state (`0x78ACE50` selects the
+   path, `0x78ACEA0` gates it, `0x78ACE58` is the name) through the existing
+   `acct-row` probe rather than a second hook, and find the publish trigger.

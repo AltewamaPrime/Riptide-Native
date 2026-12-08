@@ -61,7 +61,7 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 77] = [
+    const HOOK_RVAS: [usize; 82] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
@@ -71,9 +71,10 @@ mod windows_impl {
         0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760, 0x27ee2b9, 0x27ee2c2,
         0x27ee2d2, 0x27ee303, 0x1b13411, 0x1b1339f, 0x1b13481, 0x3db887, 0x3db7f0, 0x3db115e,
         0x3db1161, 0x3db1191, 0x3db854, 0x3db1040, 0x582c8e0, 0x2207680, 0x2206150, 0x2212218,
-        0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8,
+        0x2212277, 0x2212930, 0x7cc8e0, 0xe795a8, 0xe79a6e, 0xe7956d, 0x54b210, 0x27ee3dc,
+        0x27ee380,
     ];
-    const HOOK_NAMES: [&str; 77] = [
+    const HOOK_NAMES: [&str; 82] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -151,8 +152,18 @@ mod windows_impl {
         "cb-update",
         "user-compare",
         "compare-result",
+        "word-copyback",
+        "compare-gate",
+        "state-pred",
+        "row-name-ptr",
+        "row-updater",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 77] = [
+    static HOOK_ADDRESS: [AtomicUsize; 82] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -231,7 +242,12 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 77] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 82] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -604,7 +620,7 @@ mod windows_impl {
             if index == 52 && std::env::var_os("RIPTIDE_PAGE_PROBE").is_none() {
                 continue;
             }
-            if ((48..=49).contains(&index) || (55..=76).contains(&index))
+            if ((48..=49).contains(&index) || (55..=81).contains(&index))
                 && std::env::var_os("RIPTIDE_ROW_PROBE").is_none()
             {
                 continue;
@@ -618,7 +634,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=76).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=81).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -4142,13 +4158,13 @@ mod windows_impl {
                         eprintln!("VFS-RESULT n={n} result={result:#x} path={text:?}");
                     }
                 }
-                if (62..=76).contains(&index) {
+                if (62..=81).contains(&index) {
                     // 0x3db887 is right after the manager's user-count call, so
                     // eax is how many users the manager holds. 0x3db7f0 is the
                     // `test eax,eax` after the service's pending counter is
                     // xchg'd away, so eax is that counter. 0x3db1140 is the
                     // record insert (rcx service, edx index, r8 user).
-                    static RF: [AtomicUsize; 15] = [const { AtomicUsize::new(0) }; 15];
+                    static RF: [AtomicUsize; 20] = [const { AtomicUsize::new(0) }; 20];
                     let n = RF[index - 62].fetch_add(1, Ordering::Relaxed);
                     if n < 400 {
                         let (rax, rcx, rdx, r8) = unsafe {
@@ -4236,8 +4252,89 @@ mod windows_impl {
                         } else {
                             (0, 0, 0, 0)
                         };
+                        // 0xe79a6e is the copy-back into [rdi+0x144]; the temp
+                        // flags are in dl. 0xe7956d is the compare gate, with
+                        // the per-user block in rcx.
+                        let extra_probe = if index == 81 {
+                            // The row updater's static path: 0x78ACE50 selects
+                            // it, 0x78ACEA0 gates it, 0x78ACE58 is the name the
+                            // setter receives (0x78ACE98 the name pointer).
+                            let read_q = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            let g50 = if readable_len(0x78ace50, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((0x78ace50) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            let ga0 = if readable_len(0x78acea0, 1) == 1 {
+                                // SAFETY: checked readable.
+                                unsafe { *((0x78acea0) as *const u8) }
+                            } else {
+                                0xff
+                            };
+                            format!(
+                                " g50={g50} ga0={ga0:#x} name_ptr={:#x} name_q={:#x}",
+                                read_q(0x78ace98),
+                                read_q(0x78ace58)
+                            )
+                        } else if index == 80 {
+                            // 0x27ee3dc reads the poll's out pointer (rdi) and
+                            // compares it with the row's cached name ([rsi+0x78]).
+                            let read = |address: usize| -> usize {
+                                if readable_len(address, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *(address as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            // 0x27ee3dc is `mov rax,[rdi]` with the row in rsi.
+                            let out_ptr = read(unsafe { (*context).Rdi as usize });
+                            let cached = read(unsafe { (*context).Rsi as usize } + 0x78);
+                            format!(
+                                " polled={out_ptr:#x} cached={cached:#x} same={}",
+                                out_ptr == cached
+                            )
+                        } else if index == 77 {
+                            let block = unsafe { (*context).Rdi as usize };
+                            let word = if readable_len(block + 0x144, 4) == 4 {
+                                // SAFETY: checked readable.
+                                unsafe { *((block + 0x144) as *const u32) }
+                            } else {
+                                u32::MAX
+                            };
+                            format!(
+                                " block={block:#x} word_before={word:#x} dl={:#x}",
+                                rdx & 0xff
+                            )
+                        } else if index == 78 {
+                            let f = |off: usize| -> usize {
+                                if readable_len(rcx + off, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((rcx + off) as *const usize) }
+                                } else {
+                                    0
+                                }
+                            };
+                            format!(
+                                " block={rcx:#x} u90={:#x} u88={:#x} u98={:#x} a0={:#x}",
+                                f(0x90),
+                                f(0x88),
+                                f(0x98),
+                                f(0xa0)
+                            )
+                        } else {
+                            String::new()
+                        };
                         eprintln!(
-                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x} user={:#x} u88={:#x} ua0={:#x} ub9={:#x}",
+                            "REFRESH {} n={n} rax={rax:#x} al={} slot18={slot18:#x} rcx={rcx:#x} rdx={rdx} r8={r8:#x} cmp_l={:#x} cmp_r={:#x} user={:#x} u88={:#x} ua0={:#x} ub9={:#x}{extra_probe}",
                             HOOK_NAMES[index],
                             (rax & 0xff) as u8,
                             cmp_values.0,

@@ -9637,6 +9637,17 @@ static SUBMITS: AtomicU64 = AtomicU64::new(0);
 /// Signs the submit with a private host fence and waits for it. The reference
 /// runs the lists and waits (decision 0007); without the wait the title resets
 /// a list the GPU is still running, and the host `Reset` returns E_INVALIDARG.
+/// How long a command-list submit may take before it is called a stall.
+/// `RIPTIDE_SUBMIT_WAIT_SECS` overrides the default of five seconds: a frame
+/// that translates shaders can exceed it, and the title then removes the device
+/// over a slow frame rather than a hang.
+fn submit_wait_secs() -> u64 {
+    std::env::var("RIPTIDE_SUBMIT_WAIT_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(5)
+}
+
 fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), String> {
     let device = queue_device_host(this);
     if device.is_null() {
@@ -9664,7 +9675,7 @@ fn wait_for_submit(this: *mut QueueObject, host: *mut c_void) -> Result<(), Stri
     }
     let get =
         unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
     let mut completed = unsafe { get(fence) };
     // `0xffffffffffffffff` is the removed sentinel, not a value past `value`.
     // Check it before the loop: `MAX < value` is false, so the old loop skipped
@@ -9870,7 +9881,7 @@ fn wait_queue_idle(this: *mut QueueObject) {
     // SAFETY: the host fence and its completed-value slot.
     let get =
         unsafe { host_method::<HostGetCompletedValue>(fence, pc::fence::GET_COMPLETED_VALUE) };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
     loop {
         let completed = unsafe { get(fence) };
         if completed >= 1 {
@@ -10744,7 +10755,7 @@ fn present_copy_and_readback(
         }
         let get =
             host_method::<HostGetCompletedValue>(pipeline.fence, pc::fence::GET_COMPLETED_VALUE);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(submit_wait_secs());
         let mut completed = get(pipeline.fence);
         while completed < pipeline.fence_value {
             if completed == u64::MAX {
