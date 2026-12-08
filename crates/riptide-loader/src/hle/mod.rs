@@ -25,6 +25,7 @@ pub mod registry;
 pub mod resource_container;
 pub mod resource_watch;
 pub mod shader;
+pub mod speech;
 pub mod storage;
 mod text;
 pub mod winhttp;
