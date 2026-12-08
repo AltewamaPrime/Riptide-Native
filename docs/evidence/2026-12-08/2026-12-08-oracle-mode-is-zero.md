@@ -86,3 +86,41 @@ A labelled diagnostic (`RIPTIDE_SIGNIN_MODE=0`, one write at frame 60) tests
 whether the mode alone unlocks the row. It is not a fix: if the row appears, the
 work is finding the input that makes the title publish 0 itself; if it does not,
 the mode is a symptom and the state handler's gate is the target.
+
+## The per-mode word's bit 1, exactly
+
+`RIPTIDE_WORD_WATCH=1` prints the word the predicate indexes whenever it or the
+mode changes. With the mode diagnostic writing 0 at frame 60:
+
+```text
+frame=1    mode=0xffffffff gate=0  word=0x0    bit1=false
+frame=2    mode=0xffffffff gate=0x1 word=0xe0  bit1=false
+frame=61   mode=0x0       gate=0x1 word=0xe0  bit1=false
+frame=107  mode=0x0       gate=0x1 word=0xe8  bit1=false
+```
+
+The word gains bit 3 when the service record lands (frame ~107, before the front
+end at ~714) and never gains bit 1.
+
+The tick `0xe795xx` computes the byte it stores there. Its bit 1 is
+`gate & !compare`:
+
+```text
+0xe795c4  call 0x1b13400              ; the record gate -> esi
+0xe795e0  mov  [rsp+0x3e], sil        ; keep it
+0xe7958b  call 0x420350               ; the title's current platform user
+0xe795a3  call 0x7cc8e0               ; compare it with the service user -> ebx
+0xe796f6  mov  cl, [rsp+0x3e]         ; cl = gate
+0xe79700  xor  al, 1                  ; al = (compare == 0)
+0xe79702  and  cl, al                 ; bit1 = gate & !compare
+0xe7970a  add  al, al                 ; becomes bit 1 of the word
+```
+
+So bit 1 requires the record gate to pass **and** the title's current platform
+user to compare equal to the service record's user. Our gate passes (`0x1`) and
+the record exists, so the failing half is the comparison at `0x7cc8e0`, which is
+now instrumented (`user-compare`, `compare-result`) to name the two objects and
+the reason they differ.
+
+This also explains why writing the mode alone did not move the row: mode was
+necessary but the word's bit 1 was never set, so the predicate still returned 0.
