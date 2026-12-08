@@ -224,6 +224,7 @@ extern "system" fn user_duplicate(
     handle: *mut core::ffi::c_void,
     out: *mut *mut core::ffi::c_void,
 ) -> HResult {
+    slot_seen(3, "duplicate");
     if out.is_null() {
         return E_POINTER;
     }
@@ -246,6 +247,7 @@ extern "system" fn user_compare(
     a: *mut core::ffi::c_void,
     b: *mut core::ffi::c_void,
 ) -> i32 {
+    slot_seen(2, "compare");
     let (va, vb) = (valid(a), valid(b));
     if va && vb {
         0
@@ -263,6 +265,7 @@ extern "system" fn user_compare(
 }
 
 extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
+    slot_seen(7, "max-users");
     if out.is_null() {
         return E_POINTER;
     }
@@ -282,6 +285,17 @@ fn read_word_is_safe(address: usize) -> bool {
     // SAFETY: a plain query of our own process address space.
     let queried = unsafe { VirtualQuery(address as *const _, &mut info, size) };
     queried != 0 && info.State == MEM_COMMIT && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
+}
+
+/// Log the first eight calls of a provider slot, so a run shows which user API
+/// the title actually consults instead of which ones we assume it does.
+fn slot_seen(slot: usize, name: &'static str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNTS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+    let n = COUNTS[slot].fetch_add(1, Ordering::Relaxed);
+    if n < 8 {
+        eprintln!("XUSER slot {name} n={n}");
+    }
 }
 
 /// A slot that answers `E_FAIL`, but says so the first time: the token slots
@@ -403,6 +417,24 @@ static DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// inside an xgameruntime call. Event 0 (SignedInAgain) inserts the handle into
 /// a local-player slot; event 2 (SignedOut) destroys it.
 pub fn deliver_user_change(frame: u64) {
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_MODE=0` writes the title's mode global
+    // once, at frame 60, to prove whether that one value gates the account row.
+    // It bypasses the title's own state machine and must never be a shipped
+    // behaviour; the fix has to make the title publish this value itself.
+    if let Some(value) = std::env::var("RIPTIDE_SIGNIN_MODE")
+        .ok()
+        .and_then(|text| text.parse::<u32>().ok())
+    {
+        static PAINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if frame >= 60
+            && let Some(base) = crate::boot::main_base()
+            && !PAINTED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            // SAFETY: a fixed .data dword in the mapped title image.
+            unsafe { *((base + 0x6c31b50) as *mut u32) = value };
+            eprintln!("SIGNIN-MODE diagnostic: wrote {value} to the mode at frame {frame}");
+        }
+    }
     // Off unless asked for: invoking the title's change callback crashes inside
     // its user manager when it is called early. `RIPTIDE_USER_EVENT_AT` sets the
     // first frame that may deliver it (default 300), so the manager is up.
@@ -522,6 +554,7 @@ extern "system" fn user_get_local_id(
     handle: *mut core::ffi::c_void,
     out: *mut u64,
 ) -> HResult {
+    slot_seen(1, "local-id");
     if out.is_null() {
         return E_POINTER;
     }
@@ -538,6 +571,7 @@ extern "system" fn user_find_by_local_id(
     id: u64,
     out: *mut *mut core::ffi::c_void,
 ) -> HResult {
+    slot_seen(4, "find-local");
     if out.is_null() {
         return E_POINTER;
     }
@@ -601,6 +635,7 @@ extern "system" fn user_is_guest(
     handle: *mut core::ffi::c_void,
     out: *mut u8,
 ) -> HResult {
+    slot_seen(5, "is-guest");
     if out.is_null() {
         return E_POINTER;
     }
@@ -617,6 +652,7 @@ extern "system" fn user_state(
     handle: *mut core::ffi::c_void,
     out: *mut u32,
 ) -> HResult {
+    slot_seen(0, "state");
     if out.is_null() {
         return E_POINTER;
     }
@@ -665,6 +701,7 @@ extern "system" fn user_check_privilege(
     has: *mut u8,
     reason: *mut u32,
 ) -> HResult {
+    slot_seen(6, "privilege");
     if has.is_null() {
         return E_POINTER;
     }
