@@ -89,6 +89,41 @@ with the static lane; no UI-list work is useful until a record exists, because
 with no record the name is null and the row cannot be attached regardless of
 which list is examined.
 
+## Two more causes measured and rejected
+
+**The change event is not the bridge (confirmed).** The reference implementation
+(LARP, same title binary) registers the change event through a stub that stores
+a token and never calls back, and its account row still appears with the
+`PLAYER` entry. So no change callback is needed for the title to learn about the
+user. Our own delivered event confirms the thread model but changes nothing:
+
+```text
+XUSER change event queued hr=0x00000000 queue=0x1c578872ab0
+XUSER change event delivered user=0x1c9b8abc170 event=0        (no crash)
+USER-RECORD record=0x0                                          (after delivery)
+```
+
+Delivering from a frame tick crashed at both frame ~20 and frame 300; delivering
+through the registered queue's completion port does not. That settles the
+thread requirement, and nothing else: the record is still absent.
+
+**Handle churn is not the cause (confirmed).** One add and one duplicate mint
+different handle pointers in our provider, while the reference returns one
+static user for every add and duplicate. `RIPTIDE_USER_STABLE=1` makes ours a
+single handle that survives close; the record is still `0x0` and the sign-in bit
+is still clear (`signin_word=0x4000000008`, bit 1 clear, gate 1, mode 0).
+
+## Where the insert lives
+
+The record list is filled by `0x3db1140(service, index, user)`, called from the
+service refresh `0x3db7d0` only when `0x3db1030` says a refresh is needed, and
+only when `[svc + index*8 + 0x2e0] == 0`. The refresh reads its **own** user
+manager `[0xA48B020]` (count at `+0x40`, users by the `+0x20` vtable slot), which
+is a different object from the platform player manager `[0x9ab3020]` that holds
+our handle. The key stored in the record is the handle pointer (`[record+0x70]`),
+so distinct pointers for one logical user would churn the record rather than
+leave it empty — consistent with the stable-handle run showing no change.
+
 ## What this changes in the plan
 
 The primary objective stays the row, but the target is now precise: make the

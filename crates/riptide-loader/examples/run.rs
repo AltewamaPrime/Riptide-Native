@@ -4103,14 +4103,68 @@ mod windows_impl {
                     let n = UR.fetch_add(1, Ordering::Relaxed);
                     if n < 8 {
                         let rax = unsafe { (*context).Rax as usize };
+                        let svc = unsafe { (*context).Rdi as usize };
+                        let index = unsafe { (*context).Rsi as usize } & 0xffff_ffff;
                         let state = if rax != 0 && readable_len(rax + 0x80, 1) == 1 {
                             // SAFETY: checked readable.
                             unsafe { *((rax + 0x80) as *const u8) }
                         } else {
                             0xff
                         };
+                        // The service keeps its record list at +0x2e0 with the
+                        // count at +0x300: a null record means either an empty
+                        // list or a null entry, and those need different fixes.
+                        let count = if svc != 0 && readable_len(svc + 0x300, 4) == 4 {
+                            // SAFETY: checked readable.
+                            unsafe { *((svc + 0x300) as *const u32) }
+                        } else {
+                            u32::MAX
+                        };
+                        let array = if svc != 0 && readable_len(svc + 0x2e0, 8) == 8 {
+                            // SAFETY: checked readable.
+                            unsafe { *((svc + 0x2e0) as *const usize) }
+                        } else {
+                            0
+                        };
+                        // The insert refresh reads its own user manager, not the
+                        // platform player manager: count at +0x40, users by
+                        // GetUser at +0x20. If that count is 0 the refresh never
+                        // inserts, which is a different fault from handle churn.
+                        let (manager, users, platform) = match riptide_loader::boot::main_base() {
+                            Some(base) => {
+                                let read_ptr = |address: usize| -> usize {
+                                    if readable_len(address, 8) == 8 {
+                                        // SAFETY: checked readable.
+                                        unsafe { *(address as *const usize) }
+                                    } else {
+                                        0
+                                    }
+                                };
+                                let manager = read_ptr(base + 0xa48b020);
+                                let users = if manager != 0 && readable_len(manager + 0x40, 4) == 4
+                                {
+                                    // SAFETY: checked readable.
+                                    unsafe { *((manager + 0x40) as *const u32) }
+                                } else {
+                                    u32::MAX
+                                };
+                                (manager, users, read_ptr(base + 0x9ab3020))
+                            }
+                            None => (0, u32::MAX, 0),
+                        };
+                        let refresh_flag = match riptide_loader::boot::main_base() {
+                            Some(base) => {
+                                let mut value = 0u64;
+                                if readable_len(base + 0x98c0e98, 8) == 8 {
+                                    // SAFETY: checked readable.
+                                    value = unsafe { *((base + 0x98c0e98) as *const u64) };
+                                }
+                                value
+                            }
+                            None => 0,
+                        };
                         eprintln!(
-                            "USER-RECORD n={n} record={rax:#x} state80={state:#x} signed_in={}",
+                            "USER-RECORD n={n} index={index} svc={svc:#x} count={count} array={array:#x} record={rax:#x} state80={state:#x} signed_in={} mgr={manager:#x} mgr_users={users} platform={platform:#x} refresh={refresh_flag:#x}",
                             state & 1
                         );
                     }
