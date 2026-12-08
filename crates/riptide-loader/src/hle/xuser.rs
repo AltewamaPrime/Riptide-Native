@@ -408,23 +408,48 @@ pub fn deliver_user_change(frame: u64) {
         return;
     }
     let callback = CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
-    let context = CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
+    let queue = CHANGE_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
     if callback == 0 {
         return;
     }
-    // SAFETY: the title registered this callback and context with
-    // XUserRegisterForChangeEvent; the signature is
-    // XUserChangeEventCallback(user, event, context).
-    let notify: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut core::ffi::c_void) =
-        unsafe { std::mem::transmute(callback) };
-    unsafe {
-        notify(
-            user as *mut core::ffi::c_void,
-            0,
-            context as *mut core::ffi::c_void,
-        )
-    };
-    eprintln!("XUSER change event delivered user={user:#x} event=0");
+    // The platform delivers this on the queue the title registered, not on the
+    // caller's thread. Without a queue we refuse rather than fault inside the
+    // title's handler on the wrong thread.
+    if queue == 0 {
+        eprintln!("XUSER change event skipped: no queue was registered");
+        return;
+    }
+    /// Runs on the queue's thread and calls the title's handler with the
+    /// platform calling convention: (user, event 0 = signed in, context).
+    extern "system" fn deliver(_: *mut core::ffi::c_void) {
+        let user = crate::hle::xuser::PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
+        let callback =
+            crate::hle::xuser::CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
+        let context = crate::hle::xuser::CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
+        if callback == 0 {
+            return;
+        }
+        // SAFETY: the title registered this callback and context with
+        // XUserRegisterForChangeEvent; the signature is
+        // XUserChangeEventCallback(user, event, context).
+        let notify: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut core::ffi::c_void) =
+            unsafe { std::mem::transmute(callback) };
+        unsafe {
+            notify(
+                user as *mut core::ffi::c_void,
+                0,
+                context as *mut core::ffi::c_void,
+            )
+        };
+        eprintln!("XUSER change event delivered user={user:#x} event=0");
+    }
+    let hr = crate::hle::xasync::submit_on_queue(
+        queue as *const crate::hle::xasync::Queue,
+        1,
+        0,
+        deliver as *const () as usize,
+    );
+    eprintln!("XUSER change event queued hr={hr:#010x} queue={queue:#x}");
 }
 
 static SHIM_USER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -670,11 +695,12 @@ extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi:
 }
 
 static CHANGE_CALLBACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CHANGE_QUEUE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static CHANGE_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 extern "system" fn user_register_change(
     _: *const Object,
-    _queue: *mut core::ffi::c_void,
+    queue: *mut core::ffi::c_void,
     context: *mut core::ffi::c_void,
     callback: *const core::ffi::c_void,
     token: *mut u64,
@@ -689,6 +715,7 @@ extern "system" fn user_register_change(
     // builds its player list at boot; without a change event it never learns
     // that the local player appeared, and the picker keeps its empty row.
     CHANGE_CALLBACK.store(callback as usize, std::sync::atomic::Ordering::Relaxed);
+    CHANGE_QUEUE.store(queue as usize, std::sync::atomic::Ordering::Relaxed);
     CHANGE_CONTEXT.store(context as usize, std::sync::atomic::Ordering::Relaxed);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!(
