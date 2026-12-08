@@ -79,6 +79,40 @@ captured by focusing the window handle and recording the desktop with ffmpeg
   `tex_bink_writeback_frame_planes`. This is consistent with draws continuing
   and the image being black, but it is not yet proven by a positive test.
 
+## The reference in the same control mode
+
+Because LARP's default is keyboard and mouse, the first comparison was not like
+for like. Run with `LARP_CONTROLS=pad`, LARP's front end shows the same three
+entries with **pad** glyphs:
+
+```text
+ACCOUNT PICKER (Y)   SCREEN NARRATION (OFF) (B)   PLAYER (A)
+```
+
+So the two rows ours lacks are missing in the same control mode, not because we
+report a pad. The trustworthiest target screen is this one.
+
+## Provider work done against that target
+
+- Speech now answers the two slots the title calls - 9 (`create`) and 8
+  (`enumerate voices`) - plus close, voices, stream size and data, with a
+  zero-byte (silent) stream. The menu still shows no narration row, so the row
+  is not gated on those calls succeeding.
+- The older gamertag slot `0x78` now serves the getter (the reference serves it
+  there). A run with it wired still never calls any gamertag getter, so the name
+  is not what gates the row either.
+- Both stay behind switches (`RIPTIDE_SPEECH`) and the silent provider is
+  labelled interim: it produces no audio.
+
+## The remaining candidate: time
+
+The reference reaches its menu about 8 s after its first present. Ours is at
+frame 835 after ~100 s and still shows only the picker prompt, while the
+reference's own overlay reports tens of thousands of pipelines to work through.
+A long run with a late capture (350 s) is testing whether the rows appear once
+the front end finishes its pipeline work; that would make this a performance
+question rather than an API one.
+
 ## Next
 
 1. Read the local-player record with the new UI-MGR `player=` fields (read only).
