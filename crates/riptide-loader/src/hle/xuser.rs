@@ -271,6 +271,19 @@ extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
     S_OK
 }
 
+/// Read a word only when the page is committed and readable, so a probe can
+/// never fault inside the title's address space.
+fn read_word_is_safe(address: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    };
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    // SAFETY: a plain query of our own process address space.
+    let queried = unsafe { VirtualQuery(address as *const _, &mut info, size) };
+    queried != 0 && info.State == MEM_COMMIT && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
+}
+
 /// A slot that answers `E_FAIL`, but says so the first time: the token slots
 /// are stubs, and a title that retries them would look like a state loop with
 /// nothing in the log to explain it.
@@ -422,7 +435,24 @@ pub fn deliver_user_change(frame: u64) {
     /// Runs on the queue's thread and calls the title's handler with the
     /// platform calling convention: (user, event 0 = signed in, context).
     extern "system" fn deliver(_: *mut core::ffi::c_void) {
-        let user = crate::hle::xuser::PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
+        let mut user = crate::hle::xuser::PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
+        // The title's own player manager stores the handle it accepted; carry
+        // that one, since the handler may compare against the stored value.
+        if let Some(base) = crate::boot::main_base() {
+            // SAFETY: the slot is a fixed .data object in the mapped title.
+            let stored = unsafe {
+                let slot = (base + 0x9ab3020 + 0x2a8 + 8) as *const usize;
+                if read_word_is_safe(slot as usize) {
+                    *(slot)
+                } else {
+                    0
+                }
+            };
+            eprintln!("XUSER change event handles pending={user:#x} stored={stored:#x}");
+            if stored != 0 {
+                user = stored;
+            }
+        }
         let callback =
             crate::hle::xuser::CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
         let context = crate::hle::xuser::CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
