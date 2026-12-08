@@ -113,6 +113,32 @@ A long run with a late capture (350 s) is testing whether the rows appear once
 the front end finishes its pipeline work; that would make this a performance
 question rather than an API one.
 
+## The movie path is not what the black phase is
+
+Two probes named by the static lane were added and run for 1138 frames:
+`0x2ef1f4` (the per-decoded-frame Bink call) and `0x442f760` (the writeback the
+movie step runs when `[player+0x1b8] == 1`). **Neither fired**, and the existing
+movie-step hook `0x2ef0e0` did not fire either. So in this configuration the
+black phase is not that movie player at all.
+
+What the black phase does show, measured earlier: presents succeed, draws
+continue (~4.7 per frame), and `PLANE-PAIR` reports `last_ui=0x0`.
+
+## One cause now explains both symptoms
+
+The account row initialisation fires **12 times per run** - a retry loop, not a
+one-off - and the front end alternates between a black frame and the account
+screen. The missing `PLAYER` row and the cycling are therefore treated as one
+defect: an account/profile initialisation that never completes and is retried.
+
+The complete content-failure list is a single optional file
+(`platform:/data/effects/animimgfilters.zmt`), so content is not the cause.
+
+The next probe logs the token slots (`XUserGetTokenAndSignatureAsync`,
+`...Utf16Async`, `XUserGetMsaTokenSilentlyAsync`), which the loader answered
+with a silent `E_FAIL`. A title that retries a failed token fetch would look
+exactly like this loop.
+
 ## Next
 
 1. Read the local-player record with the new UI-MGR `player=` fields (read only).
