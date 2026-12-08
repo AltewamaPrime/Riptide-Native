@@ -46,3 +46,14 @@ capture t (s after launch)   centre YAVG   reading
 2. Characterise the picker flicker: sample `last_ui`, draw counts and the
    present token across the visible/black transitions and see whether the title
    is presenting a transition frame or our presentation skips one.
+
+## The flicker is content, not presentation
+
+Across the black gaps the presents continue normally: frames 790-795 alternate
+the two back buffers with `status=0`, one resource pair as before. So the title
+chooses to draw black between UI states; our presentation is not dropping
+frames. The flicker belongs to the same account-UI state machine as the row, not
+to the D3D12 path.
+
+That is the last measurement needed before the next session starts on the
+account callable and the pack.
