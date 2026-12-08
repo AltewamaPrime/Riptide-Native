@@ -437,3 +437,25 @@ Look for any writer of word bit 1 outside the copy-back: a platform-layer or
 manager path that sets `[block+0x144] |= 2` at boot, or a value the block is
 initialised with. `refs` and the store scan should be repeated for the
 `0x98482b8 + idx*0x150 + 0x144` word specifically, including vector stores.
+
+## Only the copy-back can set that bit inside the ticks
+
+A capstone scan for every store whose byte range covers `+0x144`, in both tick
+functions (`0xe78c00..0xe79b00`), finds exactly three:
+
+```text
+0xe78d28  mov byte [rsi+0x144], bl      (writes bit 0 only; bl = old & 0xfe | al)
+0xe79779  and byte [rdi+0x144], 0xf7    (clears bit 3)
+0xe79a6e  mov byte [rdi+0x144], dl      (the copy-back; sets bits 1-3)
+```
+
+No vector store straddles the offset. So inside the ticks only the copy-back can
+set bit 1, and the copy-back is gated by bit 1 through `r13b`. The bootstrap
+value must therefore come from the block's initialisation outside these
+functions - a template copy or an initial write at startup.
+
+## Handoff
+
+Search the block initialisation for `0x98482b8 + idx*0x150` and for any
+`memcpy`/template that includes the word at +0x144; the oracle's block has bit 1
+(and the user) at ~3 s, and that is the pre-existing value this loop needs.
