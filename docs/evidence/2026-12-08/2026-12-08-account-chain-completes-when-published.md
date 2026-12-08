@@ -161,3 +161,20 @@ signed-in UI path, with no fence value ever missed before it. The remaining
 shape to test is the *last list before the stall*: its call trace, the pipeline
 bound at its draws, and whether a draw runs with no RVA/IA. That needs the
 per-list marker the static lane suggested, and is the next GPU step.
+
+## The publish callable is never invoked at all
+
+Hooks on both the target `0x2206150` and the function paired with it in the
+callable (`0x2206480`) record zero hits over a 661-frame baseline run, and
+`publish-user` is zero as well. So the problem is not the handler's internal
+gate: nothing calls the function object.
+
+That points one level further up, at the dispatcher. The queue trace shows the
+title creates both `ThreadPool` and `Immediate` queues; if this callable is
+queued on a queue the title expects to run immediately (or on a work port we do
+not execute), it would wait for a dispatch that never happens. That is the next
+thing to check: which queue the callable is submitted to, and whether our
+`Immediate` queue runs a task inline or defers it to `XTaskQueueDispatch`.
+
+This is the last structural hypothesis for the account row: the callable is
+never called because of how the work is queued, not because of what it checks.
