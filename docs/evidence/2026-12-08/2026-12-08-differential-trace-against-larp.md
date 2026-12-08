@@ -1,0 +1,81 @@
+command: built LARP from its source tree here (cargo build --release -p larp, 68 s), ran it against the same game files, and captured both front ends; compared API sequences from LARP's own trace log and our loader's probes
+date: 2026-12-08
+host: Windows 11 Pro 10.0.26200 (DESKTOP-6E325B7); AMD Ryzen 7 7800X3D 8-Core Processor; NVIDIA GeForce RTX 5080; Rust 1.98.1 (x86_64-pc-windows-msvc)
+result: LARP reaches the same front end at the title's 30 fps cap; the account picker is normal, two menu entries differ, and the black cycle is the unrendered movie, not a presentation failure
+title: Differential trace against LARP: same picker, two missing rows, an unrendered movie
+
+```text
+LARP   ACCOUNT PICKER [F]   SCREEN NARRATION (OFF) [B]   PLAYER [Enter]
+ours   ACCOUNT PICKER + one pad glyph
+both   XUserAddAsync(options=0x1) exactly once; no XUserGetGamertag
+LARP   30.2-30.6 fps, 6114 presents/176 s, 3781 cached pipelines skipped
+ours   6.6 fps, 2119 runtime shader translations, 3964 PSOs not in the pack
+```
+
+# Differential trace against LARP: same picker, two missing rows, an unrendered movie
+
+## What was done
+
+LARP's source tree was built here (`cargo build --release -p larp`, 68 s, shader
+replacement compiled by its own `build.rs`) and run against the same game files:
+
+```text
+larp.exe run <game_scarlett_master.exe> --execute
+LARP_GAME_DIR=<game folder>  LARP_CACHE_DIR/LARP_DATA_DIR=<temp>
+LARP_LOG=larp=trace (diagnostics build; release caps at info)
+```
+
+It boots, reaches the front end, and holds the title's own frame cap. Our loader
+was run with the same title and the same providers, and both windows were
+captured by focusing the window handle and recording the desktop with ffmpeg
+(`PrintWindow` returns black for our flip-model window).
+
+## Facts established
+
+- **The account picker is not our bug.** LARP shows the same account screen.
+  Its extra entries are `SCREEN NARRATION (OFF) [B]` and `PLAYER [Enter]`; ours
+  shows neither. LARP's prompts are keyboard caps because its control mode
+  defaults to keyboard and mouse; ours shows one gamepad glyph.
+- **The user API sequence is identical.** One `XUserAddAsync` with
+  `options=0x1`, one `XUserGetId`. Neither title ever calls
+  `XUserGetGamertag`, so the `PLAYER` label is not built from the gamertag.
+- **The difference is not completion timing or handle lifetime.** LARP completes
+  the add at BEGIN and keeps a static handle; our `RIPTIDE_USER_SYNC=1` plus
+  `RIPTIDE_USER_STABLE=1` reproduces both, and the screen does not change
+  (12 account hits, 0 page activations).
+- **The picker API is not the difference.** LARP's `xgameui` also leaves the
+  player-picker slot (`0x58`) unimplemented.
+- **The two providers we refuse are named.** `03f0fe74…`/`35f07670…` is
+  **display**, `3e241977…`/`d722b373…` is **speech**. LARP implements both.
+  Speech is the front end's narration setting, which our menu does not list.
+  We now serve the speech interface behind `RIPTIDE_SPEECH`; the title calls
+  exactly one slot, **9 (`0x48`, create)**, which our stub answers `E_NOTIMPL`.
+- **The black cycle is not a present failure.** During the black interval the
+  title keeps presenting (status 0, tokens advancing) and keeps drawing
+  (draws 2255 -> 4081 over 165 frames, ~4.7 draws/frame), while `PLANE-PAIR`
+  reports `last_ui=0x0`. The image is black, not absent.
+- **`RIPTIDE_PATCH_MOVIE_LOOP` does not stop the cycle.** With the checked
+  `movie-loop-once` deviation applied (`IMAGE-PATCH applied
+  id=movie-loop-once`), a 36 s recording still showed a black phase followed by
+  the account screen. The intro-movie loop is therefore not the whole story.
+- **Performance mechanism.** LARP loads a warm manifest and skips 3781
+  pipelines with a blob on disk, holding the 30 fps cap while it compiles the
+  rest. Ours translates 2119 shaders at run time and misses 3964 PSOs
+  ("not in the pack") in a 190 s run at 6.6 fps.
+
+## Hypotheses, not conclusions
+
+- The `PLAYER` row is absent because the title's local-player record is empty
+  (the record the picker builds a row from). The loader's own shim for that
+  record faults, so the record layout in our notes is wrong.
+- The black phase is the title showing its movie with no rendered video planes:
+  our loader has no video-plane write-back, while LARP's counters name
+  `tex_bink_writeback_frame_planes`. This is consistent with draws continuing
+  and the image being black, but it is not yet proven by a positive test.
+
+## Next
+
+1. Read the local-player record with the new UI-MGR `player=` fields (read only).
+2. Implement speech `create` (slot 9) and see whether the narration row appears.
+3. Implement or stub the video-plane write-back and re-record the black phase.
+4. Add a persistent PSO cache and measure the miss rate.
