@@ -4283,7 +4283,10 @@ mod windows_impl {
                     // updates the row when the token differs.
                     static ACCT: AtomicUsize = AtomicUsize::new(0);
                     let n = ACCT.fetch_add(1, Ordering::Relaxed);
-                    if n < 12 {
+                    // A growth curve, not a capped prefix: the first few calls in
+                    // full, then every fiftieth, so the total is visible without
+                    // reading a cap as a count.
+                    if n < 4 || n.is_multiple_of(50) {
                         eprintln!(
                             "ACCT-HIT n={n} site={} rip={rip:#x} rcx={:#x} rdx={:#x}",
                             HOOK_NAMES[index],
