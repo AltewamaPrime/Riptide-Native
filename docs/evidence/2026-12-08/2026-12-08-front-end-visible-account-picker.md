@@ -129,6 +129,32 @@ advance.
 So neither the title's window nor its focus state drives the picker, and
 foreground focus is not what the front end is waiting for.
 
+## The title asks for a silent add, and reads the pad in two layers
+
+`XUserAddAsync`'s options argument had been ignored. Logged, on the first call:
+
+```text
+XUSER add-async first call -> offline user options=0x1
+XUSER add-result hr=0x0 user=0x2c6b19de2c0
+```
+
+`0x1` is the silent default-user add, so the title is **not** asking the platform
+to show a picker at that point; the on-screen prompt is a later decision by the
+front end, not a failed picker request.
+
+The pad, meanwhile, is read at two distinct places, both through the reading's
+slot `+0xb0`:
+
+```text
+0x6aedaa  <- 0x6aebb6 <- 0x539576 <- 0x538a06 <- 0x22347ee
+0x7a425b  <- 0x7a4107 <- 0xa1c286 <- 0xa1c229 <- 0x22347e9
+```
+
+`0x22347ee`/`0x22347e9` are the shared import thunk, so the two callers are
+different title input layers. The second accumulates the buttons (`or edi,
+[rsp+0x30]`) beside the analog axes, so input aggregation happens; what never
+happens is the dispatch into an active screen.
+
 ## Next
 
 1. A/B the scripted pad against no keys with the stable harness.

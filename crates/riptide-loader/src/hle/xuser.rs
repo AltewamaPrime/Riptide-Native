@@ -259,12 +259,14 @@ extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
 
 extern "system" fn user_add_async(
     _: *const Object,
-    _options: u32,
+    options: u32,
     block: *mut AsyncBlock,
 ) -> HResult {
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XUSER add-async first call -> offline user");
+        // `options` says whether the title asked the platform to show its own
+        // account picker; the value distinguishes "silent" from "with UI".
+        eprintln!("XUSER add-async first call -> offline user options={options:#x}");
     }
     if block.is_null() {
         return E_POINTER;
