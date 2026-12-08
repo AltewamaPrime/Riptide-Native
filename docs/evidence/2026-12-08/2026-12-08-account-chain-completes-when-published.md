@@ -237,3 +237,22 @@ oracle's equivalent state is reached ~3 s after start. Compare the tick's entry
 condition (`0xe78c00`/`0xe78ecb` region) with the oracle: what starts it, and
 what does the black boot leave unset. That is a boot-state question, not an
 account question.
+
+## The tick runs; it skips the dispatch
+
+One more hook separates "the tick never runs" from "the tick skips the walk":
+
+```text
+frontend-tick 0xe78c00 = 62 hits   the tick runs
+dispatch-call 0xe78ecb = 0 hits    it never reaches the list walk
+list head [0x9848858]  = 0x7ff8d9f84978 (non-null, the node is there)
+node-register 0x2208bf0 = 1
+```
+
+So the list is populated, the tick executes, and a branch inside it (or a
+different function between the tick entry and the walk) skips the dispatch. The
+next step is that branch: `0xe78c00` runs 62 times, and the path from it to
+`0xe78ecb` is where the condition fails.
+
+This is a boot-state condition inside the title, evaluated early. The oracle's
+equivalent tick reaches the walk ~3 s after start.
