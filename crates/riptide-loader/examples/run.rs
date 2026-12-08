@@ -61,16 +61,16 @@ mod windows_impl {
     /// A software breakpoint names the thread and the arguments that register
     /// or run the trace guard handler; the registration hook is the loader's
     /// XMem bridge.
-    const HOOK_RVAS: [usize; 53] = [
+    const HOOK_RVAS: [usize; 55] = [
         0x5c8f990, 0x56a2a60, 0x31d50, 0x1335a20, 0x550e343, 0x1856d0, 0x185761, 0x185789,
         0x1857c9, 0x1857d5, 0x18587c, 0x1856f4, 0x185712, 0x18573b, 0x186170, 0x184eb0, 0x185738,
         0x515af30, 0x538d410, 0x538d330, 0x182bd9, 0x538d477, 0x23cf0d0, 0x23caa20, 0x661f0,
         0x53ebfe0, 0x1d109c9, 0x23cf241, 0x23cf247, 0x2215bdc, 0x2215c76, 0x22159f0, 0x1c82baf,
         0x2ef0e0, 0x27ee220, 0x27ee380, 0x27edf20, 0x5268650, 0x2574a40, 0x275f863, 0x2746960,
         0x1621ae0, 0x48c90, 0x5b6104d, 0x2224350, 0x1994630, 0x5b1f6a0, 0x24784db, 0x2391b70,
-        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9,
+        0x2391c60, 0x1621b1c, 0x11af4f0, 0x30a60a9, 0x2ef1f4, 0x442f760,
     ];
-    const HOOK_NAMES: [&str; 53] = [
+    const HOOK_NAMES: [&str; 55] = [
         "filter-register",
         "filter",
         "phase-guard",
@@ -124,8 +124,12 @@ mod windows_impl {
         "vfs-result",
         "ui-activate",
         "page-activate",
+        "movie-decode",
+        "movie-writeback",
     ];
-    static HOOK_ADDRESS: [AtomicUsize; 53] = [
+    static HOOK_ADDRESS: [AtomicUsize; 55] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -180,7 +184,9 @@ mod windows_impl {
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     ];
-    static HOOK_ORIGINAL: [AtomicUsize; 53] = [
+    static HOOK_ORIGINAL: [AtomicUsize; 55] = [
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
@@ -514,7 +520,7 @@ mod windows_impl {
             if (index == 29 || index == 31 || index == 32) && !stall_probe {
                 continue;
             }
-            if index == 33 && !movie_hook {
+            if (index == 33 || index == 53 || index == 54) && !movie_hook {
                 continue;
             }
             if (index == 34 || index == 35 || index == 36) && !acct_hook {
@@ -541,7 +547,7 @@ mod windows_impl {
                 // asked for.
                 continue;
             }
-            if (index >= 37 && !(47..=52).contains(&index)) && !ui_hook {
+            if (index >= 37 && !(47..=54).contains(&index)) && !ui_hook {
                 continue;
             }
             let address = base + rva;
@@ -3977,6 +3983,40 @@ mod windows_impl {
                         );
                     }
                 }
+                if index == 53 || index == 54 {
+                    // 0x2ef1f4 is the per-decoded-frame Bink call (rcx handle,
+                    // rdx = &player+8, r8d pitch); 0x442f760 is the writeback
+                    // the movie step runs when [player+0x1b8] == 1. If only the
+                    // first fires, the registration gate is what keeps the
+                    // movie plane black.
+                    static MV: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+                    let n = MV[index - 53].fetch_add(1, Ordering::Relaxed);
+                    if n < 6 {
+                        let rcx = unsafe { (*context).Rcx as usize };
+                        let rdx = unsafe { (*context).Rdx as usize };
+                        let r8 = unsafe { (*context).R8 as usize };
+                        let player = if index == 53 {
+                            rdx.wrapping_sub(8)
+                        } else {
+                            rcx
+                        };
+                        let read = |address: usize| -> usize {
+                            if readable_len(address, 8) == 8 {
+                                // SAFETY: checked readable.
+                                unsafe { *(address as *const usize) }
+                            } else {
+                                0
+                            }
+                        };
+                        eprintln!(
+                            "MOVIE {} n={n} player={player:#x} planes={:#x} registered={:#x} first_desc={:#x} pitch={r8:#x}",
+                            HOOK_NAMES[index],
+                            read(player.wrapping_add(0x58)),
+                            read(player.wrapping_add(0x1b8)),
+                            read(player.wrapping_add(0x78)),
+                        );
+                    }
+                }
                 if index == 52 {
                     // 0x30a60a9 calls a page's activation right after the page
                     // object is chosen: rcx is the page. Whatever fires here is
@@ -4012,7 +4052,9 @@ mod windows_impl {
                     let n = VR.fetch_add(1, Ordering::Relaxed);
                     let path = unsafe { (*context).R15 as usize };
                     let result = unsafe { (*context).Rax as usize };
-                    if (result == 0 || n < 40) && n < 200 {
+                    // Failures are the interesting ones and there are few; log
+                    // every one of them, and only a handful of successes.
+                    if result == 0 || n < 8 {
                         let mut text = String::new();
                         for offset in 0..120 {
                             if readable_len(path + offset, 1) != 1 {
