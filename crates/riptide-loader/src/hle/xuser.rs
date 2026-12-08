@@ -885,9 +885,8 @@ extern "system" fn user_get_gamertag(
             valid(handle)
         );
     }
-    if used.is_null() {
-        return E_POINTER;
-    }
+    // `gamertagUsed` is `_Out_opt_`: the title's provider fill passes null
+    // (`+0x3db1225`, a 21-byte buffer) and still expects the tag.
     if !valid(handle) {
         return E_INVALIDARG;
     }
@@ -900,10 +899,12 @@ extern "system" fn user_get_gamertag(
         eprintln!("XUSER get-gamertag first call");
     }
     let needed = tag.len() + 1;
-    // SAFETY: caller passes room for the size.
-    unsafe { *used = needed };
+    if !used.is_null() {
+        // SAFETY: checked non-null; the caller passes room for the size.
+        unsafe { *used = needed };
+    }
     if out.is_null() {
-        return S_OK;
+        return if used.is_null() { E_POINTER } else { S_OK };
     }
     if size < needed {
         return E_INSUFFICIENT_BUFFER;
@@ -1139,6 +1140,29 @@ mod tests {
         assert!(!valid(handle));
         // Closing again is a no-op.
         user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn gamertag_used_size_is_optional() {
+        // The title's provider fill (`+0x3db1225`) asks for the classic tag
+        // into a 21-byte buffer and passes no `gamertagUsed`; the GDK marks it
+        // `_Out_opt_`.
+        let handle = new_handle();
+        let expected = gamertag();
+        let mut tag = [0x5a_u8; 0x15];
+        assert_eq!(
+            user_get_gamertag(
+                std::ptr::null(),
+                handle,
+                0,
+                tag.len(),
+                tag.as_mut_ptr().cast::<c_char>(),
+                std::ptr::null_mut()
+            ),
+            S_OK
+        );
+        assert_eq!(&tag[..expected.len()], expected);
+        assert_eq!(tag[expected.len()], 0);
     }
 
     #[test]
