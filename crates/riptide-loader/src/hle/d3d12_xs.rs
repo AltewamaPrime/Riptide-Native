@@ -25311,6 +25311,13 @@ fn ui_manager_probe(frame: u64) {
     let registered = dword(base + 0x764e680);
     let callback = word(base + 0x77be560);
     let callback1 = word(base + 0x77be568);
+    // The local-player slot the picker builds a row from: a handle at +8 and a
+    // device count at +0x24. Read only - this shows whether the title's own
+    // arrival path stored the user, without writing anything.
+    let slot = base + 0x9ab3020 + 0x2a8;
+    let player_handle = word(slot + 8);
+    let player_count = word(slot + 0x10);
+    let player_devices = dword(slot + 0x24);
     let manager = word(base + 0xabbeef0);
     let host = if manager != 0 {
         word(manager + 0x20)
@@ -25323,7 +25330,7 @@ fn ui_manager_probe(frame: u64) {
         (0, 0)
     };
     eprintln!(
-        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
+        "UI-MGR frame={frame} vfs={vfs:#x} bound={bound} slot0={:?} default_slot={default_slot} registered={registered} cb={callback:#x}/{callback1:#x} player={player_handle:#x}/{player_count:#x}/{player_devices:#x} manager={manager:#x} host={host:#x} list0={list0:#x} list1={list1:#x} mask18={:#x} mask1c={:#x} mask20={:#x}",
         slot0,
         dword(base + 0x7445f18),
         dword(base + 0x7445f1c),
