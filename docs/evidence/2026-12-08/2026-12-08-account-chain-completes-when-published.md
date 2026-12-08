@@ -351,3 +351,30 @@ So the missing platform truth is the **block's state byte at `block + 0x98`**:
 ours is not 1 or 3. The next measurement is that byte (read it via `rdi` at
 `0xe7956d` - the earlier probe read `rcx`, which is a stack address) and its
 writer.
+
+## The per-mode block never receives the user
+
+Reading the block with the correct register (rdi at `0xe7956d`; the earlier
+probe read rcx, a stack address) over a run:
+
+```text
+block = base + 0x98482b8 + idx*0x150
+[block+0x90] = 0x0                    the user pointer is NULL
+[block+0x98] = 0x0                    the state byte is 0
+[block+0x88] = 0xffffffffffffffff
+compare-gate fires 54 times; user-compare 0 times
+```
+
+So `0x54b210(block+0x90, block+0x98)` fails on both inputs: no user and state 0
+(needs 1 or 3). The compare never runs, the copy-back never sets word bit 1, the
+`0xe78c00` tick exits at `0xe78d37`, and the publish never runs.
+
+That is the same platform registration gap seen from the block side: the title's
+per-mode block is never given our user. Everything else in the chain is measured
+and consistent.
+
+## Handoff
+
+The next step is the writer of `[block+0x90]` / `[block+0x98]`: which title path
+stores the user into the per-mode block, and what platform result it waits for.
+That is the single input the oracle has at ~3 s and we do not.

@@ -4413,16 +4413,19 @@ mod windows_impl {
                                 rdx & 0xff
                             )
                         } else if index == 78 {
+                            // 0xe7956d is `mov rcx, rdi` before the compare gate,
+                            // so the per-user block is in rdi, not rcx.
+                            let block = unsafe { (*context).Rdi as usize };
                             let f = |off: usize| -> usize {
-                                if readable_len(rcx + off, 8) == 8 {
+                                if readable_len(block + off, 8) == 8 {
                                     // SAFETY: checked readable.
-                                    unsafe { *((rcx + off) as *const usize) }
+                                    unsafe { *((block + off) as *const usize) }
                                 } else {
                                     0
                                 }
                             };
                             format!(
-                                " block={rcx:#x} u90={:#x} u88={:#x} u98={:#x} a0={:#x}",
+                                " block={block:#x} u90={:#x} u88={:#x} u98={:#x} a0={:#x}",
                                 f(0x90),
                                 f(0x88),
                                 f(0x98),
