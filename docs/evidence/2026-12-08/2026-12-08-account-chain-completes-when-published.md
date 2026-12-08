@@ -75,3 +75,33 @@ the bad descriptor.
 2. Account: read the updater's static account state (`0x78ACE50` selects the
    path, `0x78ACEA0` gates it, `0x78ACE58` is the name) through the existing
    `acct-row` probe rather than a second hook, and find the publish trigger.
+
+## The oracle publishes three seconds after start
+
+Sampling the title's globals inside LARP every second from process start:
+
+```text
+06:49:03  mode=0xffffffff  words=[0x0,0x0,0x0,0x0]      id=-1
+06:49:04  mode=0xffffffff  words=[0xe0,0xe0,0xe0,0xe0]  id=-1
+06:49:07  mode=0x00000000  words=[0xe2,0xe0,0xe0,0xe0]  id=0x32c3ede1e64fff60
+```
+
+So the publish runs about three seconds after the title starts - during boot,
+long before the front end (which takes about a minute). It sets the mode to 0 and
+raises word bit 1 in the same step. Our run never raises it, so the loss is in
+the **post-add** path, not in the UI.
+
+That retires the earlier framing that the publish needed the front-end state
+machine to advance: in the oracle it happens at boot, right after the user
+arrives.
+
+## Still open
+
+- The publish's caller at boot is not yet named. The next measurement is the
+  queue trace: whether the title's `XUserAddAsync` completion callback is
+  delivered at all, since that is what runs immediately after the add.
+- The pending page ranges: `on_mapped` is called, but its ranges never overlap
+  the 7376 pending descriptors (`retry=0` every time), so they stay unresolved.
+  A run without the sign-in diagnostics reached frame 1123, so the frame-840
+  stall is tied to the signed-in path rather than to the pending descriptors
+  alone.

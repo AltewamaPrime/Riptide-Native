@@ -275,6 +275,14 @@ pub fn on_mapped(address: u64, len: u64) {
         });
         retry
     };
+    static MAPPED_CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = MAPPED_CALLS.fetch_add(1, Ordering::Relaxed);
+    if call < 8 {
+        eprintln!(
+            "RESOURCE-WATCH on_mapped address={address:#x} len={len} retry={}",
+            retry.len()
+        );
+    }
     for (address, len) in retry {
         if !watch(address, len) {
             PENDING
