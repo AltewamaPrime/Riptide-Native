@@ -3,7 +3,7 @@
 The scoreboard. Every line has evidence: a commit hash, a log path with its command,
 or a primary source. If it has none, it is not done.
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-08.
 
 <!-- progress:start -->
 ```toml
@@ -33,9 +33,10 @@ N3 = "53 PSOs · 3 containers rebuilt · storage read"
 lines, 930 passed). The run counters (`psos`/`draws`/`presents`) are **not** hand-edited:
 `tools/status-refresh.py` copies them from the newest evidence file that carries a
 `## Counters` block, so the graph only moves when a newer run report is published.
-The newest such block on `master` is still the crashed run 63, which is why the
-headline reads `presents: 74` while the research branch's steady-state capture measures
-`presents=1837` / `draws=19499` at commit `3f9325b`.
+The newest such block is the 2026-12-05 steady-state capture
+(`presents=1837` / `draws=19499` / `psos=60735`). The 2026-12-08 front-end run
+reports 322 presents in prose only, because it ended on a device removal at frame
+~322 and a run's length is not progress.
 
 ## Milestone: N0 is complete
 
@@ -46,6 +47,15 @@ A stranger can verify it from the log lines `D3D12-DEVICE mode=real host=...` an
 to `+0x2478826`, which is the next device call, not the device creation. Under the rule
 "the loader is done when the title creates its own device and queue", N0 ends here;
 everything after this is the renderer.
+
+## Milestone: the account signs in and the front end runs at 30 fps (2026-12-08)
+
+The title publishes its account (`mode=0`, word bit 1) at frame 96 and presents the
+front end at 30 fps, the same rate the oracle runs at
+([evidence](evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md)). The sign-in
+was one rejected `XUserGetGamertag` call with a null `gamertagUsed`; the boot time was
+the title's render thread writing stderr. The next blocker is a host device removal
+10-20 s after a controller press starts the game.
 
 ## Done
 
@@ -109,7 +119,7 @@ everything after this is the renderer.
 | Path-API logging | `src/hle/files.rs`; `CreateFileW`, `GetFileAttributesW/ExW`, `FindFirstFileW`, `CreateDirectoryW`, `DeleteFileW`, `MoveFileExW` log the first path per API with caller and forward to host; bind-only 30 HLE / 463 host |
 | Live entry run 10 | `docs/evidence/2026-12-02/2026-12-02-loader-live-10.md`; `GetFileAttributesW("G:\\appdata0.rpf")` succeeds; `OpenFile` fails; `D:\LocalDumps` is the crash fallback; `subst` empty after run |
 | `DStorage OpenFile` implementation | `src/hle/dstorage.rs`; real host file object, real `IUnknown`/`Release`, named file-method failures; no queue/read faked |
-| Live entry run 11 | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; OpenFile works; RPFs opened via `CreateFileW`; `D3D12XboxCreateDevice` fails; new assert `+0x19f4f58`; new QAPI pairs incl. storage `f4faf4d4�` |
+| Live entry run 11 | `docs/evidence/2026-12-02/2026-12-02-loader-live-11.md`; OpenFile works; RPFs opened via `CreateFileW`; `D3D12XboxCreateDevice` fails; new assert `+0x19f4f58`; new QAPI pairs incl. storage `f4faf4d4…` |
 | Device boot instrument (ADR 0012) | `src/hle/d3d12_xs.rs`; 160-slot table, real IUnknown, `NodeCount` 1, known device methods named failures; no rendering faked |
 | Live entry run 12 | `docs/evidence/2026-12-02/2026-12-02-loader-live-12.md`; device created; first calls `GetCustomHeapProperties` (slot 26) then `CreateCommandQueue` (slot 8); same assert `+0x19f4f58` |
 | N3 entry design | `docs/plans/N3-entry.md`; real host device, `GetCustomHeapProperties`, real queue, then the two named objects (`CreateFence`, `CreateCommandQueueX`); no placeholders |
@@ -120,7 +130,7 @@ everything after this is the renderer.
 | Command allocator | `src/hle/d3d12_xs.rs`; real host `ID3D12CommandAllocator` from the console DIRECT kind; mapping logged once; console kind at `+0x10`; `Reset` forwards |
 | Live entry run 15 | `docs/evidence/2026-12-02/2026-12-02-loader-live-15.md`; allocator accepted; next `CreateCommandListX` (slot 73, DIRECT desc, same allocator); assert `+0x2478b7b` |
 | Command list + stream counters | `src/hle/d3d12_xs.rs`; real host graphics list from slot 73; Close/Reset at 9/10/139; allocator/list kind check with both kinds and caller; flags decoded; calls/lists/draws/dispatches/copies counted, first 20 calls traced |
-| Run 16 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`; `LOCK HELD` (PID 22804, lift-capture); runner built `719D2454�`; no title launched |
+| Run 16 attempt 1 | `docs/evidence/2026-12-02/2026-12-02-loader-run16-blocked.md`; `LOCK HELD` (PID 22804, lift-capture); runner built `719D2454…`; no title launched |
 | Live entry run 16 | `docs/evidence/2026-12-02/2026-12-02-loader-live-16.md`; 581 lists created/closed (DIRECT/COMPUTE, kind pairing held); first list SyncBottom/SyncTop/Close; stream counts 591 calls, 0 draws/dispatches/copies; next frame pacing (`SetFrameIntervalX` 78, `ScheduleFrameEventX` 79); assert `+0x2478dee` |
 | Frame pacing (ADR 0014) | `src/hle/d3d12_xs.rs`; host clock interval, per-kind ticks, origin frame tokens, zero stats; console offsets decoded |
 | Live entry run 17 | `docs/evidence/2026-12-02/2026-12-02-loader-live-17.md`; 33,333 us interval and origin/flip schedules accepted; no wait; next `GetDescriptorHandleIncrementSize` (slot 15, heap type 0); assert `+0x19f4f58` |
@@ -132,6 +142,9 @@ everything after this is the renderer.
 | Boot report format (failure first, entry fault fields) | `docs/BOOT_REPORT.md` |
 | N0.2: `prepare()` ported (`riptide-loader`) | `docs/evidence/2026-12-02/2026-12-02-loader-prepare.md`; 3 prepare tests; clippy clean; ported from `victory-loader` with `NOTICE` |
 | #463: dead loader record/submit slice removed | The unreachable recorder slice is deleted with its 27 tests; live `d3d12_xs.rs` submit/present path untouched; unit tests 259 -> 232 | `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |
+| Account sign-in fixed: `XUserGetGamertag` accepts a null `gamertagUsed` (`9a2a26c5`); record fill `al=1`, copy-back 1x, publish 2x, `mode=0`, word `0xa7` bit 1 at frame 96 | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md`; run `gt-fix-1` |
+| Front end at 30 fps: stderr off the title's threads and a 1 ms timer (`a79246ab`); median frame 33.31 ms, frame 300 at 18.2 s, `FRAME-COST gpu_wait` 0.9-1.0 ms | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md`; run `off-1` |
+| Black-boot cause named: title-thread logging, not PSO creation; 49 of 99 samples in `NtWriteFile`, host create ~0.07 ms/call | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md`; run `samp-2` |
 
 ## In progress
 
@@ -257,12 +270,16 @@ everything after this is the renderer.
 | N3: host slot audit + equality + slot 25 | `mod pc` names the PC `ID3D12Device` slots (SDK 10.0.26100.0); every `host_method` index is named and the fake test vtable uses the same names; run 65 placed SRV/UAV descriptor bytes are `equal=true` against a direct host call. Console slot 25 = `GetResourceAllocationInfo` (`f[25]`/`0xc8`); host is the same slot but `(this,out,...)` vs console `(out,this,...)`; real `size=33423360 alignment=65536` clears the `0x344196` assert. Next stop: console slot 127 `CreateCommittedResource3` at `+0x193e1ba`, breakpoint `+0xcc2834`. Bind gated. | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019 |
 | N3: false named + host view slots | Static CFG of `0x2478440..0x2479682`: the selected false is `0x247934c: je 0x24787a9` with `ESI=0` from `0x247932b`; the callee `0x161cef0` returns false because `CreateCommandAllocator` at `0x161d0a0` returned `0x887a0005` with reason `0x887a0001` (`DXGI_ERROR_INVALID_CALL`). Root cause: host view calls used slots 15-19 instead of the PC 17-21; the placed SRV called `CreateRootSignature` and removed the host device. Fixed to 17/18/19/20/21 (placed SRV 18, placed UAV 19); run 64 clears `0x19f4f58`, all allocators succeed, next stop is missing slot 25 `GetResourceAllocationInfo` at `+0x344196`. Bind still gated. | `docs/evidence/2026-12-02/2026-12-02-creation-av-determinism.md`; ADR 0019 |
 | N2: ring heap placement | placement contract known from the trace; implementation waits on N0/N1; temporal ring question parked until N4/N5 or a read/write trace | `docs/decisions/0003-ring-heap-evidence-gate.md`; `docs/decisions/0004-no-copy-fallback.md` |
+| N3: device removal after a press starts the game | **in progress, not fixed**: run `placed-1` names the last host call, the void `CreateShaderResourceView` for a placed SRV (`CreatePlacedSRVX`, caller `+0x4ecc821`) whose Texture2D format-28 record asks `MipLevels=15` on a one-mip 32x16 resource (`MostDetailedMip + MipLevels > resource mips`); `clamp_srv_mips` (uncommitted) passed those views (`15 -> 1` twice, `15 -> 10` on a 512x512 BC7 view) but the device is still removed right after the BC7 view, so a second invalid field remains under test | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md` |
+| N3: published platform name | reads "Invalid Name"; the writer is not yet named | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md` |
+| N3: 1% low frame times | p99 745-1053 ms during boot hitches with the 30 fps median held; separate from the device removal | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md` |
 
 ## Blocked
 
 | item | blocked on | evidence |
 |---|---|---|
 | N4: zero-error replay | our runtime's command IR; translator captures are post-translation host D3D12 and must not be a dependency | `docs/decisions/0001-reuse-or-rewrite.md` (hard constraint); `docs/evidence/2026-12-02/2026-12-02-translator-replay-detiling.md:14-38` |
+| N3: removal readback through the D3D12 debug layer | the debug layer is not installed on the test machine (`0x887a002d`); the removal has to be read from the runtime's own `D3D12: Removing Device.` record | `docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md` |
 
 ## Not started
 
@@ -287,8 +304,8 @@ N3 AOT pack, N5 live swapchain, N6 polish.
 | `riptide-pe` tests | 20 unit + 1 opt-in title test | `2026-12-02-loader-report-0.md` |
 | title parse | 10 sections; 68 import modules / 587 symbols; 0 delay imports; 1 export `__XMemAllocationHooks__` at RVA `0x6844380`; 2 TLS callbacks | `2026-12-02-loader-report-0.md` |
 | dry-run binding classes | 8 ours / 56 host / 4 title / 0 stub; 24 ordinal imports | `2026-12-02-loader-report-0.md` |
-| ordinal table check | 23 WS2_32 ordinals map to names on local `ws2_32.dll` (sha256 `d4db�`); `GameInput.dll #1` is `GameInputCreate` | `2026-12-02-hle-ordinals.md` |
-| `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b�`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
+| ordinal table check | 23 WS2_32 ordinals map to names on local `ws2_32.dll` (sha256 `d4db…`); `GameInput.dll #1` is `GameInputCreate` | `2026-12-02-hle-ordinals.md` |
+| `riptide-loader` prepare tests | 3 passed; BLAKE3 `b99f876b…`; DLL true, entry 0, imports 0, TLS callback 0 | `2026-12-02-loader-prepare.md` |
 | HLE signature claims | 43 claims (13 xmem + 3 d3d12_xs + 8 kernel loader + 6 xgameruntime + GameInputCreate + DStorageGetFactory + 7 file-path + bind/connect/sendto/gethostbyname) | `crates/riptide-loader/src/bind.rs` |
 | Binding plan | `Resolver`/`Resolution`/`BindReport`; first-failure lookup; 2 tests | `crates/riptide-loader/src/plan.rs` |
 | Loader tests | 232 unit tests passed (236 across all targets); 27 dead record/submit tests removed in #463 (259 -> 232 unit) | `cargo test -p riptide-loader`; `docs/evidence/2026-12-04/2026-12-04-dead-recorder-removal.md` |

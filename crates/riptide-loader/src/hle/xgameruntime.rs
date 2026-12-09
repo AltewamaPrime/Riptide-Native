@@ -153,6 +153,9 @@ fn provider_label(provider: &Guid) -> &'static str {
         ("QAPI.XUser", super::xuser::INTERFACES),
         ("QAPI.XGameSave", super::xgamesave::INTERFACES),
         ("QAPI.XNetworking", super::xnetwork::INTERFACES),
+        ("QAPI.XSpeech", super::speech::INTERFACES),
+        ("QAPI.XGameUi", super::xgameui::INTERFACES),
+        ("QAPI.XFeatures", super::xfeatures::INTERFACES),
     ];
     for (name, interfaces) in tables {
         if interfaces.iter().any(|(p, _, _)| p == provider) {
@@ -251,6 +254,75 @@ extern "system" fn query_api_impl(
         unsafe { out.write(*object as *const Object as *mut c_void) };
         return S_OK;
     }
+    // The persistent-storage provider is served only on request
+    // (`RIPTIDE_STORAGE`).
+    if std::env::var_os("RIPTIDE_STORAGE").is_some()
+        && let Some((_, _, object)) = super::storage::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // The XPackage provider is served only on request (`RIPTIDE_XPACKAGE`).
+    if std::env::var_os("RIPTIDE_XPACKAGE").is_some()
+        && let Some((_, _, object)) = super::xpackage::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // The speech provider behind the front end's screen-narration setting is
+    // served only on request (`RIPTIDE_SPEECH`). Without it the title lists no
+    // narration row at all.
+    if std::env::var_os("RIPTIDE_SPEECH").is_some()
+        && let Some((_, _, object)) = super::speech::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // The game UI provider behind the profile card and text entry is served
+    // only on request (`RIPTIDE_XGAMEUI`).
+    if std::env::var_os("RIPTIDE_XGAMEUI").is_some()
+        && let Some((_, _, object)) = super::xgameui::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
+    // Feature availability is served only on request (`RIPTIDE_XFEATURES`).
+    if std::env::var_os("RIPTIDE_XFEATURES").is_some()
+        && let Some((_, _, object)) = super::xfeatures::INTERFACES
+            .iter()
+            .find(|(p, i, _)| *p == provider && *i == iid)
+    {
+        if out.is_null() {
+            return super::xasync::E_INVALIDARG;
+        }
+        // SAFETY: checked non-null; the object is a static with our table.
+        unsafe { out.write(*object as *const Object as *mut c_void) };
+        return S_OK;
+    }
     static QUERIED: OnceLock<Mutex<Vec<(Guid, Guid)>>> = OnceLock::new();
     let mut queried = QUERIED
         .get_or_init(|| Mutex::new(Vec::new()))
@@ -338,6 +410,12 @@ fn parse_version(text: &str) -> Option<Version> {
         build: parts.next()??,
         revision: parts.next().unwrap_or(Some(0))?,
     })
+}
+
+/// The title id from the game config, for modules that answer with it
+/// (`XPackage`'s identifier is the title id in hex).
+pub(crate) fn title_identifier() -> Option<u32> {
+    identity().title_id
 }
 
 fn parse_title_id(text: &str) -> Option<u32> {

@@ -11,22 +11,39 @@ compiled ahead of time, instead of translating every D3D12 call per frame.
 [![Last commit](https://img.shields.io/github/last-commit/Nixitov/Riptide-Native)](https://github.com/Nixitov/Riptide-Native/commits/master)
 [![License](https://img.shields.io/github/license/Nixitov/Riptide-Native)](LICENSE)
 
-> **Status: N3 in progress; native pack live.** The title creates its own host
-> `ID3D12Device` and real queues, fences, allocators, command lists, descriptor heaps
-> and resources, and its submitted work reaches real draws and presents. The generated
-> [STATUS scoreboard](docs/STATUS.md) records
-> **60735 PSO objects, 19499 draws, 1837 presents**; the progress panel below is rendered from it.
+> **Status: the account signs in and the front end runs at 30 fps.** The title
+> publishes its own account and presents the front end at 30 fps, the same median
+> 33.3 ms the oracle presents at, and its submitted work still reaches real draws and
+> presents. The generated [STATUS scoreboard](docs/STATUS.md) records
+> **60735 PSO objects, 19499 draws and 1837 presents in the steady-state capture**;
+> the progress panel below is rendered from it.
 
 <!-- progress:start -->
 ![Riptide Native progress](docs/status.svg)
 
-**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-05.
+**1/7 milestones done** — 3 partial, 3 not started. PSOs: 60735; draws: 19499; presents: 1837; tests: 930. Snapshot: 2026-12-08.
 Details: N0: boot · real device and queues; N1: page model · budget conformance; N2: page-pool registration · overlap contract; N3: 53 PSOs · 3 containers rebuilt · storage read.
 <!-- progress:end -->
 
 This is **not** a fork of the Riptide translator. It is the successor project the
 translator's measurements argue for. The translator stays where it is; this repository
 starts from zero at N0.
+
+## Milestone: the account signs in and the front end runs at 30 fps (2026-12-08)
+
+The title signs in on its own and the front end holds 30 fps, the same 33.3 ms
+median the oracle presents at.
+
+| What | Measured |
+|---|---|
+| Sign-in | `mode` -1 -> 0 and word bit 1 at frame 96; `XUserGetGamertag` no longer rejects a null `gamertagUsed` |
+| Front-end frame | median frame ~114 ms -> **33.3 ms** (30 fps); the oracle's own median is 33.3 ms |
+| Boot to frame 300 | ~46 s -> **18.2 s** |
+| Cost of the fix | stderr off the title's render thread (49 of 99 stack samples sat inside `NtWriteFile`) |
+| Next blocker | after a press starts the game, two crashes are fixed (placed SRVs asking for more mips/slices than the texture has; a texture bound before its pages are mapped); the load now reaches frame ~400 and stops on a GPU hang (submit timeout, then device removal) |
+
+The full measurements are in
+[the 2026-12-08 evidence](docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md).
 
 ## Milestone: the front end renders and accepts a controller press (2026-12-07)
 
@@ -56,11 +73,13 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-11-30..2026-12-07)
+### Last 7 days (2026-12-01..2026-12-08)
 
-**Merged PRs: 492** · **Closed issues: 849**
+**Merged PRs: 495** · **Closed issues: 856**
 
 **Merged PRs**
+- [#1430 Sign-in works, front end at 30 fps, the game starts after a press](https://github.com/Nixitov/Riptide-Native/pull/1430)
+- [#1300 fix(loader): user-handle lifetime, diagnostic-only readback, console rectangles, movie loop](https://github.com/Nixitov/Riptide-Native/pull/1300)
 - [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
 - [#1424 docs(hle): name all 11 XGameSave stubs in the slot note (#1414)](https://github.com/Nixitov/Riptide-Native/pull/1424)
 - [#1303 docs(live-runs): keep the gate table in one block](https://github.com/Nixitov/Riptide-Native/pull/1303)
@@ -69,22 +88,20 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1415 feat(loader): add allocator bucket-node predicates](https://github.com/Nixitov/Riptide-Native/pull/1415)
 - [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
 - [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
-- [#1405 feat(shader): implement s_movrels_b32](https://github.com/Nixitov/Riptide-Native/pull/1405)
-- [#1406 test(render): exercise the native_pack_coverage CLI exit contract](https://github.com/Nixitov/Riptide-Native/pull/1406)
-- _... and 482 more._
+- _... and 485 more._
 
 **Closed issues**
+- [#1262 research(live): deliver one XUser SignedIn change event](https://github.com/Nixitov/Riptide-Native/issues/1262)
+- [#1421 fix(loader): guard the allocator unlink at 0x538d433 with the arena-span rule](https://github.com/Nixitov/Riptide-Native/issues/1421)
+- [#1290 bug(loader): intermittent early fault - callback cause fixed; the allocator-erase shape remains](https://github.com/Nixitov/Riptide-Native/issues/1290)
+- [#1372 research(loader): advance the account screen - feed the row's action id, or emulate the platform account UI](https://github.com/Nixitov/Riptide-Native/issues/1372)
+- [#1425 \[claim\] re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/issues/1425)
 - [#1413 docs(specs): re-anchor the instruction INDEX lowering links (27 of 29 rows are stale)](https://github.com/Nixitov/Riptide-Native/issues/1413)
 - [#1423 \[claim\] fix the XGameSave stub note (#1414)](https://github.com/Nixitov/Riptide-Native/issues/1423)
 - [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
 - [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
 - [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
-- [#1291 research(loader): the account page and picker are unreachable in this build](https://github.com/Nixitov/Riptide-Native/issues/1291)
-- [#1371 research(live): find what restarts the intro movie every 216 frames (loop flag disproved)](https://github.com/Nixitov/Riptide-Native/issues/1371)
-- [#1252 docs(live-runs): repair the gate table split by its note](https://github.com/Nixitov/Riptide-Native/issues/1252)
-- [#1418 \[claim\] accept v_mul_lo_i32 in the wave-local idiom (#1416)](https://github.com/Nixitov/Riptide-Native/issues/1418)
-- [#1416 fix(shader): accept v_mul_lo_i32 in the wave-local allocation idiom](https://github.com/Nixitov/Riptide-Native/issues/1416)
-- _... and 839 more._
+- _... and 846 more._
 <!-- dashboard:end -->
 
 ## The pipeline
@@ -112,8 +129,12 @@ translated pipeline by key, decodes and verifies it, and does not translate at r
 ([evidence](docs/evidence/2026-12-03/2026-12-03-native-pack-live.md)). Queue submit and
 present are real
 ([evidence](docs/evidence/2026-12-03/2026-12-03-native-queue-submit-and-present.md)).
-The [STATUS scoreboard](docs/STATUS.md) records the same snapshot:
-**60735 PSO objects, 19499 draws, 1837 presents**, with evidence for each line linked there.
+The account signs in and the front end holds 30 fps
+([evidence](docs/evidence/2026-12-08/2026-12-08-signin-and-30fps-front-end.md)); the next
+blocker is the device removal after a press starts the game. The
+[STATUS scoreboard](docs/STATUS.md) records the same snapshot:
+**60735 PSO objects, 19499 draws and 1837 presents in the steady-state capture**, with
+evidence for each line linked there.
 
 ## Progress
 

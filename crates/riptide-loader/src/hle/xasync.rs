@@ -359,6 +359,24 @@ fn queue(handle: *const Queue) -> Option<Arc<Queue>> {
     }
 }
 
+/// Submit a title callback to a queue port from our own code.
+///
+/// The platform delivers a registered change-event callback on the queue the
+/// title passed to `XUserRegisterForChangeEvent`, not on the caller's thread.
+/// Delivering it from a frame tick runs the title's handler on the wrong thread
+/// and faults inside it, so the callback goes through this instead.
+pub fn submit_on_queue(
+    handle: *const Queue,
+    port: u32,
+    context: usize,
+    callback: usize,
+) -> HRESULT {
+    let Some(queue) = queue(handle) else {
+        return E_INVALIDARG;
+    };
+    queue.submit(port, 0, Task { context, callback })
+}
+
 pub fn XTaskQueueCreate(work: u32, completion: u32, out: *mut *const Queue) -> HRESULT {
     let (Some(work), Some(completion)) = (Mode::from_raw(work), Mode::from_raw(completion)) else {
         return E_INVALIDARG;
