@@ -73,11 +73,12 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 [good first issues](https://github.com/Nixitov/Riptide-Native/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 <!-- dashboard:start -->
-### Last 7 days (2026-12-01..2026-12-08)
+### Last 7 days (2026-12-02..2026-12-09)
 
-**Merged PRs: 495** · **Closed issues: 856**
+**Merged PRs: 496** · **Closed issues: 857**
 
 **Merged PRs**
+- [#1429 docs(live-runs): record the D3D12-STREAM counters](https://github.com/Nixitov/Riptide-Native/pull/1429)
 - [#1430 Sign-in works, front end at 30 fps, the game starts after a press](https://github.com/Nixitov/Riptide-Native/pull/1430)
 - [#1300 fix(loader): user-handle lifetime, diagnostic-only readback, console rectangles, movie loop](https://github.com/Nixitov/Riptide-Native/pull/1300)
 - [#1426 docs(specs): re-anchor the instruction INDEX lowering links (#1413)](https://github.com/Nixitov/Riptide-Native/pull/1426)
@@ -87,10 +88,10 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1422 feat(bind): add the XTaskQueue waiter signature claims](https://github.com/Nixitov/Riptide-Native/pull/1422)
 - [#1415 feat(loader): add allocator bucket-node predicates](https://github.com/Nixitov/Riptide-Native/pull/1415)
 - [#1410 docs(hle): update the XGameSave row after submit-async (#1408)](https://github.com/Nixitov/Riptide-Native/pull/1410)
-- [#1411 feat(tools): generate the available-work board (#987)](https://github.com/Nixitov/Riptide-Native/pull/1411)
-- _... and 485 more._
+- _... and 486 more._
 
 **Closed issues**
+- [#1254 docs(live-runs): record skipped_views, skipped_draws and copies with the stream counters](https://github.com/Nixitov/Riptide-Native/issues/1254)
 - [#1262 research(live): deliver one XUser SignedIn change event](https://github.com/Nixitov/Riptide-Native/issues/1262)
 - [#1421 fix(loader): guard the allocator unlink at 0x538d433 with the arena-span rule](https://github.com/Nixitov/Riptide-Native/issues/1421)
 - [#1290 bug(loader): intermittent early fault - callback cause fixed; the allocator-erase shape remains](https://github.com/Nixitov/Riptide-Native/issues/1290)
@@ -100,8 +101,7 @@ roughly half of the bounded runs end in an intermittent early fault before the m
 - [#1423 \[claim\] fix the XGameSave stub note (#1414)](https://github.com/Nixitov/Riptide-Native/issues/1423)
 - [#1414 docs(hle): fix the XGameSave stub note, which claims only async read slots are missing](https://github.com/Nixitov/Riptide-Native/issues/1414)
 - [#1302 \[claim\] repair the live-runs gate table split by its note (#1252)](https://github.com/Nixitov/Riptide-Native/issues/1302)
-- [#1381 fix(loader): guard the allocator bucket pop against a foreign node (free-list corruption)](https://github.com/Nixitov/Riptide-Native/issues/1381)
-- _... and 846 more._
+- _... and 847 more._
 <!-- dashboard:end -->
 
 ## The pipeline
