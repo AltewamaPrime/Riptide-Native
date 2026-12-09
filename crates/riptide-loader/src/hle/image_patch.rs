@@ -28,19 +28,36 @@ pub struct Deviation {
 }
 
 /// The checked-in deviations. Each is enabled only by its environment variable.
-pub const DEVIATIONS: &[Deviation] = &[Deviation {
-    id: "av-copy-size-89",
-    // `0x1854d0`'s default branch (`[rdi+0x10] == 0`): `mov eax, 0x100`.
-    // The destination is in a 4 KiB SBA page (`dest & !0xfff` header magic
-    // `0x5fc0`). The table's bucket array is at `dest+0x890`, the page end
-    // minus 0x50; the 0x8e0 page remainder overwrites it.
-    rva: 0x185560,
-    original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
-    patched: &[0xb8, 0x89, 0x00, 0x00, 0x00],
-    effect: "0x89 float4s (0x890 bytes) stops at the table bucket array at dest+0x890; the page remainder 0x8e0 overwrites the bucket array and the insert faults",
-    removal: "when the dynamic hook av-copy-size-page (RIPTIDE_DYNAMIC_COPY_SIZE) is enabled, or the resource descriptor carries the destination length",
-    env: "RIPTIDE_PATCH_AV_COPY_SIZE",
-}];
+pub const DEVIATIONS: &[Deviation] = &[
+    Deviation {
+        id: "av-copy-size-89",
+        // `0x1854d0`'s default branch (`[rdi+0x10] == 0`): `mov eax, 0x100`.
+        // The destination is in a 4 KiB SBA page (`dest & !0xfff` header magic
+        // `0x5fc0`). The table's bucket array is at `dest+0x890`, the page end
+        // minus 0x50; the 0x8e0 page remainder overwrites it.
+        rva: 0x185560,
+        original: &[0xb8, 0x00, 0x01, 0x00, 0x00],
+        patched: &[0xb8, 0x89, 0x00, 0x00, 0x00],
+        effect: "0x89 float4s (0x890 bytes) stops at the table bucket array at dest+0x890; the page remainder 0x8e0 overwrites the bucket array and the insert faults",
+        removal: "when the dynamic hook av-copy-size-page (RIPTIDE_DYNAMIC_COPY_SIZE) is enabled, or the resource descriptor carries the destination length",
+        env: "RIPTIDE_PATCH_AV_COPY_SIZE",
+    },
+    Deviation {
+        id: "movie-loop-once",
+        // Movie controller ctor `0x142348c60` at `0x142348cc2` does
+        // `mov word [rsi+0x78], 0x0101`, setting loop (`+0x78`) and ready
+        // (`+0x79`) in one store. Nothing else in `.text` writes `+0x78`; on
+        // console the settings applicator `0x140f6f160` clears the loop, and
+        // that path does not run under Riptide, so the 216-frame intro Bink
+        // movie repeats (156 content + 60 black frames).
+        rva: 0x2348cc2,
+        original: &[0x66, 0xc7, 0x46, 0x78, 0x01, 0x01],
+        patched: &[0x66, 0xc7, 0x46, 0x78, 0x00, 0x01],
+        effect: "the intro movie controller starts with loop=0 and ready=1, so the intro plays once instead of repeating its black tail",
+        removal: "when the settings applicator that clears the loop runs, or the movie path is proven to be an attract loop",
+        env: "RIPTIDE_PATCH_MOVIE_LOOP",
+    },
+];
 
 fn enabled(deviation: &Deviation) -> bool {
     std::env::var_os(deviation.env).is_some()
@@ -156,5 +173,27 @@ mod tests {
             "the deviation is off unless {} is set",
             deviation.env
         );
+    }
+
+    #[test]
+    fn the_movie_loop_deviation_clears_only_the_loop_bit() {
+        let deviation = DEVIATIONS
+            .iter()
+            .find(|deviation| deviation.id == "movie-loop-once")
+            .expect("the intro movie loop deviation is checked in");
+        assert_eq!(deviation.rva, 0x2348cc2);
+        assert_eq!(deviation.env, "RIPTIDE_PATCH_MOVIE_LOOP");
+        assert_eq!(
+            deviation.original,
+            &[0x66, 0xc7, 0x46, 0x78, 0x01, 0x01],
+            "the ctor's `mov word [rsi+0x78],0x0101`: loop=1, ready=1"
+        );
+        assert_eq!(
+            deviation.patched,
+            &[0x66, 0xc7, 0x46, 0x78, 0x00, 0x01],
+            "the same store with loop=0 and ready=1: the intro plays once"
+        );
+        assert_eq!(deviation.original.len(), deviation.patched.len());
+        assert!(std::env::var_os(deviation.env).is_none());
     }
 }

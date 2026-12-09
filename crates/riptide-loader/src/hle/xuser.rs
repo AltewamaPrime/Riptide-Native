@@ -37,6 +37,18 @@ const GAMERTAG_IID: Guid = Guid::new(
     0x4a94,
     [0xa1, 0x19, 0x4c, 0x43, 0xf9, 0xeb, 0x5b, 0x74],
 );
+/// The user's devices and audio endpoints. A title asks the user object for
+/// this interface and then asks which user owns a controller. Serving nothing
+/// here leaves the pad owned by nobody, and the front end asks the player to
+/// pick an account.
+const DEVICE_IID: Guid = Guid::new(
+    0x0cc6_a956,
+    0xe7e1,
+    0x4fdf,
+    [0x93, 0x41, 0x9d, 0x5d, 0xa6, 0x49, 0xeb, 0xc8],
+);
+/// The documented "no such user" error.
+const USER_NOT_FOUND: HResult = 0x8924_5104_u32 as i32;
 const IID_IUNKNOWN: Guid = Guid::new(
     0x0000_0000,
     0x0000,
@@ -44,7 +56,7 @@ const IID_IUNKNOWN: Guid = Guid::new(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-const XUID: u64 = 0x0001_0000_0000_0001;
+const XUID: u64 = 0x0009_0000_0000_0001;
 const LOCAL_ID: u64 = 1;
 
 fn gamertag() -> &'static [u8] {
@@ -94,14 +106,51 @@ fn close_handle(handle: *mut core::ffi::c_void) {
     if handle.is_null() {
         return;
     }
+    // The stable user is never retired: the reference keeps its single user
+    // valid for the life of the process.
+    if stable_user() == Some(handle) {
+        return;
+    }
     let removed = handles()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&(handle as usize));
     if removed {
+        // Do **not** free the allocation. The title keeps its own copy of the
+        // handle in the local-player record and can hand that pointer back to
+        // its allocator later; freeing it here leaves the copy dangling and the
+        // allocator walks the 8-byte block as a hash node (fault at handle+0x5ec).
+        // Retire validity only; eight bytes per user is a cheap leak.
         // SAFETY: we allocated it and just took it out of the live set.
-        unsafe { drop(Box::from_raw(handle as *mut UserHandle)) };
+        std::mem::forget(unsafe { Box::from_raw(handle as *mut UserHandle) });
     }
+}
+
+/// `RIPTIDE_USER_STABLE=1`: one handle for every add, still valid after close.
+///
+/// The reference implementation returns a single static user for every add, so
+/// a title that adds twice gets the same handle both times and never loses it.
+/// Our default allocates one per add and retires it on close, which changes the
+/// identity a caller sees.
+fn stable_user() -> Option<*mut core::ffi::c_void> {
+    std::env::var_os("RIPTIDE_USER_STABLE")?;
+    static STABLE: OnceLock<usize> = OnceLock::new();
+    let raw = *STABLE.get_or_init(|| {
+        let raw = Box::into_raw(Box::new(UserHandle {
+            magic: HANDLE_MAGIC,
+        }));
+        handles()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(raw as usize);
+        raw as usize
+    });
+    Some(raw as *mut core::ffi::c_void)
+}
+
+/// The handle an add or a duplicate hands out.
+fn user_handle() -> *mut core::ffi::c_void {
+    stable_user().unwrap_or_else(new_handle)
 }
 
 // ---- XUserAddAsync: complete through XAsync with a new handle ----
@@ -118,15 +167,41 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
     }
     // SAFETY: the runtime passes valid provider data.
     let data = unsafe { &*data };
+    // `RIPTIDE_USER_SYNC=1`: complete at BEGIN, as the reference does, so the
+    // add is already finished when the caller returns. Otherwise the completion
+    // runs on a worker after the schedule.
+    let sync = std::env::var_os("RIPTIDE_USER_SYNC").is_some();
     match op {
-        OP_BEGIN => XAsyncSchedule(data.block, 0),
-        OP_DO_WORK => {
+        OP_BEGIN if sync => {
+            // `RIPTIDE_USER_NONE=1`: complete the add as "no user", which is
+            // what the reference provider effectively does (it never hands one
+            // out and never calls back). A title with no user takes its offline
+            // player path instead of the account picker.
+            let status = if std::env::var_os("RIPTIDE_USER_NONE").is_some() {
+                USER_NOT_FOUND
+            } else {
+                S_OK
+            };
             XAsyncComplete(
                 data.block,
-                S_OK,
+                status,
                 std::mem::size_of::<*mut core::ffi::c_void>(),
             );
-            S_OK
+            status
+        }
+        OP_BEGIN => XAsyncSchedule(data.block, 0),
+        OP_DO_WORK => {
+            let status = if std::env::var_os("RIPTIDE_USER_NONE").is_some() {
+                USER_NOT_FOUND
+            } else {
+                S_OK
+            };
+            XAsyncComplete(
+                data.block,
+                status,
+                std::mem::size_of::<*mut core::ffi::c_void>(),
+            );
+            status
         }
         OP_GET_RESULT => {
             if data.buffer.is_null()
@@ -135,7 +210,7 @@ extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HResult {
                 return E_INVALIDARG;
             }
             // SAFETY: checked the buffer holds one pointer.
-            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = new_handle() };
+            unsafe { *(data.buffer as *mut *mut core::ffi::c_void) = user_handle() };
             S_OK
         }
         _ => S_OK,
@@ -149,6 +224,7 @@ extern "system" fn user_duplicate(
     handle: *mut core::ffi::c_void,
     out: *mut *mut core::ffi::c_void,
 ) -> HResult {
+    slot_seen(3, "duplicate");
     if out.is_null() {
         return E_POINTER;
     }
@@ -158,7 +234,7 @@ extern "system" fn user_duplicate(
         return E_INVALIDARG;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -171,6 +247,7 @@ extern "system" fn user_compare(
     a: *mut core::ffi::c_void,
     b: *mut core::ffi::c_void,
 ) -> i32 {
+    slot_seen(2, "compare");
     let (va, vb) = (valid(a), valid(b));
     if va && vb {
         0
@@ -188,6 +265,7 @@ extern "system" fn user_compare(
 }
 
 extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
+    slot_seen(7, "max-users");
     if out.is_null() {
         return E_POINTER;
     }
@@ -196,14 +274,73 @@ extern "system" fn user_max_users(_: *const Object, out: *mut u32) -> HResult {
     S_OK
 }
 
+/// Read a word only when the page is committed and readable, so a probe can
+/// never fault inside the title's address space.
+fn read_word_is_safe(address: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    };
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    // SAFETY: a plain query of our own process address space.
+    let queried = unsafe { VirtualQuery(address as *const _, &mut info, size) };
+    queried != 0 && info.State == MEM_COMMIT && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
+}
+
+/// Log the first eight calls of a provider slot, so a run shows which user API
+/// the title actually consults instead of which ones we assume it does.
+fn slot_seen(slot: usize, name: &'static str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNTS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+    let n = COUNTS[slot].fetch_add(1, Ordering::Relaxed);
+    if n < 8 {
+        eprintln!("XUSER slot {name} n={n}");
+    }
+}
+
+/// A slot that answers `E_FAIL`, but says so the first time: the token slots
+/// are stubs, and a title that retries them would look like a state loop with
+/// nothing in the log to explain it.
+fn token_slot(what: &'static str) -> HResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SEEN: [AtomicBool; 3] = [
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    ];
+    let index = match what {
+        "GetTokenAndSignature" => 0,
+        "GetTokenAndSignatureUtf16" => 1,
+        _ => 2,
+    };
+    if !SEEN[index].swap(true, Ordering::Relaxed) {
+        eprintln!("XUSER {what} called -> E_FAIL (unimplemented)");
+    }
+    E_FAIL
+}
+
+extern "system" fn token_and_signature(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetTokenAndSignature")
+}
+
+extern "system" fn token_and_signature_utf16(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetTokenAndSignatureUtf16")
+}
+
+extern "system" fn msa_token(_: *const Object, _: usize, _: usize) -> HResult {
+    token_slot("GetMsaTokenSilently")
+}
+
 extern "system" fn user_add_async(
     _: *const Object,
-    _options: u32,
+    options: u32,
     block: *mut AsyncBlock,
 ) -> HResult {
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XUSER add-async first call -> offline user");
+        // `options` says whether the title asked the platform to show its own
+        // account picker; the value distinguishes "silent" from "with UI".
+        eprintln!("XUSER add-async first call -> offline user options={options:#x}");
     }
     if block.is_null() {
         return E_POINTER;
@@ -279,12 +416,88 @@ static DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Deliver the signed-in change event once, from a frame tick rather than from
 /// inside an xgameruntime call. Event 0 (SignedInAgain) inserts the handle into
 /// a local-player slot; event 2 (SignedOut) destroys it.
-pub fn deliver_user_change() {
+pub fn deliver_user_change(frame: u64) {
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_MODE=0` writes the title's mode global
+    // once, at frame 60, to prove whether that one value gates the account row.
+    // It bypasses the title's own state machine and must never be a shipped
+    // behaviour; the fix has to make the title publish this value itself.
+    if let Some(value) = std::env::var("RIPTIDE_SIGNIN_MODE")
+        .ok()
+        .and_then(|text| text.parse::<u32>().ok())
+    {
+        static PAINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if frame >= 60
+            && let Some(base) = crate::boot::main_base()
+            && !PAINTED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            // SAFETY: a fixed .data dword in the mapped title image.
+            unsafe { *((base + 0x6c31b50) as *mut u32) = value };
+            eprintln!("SIGNIN-MODE diagnostic: wrote {value} to the mode at frame {frame}");
+        }
+    }
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_WORD=0x42` writes the per-mode sign-in
+    // word once, after the mode diagnostic, to prove whether its bit 1 is the
+    // last gate before the account row. Not a shipped behaviour.
+    if let Ok(text) = std::env::var("RIPTIDE_SIGNIN_WORD") {
+        let text = text.trim_start_matches("0x");
+        if let Ok(value) = u32::from_str_radix(text, 16) {
+            static WORD_DONE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if frame >= 61
+                && let Some(base) = crate::boot::main_base()
+                && !WORD_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                // SAFETY: fixed .data globals in the mapped title image.
+                let mode = unsafe { *((base + 0x6c31b50) as *const u32) };
+                let index = (mode & 3) as usize;
+                let slot = base + 0x98482b8 + index * 0x150 + 0x144;
+                // SAFETY: the word array is four 0x150-byte blocks.
+                unsafe { *(slot as *mut u32) = value };
+                eprintln!(
+                    "SIGNIN-WORD diagnostic: wrote {value:#x} at mode {mode:#x} at frame {frame}"
+                );
+            }
+        }
+    }
+    // DIAGNOSTIC ONLY: `RIPTIDE_SIGNIN_NAME=Player` writes the platform user
+    // state's inline name (0x98489c8 + 0xa4), which only the publish writes.
+    // It completes the end-to-end proof that mode + word bit 1 + name are the
+    // three values the row needs; it is not a shipped behaviour.
+    if let Ok(name) = std::env::var("RIPTIDE_SIGNIN_NAME") {
+        static NAME_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if frame >= 62
+            && let Some(base) = crate::boot::main_base()
+            && !NAME_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            let bytes = name.as_bytes();
+            let room = 0x40usize;
+            if bytes.len() < room {
+                // SAFETY: the name buffer is inside the fixed state object; its
+                // has-name flag is the byte at +0xba (0x98489c8 + 0xba), which
+                // 0x3dca160 returns directly.
+                unsafe {
+                    let at = (base + 0x9848a6c) as *mut u8;
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
+                    *at.add(bytes.len()) = 0;
+                    *((base + 0x9848a82) as *mut u8) = 1;
+                }
+                eprintln!(
+                    "SIGNIN-NAME diagnostic: wrote {name:?} and the has-name flag at frame {frame}"
+                );
+            }
+        }
+    }
     // Off unless asked for: invoking the title's change callback crashes inside
-    // its user manager (the fault stack carries title +0x22121b5 / +0x2211cab,
-    // the callback, and a host DLL at the leaf). The title dispatches its own
-    // event 0 from the add-result completion; ours is only for experiments.
+    // its user manager when it is called early. `RIPTIDE_USER_EVENT_AT` sets the
+    // first frame that may deliver it (default 300), so the manager is up.
     if std::env::var_os("RIPTIDE_USER_EVENT").is_none() {
+        return;
+    }
+    let at = std::env::var("RIPTIDE_USER_EVENT_AT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(300);
+    if frame < at {
         return;
     }
     let user = PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
@@ -292,23 +505,71 @@ pub fn deliver_user_change() {
         return;
     }
     let callback = CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
-    let context = CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
+    let queue = CHANGE_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
     if callback == 0 {
         return;
     }
-    // SAFETY: the title registered this callback and context with
-    // XUserRegisterForChangeEvent; the signature is
-    // XUserChangeEventCallback(user, event, context).
-    let notify: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut core::ffi::c_void) =
-        unsafe { std::mem::transmute(callback) };
-    unsafe {
-        notify(
-            user as *mut core::ffi::c_void,
-            0,
-            context as *mut core::ffi::c_void,
-        )
-    };
-    eprintln!("XUSER change event delivered user={user:#x} event=0");
+    // The platform delivers this on the queue the title registered, not on the
+    // caller's thread. Without a queue we refuse rather than fault inside the
+    // title's handler on the wrong thread.
+    if queue == 0 {
+        eprintln!("XUSER change event skipped: no queue was registered");
+        return;
+    }
+    /// Runs on the queue's thread and calls the title's handler with the
+    /// platform calling convention: (user, event 0 = signed in, context).
+    extern "system" fn deliver(_: *mut core::ffi::c_void) {
+        let mut user = crate::hle::xuser::PENDING_USER.load(std::sync::atomic::Ordering::Relaxed);
+        // The title's own player manager stores the handle it accepted; carry
+        // that one, since the handler may compare against the stored value.
+        if let Some(base) = crate::boot::main_base() {
+            // SAFETY: the slot is a fixed .data object in the mapped title.
+            let stored = unsafe {
+                let slot = (base + 0x9ab3020 + 0x2a8 + 8) as *const usize;
+                if read_word_is_safe(slot as usize) {
+                    *(slot)
+                } else {
+                    0
+                }
+            };
+            eprintln!("XUSER change event handles pending={user:#x} stored={stored:#x}");
+            if stored != 0 {
+                user = stored;
+            }
+        }
+        let callback =
+            crate::hle::xuser::CHANGE_CALLBACK.load(std::sync::atomic::Ordering::Relaxed);
+        let context = crate::hle::xuser::CHANGE_CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
+        if callback == 0 {
+            return;
+        }
+        // The title's callback is `(context, user, event)`: it uses rcx as
+        // `this` (locking [this+0x5d0]) and switches on r8d, while edx is
+        // ignored. Calling it as (user, event, context) put a pointer into r8d,
+        // so no event case matched and the delivery was a silent no-op; the
+        // frame-tick variant locked user+0x5d0 and faulted.
+        let event = std::env::var("RIPTIDE_USER_EVENT_VALUE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        let notify: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, u32) =
+            unsafe { std::mem::transmute(callback) };
+        unsafe {
+            notify(
+                context as *mut core::ffi::c_void,
+                user as *mut core::ffi::c_void,
+                event,
+            )
+        };
+        eprintln!("XUSER change event delivered context={context:#x} user={user:#x} event={event}");
+    }
+    let hr = crate::hle::xasync::submit_on_queue(
+        queue as *const crate::hle::xasync::Queue,
+        1,
+        0,
+        deliver as *const () as usize,
+    );
+    eprintln!("XUSER change event queued hr={hr:#010x} queue={queue:#x}");
 }
 
 static SHIM_USER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -333,6 +594,9 @@ pub fn shim_player_slot() {
         let slot = base + 0x9ab3020 + 0x2a8;
         std::ptr::write_volatile((slot + 8) as *mut u64, user as u64);
         std::ptr::write_volatile((slot + 0x10) as *mut u64, 1u64);
+        // A picker slot exists when it holds an XUser handle (+8) **or** a
+        // device count (+0x24); the earlier shim wrote only the handle.
+        std::ptr::write_volatile((slot + 0x24) as *mut u32, 1u32);
         std::ptr::write_volatile((slot + 0x9c) as *mut u32, 0x101);
     }
 }
@@ -342,6 +606,7 @@ extern "system" fn user_get_local_id(
     handle: *mut core::ffi::c_void,
     out: *mut u64,
 ) -> HResult {
+    slot_seen(1, "local-id");
     if out.is_null() {
         return E_POINTER;
     }
@@ -358,16 +623,24 @@ extern "system" fn user_find_by_local_id(
     id: u64,
     out: *mut *mut core::ffi::c_void,
 ) -> HResult {
+    slot_seen(4, "find-local");
     if out.is_null() {
         return E_POINTER;
     }
     // SAFETY: caller passes room for a pointer.
     unsafe { *out = std::ptr::null_mut() };
+    // The user service keys its player records by the id it asks for; logging
+    // the request shows whether it enumerates from 0 (we serve LOCAL_ID = 1).
+    static FBL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seen = FBL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if seen < 12 {
+        eprintln!("XUSER find-by-local-id id={id} match={}", id == LOCAL_ID);
+    }
     if id != LOCAL_ID {
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -405,7 +678,7 @@ extern "system" fn user_find_by_id(
         return E_FAIL;
     }
     // SAFETY: checked non-null.
-    unsafe { *out = new_handle() };
+    unsafe { *out = user_handle() };
     S_OK
 }
 
@@ -414,6 +687,7 @@ extern "system" fn user_is_guest(
     handle: *mut core::ffi::c_void,
     out: *mut u8,
 ) -> HResult {
+    slot_seen(5, "is-guest");
     if out.is_null() {
         return E_POINTER;
     }
@@ -430,19 +704,27 @@ extern "system" fn user_state(
     handle: *mut core::ffi::c_void,
     out: *mut u32,
 ) -> HResult {
+    slot_seen(0, "state");
     if out.is_null() {
         return E_POINTER;
     }
     if !valid(handle) {
         return E_INVALIDARG;
     }
-    // SAFETY: caller passes room for the enum. SignedIn = 0.
-    unsafe { *out = 0 };
+    // The GDK's `XUserState`: 0 is signed in. `RIPTIDE_USER_STATE` overrides it
+    // for the sign-in-state experiments (1 signed in to Live, 2 signed in
+    // locally) without a rebuild per value.
+    let state = std::env::var("RIPTIDE_USER_STATE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    // SAFETY: caller passes room for the enum.
+    unsafe { *out = state };
     crate::hle::census::note("XUserGetState");
-    crate::hle::census::sample("XUserGetState", 0);
+    crate::hle::census::sample("XUserGetState", u64::from(state));
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("XUSER get-state first call -> SignedIn");
+        eprintln!("XUSER get-state first call -> {state}");
     }
     S_OK
 }
@@ -471,6 +753,7 @@ extern "system" fn user_check_privilege(
     has: *mut u8,
     reason: *mut u32,
 ) -> HResult {
+    slot_seen(6, "privilege");
     if has.is_null() {
         return E_POINTER;
     }
@@ -537,11 +820,12 @@ extern "system" fn user_is_store_user(_: *const Object, _handle: *mut core::ffi:
 }
 
 static CHANGE_CALLBACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CHANGE_QUEUE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static CHANGE_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 extern "system" fn user_register_change(
     _: *const Object,
-    _queue: *mut core::ffi::c_void,
+    queue: *mut core::ffi::c_void,
     context: *mut core::ffi::c_void,
     callback: *const core::ffi::c_void,
     token: *mut u64,
@@ -556,6 +840,7 @@ extern "system" fn user_register_change(
     // builds its player list at boot; without a change event it never learns
     // that the local player appeared, and the picker keeps its empty row.
     CHANGE_CALLBACK.store(callback as usize, std::sync::atomic::Ordering::Relaxed);
+    CHANGE_QUEUE.store(queue as usize, std::sync::atomic::Ordering::Relaxed);
     CHANGE_CONTEXT.store(context as usize, std::sync::atomic::Ordering::Relaxed);
     if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
         eprintln!(
@@ -591,9 +876,17 @@ extern "system" fn user_get_gamertag(
     out: *mut c_char,
     used: *mut usize,
 ) -> HResult {
-    if used.is_null() {
-        return E_POINTER;
+    // Log at the entry: a call refused for an invalid handle must still show.
+    static GAMERTAG_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = GAMERTAG_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if call < 8 {
+        eprintln!(
+            "XUSER get-gamertag call n={call} handle={handle:p} component={component} size={size} valid={}",
+            valid(handle)
+        );
     }
+    // `gamertagUsed` is `_Out_opt_`: the title's provider fill passes null
+    // (`+0x3db1225`, a 21-byte buffer) and still expects the tag.
     if !valid(handle) {
         return E_INVALIDARG;
     }
@@ -606,10 +899,12 @@ extern "system" fn user_get_gamertag(
         eprintln!("XUSER get-gamertag first call");
     }
     let needed = tag.len() + 1;
-    // SAFETY: caller passes room for the size.
-    unsafe { *used = needed };
+    if !used.is_null() {
+        // SAFETY: checked non-null; the caller passes room for the size.
+        unsafe { *used = needed };
+    }
     if out.is_null() {
-        return S_OK;
+        return if used.is_null() { E_POINTER } else { S_OK };
     }
     if size < needed {
         return E_INSUFFICIENT_BUFFER;
@@ -620,6 +915,47 @@ extern "system" fn user_get_gamertag(
         *out.add(tag.len()) = 0;
     }
     S_OK
+}
+
+// ---- Device association ----
+
+/// `RIPTIDE_USER_DEVICE=1` binds the pad to the signed-in user. Off by default:
+/// the reference refuses (`USER_NOT_FOUND`) and this title never asks for the
+/// interface, so the association stays an opt-in experiment.
+fn device_association_enabled() -> bool {
+    std::env::var_os("RIPTIDE_USER_DEVICE").is_some()
+}
+
+fn find_for_device_for(enabled: bool, _device: usize, out: *mut *mut core::ffi::c_void) -> HResult {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: caller passes room for a pointer.
+    unsafe { *out = std::ptr::null_mut() };
+    if !enabled {
+        return USER_NOT_FOUND;
+    }
+    // One controller, one signed-in user: the console binds the pad to the
+    // profile that is signed in, which is the only user this provider serves.
+    let handle = user_handle();
+    if !valid(handle) {
+        return USER_NOT_FOUND;
+    }
+    // SAFETY: checked non-null.
+    unsafe { *out = handle };
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("XUSER find-for-device first call -> signed-in user");
+    }
+    S_OK
+}
+
+extern "system" fn find_for_device(
+    _: *const Object,
+    device: *mut core::ffi::c_void,
+    out: *mut *mut core::ffi::c_void,
+) -> HResult {
+    find_for_device_for(device_association_enabled(), device as usize, out)
 }
 
 // ---- Objects and interfaces ----
@@ -638,6 +974,11 @@ extern "system" fn query_interface(
     let Some(iid) = (unsafe { iid.as_ref() }) else {
         return E_INVALIDARG;
     };
+    if *iid == DEVICE_IID {
+        // SAFETY: checked non-null.
+        unsafe { *out = &DEVICE_OBJECT as *const Object as *mut core::ffi::c_void };
+        return S_OK;
+    }
     if *iid == GAMERTAG_IID {
         // SAFETY: checked non-null.
         unsafe { *out = &GAMERTAG_OBJECT as *const Object as *mut core::ffi::c_void };
@@ -653,12 +994,21 @@ extern "system" fn query_interface(
 
 pub static OBJECT: Object = Object::new("XUser", &VTABLE);
 pub static GAMERTAG_OBJECT: Object = Object::new("XUser gamertag", &GAMERTAG_VTABLE);
+pub static DEVICE_OBJECT: Object = Object::new("XUser device", &DEVICE_VTABLE);
+
+static DEVICE_VTABLE: Methods<4> = Methods([
+    query_interface as *const (),
+    add_ref as *const (),
+    add_ref as *const (),
+    find_for_device as *const (), // 0x18 XUserFindForDevice
+]);
 
 /// `(provider, interface, object)`; served by `query_api_impl` only when
 /// `RIPTIDE_XUSER` is set.
 pub const INTERFACES: &[(Guid, Guid, &Object)] = &[
     (XUSER_CLASS, XUSER_CLASS, &OBJECT),
     (XUSER_CLASS, GAMERTAG_IID, &GAMERTAG_OBJECT),
+    (XUSER_CLASS, DEVICE_IID, &DEVICE_OBJECT),
 ];
 
 static GAMERTAG_VTABLE: Methods<4> = Methods([
@@ -669,56 +1019,59 @@ static GAMERTAG_VTABLE: Methods<4> = Methods([
 ]);
 
 static VTABLE: Methods<50> = Methods([
-    query_interface as *const (),               // 0  QueryInterface
-    add_ref as *const (),                       // 1  AddRef
-    add_ref as *const (),                       // 2  Release (static)
-    user_duplicate as *const (),                // 3  XUserDuplicateHandle
-    user_close as *const (),                    // 4  XUserCloseHandle
-    user_compare as *const (),                  // 5  XUserCompare
-    user_max_users as *const (),                // 6  XUserGetMaxUsers
-    user_add_async as *const (),                // 7  XUserAddAsync
-    user_add_result as *const (),               // 8  XUserAddResult
-    user_get_local_id as *const (),             // 9  XUserGetLocalId
-    user_find_by_local_id as *const (),         // 10 XUserFindUserByLocalId
-    user_get_id as *const (),                   // 11 XUserGetId
-    user_find_by_id as *const (),               // 12 XUserFindUserById
-    user_is_guest as *const (),                 // 13 XUserGetIsGuest
-    user_state as *const (),                    // 14 XUserGetState
-    missing::<15> as *const (),                 // 15 unknown in the docs
-    fail as *const (),                          // 16 XUserGetGamerPictureAsync
-    fail as *const (),                          // 17 ...ResultSize
-    fail as *const (),                          // 18 ...Result
-    user_age_group as *const (),                // 19 XUserGetAgeGroup
-    user_check_privilege as *const (),          // 20 XUserCheckPrivilege
-    user_resolve_privilege_async as *const (),  // 21 XUserResolvePrivilegeWithUiAsync
+    query_interface as *const (),       // 0  QueryInterface
+    add_ref as *const (),               // 1  AddRef
+    add_ref as *const (),               // 2  Release (static)
+    user_duplicate as *const (),        // 3  XUserDuplicateHandle
+    user_close as *const (),            // 4  XUserCloseHandle
+    user_compare as *const (),          // 5  XUserCompare
+    user_max_users as *const (),        // 6  XUserGetMaxUsers
+    user_add_async as *const (),        // 7  XUserAddAsync
+    user_add_result as *const (),       // 8  XUserAddResult
+    user_get_local_id as *const (),     // 9  XUserGetLocalId
+    user_find_by_local_id as *const (), // 10 XUserFindUserByLocalId
+    user_get_id as *const (),           // 11 XUserGetId
+    user_find_by_id as *const (),       // 12 XUserFindUserById
+    user_is_guest as *const (),         // 13 XUserGetIsGuest
+    user_state as *const (),            // 14 XUserGetState
+    // The older gamertag slot: the reference serves the modern getter here
+    // (component, size, buffer, used), and a title that uses this slot instead
+    // of the separate gamertag interface otherwise gets E_NOTIMPL and no name.
+    user_get_gamertag as *const (), // 15 XUserGetGamertag (older slot)
+    fail as *const (),              // 16 XUserGetGamerPictureAsync
+    fail as *const (),              // 17 ...ResultSize
+    fail as *const (),              // 18 ...Result
+    user_age_group as *const (),    // 19 XUserGetAgeGroup
+    user_check_privilege as *const (), // 20 XUserCheckPrivilege
+    user_resolve_privilege_async as *const (), // 21 XUserResolvePrivilegeWithUiAsync
     user_resolve_privilege_result as *const (), // 22 ...Result
-    fail as *const (),                          // 23 XUserGetTokenAndSignatureAsync
-    fail as *const (),                          // 24 ...ResultSize
-    fail as *const (),                          // 25 ...Result
-    fail as *const (),                          // 26 ...Utf16Async
-    fail as *const (),                          // 27 ...Utf16ResultSize
-    fail as *const (),                          // 28 ...Utf16Result
-    fail as *const (),                          // 29 XUserResolveIssueWithUiAsync
-    fail as *const (),                          // 30 ...Result
-    fail as *const (),                          // 31 ...Utf16Async
-    fail as *const (),                          // 32 ...Utf16Result
-    user_register_change as *const (),          // 33 XUserRegisterForChangeEvent
-    user_unregister_change as *const (),        // 34 XUserUnregisterForChangeEvent
-    missing::<35> as *const (),                 // 35 XUserGetSignOutDeferral
-    missing::<36> as *const (),                 // 36 XUserCloseSignOutDeferralHandle
-    missing::<37> as *const (),                 // 37 XUserAddByIdWithUiAsync (2)
-    missing::<38> as *const (),                 // 38 ...Result (2)
-    fail as *const (),                          // 39 XUserGetMsaTokenSilentlyAsync (3)
-    fail as *const (),                          // 40 ...Result (3)
-    fail as *const (),                          // 41 ...ResultSize (3)
-    user_is_store_user as *const (),            // 42 XUserIsStoreUser (4)
-    fail as *const (),                          // 43 PC remote connect (5)
-    fail as *const (),                          // 44 PC remote connect (5)
-    fail as *const (),                          // 45 PC spop (5)
-    fail as *const (),                          // 46 PC spop (5)
-    signout_present as *const (),               // 47 XUserIsSignOutPresent (6)
-    missing::<48> as *const (),                 // 48 XUserSignOutAsync (6)
-    missing::<49> as *const (),                 // 49 XUserSignOutResult (6)
+    token_and_signature as *const (), // 23 XUserGetTokenAndSignatureAsync
+    fail as *const (),              // 24 ...ResultSize
+    fail as *const (),              // 25 ...Result
+    token_and_signature_utf16 as *const (), // 26 ...Utf16Async
+    fail as *const (),              // 27 ...Utf16ResultSize
+    fail as *const (),              // 28 ...Utf16Result
+    fail as *const (),              // 29 XUserResolveIssueWithUiAsync
+    fail as *const (),              // 30 ...Result
+    fail as *const (),              // 31 ...Utf16Async
+    fail as *const (),              // 32 ...Utf16Result
+    user_register_change as *const (), // 33 XUserRegisterForChangeEvent
+    user_unregister_change as *const (), // 34 XUserUnregisterForChangeEvent
+    missing::<35> as *const (),     // 35 XUserGetSignOutDeferral
+    missing::<36> as *const (),     // 36 XUserCloseSignOutDeferralHandle
+    missing::<37> as *const (),     // 37 XUserAddByIdWithUiAsync (2)
+    missing::<38> as *const (),     // 38 ...Result (2)
+    msa_token as *const (),         // 39 XUserGetMsaTokenSilentlyAsync (3)
+    fail as *const (),              // 40 ...Result (3)
+    fail as *const (),              // 41 ...ResultSize (3)
+    user_is_store_user as *const (), // 42 XUserIsStoreUser (4)
+    fail as *const (),              // 43 PC remote connect (5)
+    fail as *const (),              // 44 PC remote connect (5)
+    fail as *const (),              // 45 PC spop (5)
+    fail as *const (),              // 46 PC spop (5)
+    signout_present as *const (),   // 47 XUserIsSignOutPresent (6)
+    missing::<48> as *const (),     // 48 XUserSignOutAsync (6)
+    missing::<49> as *const (),     // 49 XUserSignOutResult (6)
 ]);
 
 #[cfg(test)]
@@ -787,6 +1140,29 @@ mod tests {
         assert!(!valid(handle));
         // Closing again is a no-op.
         user_close(std::ptr::null(), handle);
+    }
+
+    #[test]
+    fn gamertag_used_size_is_optional() {
+        // The title's provider fill (`+0x3db1225`) asks for the classic tag
+        // into a 21-byte buffer and passes no `gamertagUsed`; the GDK marks it
+        // `_Out_opt_`.
+        let handle = new_handle();
+        let expected = gamertag();
+        let mut tag = [0x5a_u8; 0x15];
+        assert_eq!(
+            user_get_gamertag(
+                std::ptr::null(),
+                handle,
+                0,
+                tag.len(),
+                tag.as_mut_ptr().cast::<c_char>(),
+                std::ptr::null_mut()
+            ),
+            S_OK
+        );
+        assert_eq!(&tag[..expected.len()], expected);
+        assert_eq!(tag[expected.len()], 0);
     }
 
     #[test]
@@ -874,6 +1250,27 @@ mod tests {
     }
 
     #[test]
+    fn the_user_object_answers_the_device_association_interface() {
+        let mut out: *mut core::ffi::c_void = std::ptr::null_mut();
+        let iid = DEVICE_IID;
+        assert_eq!(query_interface(&OBJECT, &iid, &mut out), S_OK);
+        assert_eq!(out as *const Object, &DEVICE_OBJECT as *const Object);
+    }
+
+    #[test]
+    fn find_for_device_hands_out_the_signed_in_user() {
+        let mut out: *mut core::ffi::c_void = std::ptr::null_mut();
+        assert_eq!(find_for_device_for(true, 0x1234, &mut out), S_OK);
+        assert!(valid(out), "the associated handle must be a live user");
+        let mut none: *mut core::ffi::c_void = std::ptr::null_mut();
+        assert_eq!(
+            find_for_device_for(false, 0x1234, &mut none),
+            USER_NOT_FOUND
+        );
+        assert!(none.is_null(), "the refusing path writes no handle");
+    }
+
+    #[test]
     fn change_registration_succeeds() {
         let mut token = 0u64;
         let callback = std::ptr::dangling::<core::ffi::c_void>();
@@ -942,10 +1339,13 @@ mod tests {
     }
 
     #[test]
-    fn the_privilege_async_leaves_the_token_and_sign_out_slots_alone() {
-        for slot in 23..=32 {
+    fn the_token_slots_are_the_logging_stubs_and_the_rest_stay_fail() {
+        assert_eq!(VTABLE.0[23], token_and_signature as *const ());
+        assert_eq!(VTABLE.0[26], token_and_signature_utf16 as *const ());
+        for slot in [24usize, 25, 27, 28, 29, 30, 31, 32] {
             assert_eq!(VTABLE.0[slot], fail as *const (), "slot {slot}");
         }
+        assert_eq!(VTABLE.0[39], msa_token as *const ());
         assert_eq!(VTABLE.0[47], signout_present as *const ());
         assert_eq!(VTABLE.0[48], missing::<48> as *const ());
         assert_eq!(VTABLE.0[49], missing::<49> as *const ());

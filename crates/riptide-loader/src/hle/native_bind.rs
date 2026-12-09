@@ -486,6 +486,34 @@ pub fn pipeline(pso: *mut c_void) -> Option<Arc<TranslatedPipeline>> {
         .cloned()
 }
 
+/// A host pipeline state created at most once, on the first bind.
+///
+/// Under `RIPTIDE_LAZY_PSO` the title's create call returns the loader's object
+/// immediately and the host call is deferred to [`Self::get_or_create`]. The
+/// result, including a failure, is cached: a pipeline whose host creation
+/// failed is not retried on every later bind of the same object.
+#[derive(Debug, Default)]
+pub struct OnceHostPso {
+    slot: OnceLock<Result<usize, i32>>,
+}
+
+impl OnceHostPso {
+    pub const fn new() -> Self {
+        Self {
+            slot: OnceLock::new(),
+        }
+    }
+
+    /// Run `create` once; every caller, including concurrent first binders,
+    /// receives that one result.
+    pub fn get_or_create<F>(&self, create: F) -> Result<usize, i32>
+    where
+        F: FnOnce() -> Result<usize, i32>,
+    {
+        *self.slot.get_or_init(create)
+    }
+}
+
 /// One list's title bindings for the current translated pipeline.
 #[derive(Debug)]
 pub struct ListNative {
@@ -935,5 +963,57 @@ mod tests {
         state.set_heap_start(0x1_0000_0000);
         state.record_table(0, 0x1_0000_0000 + 0x60).unwrap();
         assert_eq!(state.roots()[0], Some(TitleRoot::Table { offset: 0x60 }));
+    }
+
+    #[test]
+    fn a_deferred_pipeline_is_created_on_the_first_call_only() {
+        let once = OnceHostPso::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let create = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(0x1000)
+        };
+        assert_eq!(once.get_or_create(create), Ok(0x1000));
+        // A later bind sees the cached object and does not call the creator.
+        assert_eq!(once.get_or_create(|| Ok(0x2000)), Ok(0x1000));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn concurrent_first_binds_create_the_host_pipeline_once() {
+        let once = Arc::new(OnceHostPso::new());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut threads = Vec::new();
+        for _ in 0..8 {
+            let once = Arc::clone(&once);
+            let calls = Arc::clone(&calls);
+            threads.push(std::thread::spawn(move || {
+                once.get_or_create(|| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(0xabc0)
+                })
+            }));
+        }
+        for thread in threads {
+            assert_eq!(thread.join().unwrap(), Ok(0xabc0));
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_host_creation_is_not_retried() {
+        let once = OnceHostPso::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fail = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(0x8000_4005_u32 as i32)
+        };
+        assert_eq!(once.get_or_create(fail), Err(0x8000_4005_u32 as i32));
+        // The failure is the cached answer: the host is not asked again.
+        assert_eq!(
+            once.get_or_create(|| Ok(0x3000)),
+            Err(0x8000_4005_u32 as i32)
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
